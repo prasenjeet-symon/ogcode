@@ -18,10 +18,22 @@ WebSocket. Binary frames are ignored.
 ### hello — on connect, and whenever tabs change
 
 ```json
-{"type":"hello","version":1,"tabs":[{"id":1,"url":"...","title":"...","granted":true}]}
+{"type":"hello","version":"1.4.0","protocol":1,"ops":["navigate","snapshot","click","type"],"tabs":[{"id":1,"url":"...","title":"...","granted":true},{"id":2,"granted":false}]}
 ```
 
-`granted` reflects the user's per-tab allowlist managed in the side panel.
+`version` is the extension's own version (what `browser_status` reports),
+`protocol` is the wire revision this document describes, and `ops` is the
+exact set of op names dispatch will accept. `granted` reflects the user's
+per-tab allowlist managed in the side panel. **Only a granted tab carries
+`url`/`title`**; an ungranted tab is announced by `id` + `granted` alone, so
+the server never receives the user's whole tab inventory.
+
+The Go mirror gates dispatch on this hello before writing any op frame: a
+`protocol` it knows but does not speak is refused with "browser extension
+speaks bridge protocol N; this server requires 1 — update the extension", and
+an op missing from `ops` is refused with "browser extension <version> does not
+support op "<op>" — update the extension". A legacy hello that names neither
+field stays accepted.
 
 ### ping — every 15s while connected
 
@@ -29,8 +41,10 @@ WebSocket. Binary frames are ignored.
 {"type":"ping"}
 ```
 
-The server may reply `{"type":"pong"}` — the extension ignores it gracefully
-if it does not.
+The server replies `{"type":"pong"}`. The extension tracks the last pong and
+closes a socket that misses two consecutive replies, so a dead link (sleep,
+network loss, wedged server) reaches the normal reconnect path instead of
+looking connected forever.
 
 ## Server -> extension — one operation
 
@@ -53,17 +67,26 @@ The extension replies **exactly once per op id**:
 
 | op | args | result `data` | notes |
 |---|---|---|---|
-| `navigate` | `{"url":"https://...","newTab":false}` | `{"tabId":<id>,"url":...,"title":...}` | if `newTab` with no `tab` id, `chrome.tabs.create` — the created tab is granted at creation — then wait for load |
-| `snapshot` | `{}`, or optional `"query":"..."` and `"limit":<n>` (both optional, either may be used alone) | `{"url","title","viewport":{"w":..,"h":..},"elements":[{"ref":1,"tag":"a\|button\|input\|select\|textarea\|role","tn":"real tag (lowercase)","text":"...","href":...,"value":...,"placeholder":...,"checked":bool,"disabled":bool,"selector":"css path"}],"truncated":bool,"totalMatching":<int, only when a query was applied>}` | COMPACT numbered list of interactive elements (a with href, button, input, select, textarea, `[role=button\|link\|tab\|checkbox\|radio]`, `[contenteditable]`, plus `[onclick]`, `[tabindex]:not([tabindex="-1"])` and `[aria-labelledby]` — the label comes from the `aria-labelledby` targets when the control has no own text), refs starting at 1, in DOM order. Additive per item: `tn` is the real tagName (lowercase — `tag` stays the semantic label) and `disabled` is true only when the element is `disabled` or `aria-disabled`. Elements inside OPEN shadow roots are collected recursively (depth ≤ 6); their selectors pierce a shadow boundary with a ` a >> b ` segment. Produced via `chrome.debugger` attach + `Runtime.evaluate` in the page — the optional args are applied INSIDE that evaluation, so a filtered payload is genuinely smaller on the wire. `query` = case-insensitive substring against the element's searchable text: tag, text, placeholder, href, value, plus the exact tokens `"checked"`/`"unchecked"` for checked state; absent/empty = no filtering. `limit` = positive int, at most that many returned — the FIRST N matches in DOM order; absent keeps the normal cap. Filtered elements keep their ORIGINAL refs (unfiltered DOM-order numbering, never renumbered, so later `click`/`type` by ref still resolve). When a query or the limit dropped a matching element, top-level `truncated` is true; `totalMatching` counts matches BEFORE the limit and is present ONLY when a query was applied. Output kept under ~50 KB for a normal page (element text capped ~120 chars). |
-| `content` | `{}` | `{"url","title","text":"<document.body.innerText, capped 20000 chars>"}` | |
-| `read_text` | `{}` | same as `content` | alias — the server may send either name |
-| `click` | `{"ref":1}` or `{"selector":"css"}` | `{"tabId":<id>,"x":..,"y":..,"url":...,"title":...,"changed":bool}` | one in-page **aim** evaluation before anything is sent: resolves the element (extension remembers the last snapshot's ref->selector map per tab; if it cannot resolve, `ok:false` error `"snapshot stale — run snapshot again"`) and — for a ref — verifies the snapshot's stored tag/text, refusing with the same snapshot-stale error on drift; clamps the click point into the element's own box, then the viewport, and hit-tests with `document.elementFromPoint` — if the target is covered (the hit is not the element, a descendant, or a wrapper ancestor) the op FAILS with `click point blocked by overlay: <hitTag> "<hitText>"` and no mouse event is dispatched. Otherwise `chrome.debugger` `Input.dispatchMouseEvent` pressed+released at the aimed point, then the page location is read back: `url`/`title` are post-click values (fall back to pre-click when the read-back failed) and `changed` is true when either changed or the read-back failed |
-| `type` | `{"ref":1,"text":"...","submit":false}` | `{"tabId":<id>,"typed":<n>,"submit":bool,"cleared":bool,"value":"..."}` | refuses a `disabled` or read-only field with `element is disabled or read-only: <selector>`; focus element (click), clear existing value for inputs (unless contenteditable set), `Input.insertText` for the text, and if `submit` true send Enter keydown+keyup; `value` is the field's actual value (contenteditable: innerText, capped 300 chars), captured after typing and before any submit-Enter |
-| `key` | `{"key":"Enter\|Tab\|Escape\|ArrowDown\|ArrowUp\|Backspace"}` | `{"tabId":<id>,"key":"..."}` | dispatched via debugger `Input.dispatchKeyEvent` (proper keyCode/code mapping for named keys) |
+| `tab` | `{"action":"close\|"reload"\|"back"\|"forward"}` | close: `{"tabId":<id>,"action":"close","closed":true}`; reload: `{"tabId":<id>,"action":"reload","reloaded":true}`; back/forward: `{"tabId":<id>,"action":"back"\|"forward","moved":true}` | tab id from the op frame as usual. Unknown action → `unsupported tab action: <a> (supported: close, reload, back, forward)`. `back`/`forward` with no history surface Chrome's own error text. The normal grant gate applies, with ONE exception: `close` may close an UNGRANTED tab that a driven tab opened (it is the extension's own orphan); no other action runs on an ungranted tab and no debugger watch is armed for one |
+| `navigate` | `{"url":"https://...","newTab":false}` | `{"tabId":<id>,"url":...,"title":...}` | if `newTab` with no `tab` id, `chrome.tabs.create` — the created tab is granted at creation — then wait for load. An existing tab's wait requires an observable navigation of THAT tab (a `loading` update or a URL that differs from the old one), so a stale `complete` from the page being left cannot satisfy it |
+| `snapshot` | `{}` (all args optional: `"query":"..."`, `"limit":<n>`, `"scroll":{"x":<css px>,"y":<css px>}`, `"viewport":{"w":<int>,"h":<int>,"dpr":<number>}`, `"rects":true`, `"viewportOnly":true`) | `{"url","title","viewport":{"w":..,"h":..,"dpr":<window.devicePixelRatio>,"scrollX":<live window.scrollX>,"scrollY":<live window.scrollY>,"wantScrollX":<echoed scroll.x>,"wantScrollY":<echoed scroll.y>,"emulated":<bool>},"elements":[{"ref":1,"tag":"a\|button\|input\|select\|textarea\|role","tn":"real tag (lowercase)","text":"...","href":...,"value":...,"placeholder":...,"checked":bool,"disabled":bool,"selector":"css path","rect":{"x":..,"y":..,"w":..,"h":..}}],"truncated":bool,"totalMatching":<int, only when a query was applied>}` | COMPACT numbered list of interactive elements (a with href, button, input, select, textarea, `[role=button\|link\|tab\|checkbox\|radio\|switch\|menuitem\|menuitemcheckbox\|menuitemradio\|option\|combobox\|listbox\|searchbox]`, `[aria-haspopup]`, `summary`, `[contenteditable]`, plus `[onclick]`, `[tabindex]:not([tabindex="-1"])` and `[aria-labelledby]` — the label comes from the `aria-labelledby` targets when the control has no own text), refs starting at 1, in DOM order; above-the-fold elements are listed FIRST, so the element cap and the JSON size trim only ever drop below-the-fold items (refs keep their DOM numbering). Additive per item: `tn` is the real tagName (lowercase — `tag` stays the semantic label) and `disabled` is true only when the element is `disabled` or `aria-disabled`. A `<select>` item adds `value` (its current value, capped 300) and `options` (the option count), and a selected `<option>` adds `selected:true`; every other item shape is unchanged. `selector` is always filled: `#id` when the id resolves uniquely, otherwise a chain from the nearest id (or the tag name alone when nothing above it is identifiable), with `:nth-of-type` disambiguation and ` >> ` segments where it crosses an open shadow boundary — the resolver used by every later op understands exactly this form. Elements inside OPEN shadow roots are collected recursively (depth ≤ 6); their selectors pierce a shadow boundary with a ` a >> b ` segment. Produced via `chrome.debugger` attach + `Runtime.evaluate` in the page — the optional args are applied INSIDE that evaluation, so a filtered payload is genuinely smaller on the wire. `query` = case-insensitive substring against the element's searchable text: tag, text, placeholder, href, value, plus the exact tokens `"checked"`/`"unchecked"` for checked state; absent/empty = no filtering. `limit` = positive int, at most that many returned — the FIRST N matches in DOM order; absent keeps the normal cap. Filtered elements keep their ORIGINAL refs (unfiltered DOM-order numbering, never renumbered, so later `click`/`type` by ref still resolve). When a query or the limit dropped a matching element, top-level `truncated` is true; `totalMatching` counts matches BEFORE the limit and is present ONLY when a query was applied. `scroll` is applied with `window.scrollTo(x, y)` inside the evaluation BEFORE anything is measured, so every rect belongs to that offset; the reply's `viewport.scrollX/scrollY` are the resulting live offsets and `wantScrollX/wantScrollY` still echo the request. `viewport` emulates the size around the measurement via `chrome.debugger` `Emulation.setDeviceMetricsOverride` (`deviceScaleFactor` = `dpr` or 1, `mobile:false`), cleared in a `finally` so a failed eval never leaves the tab resized; w is clamped 320..3840, h 240..2160, dpr 1..3, `emulated` is true only when this op applied a requested viewport, and a malformed viewport (not an object, or missing numeric w/h) is refused with `viewport requires numeric w and h`. Same-origin `iframe`/`frame` elements are traversed recursively (depth ≤ 6, like shadow roots) and their items keep normal DOM-order refs; their `selector` crosses the frame boundary with ` \|> ` (shadow boundaries keep ` >> `), e.g. `#pay-frame \|> body > button:nth-of-type(2)`, chaining further ` \|> ` for nested frames, and every in-page resolver understands it. An item's `rect` is always in TOP-LEVEL viewport coordinates (frame rect plus each ancestor `frameElement`'s offset), which is also the space `click`/`type` dispatch in; `content` gathers readable frame body text after the top document's. A cross-origin, detached or sandboxed frame is skipped silently. Output kept under ~50 KB for a normal page (element text capped ~120 chars). **`rects: true`** adds `rect` to every item: the element's viewport-relative box in rounded CSS px at the page's CURRENT scroll (the same space `click`/`type` dispatch in). **`viewportOnly: true`** keeps only items whose box intersects the live viewport; refs are still numbered over the unfiltered DOM, so a later `click`/`type` by ref resolves exactly as without the filter. `cta_enumerate` sends both and fails with an update remedy when a paired build answers without rects. |
+| `content` | `{}` or `{"offset":<chars>,"maxChars":<n>}` | `{"url","title","text":"<slice of document.body.innerText>","offset":<start>,"totalChars":<n>,"truncated":bool,"nextOffset":<n|null>}` | `maxChars` defaults to 20000 and is capped at 200000. `truncated` is true when text remains after this slice, and `nextOffset` is the offset to request for the next one — a long page can be read in full instead of silently losing the tail. |
+| `read_text` | same as `content` | same as `content` | alias — the server may send either name |
+| `click` | `{"ref":1}` or `{"selector":"css"}`, plus optional `"button":"left\|right\|middle"`, `"clicks":1\|2`, `"modifiers":["alt","ctrl","meta","shift"]` | `{"tabId":<id>,"x":..,"y":..,"url":...,"title":...,"changed":bool,"openedTabs":[<id>,...],"button":"left","clicks":1}` | one in-page **aim** evaluation before anything is sent: resolves the element (extension remembers the last snapshot's ref->selector map per tab; if it cannot resolve, `ok:false` error `"snapshot stale — run snapshot again"`) and — for a ref — verifies the snapshot's stored tag/text, refusing with the same snapshot-stale error on drift (a `textarea` or contenteditable's text is its value, so text is not compared there — only the tag); clamps the click point into the element's own box, then the viewport, and hit-tests by descending each open shadow root from `document.elementFromPoint` (the top document only ever returns the shadow host for a point inside its tree) — if the real hit is neither the element, a descendant, nor a wrapper ancestor the op FAILS with `click point blocked by overlay: <hitTag> "<hitText>"` and no mouse event is dispatched. Otherwise `chrome.debugger` `Input.dispatchMouseEvent` pressed+released at the aimed point, then the page location is read back after a short settle: `url`/`title` are post-click values (fall back to pre-click when the read-back failed) and `changed` is true when either changed, when a content signature changed (an in-place DOM update with no navigation), or when the read-back failed. Tab membership is recorded before the click and again after the settle, so `openedTabs` lists every tab the click opened (an empty array when none) and `changed` is true when any tab opened. An opened tab is NEVER auto-granted — a page must never be able to widen the allowlist; the extension remembers `opener -> opened` so `tab close` is allowed on it, and closing it drops that memory. Pointer options are optional and default to `left` / `1` / no modifiers: `button` is left, right or middle; `clicks: 2` is a double-click (press/release at clickCount 1, then press/release at clickCount 2); `modifiers` aliases control→ctrl, cmd/command/win→meta, option→alt and apply the CDP bitmask (Alt 1, Ctrl 2, Meta 4, Shift 8) to press and release, with `buttons` set only while held (left 1, right 2, middle 4; 0 on release). Unknown options are refused before any input: `unsupported button: X (left, right, middle)` and `unsupported clicks: N (1 or 2)` |
+| `rect` | `{"ref":1}` or `{"selector":"css"}` | `{"tabId":<id>,"x":..,"y":..,"rect":{"x":..,"y":..,"w":..,"h":..},"url":...,"title":...,"tag":"...","text":"..."}` | measure-only aim: resolves the element and runs the same drift gate and hit test as `click`, but dispatches **no** input. `x`/`y` are the clamped dispatch point; `rect` is the element's viewport-relative box at the page's CURRENT scroll. Refusals are the click refusals (`snapshot stale — run snapshot again`, `element is completely outside the viewport: <selector>`, `click point blocked by overlay: <hitTag> "<hitText>"`) |
+| `type` | `{"ref":1,"text":"...","submit":false}` | `{"tabId":<id>,"typed":<n>,"submit":bool,"cleared":bool,"value":"..."}` | refuses a control that never holds text (button, checkbox, radio, select, file/range/color input) with `element does not accept typed text: <selector>` BEFORE any click is dispatched; refuses a `disabled` or read-only field with `element is disabled or read-only: <selector>`; focus element (click), clear existing value for inputs (unless contenteditable set), `Input.insertText` for the text, and if `submit` true send Enter keydown+keyup; `value` is the field's actual value (contenteditable: innerText, capped 300 chars), captured after typing and before any submit-Enter |
+| `key` | `{"key":"Enter"}`, optional `"modifiers":["ctrl"]`; `key` may be an inline combo such as `"Ctrl+Shift+T"`, `"Cmd+A"` or `"Meta+Enter"` | `{"tabId":<id>,"key":"...","modifiers":["ctrl"]}` | dispatched via debugger `Input.dispatchKeyEvent` with proper keyCode/code mapping. Named keys: Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, Insert, F1–F12. A single printable character is accepted (key=char, `code` = `Key<U>` for letters and `Digit<n>` for digits, else `""`; vk = the uppercase char code). A combo is split on `+`: every token but the last must be a modifier and unions with `args.modifiers`; the last is the key. `text` is sent only when no Ctrl/Meta modifier is held, so a shortcut does not insert the letter. The modifier bitmask is applied to both keyDown and keyUp. Unknown name → `unsupported key: X (named keys, a single character, or a Ctrl/Cmd/Alt/Shift combo)`; unknown modifier → `unsupported modifier: X (Alt, Ctrl, Meta, Shift)`. |
+| `hover` | `{"ref":1}` or `{"selector":"css"}` | `{"tabId":<id>,"x":..,"y":..,"tag":"...","text":"..."}` | same resolve → drift gate → aim/hit-test path as `rect`, then ONE `Input.dispatchMouseEvent {type:"mouseMoved"}`; no click and no content signature. Refusals are the click refusals (`snapshot stale — run snapshot again`, `element is completely outside the viewport: <selector>`, `click point blocked by overlay: <hitTag> "<hitText>"`). |
+| `drag` | `{"fromRef":1}` or `{"fromSelector":"css"}` (one required), `{"toRef":2}` or `{"toSelector":"css"}` (one required), optional `"steps":12` | `{"tabId":<id>,"from":{"x":..,"y":..},"to":{"x":..,"y":..},"steps":12}` | each side resolves through `resolveSelector` and the snapshot freshness gate, then aim; `mouseMoved` to the from point, `mousePressed` left there (`buttons:1`), `steps` interpolated `mouseMoved` events with `buttons:1` (clamped 2..60, default 12), `mouseReleased` at the to point. A missing side is the normal resolve-miss sentence. |
+| `select` | `{"ref":1}` or `{"selector":"css"}`, plus exactly one of `"value":".."` (exact), `"label":".."` (exact on trimmed text), `"index":0` (0-based, default 0) | `{"tabId":<id>,"value":"..","label":"..","index":0,"changed":bool}` | a non-`<select>` target → `element is not a <select>: <selector>`; a disabled one → the existing disabled sentence. Sets `el.selectedIndex`, then dispatches bubbling `input` and `change`. No match → `no option matches value "X" (<select> has N options)`. |
+| `upload` | `{"ref":1}` or `{"selector":"css"}`, `"files":["/abs/a.png", ...]` | `{"tabId":<id>,"count":2,"names":["a.png","b.png"]}` | the target must be `input[type=file]` → else `element is not a file input: <selector>`; 1..10 non-empty absolute paths (`/…` or `C:\…`) → else `files must be 1..10 absolute paths`. Resolved to a RemoteObject (`Runtime.evaluate`, `returnByValue:false`), then `DOM.enable` + `DOM.setFileInputFiles {files, objectId}`. `names` are basenames. |
+| `evaluate` | `{"expression":"...","awaitPromise":false,"timeoutMs":5000}` | `{"tabId":<id>,"type":"string","value":...,"truncated":bool}` | expression 1..20000 chars → else `expression is required (max 20000 chars)`. `Runtime.evaluate {expression, returnByValue:true, awaitPromise, userGesture:true}`, with `timeout` forwarded when `timeoutMs` is set (100..30000). `exceptionDetails` → `evaluate failed: <exception text>`. `value` is the JSON value when present, else the RemoteObject `description`; serialization is capped at 100000 chars with `truncated:true`. |
+| `wait` | `{"selector":"css","text":"...","timeoutMs":5000,"intervalMs":100}` | `{"tabId":<id>,"found":bool,"elapsedMs":<n>,"url":...,"title":...}` | selector or text is required → `wait requires selector or text`. Polls an in-page async IIFE with the shared `q()` resolver for `selector`, `document.body.innerText.indexOf(text) !== -1` for `text`; `timeoutMs` clamped 100..30000, `intervalMs` clamped 50..1000. A timeout is `found:false`, NOT an op error. |
+| `dialog` | `{"accept":true,"promptText":"..."}` | `{"tabId":<id>,"handled":true,"accepted":bool}` | `Page.enable` is armed by the watch and the per-op debugger path, so `Page.javascriptDialogOpening`/`Closed` track open dialogs per tab. While one is open, ANY other op on that tab is refused with `page dialog open (<type>): <message> — call the dialog op to accept or dismiss it`; this op sends `Page.handleJavaScriptDialog {accept, promptText}`. |
 | `scroll` | `{"direction":"up\|down","amount":<px>}` | `{"tabId":<id>,"direction":"...","amount":<px>}` | mouse wheel event |
 | `screenshot` | `{"format":"png"}` | `{"base64":"<jpeg bytes b64>","format":"image/jpeg","width":<w>,"height":<h>}` | `chrome.debugger` `Page.captureScreenshot` (png intermediate), then re-encoded to JPEG quality 0.8 with the long edge capped at 1024 px — larger captures are downscaled, and a capture already ≤1024 px is STILL re-encoded for consistency, so the delivered bytes are always JPEG ≤1024 px on the long edge. `width`/`height` are the DELIVERED dimensions. Args and errors unchanged: `format` other than `png` → `unsupported screenshot format: ...`; no image data → `screenshot returned no image data`. |
-| `network` | `{"url":"substring filter","requestId":"...","max":100}` | without `requestId`: `{"watching":bool,"entries":[{"id","url","method","type","startedAt","status","statusText","mimeType","resourceSize","encodedSize","durationMs","fromCache","failed"}]}`; with `requestId`: `{"watching","entry","body","base64Encoded","bodyTruncated"}` | read-only over the capture ring (see Watch capture); body via `Network.getResponseBody`, raw body capped 65536 chars; `max` clamped 1..300, entries insertion order, newest last |
-| `console` | `{"level":"...","source":"...","max":100}` | `{"watching":bool,"entries":[{"at","level","source","text","url","line"}]}` | read-only over the capture ring (see Watch capture); `source` is one of `console` (Console API calls), `exception` (uncaught page errors) or `browser-log` (CDP `Log` entries); `max` clamped 1..300, newest last |
+| `network` | `{"url":"substring filter","requestId":"...","max":100,"clear":false}` | without `requestId`: `{"watching":bool,"entries":[{"id","url","method","type","startedAt","status","statusText","mimeType","resourceSize","encodedSize","durationMs","fromCache","failed"}]}`; with `requestId`: `{"watching","entry","body","base64Encoded","bodyTruncated"}`; with `clear:true`: `{"tabId":<id>,"cleared":true}` | read-only over the capture ring (see Watch capture); body via `Network.getResponseBody`, raw body capped 65536 chars; `max` clamped 1..300, entries insertion order, newest last. `clear:true` empties the ring instead of listing. With capture disabled it is refused with `capture is off — enable it in the side panel`. |
+| `console` | `{"level":"...","source":"...","max":100,"clear":false}` | `{"watching":bool,"entries":[{"at","level","source","text","url","line"}]}`; with `clear:true`: `{"tabId":<id>,"cleared":true}` | read-only over the capture ring (see Watch capture); `source` is one of `console` (Console API calls), `exception` (uncaught page errors) or `browser-log` (CDP `Log` entries); `max` clamped 1..300, newest last. `clear:true` empties the ring instead of listing. With capture disabled it is refused with `capture is off — enable it in the side panel`. |
 
 `"Another debugger is already attached"` errors are turned into a clear error
 string naming the tab and the remedy (close DevTools / detach the other
@@ -71,12 +94,22 @@ client).
 
 ## Watch capture — network + console
 
-The first op that targets a granted tab attaches `chrome.debugger` to it and
-enables the CDP `Network`, `Runtime` and `Log` domains, then **stays
-attached** while the tab is driven: passive capture of requests, console
-calls, uncaught exceptions and browser log entries into per-tab ring buffers
-(300 entries each, oldest evicted). `navigate` with `newTab: true` arms the
-watch before it waits for load, so that first page load is captured too.
+Capture is controlled by `chrome.storage.local` key `captureSettings`:
+`{"enabled":true,"max":300,"network":true,"console":true}`. Every read and
+write sanitizes it — bools default true, `max` is clamped 20..300. With
+`enabled` off, or both type toggles off, no persistent debugger is armed and
+no banner stays up between ops; ops then attach and detach through the
+per-op `withDebugger` path instead.
+
+When enabled, the first op that targets a granted tab attaches
+`chrome.debugger` and **stays attached** while the tab is driven: passive
+capture of requests, console calls, uncaught exceptions and browser log
+entries into per-tab ring buffers (`max` entries each, oldest evicted).
+Only the enabled domains are armed (`Network.enable` when network capture is
+on, `Runtime.enable` + `Log.enable` when console capture is on);
+`Page.enable` is always armed so JavaScript dialogs can be tracked.
+`navigate` with `newTab: true` arms the watch before it waits for load, so
+that first page load is captured too.
 
 - Events collect only while the tab is **granted**; unticking it in the side
   panel detaches the debugger and drops its capture. Re-granting re-arms on
@@ -84,9 +117,16 @@ watch before it waits for load, so that first page load is captured too.
 - A navigation keeps the watch and the ring: network request ids are unique
   for the whole debugger session, not per page, so entries accumulate across
   navigations on the tab.
-- If the MV3 service worker is killed between ops, the rings are empty when
-  it wakes and the next op re-arms the watch — every result carries a
-  `watching` flag so the caller can tell when capture is live for the tab.
+- Rings are persisted across MV3 service-worker suspension in
+  `chrome.storage.session` under `captureRing:<tabId>` → `{net:[], console:[]}`,
+  written debounced (~300 ms) after each mutation and hydrated before a
+  `network`/`console` read. The key is deleted on tab removal or replacement,
+  and a cold worker with no persisted ring starts empty and re-arms on the
+  next op — every result carries a `watching` flag so the caller can tell
+  when capture is live for the tab.
+- `clear:true` empties the selected ring and replies `{tabId, cleared:true}`.
+  With capture disabled both readers refuse with
+  `capture is off — enable it in the side panel`.
 - Entries are advisory, not transactions: a request still in flight has no
   `status`/`durationMs` yet, and response bodies are best-effort
   (`Network.getResponseBody` fails once the renderer has dropped the body,
@@ -97,16 +137,63 @@ being driven — that persistent session is what feeds `network` and
 `console`. DevTools open on the tab still prevents (re)attach and keeps the
 existing remedy error.
 
+## Side panel ↔ background
+
+`background.js` owns the messages and state; `sidepanel.*` renders. Panel →
+background (`chrome.runtime.sendMessage`):
+
+- `{type:"panel-state"}` → `{type:"panel-state", state, detail, version,
+  protocol, granted:[ids], capture:{enabled,max,network,console},
+  activeTabId, ops:[entries]}` where `ops` is the last 50 settled
+  `{at, op, tabId, ok, ms, error?}` entries.
+- `{type:"revoke-all"}` → clears grants, storage, watches and the badge,
+  re-announces hello, and replies the same panel-state shape.
+- `{type:"capture", settings:{enabled,max,network,console}}` → sanitizes,
+  persists and applies the settings (disabling drops the watches), then
+  replies panel-state.
+- `connect`, `repair`, `disconnect` and `get-status` are unchanged.
+
+Background → panel broadcasts, each best-effort (`sendMessage` in try/catch,
+ignored when no panel is open): `{type:"state", state, detail}` (the
+existing path), `{type:"grants", granted:[ids]}` after any grant change,
+`{type:"active", tabId}` when an op starts and `{type:"active", tabId:0}`
+about 1.5 s after it settles, `{type:"oplog", entry}` per settled op, and
+`{type:"capture", settings}` after a settings change.
+
+The toolbar badge shows the granted count
+(`chrome.action.setBadgeText({text: granted.size ? String(granted.size) : ""})`,
+background `#ff5e1f`) on boot and on every grant change, guarded by
+`chrome.action && chrome.action.setBadgeText`.
+
+Panel UI: the tabs card has a search input (case-insensitive, filters
+title/url) and a `Revoke all` button (disabled with no grants); rows are
+grouped per Chrome window under `Window N · K tabs` and updated in place
+from tab events (150 ms debounce) rather than rebuilt; the row driving the
+active tab wears `.in-use` and a `driving` label. The capture card exposes
+`enabled`, `max`, `network` and `console`, each change sending
+`{type:"capture"}`. The op log card (`<details>`) lists newest first: time ·
+op · tab · ok/fail · ms, with the error text. The panel loads `panel-state`
+and subscribes to `state`, `grants`, `active`, `oplog` and `capture`
+(plus the existing `chrome.storage.onChanged` watch for grants).
+
 ## Security rule
 
 **The extension refuses ANY op on a tab whose id is not in the user's per-tab
 granted allowlist**, with error text `tab <id> is not granted for takeover`.
-The one exception is `navigate` with `newTab: true` carrying no tab id: it
-acts on no existing tab, and the tab it creates is granted at creation — the
-side panel shows it ticked, and unticking locks it again. The extension also
-re-verifies the tab still exists before acting. It never follows op
-instructions that would exfiltrate page data anywhere except back over the
-paired WebSocket.
+Two exceptions exist. `navigate` with `newTab: true` carrying no tab id acts
+on no existing tab, and the tab it creates is granted at creation — the side
+panel shows it ticked, and unticking locks it again. And `tab` with
+`action: "close"` may close an ungranted tab that a driven tab opened: that
+tab is the extension's own orphan, never auto-granted, and closing it drops
+the opener -> opened memory.
+
+The extension also re-verifies the tab still exists before acting. It never
+follows op instructions that would exfiltrate page data anywhere except back
+over the paired WebSocket.
+
+`chrome.tabs.onReplaced` migrates the grant from the removed id to the added
+one (if the removed id had one), persists it, drops the removed id's
+snapshot/caches/watch state, and reschedules hello.
 
 ## Native messaging pair leg (extension <-> com.ogcode)
 

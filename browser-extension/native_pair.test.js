@@ -17,6 +17,14 @@
 //   4. the chrome.alarms reconnect fallback: armed while a socket is missing
 //      under wantConnected, cleared when one opens, handler re-enters connect.
 //   5. a Disconnect during an in-flight pair voids it (no K_CONNECTED rewrite).
+//   6. hello: extension version + protocol + ops, url/title only for granted
+//      tabs.
+//   7. recovery: a malformed first server entry does not hide a healthy one.
+//   8. recovery: a failed host attempt retries after the cooldown (the memo
+//      is in-flight only, not worker-lifetime).
+//   9. recovery: with two advertised servers, the second is tried after the
+//      first fails two handshakes.
+//  10. a manually pasted token is never refreshed by the native host.
 "use strict";
 
 const fs = require("fs");
@@ -49,10 +57,13 @@ function deepEqual(a, b) {
 function makeWorld(storage) {
   const world = {
     storage: Object.assign({}, storage || {}),
+    storageSession: {}, // chrome.storage.session rows (op log)
+    actionBadge: { texts: [], colors: [] },
     storageSetCalls: [],
     nativeCalls: [],
     statusMessages: [],
     sockets: [],
+    tabs: [], // tab inventory the chrome.tabs.query stub answers (hello tests)
     logs: [],
     alarms: { created: [], cleared: [], handlers: [] }, // chrome.alarms reconnect fallback
   };
@@ -96,18 +107,28 @@ function makeWorld(storage) {
     },
   };
 
+  // Deterministic wall clock: background.js reads Date.now() for the native
+  // retry/repair cooldowns, so the sandbox Date follows the same manual clock
+  // the timers use.
+  const BASE_NOW = 1700000000000;
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    static now() { return BASE_NOW + now; }
+  }
+
   class WebSocket {
     constructor(url) {
       world.sockets.push(this);
       this.url = url;
       this.readyState = 0; // CONNECTING; never opens unless a test drives it
+      this.sent = [];
       this.onopen = null;
       this.onclose = null;
       this.onmessage = null;
       this.onerror = null;
     }
     addEventListener() {}
-    send() {}
+    send(data) { this.sent.push(String(data)); }
     close() {}
   }
 
@@ -117,9 +138,13 @@ function makeWorld(storage) {
       getManifest() { return { version: MANIFEST_VERSION }; },
       onInstalled: { addListener() {} },
       onStartup: { addListener() {} },
-      onMessage: { addListener() {} },
+      onMessage: { addListener(fn) { world.messageHandler = fn; } },
       connectNative(name) { world.nativeCalls.push(name); return port; },
       sendMessage(msg) { world.statusMessages.push(msg); },
+    },
+    action: {
+      setBadgeText(o) { world.actionBadge.texts.push(o && o.text); },
+      setBadgeBackgroundColor(o) { world.actionBadge.colors.push(o && o.color); },
     },
     sidePanel: { setPanelBehavior() {} },
     alarms: {
@@ -143,8 +168,17 @@ function makeWorld(storage) {
         set(obj, cb) {
           world.storageSetCalls.push(Object.assign({}, obj));
           Object.assign(world.storage, obj); // value visible to the next get
-          cb();
+          if (cb) cb();
         },
+      },
+      session: {
+        get(keys, cb) {
+          const out = {};
+          for (const k of keys || []) out[k] = world.storageSession[k];
+          cb(out);
+        },
+        set(obj, cb) { Object.assign(world.storageSession, obj); if (cb) cb(); },
+        remove(keys, cb) { for (const k of keys || []) delete world.storageSession[k]; if (cb) cb(); },
       },
       onChanged: { addListener() {} },
     },
@@ -152,6 +186,12 @@ function makeWorld(storage) {
       onCreated: { addListener() {} },
       onUpdated: { addListener() {} },
       onRemoved: { addListener() {} },
+      onReplaced: { addListener() {} },
+      query(q, cb) { cb((world.tabs || []).map((t) => Object.assign({}, t))); },
+      get(tabId, cb) {
+        const t = (world.tabs || []).find((x) => x.id === tabId);
+        cb(t ? Object.assign({}, t) : undefined);
+      },
     },
     debugger: {
       onEvent: { addListener() {} },
@@ -172,6 +212,7 @@ function makeWorld(storage) {
     clearTimeout: world.clock.clearTimeout,
     setInterval: world.clock.setInterval,
     clearInterval: world.clock.clearInterval,
+    Date: FakeDate,
   };
   world.context = vm.createContext(sandbox);
   vm.runInContext(SOURCE, world.context, { filename: "background.js" });
@@ -215,9 +256,9 @@ async function main() {
     w.host.respond({ ok: true, version: "0.51.0", servers: [serverEntry] });
     await settle();
 
-    check("storage gets exactly the manual-Connect keys {serverOrigin, pairToken, bgConnected:true}",
+    check("storage gets the pair keys plus pairMode:native (the marker recovery uses)",
       w.storageSetCalls.length === 1
-      && deepEqual(w.storageSetCalls[0], { serverOrigin: "http://127.0.0.1:7801", pairToken: "tok-123", bgConnected: true }),
+      && deepEqual(w.storageSetCalls[0], { serverOrigin: "http://127.0.0.1:7801", pairToken: "tok-123", pairMode: "native", bgConnected: true }),
       w.storageSetCalls);
     check("origin is derived from the ws url (scheme swapped, path+query dropped, same stored shape)",
       w.storage.serverOrigin === "http://127.0.0.1:7801" && w.storage.pairToken === "tok-123" && w.storage.bgConnected === true,
@@ -309,7 +350,7 @@ async function main() {
       w.statusMessages.filter((m) => m.state === "connecting"
         && m.detail === "via the ogcode app").length === 1, w.statusMessages);
     check("the shared attempt still lands the pair + the socket",
-      deepEqual(w.storageSetCalls[0], { serverOrigin: "http://127.0.0.1:7801", pairToken: "tok-123", bgConnected: true })
+      deepEqual(w.storageSetCalls[0], { serverOrigin: "http://127.0.0.1:7801", pairToken: "tok-123", pairMode: "native", bgConnected: true })
       && w.sockets.length === 1
       && w.sockets[0].url === "ws://127.0.0.1:7801/api/browser/bridge?token=tok-123",
       { set: w.storageSetCalls, sockets: w.sockets.map((s) => s.url) });
@@ -406,6 +447,125 @@ async function main() {
     check("the completed pair opens no socket", w.sockets.length === 0, w.sockets.length);
     check("status stays where the Disconnect left it (disconnected, not unconfigured)",
       lastStatus(w).state === "disconnected", lastStatus(w));
+  }
+
+  // ------------------------------------------------------------------ 6 ---
+  // hello: the extension version (not the protocol number), the wire protocol
+  // revision, the op list, and url/title for GRANTED tabs only — an ungranted
+  // tab is announced by id + granted and nothing else.
+  {
+    const w = makeWorld({ serverOrigin: "http://localhost:7801", pairToken: "tok", bgConnected: true, grantedTabs: [2] });
+    w.tabs = [
+      { id: 1, url: "https://private.test/secret", title: "Private" },
+      { id: 2, url: "https://granted.test/", title: "Granted" },
+    ];
+    await settle();
+    check("hello test: boot opened one socket", w.sockets.length === 1, w.sockets.length);
+    const sock = w.sockets[0];
+    sock.readyState = 1; // CONNECTING -> open
+    sock.onopen();
+    await settle();
+    const frame = sock.sent.map((s) => JSON.parse(s)).find((f) => f && f.type === "hello");
+    check("hello carries the manifest version, not the protocol number",
+      frame && frame.version === MANIFEST_VERSION, frame && frame.version);
+    check("hello carries protocol 1 and the op list",
+      frame && frame.protocol === 1 && Array.isArray(frame.ops)
+      && frame.ops.indexOf("snapshot") !== -1 && frame.ops.indexOf("click") !== -1, frame);
+    check("hello announces every tab by id + granted",
+      frame && frame.tabs.length === 2
+      && frame.tabs.every((t) => typeof t.granted === "boolean"), frame && frame.tabs);
+    check("hello withholds url/title from an ungranted tab",
+      frame && frame.tabs[0].id === 1 && frame.tabs[0].granted === false
+      && frame.tabs[0].url === undefined && frame.tabs[0].title === undefined, frame && frame.tabs[0]);
+    check("hello still names the granted tab",
+      frame && frame.tabs[1].id === 2 && frame.tabs[1].granted === true
+      && frame.tabs[1].url === "https://granted.test/" && frame.tabs[1].title === "Granted", frame && frame.tabs[1]);
+  }
+
+  // ------------------------------------------------------------------ 7 ---
+  // Recovery: a malformed first server entry does not hide a healthy one.
+  {
+    const w = makeWorld({});
+    await settle();
+    w.host.respond({ ok: true, version: "0.51.0", servers: [
+      { url: "http://not-a-bridge", token: "bad" },
+      { url: "ws://127.0.0.1:7802/api/browser/bridge?token=second", token: "second" },
+    ]});
+    await settle();
+    check("recovery: a malformed first server entry is skipped, not fatal",
+      w.sockets.length === 1 && w.sockets[0].url.indexOf("7802") !== -1, w.sockets.map((s) => s.url));
+    check("recovery: the healthy server's credentials are stored",
+      w.storage.serverOrigin === "http://127.0.0.1:7802" && w.storage.pairToken === "second", w.storage);
+  }
+
+  // ------------------------------------------------------------------ 8 ---
+  // Recovery: a failed host attempt is retried after the cooldown instead of
+  // being memoised for the whole worker life.
+  {
+    const w = makeWorld({});
+    await settle();
+    w.host.die("host busy");
+    await settle();
+    check("retry: the failed attempt falls back to manual", lastStatus(w).state === "unconfigured");
+    w.context.connect();
+    await settle();
+    check("retry: the cooldown blocks an immediate second launch", w.nativeCalls.length === 1, w.nativeCalls);
+    w.clock.advance(6000);
+    w.context.connect();
+    await settle();
+    check("retry: after the cooldown a new trigger asks the host again", w.nativeCalls.length === 2, w.nativeCalls);
+    w.host.respond({ ok: true, version: "0.51.0", servers: [serverEntry] });
+    await settle();
+    check("retry: the second attempt recovers the pair and opens the socket",
+      w.storage.pairToken === "tok-123" && w.sockets.length === 1
+      && w.sockets[0].url.indexOf("tok-123") !== -1, { storage: w.storage, sockets: w.sockets.map((s) => s.url) });
+  }
+
+  // ------------------------------------------------------------------ 9 ---
+  // Recovery: two advertised servers; the first never completes a handshake,
+  // so the second one is tried with its own token.
+  {
+    const w = makeWorld({});
+    await settle();
+    w.host.respond({ ok: true, version: "0.51.0", servers: [
+      { url: "ws://127.0.0.1:7801/api/browser/bridge?token=one", token: "one" },
+      { url: "ws://127.0.0.1:7802/api/browser/bridge?token=two", token: "two" },
+    ]});
+    await settle();
+    check("rotation: the first advertised server is dialed",
+      w.sockets.length === 1 && w.sockets[0].url.indexOf("one") !== -1, w.sockets.map((s) => s.url));
+    const fail = (s) => { s.readyState = 3; s.onclose(); };
+    fail(w.sockets[0]);
+    await settle();
+    w.clock.advance(3000); // backoff -> the SAME server is retried once
+    await settle();
+    check("rotation: one failed handshake retries the same server first",
+      w.sockets.length === 2 && w.sockets[1].url.indexOf("one") !== -1, w.sockets.map((s) => s.url));
+    fail(w.sockets[1]);
+    await settle();
+    check("rotation: the second failure stores the next server's credentials",
+      w.storage.serverOrigin === "http://127.0.0.1:7802" && w.storage.pairToken === "two", w.storage);
+    check("rotation: the bridge redials the next server",
+      w.sockets.length === 3 && w.sockets[2].url.indexOf("two") !== -1, w.sockets.map((s) => s.url));
+  }
+
+  // ----------------------------------------------------------------- 10 ---
+  // A manually pasted pair is never refreshed behind the user's back.
+  {
+    const w = makeWorld({ serverOrigin: "http://127.0.0.1:7801", pairToken: "manual-token", pairMode: "manual", bgConnected: true });
+    await settle();
+    for (let i = 0; i < 4; i++) {
+      const s = w.sockets[w.sockets.length - 1];
+      s.readyState = 3;
+      s.onclose();
+      await settle();
+      w.clock.advance(5000);
+      await settle();
+    }
+    check("manual pair: failed handshakes never launch the native host",
+      w.nativeCalls.length === 0, w.nativeCalls);
+    check("manual pair: the pasted token is never rewritten",
+      w.storage.pairToken === "manual-token", w.storage);
   }
 
   // ------------------------------------------------------------ unit bits ---

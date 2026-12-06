@@ -22,18 +22,53 @@
     <label for="token">Pair token</label>
     <input id="token" type="password" spellcheck="false" autocomplete="off"
            placeholder="paste the token ogcode printed">
-    <button id="connectBtn" type="button">Connect</button>
+    <div class="buttons">
+      <button id="connectBtn" type="button">Connect</button>
+      <button id="repairBtn" type="button" class="ghost" title="Ask the ogcode app for a fresh pair token (tab grants are kept)">Re-pair</button>
+    </div>
     <p class="hint">Start ogcode and paste the origin + token from the pair URL it
       prints. Connection is retried automatically if it drops.</p>
   </section>
 
   <section class="card" id="tabsCard">
-    <h2>Open tabs</h2>
+    <div class="card-head">
+      <h2>Open tabs</h2>
+      <button id="revokeAll" type="button" class="ghost small" disabled>Revoke all</button>
+    </div>
+    <input id="search" type="search" spellcheck="false" autocomplete="off"
+           placeholder="Filter tabs by title or URL" aria-label="Filter tabs">
     <p class="hint">Tick a tab to allow ogcode to view and drive it. Untick at any
       time; access is checked on every single operation.</p>
     <ul id="tabs"></ul>
     <p class="hint" id="tabsEmpty" hidden>No tabs open.</p>
   </section>
+
+  <section class="card" id="captureCard">
+    <h2>Capture</h2>
+    <label class="switch" for="capEnabled">
+      <input id="capEnabled" type="checkbox" checked>
+      capture network + console output
+    </label>
+    <label for="capMax">entries kept per tab</label>
+    <input id="capMax" type="number" min="20" max="300" step="1" value="300">
+    <div class="switch-row">
+      <label class="switch" for="capNetwork">
+        <input id="capNetwork" type="checkbox" checked> network
+      </label>
+      <label class="switch" for="capConsole">
+        <input id="capConsole" type="checkbox" checked> console
+      </label>
+    </div>
+    <p class="hint">Capture is passive: ogcode reads what the page already logged.
+      With capture off, the <code>network</code>/<code>console</code> tools only see
+      what an operation collects itself.</p>
+  </section>
+
+  <details class="card" id="oplogCard">
+    <summary><span class="card-title">Recent ops</span> <span id="oplogCount" class="count"></span></summary>
+    <ol id="oplog"></ol>
+    <p class="hint" id="oplogEmpty" hidden>No operations yet.</p>
+  </details>
 
   <footer>
     extension v<span id="ver">?</span> &middot; protocol v1
