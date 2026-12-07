@@ -412,7 +412,8 @@ function SessionSidebarInner() {
       refreshRoster();
       return;
     }
-    if (!last.type.startsWith('board.')) return;
+    // board.post changes no row on the tree; only the Agents page shows posts.
+    if (!last.type.startsWith('board.') || last.type === 'board.post') return;
     if (sseTimer) clearTimeout(sseTimer);
     sseTimer = setTimeout(() => {
       sseTimer = null;

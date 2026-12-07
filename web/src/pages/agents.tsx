@@ -1,12 +1,21 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useServer } from '../context/server';
 import { useSession } from '../context/session';
 import SessionSidebar from '../components/session-sidebar';
 import { DrawerToggle } from '../components/sidebar-shell';
 import AgentBoardGraph from '../components/agent-board-graph';
-import { getBoardRoster, stopBoardTeammate, type BoardHandle } from '../api/client';
+import BoardPostsPanel from '../components/board-posts-panel';
+import {
+  getBoardPosts,
+  getBoardRoster,
+  postBoardPost,
+  stopBoardTeammate,
+  type BoardHandle,
+  type BoardPost,
+} from '../api/client';
 import { buildTree, rosterSummary } from '../lib/board-tree';
+import { POST_FETCH_LIMIT, apiErrorText, mergePosts, postFromEvent } from '../lib/board-posts';
 
 // The Agents page: the tree of agents working in this directory as a full
 // screen. One row per build session or teammate, nested by the spawned_by edge,
@@ -15,8 +24,10 @@ import { buildTree, rosterSummary } from '../lib/board-tree';
 // session; a running teammate can be stopped, behind a confirm so a stray click
 // cannot kill work.
 //
-// There is no post log to show: agents coordinate by editing files, and a child
-// reports back to its parent by finishing (its last message is the result).
+// Below the graph sits the Posts panel: what agents (and the user) have posted
+// to each other on the board, by topic, with a compose box that posts as the
+// user. Posts arrive live as `board.post` events and are merged by seq; a
+// reconnect or a dropped-event resync refetches the newest page.
 //
 // It refreshes on board.* events rather than eventTick: the latter also fires
 // for every streamed token, which would make the page reload continuously while
@@ -24,12 +35,7 @@ import { buildTree, rosterSummary } from '../lib/board-tree';
 
 // ApiError carries the raw response body behind an "API error NNN: " prefix;
 // the page shows the server's line, not that wrapper.
-function errorText(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e);
-  const m = raw.match(/^API error \d+: ([\s\S]*)$/);
-  const text = (m ? m[1] : raw).trim();
-  return text || 'request failed';
-}
+const errorText = apiErrorText;
 
 function BoardIcon(props: { class?: string }) {
   return (
@@ -56,6 +62,9 @@ export default function AgentsPage() {
   const [loadError, setLoadError] = createSignal('');
   const [armedStop, setArmedStop] = createSignal<string | null>(null);
   const [stopping, setStopping] = createSignal<Set<string>>(new Set());
+  const [posts, setPosts] = createSignal<BoardPost[]>([]);
+  const [postsLoaded, setPostsLoaded] = createSignal(false);
+  const [postsError, setPostsError] = createSignal('');
   const [notice, setNotice] = createSignal<{ text: string; bad: boolean } | null>(null);
   // One clock for every live row: each row's elapsed time is derived from this
   // rather than each row running its own interval.
@@ -81,6 +90,27 @@ export default function AgentsPage() {
     }
   }
 
+  // The newest page of posts, merged rather than replaced: a post that arrived
+  // by event while this read was in flight must not vanish from the list.
+  async function loadPosts() {
+    try {
+      const res = await getBoardPosts({ limit: POST_FETCH_LIMIT });
+      setPosts((prev) => mergePosts(prev, res.posts ?? []));
+      setPostsError('');
+      setPostsLoaded(true);
+    } catch (e) {
+      setPostsError(errorText(e));
+    }
+  }
+
+  async function sendPost(body: { to?: string; topic?: string; text: string }): Promise<string> {
+    const res = await postBoardPost(body);
+    // The board.post event will carry it too; merging by seq makes the pair one
+    // row, and this one shows the post at once if the stream is down.
+    setPosts((prev) => mergePosts(prev, res.post));
+    return res.delivery;
+  }
+
   // Serialize refreshes: an in-flight read would otherwise swallow the event
   // that arrived while it ran.
   let chain: Promise<void> = Promise.resolve();
@@ -90,12 +120,15 @@ export default function AgentsPage() {
   }
 
   refresh();
+  loadPosts();
 
   // board.* events change a row's status; permission.* and question.* change
   // its waiting flag. Without the latter the blink would only start or clear on
   // the next poll — up to 15 s of the board looking wrong about a blocked agent.
+  // board.post is the exception: a post changes no row, so it is merged straight
+  // into the list below instead of re-reading the tree.
   const refreshesRoster = (type: string) =>
-    type.startsWith('board.') || type.startsWith('permission.') || type.startsWith('question.');
+    (type.startsWith('board.') && type !== 'board.post') || type.startsWith('permission.') || type.startsWith('question.');
   // A short debounce folds the burst a spawn produces into one read.
   let sseTimer: ReturnType<typeof setTimeout> | null = null;
   createEffect(() => {
@@ -106,6 +139,13 @@ export default function AgentsPage() {
       sseTimer = null;
       refresh();
     }, 150);
+  });
+
+  createEffect(() => {
+    const last = server.lastEvent();
+    if (last?.type !== 'board.post') return;
+    const p = postFromEvent(last.properties);
+    if (p) setPosts((prev) => mergePosts(prev, p));
   });
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -131,6 +171,11 @@ export default function AgentsPage() {
     server.reconnectTick();
     if (loaded()) refresh();
   });
+
+  // Posts resync on a reconnect, and when events were dropped to a full buffer
+  // (a post may be among them). Deferred: the first load is already in flight.
+  createEffect(on(server.reconnectTick, () => { loadPosts(); }, { defer: true }));
+  createEffect(on(server.resyncTick, () => { loadPosts(); }, { defer: true }));
 
   // Poll as a backstop: a teammate's row can move with no event of its own (a
   // loop that exits unexpectedly, a reconcile at startup), and a stale status
@@ -369,6 +414,16 @@ export default function AgentsPage() {
               </Show>
             </Show>
           </div>
+
+          <BoardPostsPanel
+            posts={posts()}
+            agents={agents()}
+            loaded={postsLoaded()}
+            error={postsError()}
+            now={now()}
+            onSend={sendPost}
+            onRetry={() => loadPosts()}
+          />
         </div>
       </div>
     </main>

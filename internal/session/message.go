@@ -314,8 +314,11 @@ type TextPartData struct {
 }
 
 // AgentPartData is one board post on the transcript: written by this agent
-// ("out") or delivered to it from a peer ("in"). The text is stored unfenced;
-// every path that puts it in front of a model passes it through board.Render.
+// ("out") or delivered to it from a peer ("in"). It is a display-only receipt:
+// the carrying message is DisplayOnly and never converted into a model message.
+// The model sees a post only as the ephemeral tail notice built by
+// board.Post.Notice (full once, then a one-line headline), never from this part.
+// The text is stored unfenced for the UI.
 type AgentPartData struct {
 	Handle    string `json:"handle"`
 	Direction string `json:"direction"` // "in" | "out"

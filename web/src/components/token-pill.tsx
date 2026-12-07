@@ -180,7 +180,8 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
   let sseTimer: ReturnType<typeof setTimeout> | null = null;
   createEffect(on(events.eventTick, () => {
     const last = events.lastEvent();
-    if (!last || !last.type.startsWith('board.')) return;
+    // A post moves no spend, so board.post is not a reason to refetch.
+    if (!last || !last.type.startsWith('board.') || last.type === 'board.post') return;
     if (sseTimer) clearTimeout(sseTimer);
     sseTimer = setTimeout(() => {
       sseTimer = null;
@@ -223,7 +224,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
 
         {/* Hover/tap breakdown */}
         <div
-          class="absolute top-full right-0 mt-1.5 w-64 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition"
+          class="absolute top-full right-0 mt-1.5 w-64 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
           classList={{
             'opacity-0 pointer-events-none': !showBreakdown(),
             'opacity-100 pointer-events-auto': showBreakdown(),

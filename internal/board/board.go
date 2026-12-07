@@ -4,9 +4,10 @@
 // A row is one agent: its handle, the session it runs in, whether it is a
 // session or a teammate, the handle that spawned it, and its status. The
 // spawned_by edges make the rows a tree — the project's running agents and who
-// spawned whom — which is the whole of what the board is for. There is no post
-// log: agents coordinate by editing files, and a child reports to its parent by
-// finishing.
+// spawned whom. On top of the tree sits a small post log (see posts.go): short
+// notes agents and the user leave for each other, grouped by topic, each handle
+// keeping a delivery cursor into it. A child still reports to its parent by
+// finishing; posts are for everything in between.
 //
 // The package deliberately depends on nothing but database/sql and the project
 // database: the agent loop, the server and the tools all import it, so an
@@ -19,8 +20,8 @@ import (
 )
 
 const (
-	// UserHandle is the project owner's handle. The user posts nothing to the
-	// board, but the reserved name keeps an agent from taking it.
+	// UserHandle is the project owner's handle: posts from the UI carry it, and
+	// the reserved name keeps an agent from taking it.
 	UserHandle = "user"
 	// SystemHandle names board-generated rows. Reserved for the same reason.
 	SystemHandle = "system"
@@ -44,15 +45,17 @@ const (
 )
 
 // Handle statuses. "stale" is set at startup for a handle whose session is no
-// longer alive; "stopped" is a teammate that was stopped deliberately. done,
-// stopped and stale are terminal: nothing will move the row again, and the
-// spawner is owed one report about it.
+// longer alive; "stopped" is a teammate that was stopped deliberately;
+// "failed" is a teammate whose loop exited with an error instead of finishing.
+// done, stopped, stale and failed are terminal: nothing will move the row
+// again, and the spawner is owed one report about it.
 const (
 	StatusIdle    = "idle"
 	StatusRunning = "running"
 	StatusDone    = "done"
 	StatusStopped = "stopped"
 	StatusStale   = "stale"
+	StatusFailed  = "failed"
 )
 
 // Handle is one agent on a project's board.
@@ -79,7 +82,7 @@ type Handle struct {
 // Terminal reports whether nothing will move this handle's status again.
 func (h Handle) Terminal() bool {
 	switch h.Status {
-	case StatusDone, StatusStopped, StatusStale:
+	case StatusDone, StatusStopped, StatusStale, StatusFailed:
 		return true
 	}
 	return false

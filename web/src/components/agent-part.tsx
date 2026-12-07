@@ -7,9 +7,11 @@ import type { AgentPartData } from '../api/client';
 // the body clamps to a few lines because the full text is already what the
 // model read.
 //
-// Inbound text is the peer's text as stored; the "[Board post from handle …]"
-// framing the model sees is added when the turn is converted, so it never
-// appears here.
+// A receipt is display-only. The transcript row exists so a reader can see what
+// crossed the board; the model never reads it from here (convertMessages skips
+// the message, and no framing is added at conversion). A model sees a post only
+// as the ephemeral tail notice built by Post.Notice() on the server, and the
+// text shown here is the post's own text as stored, without that framing.
 
 function formatAge(ts: number): string {
   const diffMin = Math.floor((Date.now() - ts) / 60000);

@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
+	"github.com/prasenjeet-symon/ogcode/internal/board"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
@@ -63,6 +64,19 @@ func (s *Server) handleResumeSession(w http.ResponseWriter, r *http.Request) {
 			Message: "This session is already running.",
 		})
 		return
+	}
+
+	// Teammate and task rows belong to a spawner, not to the resume button:
+	// restarting one directly would run a second loop whose report lands in no
+	// live turn. The spawner stops or re-spawns it instead.
+	if s.board != nil {
+		if h, berr := s.board.BySession(r.Context(), string(sessionID)); berr == nil && (h.Kind == board.KindTeammate || h.Kind == board.KindTask) {
+			writeResumeResult(w, http.StatusBadRequest, resumeResponse{
+				Resumed: false,
+				Message: "This session is a teammate run — stop or re-spawn it from its spawner instead of resuming it directly.",
+			})
+			return
+		}
 	}
 
 	resumable, err := s.loopRunner.PrepareResume(sessionID)
@@ -219,6 +233,7 @@ func (s *Server) startSessionLoop(sessionID session.SessionID, agentName string,
 	s.mu.Unlock()
 
 	go func() {
+		var loopErr error
 		defer func() {
 			s.mu.Lock()
 			current := s.runningToken[sessionID] == token
@@ -235,14 +250,15 @@ func (s *Server) startSessionLoop(sessionID session.SessionID, agentName string,
 			// superseded loop exits after the newer one already took over, and
 			// letting it write here would report the live session as idle.
 			if current {
-				s.leaveBoard(sessionID)
+				s.leaveBoardWithErr(sessionID, loopErr)
 			}
 			// Closed unconditionally and outside the lock: a delete waiting on
 			// this loop must be released even when a newer loop replaced it.
 			close(done)
 		}()
-		if err := s.loopRunner.RunLoop(ctx, sessionID, agentName, viewportWidth, viewportHeight); err != nil {
-			slog.Error("agent loop error", "session", sessionID, "err", err)
+		loopErr = s.loopRunner.RunLoop(ctx, sessionID, agentName, viewportWidth, viewportHeight)
+		if loopErr != nil {
+			slog.Error("agent loop error", "session", sessionID, "err", loopErr)
 		}
 	}()
 }

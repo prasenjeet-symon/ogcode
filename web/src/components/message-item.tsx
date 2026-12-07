@@ -12,6 +12,7 @@ import IndexEntries from './index-entries';
 import { taskLabel } from '../lib/task-label';
 import { editDiffTexts } from '../lib/edit-diff';
 import { AskUserPrompt, AskUserAnswers, askUserMeta } from './ask-user-card';
+import { isBareReceipt } from '../lib/board-posts';
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -896,7 +897,30 @@ function PartDisplay(props: { part: Part }) {
   );
 }
 
+// A board receipt (display-only, agent parts only) is a quiet quoted block on
+// the transcript, not something the user said: no accent bubble, no copy/notes
+// actions, no "steered mid-turn" label. It keeps data-role="user" and the
+// entrance animation so the virtualized row is measured and spaced exactly as
+// before; only the block inside differs.
+function ReceiptMessage(props: { msg: MessageWithParts }) {
+  return (
+    <div data-role="user" data-receipt class="animate-msg-in min-w-0">
+      <Index each={props.msg.parts}>
+        {(part) => <PartDisplay part={part()} />}
+      </Index>
+    </div>
+  );
+}
+
 function UserMessage(props: { msg: MessageWithParts }) {
+  return (
+    <Show when={!isBareReceipt(props.msg.info.displayOnly, props.msg.parts)} fallback={<ReceiptMessage msg={props.msg} />}>
+      <UserBubble msg={props.msg} />
+    </Show>
+  );
+}
+
+function UserBubble(props: { msg: MessageWithParts }) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
   const [expanded, setExpanded] = createSignal(false);
   const [overflow, setOverflow] = createSignal(false);

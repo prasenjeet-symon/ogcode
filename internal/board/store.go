@@ -49,9 +49,11 @@ func (s *Store) waitCh() chan struct{} {
 }
 
 // Register joins a handle to the board, or refreshes the row of one that is
-// already there. Re-registering keeps the row's id, creation time and reported
-// stamp: the tree edge and the fact that a completion was already reported both
-// outlive a restart.
+// already there. Re-registering keeps the row's id, creation time, reported
+// stamp and post cursor: the tree edge, the fact that a completion was already
+// reported and how far the handle has read the board's posts all outlive a
+// restart. A brand-new row starts its cursor at the newest post, so a newcomer
+// is never handed history.
 func (s *Store) Register(ctx context.Context, h Handle) (Handle, error) {
 	if err := ValidateHandle(h.Handle); err != nil {
 		return Handle{}, err
@@ -70,8 +72,8 @@ func (s *Store) Register(ctx context.Context, h Handle) (Handle, error) {
 	}
 	now := time.Now().Unix()
 	_, err := s.database.ExecContext(ctx,
-		`INSERT INTO board_agent (id, directory, handle, session_id, role, kind, spawned_by, status, notified_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		`INSERT INTO board_agent (id, directory, handle, session_id, role, kind, spawned_by, status, notified_at, last_seq, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT COALESCE(MAX(seq), 0) FROM board_post WHERE directory = ?), ?, ?)
 		 ON CONFLICT(directory, handle) DO UPDATE SET
 		   session_id = excluded.session_id,
 		   role       = excluded.role,
@@ -79,7 +81,7 @@ func (s *Store) Register(ctx context.Context, h Handle) (Handle, error) {
 		   spawned_by = excluded.spawned_by,
 		   status     = excluded.status,
 		   updated_at = excluded.updated_at`,
-		id, s.dir, h.Handle, h.SessionID, h.Role, kind, h.SpawnedBy, status, now, now,
+		id, s.dir, h.Handle, h.SessionID, h.Role, kind, h.SpawnedBy, status, s.dir, now, now,
 	)
 	if err != nil {
 		return Handle{}, fmt.Errorf("register handle %s: %w", h.Handle, err)
@@ -135,9 +137,9 @@ func (s *Store) RegisterFresh(ctx context.Context, h Handle) (Handle, error) {
 	}
 	now := time.Now().Unix()
 	_, werr := s.database.ExecContext(ctx,
-		`INSERT INTO board_agent (id, directory, handle, session_id, role, kind, spawned_by, status, notified_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-		id, s.dir, h.Handle, h.SessionID, h.Role, kind, h.SpawnedBy, status, now, now,
+		`INSERT INTO board_agent (id, directory, handle, session_id, role, kind, spawned_by, status, notified_at, last_seq, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT COALESCE(MAX(seq), 0) FROM board_post WHERE directory = ?), ?, ?)`,
+		id, s.dir, h.Handle, h.SessionID, h.Role, kind, h.SpawnedBy, status, s.dir, now, now,
 	)
 	s.mu.Unlock()
 	if werr != nil {
@@ -200,8 +202,8 @@ func (s *Store) SetStatus(ctx context.Context, handle, status string) error {
 }
 
 // SetStatusUnlessTerminal records a status the way SetStatus does, but only
-// while the row is not terminal: done, stopped and stale are final, and the
-// spawner is owed exactly one report about them. It reports whether the row
+// while the row is not terminal: done, stopped, stale and failed are final,
+// and the spawner is owed exactly one report about them. It reports whether the row
 // moved, which is also whether the caller still owns that report.
 //
 // The condition lives in the UPDATE rather than in a read-then-write above it:
@@ -212,9 +214,9 @@ func (s *Store) SetStatus(ctx context.Context, handle, status string) error {
 func (s *Store) SetStatusUnlessTerminal(ctx context.Context, handle, status string) (bool, error) {
 	res, err := s.database.ExecContext(ctx,
 		`UPDATE board_agent SET status = ?, updated_at = ?
-		 WHERE directory = ? AND handle = ? AND status NOT IN (?, ?, ?)`,
+		 WHERE directory = ? AND handle = ? AND status NOT IN (?, ?, ?, ?)`,
 		status, time.Now().Unix(), s.dir, handle,
-		StatusDone, StatusStopped, StatusStale)
+		StatusDone, StatusStopped, StatusStale, StatusFailed)
 	if err != nil {
 		return false, fmt.Errorf("set status of %s: %w", handle, err)
 	}

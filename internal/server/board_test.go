@@ -648,6 +648,155 @@ func TestTeammateReportUndrainedAtTurnEndStillDelivers(t *testing.T) {
 	}
 }
 
+// TestTeammateReportKeyDedupesGrowingText pins the push-site Key: a child that
+// appends one more line to its last message between two pushes of the same
+// report must still queue exactly ONE notice in the spawner's LoopControl —
+// Key is the report's stable identity ("teammate:<handle>"), so the second
+// push, whose Text gained a line, is the same report, not a distinct one.
+func TestTeammateReportKeyDedupesGrowingText(t *testing.T) {
+	// leaveBoard itself cannot re-push: SetStatusUnlessTerminal returns
+	// moved=false for an already-done child and returns before
+	// reportTeammateDone. The re-push the Key exists for is the pile-up of
+	// a mid-turn completion and a turn-start catch-up against the same
+	// still-queued notice, so the second push is reportTeammateDone again,
+	// with a last message that gained a line.
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	srv.loopRunner = &agent.LoopRunner{}
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "build-x", SessionID: "s1", Role: "build",
+		Kind: board.KindSession, Status: board.StatusRunning,
+	})
+	worker := registerBoardAgent(t, srv, board.Handle{
+		Handle: "worker", SessionID: "s2", Role: "build",
+		Kind: board.KindTeammate, SpawnedBy: "build-x", Status: board.StatusRunning,
+	})
+	parentLC := registerBoardLoop(t, srv, "s1")
+	id := session.SessionID(worker.SessionID)
+	createBoardSession(t, srv, id)
+	createAssistantMessage(t, srv, id, "the parser is done")
+
+	srv.leaveBoard(id)
+	if got := parentLC.PendingNoticeCount(); got != 1 {
+		t.Fatalf("after the first push the parent holds %d queued notices, want 1", got)
+	}
+
+	// The child appends a line and the same report is pushed again (the mid-turn
+	// completion plus turn-start catch-up can both land before the step
+	// drains the first). Text differs; Key does not.
+	h, err := srv.board.Get(context.Background(), "worker")
+	if err != nil {
+		t.Fatalf("get worker: %v", err)
+	}
+	srv.reportTeammateDone(context.Background(), h, "the parser is done\nwith the README next")
+	if got := parentLC.PendingNoticeCount(); got != 1 {
+		t.Fatalf("a re-push whose Text grew queued a second notice: parent holds %d, want exactly 1 (Key dedupe)", got)
+	}
+	queued := parentLC.DrainNotices()
+	if len(queued) != 1 {
+		t.Fatalf("drained %d notices, want exactly 1", len(queued))
+	}
+	if queued[0].Key != "teammate:worker" {
+		t.Errorf("queued notice Key = %q, want %q", queued[0].Key, "teammate:worker")
+	}
+}
+
+// TestTeammateReportSkippedDispatchRepushesOnce pins the Key on the catch-up
+// path: a report whose notice was never dispatched is re-pushed exactly once
+// by the next catchUpTeammates, and the queued notice carries Key
+// "teammate:<handle>".
+func TestTeammateReportSkippedDispatchRepushesOnce(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	srv.loopRunner = &agent.LoopRunner{}
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "build-x", SessionID: "s1", Role: "build",
+		Kind: board.KindSession, Status: board.StatusRunning,
+	})
+	worker := registerBoardAgent(t, srv, board.Handle{
+		Handle: "worker", SessionID: "s2", Role: "build",
+		Kind: board.KindTeammate, SpawnedBy: "build-x", Status: board.StatusRunning,
+	})
+	id := session.SessionID(worker.SessionID)
+	createBoardSession(t, srv, id)
+	createAssistantMessage(t, srv, id, "the parser is done")
+
+	// The completion arrives while the spawner is idle (no loop registered);
+	// its row stays unreported for the spawner's next turn.
+	srv.leaveBoard(id)
+
+	lc := registerBoardLoop(t, srv, "s1")
+	if err := srv.catchUpTeammates(context.Background(), "s1", srv.dir); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	if got := lc.PendingNoticeCount(); got != 1 {
+		t.Fatalf("catch-up queued %d notices, want exactly 1", got)
+	}
+	queued := lc.DrainNotices()
+	if queued[0].Key != "teammate:worker" {
+		t.Errorf("catch-up notice Key = %q, want %q", queued[0].Key, "teammate:worker")
+	}
+	// Skipped dispatch: the step never ran BoardNoticesDelivered, so the row is
+	// still unreported and the turn dies with its LoopControl. The next turn's
+	// catch-up re-pushes the same report exactly once.
+	lc = registerBoardLoop(t, srv, "s1")
+	if err := srv.catchUpTeammates(context.Background(), "s1", srv.dir); err != nil {
+		t.Fatalf("catch up again: %v", err)
+	}
+	if got := lc.PendingNoticeCount(); got != 1 {
+		t.Fatalf("skipped-dispatch re-push queued %d notices, want exactly 1", got)
+	}
+	if got := lc.DrainNotices()[0].Key; got != "teammate:worker" {
+		t.Errorf("re-pushed notice Key = %q, want %q", got, "teammate:worker")
+	}
+}
+
+// TestTeammateReportDispatchedStaysQuiet pins the dispatch half of the
+// MarkReported contract with Key in place: once BoardNoticesDelivered has
+// stamped the child reported, a further catchUpTeammates queues 0 notices.
+func TestTeammateReportDispatchedStaysQuiet(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	srv.loopRunner = &agent.LoopRunner{}
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "build-x", SessionID: "s1", Role: "build",
+		Kind: board.KindSession, Status: board.StatusRunning,
+	})
+	worker := registerBoardAgent(t, srv, board.Handle{
+		Handle: "worker", SessionID: "s2", Role: "build",
+		Kind: board.KindTeammate, SpawnedBy: "build-x", Status: board.StatusRunning,
+	})
+	id := session.SessionID(worker.SessionID)
+	createBoardSession(t, srv, id)
+	createAssistantMessage(t, srv, id, "the parser is done")
+
+	// Idle spawner: the completion is caught up at turn start.
+	srv.leaveBoard(id)
+	lc := registerBoardLoop(t, srv, "s1")
+	if err := srv.catchUpTeammates(context.Background(), "s1", srv.dir); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	notice := waitNotice(t, lc)
+	if notice.Key != "teammate:worker" {
+		t.Errorf("catch-up notice Key = %q, want %q", notice.Key, "teammate:worker")
+	}
+	// Dispatch: the step that drained the notice concludes the report.
+	srv.loopRunner.BoardNoticesDelivered(lc, "s1", []agent.Notice{notice})
+	cur, err := srv.board.Get(context.Background(), "worker")
+	if err != nil {
+		t.Fatalf("re-get worker: %v", err)
+	}
+	if cur.Unreported() {
+		t.Fatal("a dispatched report was left unreported")
+	}
+	if err := srv.catchUpTeammates(context.Background(), "s1", srv.dir); err != nil {
+		t.Fatalf("catch up after dispatch: %v", err)
+	}
+	if got := lc.PendingNoticeCount(); got != 0 {
+		t.Errorf("catch-up after dispatch queued %d notices, want 0", got)
+	}
+}
+
 // TestWaitTeammateReportsLastMessage pins the blocking path: a wait returns the
 // child's status and last message rather than only that it finished.
 func TestWaitTeammateReportsLastMessage(t *testing.T) {
@@ -744,7 +893,7 @@ func TestStopTeammateIsNotRewrittenDone(t *testing.T) {
 	createBoardSession(t, srv, id)
 	createAssistantMessage(t, srv, id, "partway through")
 
-	res, err := srv.stopTeammate(context.Background(), "worker")
+	res, err := srv.stopTeammate(context.Background(), board.Handle{Handle: "build-x", Kind: board.KindSession}, "worker")
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -803,7 +952,7 @@ func TestStopTeammateOfAFinishedTeammateChangesNothing(t *testing.T) {
 	// what stamps the row reported.
 	srv.loopRunner.BoardNoticesDelivered(parentLC, "s1", []agent.Notice{notice})
 
-	res, err := srv.stopTeammate(context.Background(), "worker")
+	res, err := srv.stopTeammate(context.Background(), board.Handle{Handle: "build-x", Kind: board.KindSession}, "worker")
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -1292,5 +1441,176 @@ func TestBoardNoticeCountsIdleApartFromRunning(t *testing.T) {
 	want := "5 agents in this project: 1 running, 1 idle between turns, 3 finished."
 	if res.Notice != want {
 		t.Fatalf("notice = %q, want %q", res.Notice, want)
+	}
+}
+
+// rosterHandles registers the handles in order and returns the board roster
+// the filter test wants: two live roots, one finished root with a finished
+// child under the caller, and one finished root from elsewhere.
+func rosterFilterFixture(t *testing.T, srv *Server, me session.SessionID) {
+	t.Helper()
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "build-me", SessionID: string(me), Role: "build",
+		Kind: board.KindSession, Status: board.StatusRunning,
+	})
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "build-other", SessionID: "ses_other", Role: "build",
+		Kind: board.KindSession, Status: board.StatusIdle,
+	})
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "dev-old", SessionID: "ses_old", Role: "build",
+		Kind: board.KindTeammate, SpawnedBy: "build-me", Status: board.StatusDone,
+	})
+	registerBoardAgent(t, srv, board.Handle{
+		Handle: "dev-far", SessionID: "ses_far", Role: "build",
+		Kind: board.KindTeammate, SpawnedBy: "build-far", Status: board.StatusStale,
+	})
+}
+
+func rosterShown(t *testing.T, res tool.BoardResult) []string {
+	t.Helper()
+	var out []string
+	for _, h := range res.Roster {
+		out = append(out, h.Handle)
+	}
+	return out
+}
+
+// TestBoardRosterDefaultsToLive pins the token fix: a bare roster hides the
+// finished rows and keeps the full count, so the 90%-finished dump from the
+// report becomes two lines under an honest header.
+func TestBoardRosterDefaultsToLive(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	ctx := context.Background()
+	me := session.SessionID("ses_me")
+	createBoardSession(t, srv, me)
+	rosterFilterFixture(t, srv, me)
+
+	res, err := srv.boardTool(ctx, string(me), tool.BoardRequest{})
+	if err != nil {
+		t.Fatalf("board roster: %v", err)
+	}
+	if got := strings.Join(rosterShown(t, res), ","); got != "build-me,build-other" {
+		t.Fatalf("shown = %q, want the two live rows", got)
+	}
+	if res.Total != 4 {
+		t.Fatalf("total = %d, want 4", res.Total)
+	}
+	if res.Limited {
+		t.Fatal("two rows under the default limit must not report limited")
+	}
+}
+
+// TestBoardRosterStatusBuckets pins each explicit bucket, including finished
+// covering every terminal status and all returning the whole roster newest
+// last (the tree draws it newest first).
+func TestBoardRosterStatusBuckets(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	ctx := context.Background()
+	me := session.SessionID("ses_me")
+	createBoardSession(t, srv, me)
+	rosterFilterFixture(t, srv, me)
+
+	// Same-second rows tie-break by handle (created_at has one-second
+	// resolution), so dev-far sorts before dev-old within a bucket.
+	for _, tc := range []struct{ status, want string }{
+		{"running", "build-me"},
+		{"idle", "build-other"},
+		{"finished", "dev-far,dev-old"},
+		{"all", "build-me,build-other,dev-far,dev-old"},
+	} {
+		res, err := srv.boardTool(ctx, string(me), tool.BoardRequest{Status: tc.status})
+		if err != nil {
+			t.Fatalf("status %s: %v", tc.status, err)
+		}
+		if got := strings.Join(rosterShown(t, res), ","); got != tc.want {
+			t.Errorf("status %s shown = %q, want %q", tc.status, got, tc.want)
+		}
+	}
+}
+
+// TestBoardRosterMineKeepsTheCallerSubtree pins the opt-in scope: the
+// caller's own rows plus everything spawned under them, whatever its
+// status, and nothing from elsewhere.
+func TestBoardRosterMineKeepsTheCallerSubtree(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	ctx := context.Background()
+	me := session.SessionID("ses_me")
+	createBoardSession(t, srv, me)
+	rosterFilterFixture(t, srv, me)
+
+	res, err := srv.boardTool(ctx, string(me), tool.BoardRequest{Mine: true, Status: "all"})
+	if err != nil {
+		t.Fatalf("mine roster: %v", err)
+	}
+	if got := strings.Join(rosterShown(t, res), ","); got != "build-me,dev-old" {
+		t.Fatalf("mine shown = %q, want build-me,dev-old", got)
+	}
+	// Mine composes with the live default: the finished child drops out.
+	res, err = srv.boardTool(ctx, string(me), tool.BoardRequest{Mine: true})
+	if err != nil {
+		t.Fatalf("mine live roster: %v", err)
+	}
+	if got := strings.Join(rosterShown(t, res), ","); got != "build-me" {
+		t.Fatalf("mine live shown = %q, want build-me", got)
+	}
+}
+
+// TestBoardRosterLimitKeepsTheNewest pins the bound: the limit keeps the
+// newest rows (the tail of join order) and reports the cut, defaulting to
+// the roster bound for 0 and clamping past the max.
+func TestBoardRosterLimitKeepsTheNewest(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	ctx := context.Background()
+	me := session.SessionID("ses_me")
+	createBoardSession(t, srv, me)
+	rosterFilterFixture(t, srv, me)
+
+	res, err := srv.boardTool(ctx, string(me), tool.BoardRequest{Status: "all", Limit: 2})
+	if err != nil {
+		t.Fatalf("limited roster: %v", err)
+	}
+	if got := strings.Join(rosterShown(t, res), ","); got != "dev-far,dev-old" {
+		t.Fatalf("limited shown = %q, want the two newest", got)
+	}
+	if !res.Limited {
+		t.Fatal("a limit cut must report limited")
+	}
+	if res.Total != 4 {
+		t.Fatalf("total = %d, want 4", res.Total)
+	}
+	// A past-the-max limit is clamped, not refused.
+	res, err = srv.boardTool(ctx, string(me), tool.BoardRequest{Status: "all", Limit: 10000})
+	if err != nil {
+		t.Fatalf("clamped roster: %v", err)
+	}
+	if len(res.Roster) != 4 || res.Limited {
+		t.Fatalf("clamped roster drew %d rows limited=%v, want 4 uncut", len(res.Roster), res.Limited)
+	}
+}
+
+// TestBoardRosterRejectsABadStatus pins the refusal: an unknown bucket is a
+// notice naming the valid ones, never an empty tree.
+func TestBoardRosterRejectsABadStatus(t *testing.T) {
+	srv := boardTestServer(t)
+	srv.store = session.NewStore(srv.db)
+	ctx := context.Background()
+	me := session.SessionID("ses_me")
+	createBoardSession(t, srv, me)
+	rosterFilterFixture(t, srv, me)
+
+	res, err := srv.boardTool(ctx, string(me), tool.BoardRequest{Status: "busy"})
+	if err != nil {
+		t.Fatalf("bad status: %v", err)
+	}
+	if !strings.Contains(res.Notice, "Unknown roster status") {
+		t.Fatalf("notice = %q, want the bad-status refusal", res.Notice)
+	}
+	if len(res.Roster) != 0 {
+		t.Fatalf("a refused filter drew %d rows, want none", len(res.Roster))
 	}
 }
