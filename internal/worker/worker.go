@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -50,6 +51,27 @@ const defaultHeartbeatInterval = 15 * time.Second
 const (
 	minBackoff = 1 * time.Second
 	maxBackoff = 30 * time.Second
+
+	// healthySession is how long a session must have stayed up for its end to
+	// count as a fresh outage rather than a continuation of the last one. Without
+	// it the delay only ever doubled: a few flaps early in the day left every
+	// later, unrelated drop waiting the full maxBackoff.
+	healthySession = 30 * time.Second
+
+	// heartbeatTimeout bounds one heartbeat call, and heartbeatMaxMisses is how
+	// many in a row may fail before the session is declared dead. Master marks a
+	// worker lost after 45s of silence; three misses at the default 15s cadence
+	// is the worker reaching the same verdict instead of waiting on a socket
+	// that will never answer.
+	heartbeatTimeout   = 10 * time.Second
+	heartbeatMaxMisses = 3
+
+	// h2ReadIdleTimeout and h2PingTimeout make the HTTP/2 transport probe an idle
+	// connection with a PING, so a path that went away without a FIN or RST (a
+	// sleeping laptop, a NAT that dropped the mapping) fails the stream instead
+	// of blocking Receive forever.
+	h2ReadIdleTimeout = 30 * time.Second
+	h2PingTimeout     = 15 * time.Second
 )
 
 // Options configures a Worker.
@@ -185,9 +207,13 @@ func (w *Worker) Run(ctx context.Context) error {
 		// loop. Reset the flag for the resume decision only after registering.
 		w.reauthenticate.Store(false)
 
+		sessionStart := time.Now()
 		ended, streamErr := w.runSession(ctx)
 		if ctx.Err() != nil {
 			return nil // clean shutdown requested during the session
+		}
+		if time.Since(sessionStart) >= healthySession {
+			backoff = minBackoff
 		}
 		if streamErr != nil {
 			w.logger.Warn("session ended; reconnecting", "err", streamErr)
@@ -225,7 +251,7 @@ func (w *Worker) runSession(parent context.Context) (bool, error) {
 		cancel()
 	}
 
-	go w.heartbeatLoop(sessionCtx, reauth)
+	go w.heartbeatLoop(sessionCtx, reauth, cancel)
 
 	// Open tunnels (+ per-dir servers) for every discovered workspace right
 	// away, not lazily on the first StartAgent: the console shows a freshly
@@ -259,11 +285,17 @@ func (w *Worker) buildClient() (controlplanev1connect.ControlPlaneServiceClient,
 		if err != nil {
 			return nil, err
 		}
-		hc = &http.Client{Transport: &http2.Transport{TLSClientConfig: tlsCfg}}
+		hc = &http.Client{Transport: &http2.Transport{
+			TLSClientConfig: tlsCfg,
+			ReadIdleTimeout: h2ReadIdleTimeout,
+			PingTimeout:     h2PingTimeout,
+		}}
 	} else {
 		// h2c (cleartext HTTP/2) for local development.
 		hc = &http.Client{Transport: &http2.Transport{
-			AllowHTTP: true,
+			AllowHTTP:       true,
+			ReadIdleTimeout: h2ReadIdleTimeout,
+			PingTimeout:     h2PingTimeout,
 			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, addr)
 			},
@@ -345,6 +377,11 @@ func (w *Worker) tokenMissingOrExpired() bool {
 // returns immediately) when ctx is cancelled, so a clean shutdown never waits
 // out the backoff.
 func sleepBackoff(ctx context.Context, d time.Duration) bool {
+	// Equal jitter: workers that lost the same master together must not return
+	// together.
+	if half := int64(d) / 2; half > 0 {
+		d = time.Duration(half + rand.Int64N(half+1))
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -355,17 +392,23 @@ func sleepBackoff(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (w *Worker) heartbeatLoop(ctx context.Context, onReauth func()) {
+func (w *Worker) heartbeatLoop(ctx context.Context, onReauth, onDead func()) {
 	t := time.NewTicker(w.heartbeatInterval)
 	defer t.Stop()
+	misses := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			resp, err := w.client.Heartbeat(ctx, connect.NewRequest(&cpv1.HeartbeatRequest{
+			callCtx, cancelCall := context.WithTimeout(ctx, heartbeatTimeout)
+			resp, err := w.client.Heartbeat(callCtx, connect.NewRequest(&cpv1.HeartbeatRequest{
 				WorkerToken: w.getToken(),
 			}))
+			cancelCall()
+			if err == nil {
+				misses = 0
+			}
 			if err != nil {
 				if connect.CodeOf(err) == connect.CodeUnauthenticated {
 					// The token no longer validates (e.g. the master was wiped or we
@@ -375,7 +418,15 @@ func (w *Worker) heartbeatLoop(ctx context.Context, onReauth func()) {
 					onReauth()
 					return
 				}
-				w.logger.Warn("heartbeat failed", "err", err)
+				w.logger.Warn("heartbeat failed", "err", err, "misses", misses+1)
+				// A stream that is up but whose heartbeats go unanswered is a
+				// half-open connection; the master has already written this
+				// worker off, so end the session and dial again.
+				if misses++; misses >= heartbeatMaxMisses && ctx.Err() == nil {
+					w.logger.Warn("heartbeats unanswered; reconnecting", "misses", misses)
+					onDead()
+					return
+				}
 				continue
 			}
 			if rotated := resp.Msg.GetWorkerToken(); rotated != "" {
