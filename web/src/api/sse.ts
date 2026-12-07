@@ -9,10 +9,16 @@ export interface SSEEvent {
   properties?: any;
 }
 
-// The wait before opening a new stream once the browser has given up on the
-// last one, doubling while each new one is turned away too, up to the cap.
-const GIVEN_UP_RETRY_MS = 1000;
-const GIVEN_UP_RETRY_MAX_MS = 30_000;
+// The wait before opening a replacement stream, doubling while each one is
+// turned away too, up to the cap, and jittered so every tab (and every client)
+// that lost the same server does not come back in the same instant. The browser's
+// own reconnect, driven by the server's `retry:` field, is a fixed interval with
+// no growth, so an outage kept every tab knocking five times a second.
+const RETRY_BASE_MS = 500;
+const RETRY_MAX_MS = 15_000;
+// A stream that stayed up this long was healthy; its end starts a new outage
+// from the shortest wait rather than continuing the last one.
+const STABLE_MS = 10_000;
 
 // The server writes a heartbeat every 5 s (handleEvent in event_routes.go), so
 // an open stream that stays silent this long is dead without the browser
@@ -26,7 +32,8 @@ export function createSSE(url: string, onEvent: (event: SSEEvent) => void, onDro
   const BASE_URL = import.meta.env.VITE_API_URL || '';
   let es: EventSource | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let retryDelay = GIVEN_UP_RETRY_MS;
+  let retryDelay = RETRY_BASE_MS;
+  let openedAt = 0;
   let disposed = false;
   // When the open stream last delivered anything. Wall-clock time on purpose:
   // it keeps counting while the machine sleeps, which is when streams die.
@@ -53,23 +60,24 @@ export function createSSE(url: string, onEvent: (event: SSEEvent) => void, onDro
     // Connected: a later give-up starts again from the shortest wait.
     source.onopen = () => {
       lastHeard = Date.now();
-      retryDelay = GIVEN_UP_RETRY_MS;
+      openedAt = Date.now();
     };
 
-    // Do NOT close or recreate on an ordinary error — the browser reconnects
-    // automatically using the retry interval sent by the server (200 ms), and
-    // a new EventSource would only race it. The browser stops for good when it
-    // is answered with anything but a 200 event stream — a proxy or tunnel's
-    // 502 while the server restarts — and leaves the source CLOSED; only then
-    // is a new one opened, after a wait that grows while the answer stays the
-    // same. The caller is told the stream dropped either way, both to show it
-    // and to tell the reconnect that follows from the first connection.
+    // Every error ends this source and schedules its replacement ourselves, so
+    // the wait grows and is jittered; left to the browser it would redial at the
+    // server's fixed `retry:` interval forever. The caller is told the stream
+    // dropped, both to show it and to tell the reconnect that follows from the
+    // first connection.
     source.onerror = () => {
       if (source !== es) return;
       onDrop?.();
-      if (source.readyState !== EventSource.CLOSED || disposed || retryTimer) return;
-      retryTimer = setTimeout(open, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, GIVEN_UP_RETRY_MAX_MS);
+      source.close();
+      if (disposed || retryTimer) return;
+      if (openedAt && Date.now() - openedAt >= STABLE_MS) retryDelay = RETRY_BASE_MS;
+      openedAt = 0;
+      const wait = retryDelay * (0.5 + Math.random() * 0.5);
+      retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+      retryTimer = setTimeout(open, wait);
     };
   };
 

@@ -107,7 +107,20 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", frame)
 			flusher.Flush()
 		case <-heartbeat.C:
-			hb, _ := json.Marshal(map[string]any{"type": "server.heartbeat"})
+			// Carry the bus's latest sequence number whenever this stream has
+			// nothing queued. Drop detection works by spotting a gap, but a
+			// dropped event that was the LAST one published leaves no later
+			// event to show the gap, and the UI would sit stale until
+			// something else happened. A client that is drained and still
+			// behind this number knows it missed the tail and resyncs. An event
+			// stamped but not yet queued can make the client look briefly behind;
+			// that costs one extra, harmless resync.
+			hbFrame := map[string]any{"type": "server.heartbeat"}
+			latest := s.bus.Seq()
+			if len(ch) == 0 && latest > 0 {
+				hbFrame["properties"] = map[string]any{"latestSeq": latest}
+			}
+			hb, _ := json.Marshal(hbFrame)
 			fmt.Fprintf(w, "data: %s\n\n", hb)
 			flusher.Flush()
 		}

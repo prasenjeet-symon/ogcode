@@ -88,6 +88,12 @@ func (b *Bus) warnDropped(eventType string, seq, total int64) {
 // buffers, for observability.
 func (b *Bus) Dropped() int64 { return b.dropped.Load() }
 
+// Seq is the sequence number of the most recently published event (0 before
+// the first). A subscriber that has drained its buffer and still has not seen
+// this number lost the tail of the stream — a loss no later gap will ever reveal
+// if nothing else is published.
+func (b *Bus) Seq() int64 { return b.seq.Load() }
+
 func (b *Bus) SubscribeAll() <-chan Event {
 	ch := make(chan Event, b.bufSize)
 	b.mu.Lock()

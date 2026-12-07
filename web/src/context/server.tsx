@@ -147,7 +147,9 @@ export const ServerProvider: ParentComponent = (props) => {
       setConnected(true);
       if (dropped) {
         dropped = false;
-        setReconnectTick((n) => n + 1);
+        // Spread the refetch that follows across tabs: they all lose and regain
+        // the stream together when the server restarts.
+        setTimeout(() => setReconnectTick((n) => n + 1), Math.random() * 400);
       }
     } else if (event.type === 'server.resources') {
       appendResourceSample(event.properties);
@@ -155,7 +157,19 @@ export const ServerProvider: ParentComponent = (props) => {
       // for consumers, and a telemetry frame arriving every couple of seconds
       // would have the whole app reloading its state on a timer.
     } else if (event.type === 'server.heartbeat') {
-      // keep alive
+      // Besides keeping the stream alive, an idle server reports the newest
+      // sequence number it published. Still behind it with nothing queued means
+      // the tail of the stream was dropped — a loss a gap check cannot see,
+      // because no later event arrived to show one.
+      const latest = (event.properties as any)?.latestSeq;
+      if (typeof latest === 'number' && latest > 0) {
+        if (lastSeq === 0) {
+          lastSeq = latest;
+        } else if (latest > lastSeq) {
+          lastSeq = latest;
+          setResyncTick((n) => n + 1);
+        }
+      }
     } else if (event.type === 'notes.changed') {
       // The server flipped the notes feature flag (its background refresher
       // polls PostHog). Flip the gate immediately; consumers keyed on
