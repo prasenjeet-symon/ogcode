@@ -340,7 +340,7 @@ func TestRunLoop_CompactContextGuidanceShipsWithTheTool(t *testing.T) {
 	if !systemMentions(0, "Reclaiming Your Own Context") {
 		t.Error("compact_context was offered without its guidance in the system prompt")
 	}
-	if !systemMentions(0, "Your summary is the only thing that survives") {
+	if !systemMentions(0, "leaves your context") {
 		t.Error("guidance is present but missing the warning that carries the real risk")
 	}
 }

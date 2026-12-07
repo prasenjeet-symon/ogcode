@@ -15,7 +15,10 @@ const RecentTurnSummariesWindow = 2
 // The Summary field is the LLM synthesis when generation succeeded and a
 // head+tail truncation of the turn digest when it did not (see
 // internal/agent's detached background writer) — either way the next turn
-// reads it as "Turn N: <text>", oldest first.
+// reads it as "Turn N: <text>", oldest first. Briefing is the same turn
+// phrased for text-to-speech, delivered to the client as turn.briefing;
+// empty on rows written before the briefing existed or when synthesis
+// produced no usable line.
 type TurnSummary struct {
 	ID        TurnSummaryID `json:"id"`
 	SessionID SessionID     `json:"session_id"`
@@ -26,15 +29,28 @@ type TurnSummary struct {
 	// "Turn 5").
 	TurnIndex int    `json:"turn_index"`
 	Summary   string `json:"summary"`
+	Briefing  string `json:"briefing,omitempty"`
 	UserText  string `json:"user_text,omitempty"`
-	CreatedAt int64  `json:"time_created"`
+	// RequestID is the user message that opened the turn; empty on rows that
+	// predate it. A resumed turn replaces the row carrying its request.
+	RequestID MessageID `json:"request_id,omitempty"`
+	CreatedAt int64     `json:"time_created"`
 }
 
 // InsertTurnSummary persists one turn-local summary for sessionID and returns
 // it with its assigned ID, turn index and timestamp. A nil store, an unknown
 // session, or an empty summary stores nothing and returns an error (the
 // caller treats a failed summary as a skipped summary, never a failed turn).
-func (s *Store) InsertTurnSummary(sessionID SessionID, summary string, userText string) (*TurnSummary, error) {
+// briefing rides along: the same turn phrased for speech, empty when there
+// is no speakable line.
+func (s *Store) InsertTurnSummary(sessionID SessionID, summary string, userText string, briefing string) (*TurnSummary, error) {
+	return s.SaveTurnSummary(sessionID, "", summary, userText, briefing)
+}
+
+// SaveTurnSummary is InsertTurnSummary for a turn known by the message that
+// opened it: when that turn already has a row, as a resumed turn does, the row
+// is rewritten in place and keeps its turn index.
+func (s *Store) SaveTurnSummary(sessionID SessionID, requestID MessageID, summary, userText, briefing string) (*TurnSummary, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("insert turn summary: no store")
 	}
@@ -50,15 +66,34 @@ func (s *Store) InsertTurnSummary(sessionID SessionID, summary string, userText 
 		ID:        NewTurnSummaryID(),
 		SessionID: sessionID,
 		Summary:   summary,
+		Briefing:  briefing,
 		UserText:  userText,
+		RequestID: requestID,
 		CreatedAt: Now(),
 	}
+	if requestID != "" {
+		res, err := s.db.Exec(
+			`UPDATE turn_summary SET summary = ?, briefing = ?, user_text = ?, time_created = ?
+			  WHERE session_id = ? AND request_id = ?`,
+			ts.Summary, ts.Briefing, ts.UserText, ts.CreatedAt, sessionID, requestID,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("update turn summary: %w", err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			if err := s.db.QueryRow(`SELECT id, turn_index FROM turn_summary WHERE session_id = ? AND request_id = ?`,
+				sessionID, requestID).Scan(&ts.ID, &ts.TurnIndex); err != nil {
+				return nil, fmt.Errorf("update turn summary: read row: %w", err)
+			}
+			return ts, nil
+		}
+	}
 	if _, err := s.db.Exec(
-		`INSERT INTO turn_summary (id, session_id, turn_index, summary, user_text, time_created)
-		 SELECT ?, ?, COALESCE(MAX(turn_index), 0) + 1, ?, ?, ?
+		`INSERT INTO turn_summary (id, session_id, turn_index, summary, briefing, user_text, request_id, time_created)
+		 SELECT ?, ?, COALESCE(MAX(turn_index), 0) + 1, ?, ?, ?, ?, ?
 		 FROM turn_summary
 		 WHERE session_id = ?`,
-		ts.ID, ts.SessionID, ts.Summary, ts.UserText, ts.CreatedAt, sessionID,
+		ts.ID, ts.SessionID, ts.Summary, ts.Briefing, ts.UserText, ts.RequestID, ts.CreatedAt, sessionID,
 	); err != nil {
 		return nil, fmt.Errorf("insert turn summary: %w", err)
 	}
@@ -78,7 +113,7 @@ func (s *Store) RecentTurnSummaries(sessionID SessionID, limit int) ([]*TurnSumm
 		return nil, nil
 	}
 	rows, err := s.db.Query(
-		`SELECT id, session_id, turn_index, summary, user_text, time_created
+		`SELECT id, session_id, turn_index, summary, briefing, user_text, request_id, time_created
 		   FROM turn_summary
 		  WHERE session_id = ?
 		  ORDER BY turn_index DESC
@@ -93,7 +128,7 @@ func (s *Store) RecentTurnSummaries(sessionID SessionID, limit int) ([]*TurnSumm
 	var desc []*TurnSummary
 	for rows.Next() {
 		ts := &TurnSummary{}
-		if err := rows.Scan(&ts.ID, &ts.SessionID, &ts.TurnIndex, &ts.Summary, &ts.UserText, &ts.CreatedAt); err != nil {
+		if err := rows.Scan(&ts.ID, &ts.SessionID, &ts.TurnIndex, &ts.Summary, &ts.Briefing, &ts.UserText, &ts.RequestID, &ts.CreatedAt); err != nil {
 			return nil, fmt.Errorf("recent turn summaries: scan: %w", err)
 		}
 		desc = append(desc, ts)

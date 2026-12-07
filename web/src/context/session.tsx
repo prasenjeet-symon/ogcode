@@ -111,6 +111,9 @@ interface SessionContextValue {
   /** Where mid-loop guidance stands for the active session: waiting for the
    *  loop's next iteration, just picked up by it, or nothing in flight. */
   guidanceStatus: () => GuidanceStatus;
+  /** True while the server holds the active session's new turn until the
+   *  previous turn's summary has been written. */
+  waitingForSummary: () => boolean;
   /** Set when the agent loop ended in a way nothing in the transcript explains. */
   loopError: () => LoopFailure | null;
   dismissLoopError: () => void;
@@ -360,6 +363,12 @@ export const SessionProvider: ParentComponent = (props) => {
   // Transient flag: true for 5 s after the server auto-compacts the context window
   const [compacted, setCompacted] = createSignal(false);
   let compactedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // The session whose new turn is held for the previous turn's summary
+  // (loop.summary_wait). Keyed by id so switching away and back stays right.
+  const [summaryWaitSessionId, setSummaryWaitSessionId] = createSignal('');
+  const waitingForSummary = () =>
+    summaryWaitSessionId() !== '' && summaryWaitSessionId() === activeSession()?.id;
 
   // Where mid-loop guidance stands for the active session. "queued" from the
   // moment the server accepts it until the loop drains it (loop.guidance:
@@ -1450,9 +1459,20 @@ export const SessionProvider: ParentComponent = (props) => {
     const last = server.lastEvent();
     if (!last) return;
 
+    // The next turn is waiting on the previous turn's summary, or has stopped
+    // waiting. loop.done clears it too, in case the "done" frame was lost.
+    if (last.type === 'loop.summary_wait') {
+      const evtSessionId = last.properties?.sessionId;
+      if (!evtSessionId) return;
+      if (last.properties?.status === 'waiting') setSummaryWaitSessionId(evtSessionId);
+      else setSummaryWaitSessionId((id) => (id === evtSessionId ? '' : id));
+      return;
+    }
+
     // Handle loop.done: the backend explicitly signals that the agent loop finished.
     // This is the most reliable way to detect completion — clear loading state immediately.
     if (last.type === 'loop.done') {
+      setSummaryWaitSessionId((id) => (id === last.properties?.sessionId ? '' : id));
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === sess.id) {
         // Clear any lingering guidance indicator — the loop is done.
@@ -1747,15 +1767,23 @@ export const SessionProvider: ParentComponent = (props) => {
   // Resync on detected event drops: when the server's event sequence gaps (a
   // slow client overflowed the bus buffer), re-fetch the active session's
   // messages so the UI can't be left stale by a lost message.updated event.
+  // Coalesced: a slow tab under a heavy stream gaps repeatedly, and one fetch
+  // after the burst settles recovers everything a fetch per gap would.
+  let resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  onCleanup(() => { if (resyncTimer) clearTimeout(resyncTimer); });
   createEffect(on(server.resyncTick, (tick) => {
     if (!tick) return;
-    const sess = activeSession();
-    if (!sess) return;
-    fetchNewest(sess.id).then((page) => {
-      if (!page) return;
-      applyNewestPage(page);
-      lastSSEUpdate = Date.now();
-    }).catch(() => {});
+    if (resyncTimer) return;
+    resyncTimer = setTimeout(() => {
+      resyncTimer = null;
+      const sess = activeSession();
+      if (!sess) return;
+      fetchNewest(sess.id).then((page) => {
+        if (!page) return;
+        applyNewestPage(page);
+        lastSSEUpdate = Date.now();
+      }).catch(() => {});
+    }, 300);
   }));
 
   // A 404 for a prompt reply means the prompt was already resolved or cancelled
@@ -1879,6 +1907,7 @@ export const SessionProvider: ParentComponent = (props) => {
     turnStepCount,
     compacted,
     guidanceStatus,
+    waitingForSummary,
     loopError,
     dismissLoopError: () => setLoopError(null),
     pendingPermissions,

@@ -4,11 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/prasenjeet-symon/ogcode/internal/db"
+	"github.com/prasenjeet-symon/ogcode/internal/project"
 )
 
 // Entry is one indexed turn summary. path is the primary key and holds the
@@ -103,6 +106,78 @@ func (s *Store) query(sqlStr string, args ...any) ([]*Entry, error) {
 		entries = append(entries, e)
 	}
 	return entries, rows.Err()
+}
+
+// ReindexProject is the backfill/reconcile sweep for memory_turn_index — the
+// counterpart to SearchStore.ReindexProject. The live path indexes each file
+// the instant it is written (IndexFile), but that single INSERT can fail
+// transiently (SQLITE_BUSY under write contention, a shutdown mid-write), and
+// unlike memory_search this table had no sweep to recover it, so a missed file
+// was invisible to memory_map forever. This runs at boot: it drops rows whose
+// file is gone (PurgeMissing) and indexes any .md on disk that has no row yet,
+// reading each file's own frontmatter for its scoping. Subagent summaries are
+// search-only by design, so they are skipped here — matching the live gate in
+// the turn-memory writer. Idempotent: a file already indexed is left alone.
+func (s *Store) ReindexProject(projectDir, projectID string) (indexed int, err error) {
+	if s == nil || s.db == nil || projectDir == "" {
+		return 0, nil
+	}
+	if projectID == "" {
+		projectID = project.Resolve(projectDir)
+	}
+	if perr := s.PurgeMissing(projectID); perr != nil {
+		slog.Warn("memfile: purge before reindex failed", "project", projectID, "err", perr)
+	}
+	have := make(map[string]bool)
+	if entries, lerr := s.ListByProject(projectID); lerr == nil {
+		for _, e := range entries {
+			have[e.Path] = true
+		}
+	}
+	dir := MemoryDir(projectDir)
+	osEntries, rerr := os.ReadDir(dir)
+	if rerr != nil {
+		return 0, nil // no memory dir yet is not an error
+	}
+	for _, de := range osEntries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(dir, de.Name())
+		if have[path] {
+			continue
+		}
+		raw, ferr := os.ReadFile(path)
+		if ferr != nil {
+			continue
+		}
+		f, _ := splitFrontmatter(string(raw))
+		if !memorableSessionType(f.sessionType) {
+			continue // subagent (search-only) files never belong in this index
+		}
+		meta := Meta{SessionID: f.sessionID, ProjectID: projectID, SessionType: f.sessionType}
+		if t, ok := parseFrontmatterTime(f.createdAt); ok {
+			meta.CreatedAt = t
+		}
+		if ierr := s.IndexFile(path, meta); ierr != nil {
+			slog.Warn("memfile: backfill turn index failed", "path", path, "err", ierr)
+			continue
+		}
+		indexed++
+	}
+	return indexed, nil
+}
+
+// memorableSessionType mirrors the turn-memory writer's gate: every session
+// type is memory-worthy except the ephemeral/utility ones, of which only
+// "subagent" ever writes a file (and that file is search-only). The two lists
+// must agree; this one exists so the backfill does not import package agent.
+func memorableSessionType(sessionType string) bool {
+	switch sessionType {
+	case "subagent", "memory-recall", "note", "index", "search":
+		return false
+	}
+	return true
 }
 
 // PurgeMissing drops rows for a project whose files no longer exist on disk, so

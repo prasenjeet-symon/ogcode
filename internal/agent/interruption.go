@@ -106,6 +106,16 @@ func classifyInterruption(err error, step int) *session.Interruption {
 				Detail:    "The model rejected an image in the conversation. Resuming will retry without images, or switch to a vision-capable model.",
 				Step:      step,
 			}
+		case apiErr.StatusCode == http.StatusRequestTimeout:
+			// 408 means the server timed out waiting for the request, not that
+			// the request itself was wrong — IsTransient treats it as retryable,
+			// so a resume (not a prompt/model change) is the fix.
+			return &session.Interruption{
+				Reason:    session.InterruptNetwork,
+				Resumable: true,
+				Detail:    "The provider timed out waiting for the request. Resuming retries it.",
+				Step:      step,
+			}
 		case apiErr.StatusCode >= 400:
 			// A 4xx that is none of the above is the request itself being wrong,
 			// and the resumed request would be identically wrong.

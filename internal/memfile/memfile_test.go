@@ -1,6 +1,7 @@
 package memfile
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -295,6 +296,85 @@ func TestExtractTopicsSkipsFrontmatter(t *testing.T) {
 	}
 }
 
+// ReindexProject backfills memory_turn_index from disk: it indexes a memorable
+// turn file that has no row, skips a subagent (search-only) file, is idempotent,
+// and purges the row of a file that was deleted.
+func TestStoreReindexProjectBackfill(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+	store := NewStore(database)
+	dir := t.TempDir()
+	const proj = "testproj"
+
+	write := func(sessionType, title string) string {
+		p, werr := Write(dir, Meta{SessionID: "s1", ProjectID: proj, SessionType: sessionType, Title: title, CreatedAt: time.Now()}, "# "+title+"\n\nTopics: x\n\nbody\n")
+		if werr != nil {
+			t.Fatalf("write: %v", werr)
+		}
+		return p
+	}
+	memPath := write("build", "Memorable turn")
+	write("subagent", "Subagent turn")
+
+	n, err := store.ReindexProject(dir, proj)
+	if err != nil {
+		t.Fatalf("reindex: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("indexed = %d, want 1 (the subagent file must be skipped)", n)
+	}
+	entries, err := store.ListByProject(proj)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Path != memPath {
+		t.Fatalf("ListByProject = %+v, want only the memorable file %s", entries, memPath)
+	}
+
+	// Idempotent: nothing already-indexed is written a second time.
+	if n2, _ := store.ReindexProject(dir, proj); n2 != 0 {
+		t.Errorf("second reindex indexed %d, want 0", n2)
+	}
+
+	// A deleted file's row is purged on the next reindex.
+	if rerr := os.Remove(memPath); rerr != nil {
+		t.Fatalf("remove: %v", rerr)
+	}
+	if _, err := store.ReindexProject(dir, proj); err != nil {
+		t.Fatalf("reindex after delete: %v", err)
+	}
+	if entries, _ := store.ListByProject(proj); len(entries) != 0 {
+		t.Errorf("deleted file's row was not purged: %+v", entries)
+	}
+}
+
+// Wait must return when its context is cancelled, even while a summary is still
+// in flight — a recall turn the user interrupts cannot be held hostage to a
+// 120s memory write.
+func TestManagerWaitContextCancel(t *testing.T) {
+	m := NewManager()
+	m.Begin("proj") // never Done — the write "stays in flight"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Wait(ctx, "proj"); close(done) }()
+
+	select {
+	case <-done:
+		t.Fatal("Wait returned before the context was cancelled")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait did not return after its context was cancelled")
+	}
+}
+
 // Wait must block while a summary is in flight and return once it lands.
 func TestManagerWaitBlocksUntilDone(t *testing.T) {
 	m := NewManager()
@@ -302,7 +382,7 @@ func TestManagerWaitBlocksUntilDone(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		m.Wait("proj")
+		m.Wait(context.Background(), "proj")
 		close(done)
 	}()
 
@@ -322,7 +402,7 @@ func TestManagerWaitBlocksUntilDone(t *testing.T) {
 	// A different project is never blocked by this one.
 	m.Begin("proj")
 	other := make(chan struct{})
-	go func() { m.Wait("other"); close(other) }()
+	go func() { m.Wait(context.Background(), "other"); close(other) }()
 	select {
 	case <-other:
 	case <-time.After(time.Second):

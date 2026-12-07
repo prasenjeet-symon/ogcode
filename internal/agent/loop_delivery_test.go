@@ -185,11 +185,11 @@ func TestRunLoop_DeliveryExcludesRetryBackoffFromTTFT(t *testing.T) {
 	if d.Attempts != 2 {
 		t.Errorf("Attempts = %d, want 2 — the retry was not recorded", d.Attempts)
 	}
-	// The loop's first backoff is a full second, so a run that genuinely retried
-	// takes longer than that. Without it the test would pass on a loop that
-	// never retried at all.
-	if elapsed < time.Second {
-		t.Fatalf("run took %v, less than the 1s backoff — the retry path did not run", elapsed)
+	// The loop's first backoff is a second with equal jitter, so never under
+	// half of it: a run that genuinely retried takes longer than that. Without
+	// the floor the test would pass on a loop that never retried at all.
+	if elapsed < 500*time.Millisecond {
+		t.Fatalf("run took %v, less than the 0.5s backoff floor — the retry path did not run", elapsed)
 	}
 	if d.TTFTMs >= 500 {
 		t.Errorf("TTFTMs = %d on a stream that answered immediately; the retry backoff leaked into it", d.TTFTMs)

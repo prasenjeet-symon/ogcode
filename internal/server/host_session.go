@@ -120,14 +120,28 @@ func (s *Server) Guidance(id session.SessionID, content string, cancelTool bool)
 	// "queued" goes out before the guidance is drainable, for the reason
 	// handleGuidance gives: the loop's "delivered" must never overtake it.
 	if content != "" {
+		if !lc.Accepting() {
+			return errNoRunningLoop
+		}
 		s.bus.Publish("loop.guidance", map[string]string{
 			"sessionId": string(id),
 			"status":    "queued",
 		})
-		lc.PushGuidance(content)
+		if !lc.PushGuidance(content) {
+			return errNoRunningLoop
+		}
+		// Record a display-only transcript row like the HTTP path does, so the
+		// guidance is visible in the conversation AND reaches the turn digest
+		// (collectTurnGuidance reads these rows); without it, host-API steering
+		// is invisible to the summary and memory.
+		s.recordGuidanceMessage(id, content)
+	}
+	// Cancelling the stream wakes the loop to drain the guidance promptly; the
+	// running tool is interrupted only when asked (see handleGuidance).
+	if content != "" || cancelTool {
+		lc.CancelStream()
 	}
 	if cancelTool {
-		lc.CancelStream()
 		lc.CancelTool()
 	}
 

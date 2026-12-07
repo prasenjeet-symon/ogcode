@@ -1538,28 +1538,31 @@ func TestAskUserPrompt_LeadsWithTheRuleAndKeepsTheBoundary(t *testing.T) {
 
 // An ask_user exchange steers the rest of the session, so the compaction
 // guidance has to hold the questions and their answers apart from the general
-// "what you established" material and require them verbatim. The clause is
-// conditional ("if you put questions to the user") because the section reaches
-// agents that hold read but not ask_user, for whom the rule would be
+// "what you established" material and require them never paraphrased. The
+// teammates clause is conditional ("if you spawned teammates") because the
+// section reaches agents that never spawn any, for whom the rule would be
 // unfollowable.
 func TestCompactContextPrompt_CarriesTheUserAnswersVerbatim(t *testing.T) {
 	p := compactContextPrompt()
 
 	for _, want := range []string{
 		"ask_user",
-		"verbatim",
-		"the answer it got",
+		"Never Paraphrase",
+		"the exact option or text the user replied with",
 		"steer every step after them",
+		"contract",
+		"preserved as written",
+		"will not report twice",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("compactContextPrompt is missing %q", want)
 		}
 	}
 
-	// Conditional, so an agent without ask_user is not handed a rule it cannot
-	// carry out.
-	if !strings.Contains(p, "If you put questions to the user") {
-		t.Error("the ask_user clause is not stated conditionally")
+	// Conditional, so an agent that never spawns teammates is not handed a
+	// rule it cannot carry out.
+	if !strings.Contains(p, "if you spawned teammates") {
+		t.Error("the teammates clause is not stated conditionally")
 	}
 }
 

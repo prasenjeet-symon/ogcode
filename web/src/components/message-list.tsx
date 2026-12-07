@@ -101,6 +101,7 @@ export default function MessageList() {
   // "Preparing" is the stretch before that: the model is still writing the
   // call's arguments (a long file for write, say), so nothing is running yet.
   const working = createMemo((): { label: string; detail: string | null } => {
+    if (session.waitingForSummary()) return { label: 'Finishing the last turn’s summary', detail: null };
     const live = session.liveTools();
     if (live.length === 0) return { label: 'Thinking', detail: null };
     const preparing = live.every((t) => t.state?.status === 'pending');

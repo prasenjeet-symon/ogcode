@@ -40,5 +40,5 @@ type RecallFunc func(ctx context.Context, question, scope, targetSessionID, dir,
 // settle before it runs, so it never reads a stale or partial index.
 // memfile.Manager satisfies it; a nil barrier waits for nothing.
 type RecallBarrier interface {
-	Wait(project string)
+	Wait(ctx context.Context, project string)
 }

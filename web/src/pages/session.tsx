@@ -56,7 +56,7 @@ function ChatContent() {
               <span class="flex items-baseline gap-1.5 shrink-0">
                 <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse self-center" />
                 <span class="sweep-text text-micro font-medium">
-                  {session.hasRunningTools() ? 'running tools' : 'generating'}
+                  {session.waitingForSummary() ? 'summarizing last turn' : session.hasRunningTools() ? 'running tools' : 'generating'}
                   {session.turnStepCount() > 0 ? ` · step ${session.turnStepCount()}` : ''}
                 </span>
               </span>

@@ -127,7 +127,7 @@ func TestRunLoop_WaitsForInflightSummary(t *testing.T) {
 	lr := &LoopRunner{
 		Store: store, Bus: bus.New(64), Registry: reg, Tools: tool.NewRegistry(),
 		Dir: dir, MaxSteps: 10,
-		MemFiles: memfile.NewStore(database), MemBarrier: memfile.NewManager(), TurnMemory: true,
+		MemFiles: memfile.NewStore(database), MemBarrier: memfile.NewManager(), TurnMemory: true, TurnSummary: true,
 	}
 
 	sess := &session.Session{
@@ -192,7 +192,17 @@ func TestRunLoop_WaitsForInflightSummary(t *testing.T) {
 		t.Fatal("turn two did not include the in-flight summary; the wait did not work")
 	}
 
-	// The tracker must be empty now — the entry was deregistered.
+	// Turn two fires its own summary, detached, as it exits; wait (bounded) for
+	// it to deregister before asserting the tracker is empty. done() runs after
+	// InsertTurnSummary in the goroutine, so a cleared entry also means that
+	// write finished before the test's DB is closed.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := turnSummaryInFlight.Load(sess.ID); !ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if _, ok := turnSummaryInFlight.Load(sess.ID); ok {
 		t.Error("turnSummaryInFlight still holds an entry after the summary completed")
 	}

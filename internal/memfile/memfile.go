@@ -4,9 +4,10 @@
 // read-only recall agent find and read the right file cheaply.
 //
 // It replaces the removed graph/embedding agentic-memory system. The whole
-// subsystem is gated by TurnMemoryEnabled (env
-// OGCODE_TURN_MEMORY): off by default, so a build with these types linked in
-// behaves exactly as before until the flag is set.
+// markdown corpus is gated by TurnMemoryEnabled (env OGCODE_TURN_MEMORY) and
+// the continuity summary by TurnSummaryEnabled (env OGCODE_TURN_SUMMARY). Both
+// are on by default; the summary has its own switch so turning the corpus off
+// does not also drop turn-to-turn continuity.
 package memfile
 
 import (
@@ -29,6 +30,19 @@ const subDir = "memory"
 // field so memory does not depend on the UI toggle.
 func TurnMemoryEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("OGCODE_TURN_MEMORY"))) {
+	case "0", "false", "no", "off":
+		return false
+	}
+	return true
+}
+
+// TurnSummaryEnabled reports whether the per-turn continuity summary — the
+// short record the next turn injects — is written. It is a separate switch
+// from TurnMemoryEnabled so a project that turns the markdown memory corpus
+// off still keeps turn-to-turn continuity. Default on; the same truthy/falsy
+// spellings switch it off.
+func TurnSummaryEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OGCODE_TURN_SUMMARY"))) {
 	case "0", "false", "no", "off":
 		return false
 	}

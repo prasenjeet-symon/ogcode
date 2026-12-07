@@ -57,7 +57,7 @@ func (t MemoryRecallTool) Execute(ctx context.Context, args json.RawMessage, tct
 	// Wait for any in-flight summary write for this project so the lookup sees a
 	// settled index, then delegate to the read-only recall sub-agent.
 	if t.Barrier != nil {
-		t.Barrier.Wait(project.Resolve(tctx.SessionDir))
+		t.Barrier.Wait(ctx, project.Resolve(tctx.SessionDir))
 	}
 	slog.Info("memory_recall delegating to recall agent", "question", params.Question, "session", tctx.SessionID)
 	answer, err := t.Recall(ctx, params.Question, "session", string(tctx.SessionID), tctx.SessionDir, tctx.Model, tctx.Provider)

@@ -376,6 +376,14 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 	// announces nothing: no "delivered" would ever follow to clear it.
 	hasGuidance := strings.TrimSpace(input.Content) != ""
 	if hasGuidance {
+		// If the loop has already committed to exiting, it will never drain this
+		// guidance; accepting it would strand a "queued" badge, so reject it and
+		// tell the client to resend it as a fresh turn. Checked before the badge
+		// is raised; PushGuidance below rechecks under the lock.
+		if !lc.Accepting() {
+			http.Error(w, "the agent turn is finishing; resend this as a new message", http.StatusConflict)
+			return
+		}
 		s.bus.Publish("loop.guidance", map[string]string{
 			"sessionId": string(sessionID),
 			"status":    "queued",
@@ -391,7 +399,13 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 	// the same mutex, so once PushGuidance returns the guidance is guaranteed
 	// visible before any cancellation can propagate.
 	if hasGuidance {
-		lc.PushGuidance(input.Content)
+		if !lc.PushGuidance(input.Content) {
+			// The loop Closed between the Accepting() check and here (rare). The
+			// queued badge just raised is cleared by the loop.done that is about
+			// to fire; reject so the client resends as a new turn.
+			http.Error(w, "the agent turn is finishing; resend this as a new message", http.StatusConflict)
+			return
+		}
 		// Record it in the transcript as well. The loop consumes guidance from
 		// the side-channel above and never writes it down, so without this the
 		// user watches their own message vanish: the composer clears, a badge
@@ -401,17 +415,22 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		s.recordGuidanceMessage(sessionID, input.Content)
 	}
 
-	// Now cancel the in-flight work so the loop can proceed to the next
-	// iteration (where it drains the guidance) without waiting. This cancels
-	// BOTH the LLM stream (if the model is currently generating) AND any running
-	// tool execution (if tools are currently running). Without stream
-	// cancellation the user has to wait for the full model generation to
-	// complete — sometimes tens of seconds — before the guidance is acted on,
-	// which makes the feature feel unresponsive.
+	// Wake the loop so it drains the guidance at the next iteration without
+	// waiting for the current model generation to finish — tens of seconds
+	// otherwise, which makes the feature feel unresponsive. Cancelling the
+	// stream only ends the in-flight generation (the step re-runs with the
+	// guidance folded in); it does not drop the guidance. A running TOOL is
+	// interrupted only when the caller asked for it (CancelTool), since guidance
+	// alone should not abort work the user did not ask to stop. A cancel-only
+	// request (no guidance) still cancels both. (Previously the stream was
+	// cancelled only when CancelTool was set, contradicting this comment and
+	// delaying plain guidance until the current step ended.)
 	streamCancelled := false
 	toolCancelled := false
-	if input.CancelTool {
+	if hasGuidance || input.CancelTool {
 		streamCancelled = lc.CancelStream()
+	}
+	if input.CancelTool {
 		toolCancelled = lc.CancelTool()
 	}
 

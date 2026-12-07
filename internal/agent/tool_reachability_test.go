@@ -662,7 +662,7 @@ func TestSkillGuidancePrompt_NamesTheToolItRequires(t *testing.T) {
 	if !strings.Contains(prompt, `"skill" tool`) {
 		t.Error("guidance must tell the agent which tool loads a skill")
 	}
-	for _, want := range []string{"<available_skills>", "<name>git-release</name>", "<description>tag a release</description>", "</available_skills>"} {
+	for _, want := range []string{"<available_skills>", "<name>git-release</name>", "<description>tag a release</description>", "</available_skills>", "its instructions are the method for that work", "Never claim to have followed a skill you did not load"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("guidance missing %q", want)
 		}

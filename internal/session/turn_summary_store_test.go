@@ -26,7 +26,7 @@ func turnSummaryTestStore(t *testing.T) (*Store, SessionID) {
 func TestInsertTurnSummaryRoundTrip(t *testing.T) {
 	store, id := turnSummaryTestStore(t)
 
-	ts, err := store.InsertTurnSummary(id, "Decided to use timeout + B-fallback.", "should we block on summary?")
+	ts, err := store.InsertTurnSummary(id, "Decided to use timeout + B-fallback.", "should we block on summary?", "")
 	if err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestInsertTurnSummaryRoundTrip(t *testing.T) {
 func TestRecentTurnSummariesWindowAndOrder(t *testing.T) {
 	store, id := turnSummaryTestStore(t)
 	for i := 1; i <= 5; i++ {
-		if _, err := store.InsertTurnSummary(id, string(rune('a'+i)), "u"); err != nil {
+		if _, err := store.InsertTurnSummary(id, string(rune('a'+i)), "u", ""); err != nil {
 			t.Fatalf("insert %d: %v", i, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestTurnSummarySurvivesReopen(t *testing.T) {
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if _, err := store.InsertTurnSummary(sess.ID, "Persisted across restart.", "u"); err != nil {
+	if _, err := store.InsertTurnSummary(sess.ID, "Persisted across restart.", "u", ""); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	if err := database.Close(); err != nil {
@@ -106,7 +106,7 @@ func TestTurnSummarySurvivesReopen(t *testing.T) {
 
 func TestTurnSummaryEmptyAndUnknown(t *testing.T) {
 	store, id := turnSummaryTestStore(t)
-	if _, err := store.InsertTurnSummary(id, "", "u"); err == nil {
+	if _, err := store.InsertTurnSummary(id, "", "u", ""); err == nil {
 		t.Error("empty summary must error")
 	}
 	recent, err := store.RecentTurnSummaries(NewSessionID(), RecentTurnSummariesWindow)
@@ -114,7 +114,7 @@ func TestTurnSummaryEmptyAndUnknown(t *testing.T) {
 		t.Errorf("unknown session recent = %v, %v; want empty, nil", recent, err)
 	}
 	var nilStore *Store
-	if _, err := nilStore.InsertTurnSummary(id, "x", "u"); err == nil {
+	if _, err := nilStore.InsertTurnSummary(id, "x", "u", ""); err == nil {
 		t.Error("nil store must error")
 	}
 	if r, err := nilStore.RecentTurnSummaries(id, 3); err != nil || len(r) != 0 {
@@ -137,7 +137,7 @@ func TestInsertTurnSummaryConcurrentDistinctIndices(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ts, err := store.InsertTurnSummary(id, fmt.Sprintf("summary %d", i), "u")
+			ts, err := store.InsertTurnSummary(id, fmt.Sprintf("summary %d", i), "u", "")
 			if err != nil {
 				errCh <- err
 				return

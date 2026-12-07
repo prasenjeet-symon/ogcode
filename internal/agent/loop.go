@@ -9,8 +9,10 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"net"
 	"os"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -74,62 +76,185 @@ type BoardReport struct {
 // tracker lives one per process, keyed by the long-lived shared runner.
 var boardReports sync.Map // *LoopRunner → *boardReportQueue
 
-// turnSummaryWaitTimeout bounds how long a next turn waits for the previous
-// turn's background summary. The background job itself times out at 20s, so a
-// few seconds of slack guards against a stuck goroutine without hanging the
-// turn forever.
-const turnSummaryWaitTimeout = 25 * time.Second
+// turnSummaryWaitBackstop is not a grace period: a next turn waits for the
+// previous turn's summary to finish, however long synthesis takes, because the
+// summary is the only record of that turn it will be sent. The writer is itself
+// bounded by synthTimeout and always ends by storing a summary or the fallback,
+// so this only releases a turn behind a provider that ignores cancellation. A
+// variable so tests can shorten it.
+var turnSummaryWaitBackstop = synthTimeout + 30*time.Second
 
-// turnSummaryInFlight tracks the background turn-summary goroutines one per
-// session, so the next turn can wait for the previous turn's summary before
-// it reads RecentTurnSummaries. It lives beside the runner for the same
-// reason boardReports does: LoopRunner is copied by value for teammates and
-// tasks, and a value-field channel map would fork across copies.
-var turnSummaryInFlight sync.Map // session.SessionID → chan struct{}
+// turnSummaryJob is one in-flight background summary.
+type turnSummaryJob struct {
+	// requestID is the user message that opened the summarized turn, so a
+	// resume of that same turn can tell the pending summary is its own.
+	requestID session.MessageID
+	done      chan struct{}
+}
 
-// registerTurnSummary records the done channel for sessionID's background
-// summary and returns a cleanup that closes it and drops the entry. It is a
-// no-op cleanup (already-closed channel) when sessionID is empty, so callers
-// can defer it unconditionally. A second registration for the same session
-// replaces the first: turns for one session run sequentially, so only one
-// summary should be in flight at a time.
-func registerTurnSummary(sessionID session.SessionID) func() {
-	if sessionID == "" {
-		return func() {}
-	}
+// turnSummaryInFlight tracks the newest background summary of each session, so
+// the next turn can wait for it before it reads RecentTurnSummaries. It lives
+// beside the runner for the same reason boardReports does: LoopRunner is copied
+// by value for teammates and tasks, and a value-field channel map would fork
+// across copies.
+var turnSummaryInFlight sync.Map // session.SessionID → *turnSummaryJob
+
+// turnWritesWG counts the detached turn-end write goroutines (writeTurnSummary
+// and writeTurnMemory) still running across every session. Shutdown waits on it
+// (WaitForTurnWrites) so an in-flight summary/memory write is not abandoned with
+// the database closed under it, which would lose that turn's continuity. It is a
+// package-level WaitGroup for the same reason turnSummaryInFlight is a
+// package-level map: LoopRunner is copied by value for teammates and tasks, and
+// a value field would fork across copies.
+var turnWritesWG sync.WaitGroup
+
+// turnWritesCtx is the parent context of every detached turn-end write.
+// Cancelling it once, at shutdown, ends their synthesis immediately so each
+// writer takes its provider-free fallback path while the database is still
+// open (see WaitForTurnWrites). Without that, a summary streaming for twenty
+// seconds outlives the drain and the turn is lost with the closed database.
+var turnWritesCtx, turnWritesStop = context.WithCancel(context.Background())
+
+// turnWriteContext bounds one detached turn-end write to synthTimeout, cut short
+// when the process starts shutting down.
+func turnWriteContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(turnWritesCtx, synthTimeout)
+}
+
+// WaitForTurnWrites blocks until every in-flight turn-end write finishes or the
+// timeout elapses — whichever first — so shutdown can drain them before closing
+// the database. It never blocks longer than timeout, so a wedged write cannot
+// hang shutdown.
+func WaitForTurnWrites(timeout time.Duration) {
+	// End synthesis first: a writer mid-call then returns its error at once and
+	// stores the request+response fallback, which needs no provider, so the wait
+	// below covers a file write rather than a model completion.
+	turnWritesStop()
+
 	done := make(chan struct{})
-	turnSummaryInFlight.Store(sessionID, done)
-	return func() {
-		// Only delete if this entry is still the registered one — a later
-		// turn may have registered a newer summary before this one finished.
-		if cur, ok := turnSummaryInFlight.Load(sessionID); ok && cur == done {
-			turnSummaryInFlight.Delete(sessionID)
-		}
+	go func() {
+		turnWritesWG.Wait()
 		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("WaitForTurnWrites: timed out draining turn-end writes at shutdown")
+	}
+}
+
+// registerTurnSummary records sessionID's background summary. It returns the
+// done channel of the summary already in flight (nil when there is none) and a
+// finish func that closes this one's. A writer stores its row only after prev
+// closes, so rows are numbered in turn order and waiting on the newest summary
+// waits for every one before it. An empty sessionID tracks nothing.
+func registerTurnSummary(sessionID session.SessionID, requestID session.MessageID) (prev <-chan struct{}, finish func()) {
+	if sessionID == "" {
+		return nil, func() {}
+	}
+	job := &turnSummaryJob{requestID: requestID, done: make(chan struct{})}
+	if old, ok := turnSummaryInFlight.Swap(sessionID, job); ok {
+		prev = old.(*turnSummaryJob).done
+	}
+	return prev, func() {
+		// Only drop the entry if it is still this one — a later turn may have
+		// registered a newer summary before this one finished.
+		turnSummaryInFlight.CompareAndDelete(sessionID, job)
+		close(job.done)
 	}
 }
 
 // waitTurnSummary blocks until sessionID's in-flight background summary
-// finishes, the wait budget expires, or ctx is cancelled — whichever comes
-// first. It returns immediately when no summary is in flight (the common
-// case: the user waited, or the process restarted), so it adds no delay then.
-// A wait that expires or is cancelled just proceeds without the newest
-// summary, exactly as a turn that started before the summary landed would.
+// finishes or ctx is cancelled. It returns immediately when none is in flight
+// (it already finished, or the process restarted), so it adds no delay then.
 func waitTurnSummary(ctx context.Context, sessionID session.SessionID) {
 	v, ok := turnSummaryInFlight.Load(sessionID)
 	if !ok {
 		return
 	}
-	done := v.(chan struct{})
-	// The background summary already bounds itself to 20s (see
-	// writeTurnSummary); the wait mirrors that plus slack so a stuck
-	// goroutine can never hang the turn indefinitely.
-	timer := time.NewTimer(turnSummaryWaitTimeout)
+	timer := time.NewTimer(turnSummaryWaitBackstop)
 	defer timer.Stop()
 	select {
-	case <-done:
+	case <-v.(*turnSummaryJob).done:
 	case <-timer.C:
-		slog.Warn("waitTurnSummary: timed out waiting for previous turn summary", "session", sessionID)
+		slog.Warn("waitTurnSummary: previous turn summary never finished", "session", sessionID)
+	case <-ctx.Done():
+	}
+}
+
+// awaitPreviousSummary holds a starting turn until the previous turn's summary
+// is stored. A resume is not held for the summary of the turn it is resuming:
+// that record is replaced when the resumed turn ends and is not injected into
+// it. The client is told while the turn is held, so the pause has a name.
+func (lr *LoopRunner) awaitPreviousSummary(ctx context.Context, sessionID session.SessionID) {
+	v, ok := turnSummaryInFlight.Load(sessionID)
+	if !ok {
+		return
+	}
+	if reqID := v.(*turnSummaryJob).requestID; reqID != "" && lr.Store != nil {
+		if msgs, err := lr.Store.GetMessages(sessionID, "", 1000); err == nil {
+			if i := findLastTextUserMessageIndex(msgs); i >= 0 && msgs[i].Info.ID == reqID {
+				return
+			}
+		}
+	}
+	lr.setSessionStatus(sessionID, session.StatusRunning)
+	announce := func(status string) {
+		if lr.Bus != nil {
+			lr.Bus.Publish("loop.summary_wait", map[string]string{"sessionId": string(sessionID), "status": status})
+		}
+	}
+	announce("waiting")
+	defer announce("done")
+	started := time.Now()
+	waitTurnSummary(ctx, sessionID)
+	slog.Info("waited for the previous turn summary", "session", sessionID, "waitedMs", time.Since(started).Milliseconds())
+}
+
+// turnLoopHandoffTimeout bounds how long a new loop waits for the one it
+// replaced to finish unwinding, so a tool that ignores cancellation cannot
+// stall the next turn.
+const turnLoopHandoffTimeout = 10 * time.Second
+
+// turnLoops holds the exit channel of each session's newest loop.
+var turnLoops sync.Map // session.SessionID → chan struct{}
+
+// enterTurnLoop waits for the session's previous loop to return before the new
+// one starts, and returns the func that marks this loop's own exit. A stop or a
+// superseding prompt cancels a loop without waiting for it, and that loop only
+// registers its summary on the way out: starting before then would find nothing
+// to wait for.
+func enterTurnLoop(ctx context.Context, sessionID session.SessionID) (leave func()) {
+	done := make(chan struct{})
+	if prev, ok := turnLoops.Swap(sessionID, done); ok {
+		timer := time.NewTimer(turnLoopHandoffTimeout)
+		defer timer.Stop()
+		select {
+		case <-prev.(chan struct{}):
+		case <-timer.C:
+			slog.Warn("previous loop is still running; starting beside it", "session", sessionID)
+		case <-ctx.Done():
+		}
+	}
+	return func() {
+		turnLoops.CompareAndDelete(sessionID, done)
+		close(done)
+	}
+}
+
+// waitTurnSummaryDone blocks until sessionID's in-flight background summary
+// finishes or ctx is cancelled. It has no timer of its own — the caller's
+// context is the bound — so the memory writer, which has the same long budget,
+// can serialize behind the summary instead of racing it.
+func waitTurnSummaryDone(ctx context.Context, sessionID session.SessionID) {
+	v, ok := turnSummaryInFlight.Load(sessionID)
+	if !ok {
+		return
+	}
+	select {
+	case <-v.(*turnSummaryJob).done:
 	case <-ctx.Done():
 	}
 }
@@ -283,7 +408,12 @@ type LoopRunner struct {
 	// tests) disables content search.
 	Search     *memfile.SearchStore
 	TurnMemory bool
-	NoteStore  *note.Store
+	// TurnSummary writes the short continuity summary the next turn injects.
+	// It is its own switch: continuity can stay on while the markdown memory
+	// corpus is off, so it must not ride on TurnMemory (or on MemFiles being
+	// non-nil, which only the memory writer needs).
+	TurnSummary bool
+	NoteStore   *note.Store
 	// SearchBridge is the web-search backend used by the deep-research pipeline
 	// (RunSearchSession) and by web_search and fetch_page. nil when search is
 	// disabled — deep_search is only registered when it is non-nil.
@@ -367,8 +497,9 @@ type LoopRunner struct {
 	// nil — the default in tests — reads as off.
 	NotesEnabled *atomic.Bool
 	// CatchUpTeammates, when set, hands this turn the completions its spawned
-	// teammates produced since it last heard, as pending notices, before the
-	// history is loaded. They reach the model at the tail of the first request.
+	// teammates produced since it last heard, and the board posts addressed to it
+	// that it has not yet read, as pending notices, before the history is loaded.
+	// They reach the model at the tail of the first request.
 	// It never starts a turn and never fails the turn: nil (CLI, tests) leaves
 	// it unwired.
 	CatchUpTeammates func(ctx context.Context, sessionID session.SessionID, dir string) error
@@ -572,6 +703,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// every exit path, including panic recovery below.
 	defer keepawake.Acquire("ogcode agent turn")()
 
+	// One loop per session at a time. Registered ahead of every other turn-end
+	// defer, so this loop counts as exited only once its summary is registered
+	// and loop.done is out.
+	defer enterTurnLoop(ctx, sessionID)()
+
 	// Keep the background index to its narrow share of the provider budget for
 	// as long as this turn runs, including while its tools do, so the turn's own
 	// requests never queue behind index work. A no-op for the index's own turns.
@@ -594,17 +730,32 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// known.
 	var deepSearches []memfile.DeepSearchNote
 	defer func() {
-		// The turn is over: a clean finish (stop, length, aborted, step_limit)
-		// clears the running marker, while an error or panic leaves it failed.
-		// This defer runs after the panic-recovery defer, so exitReason already
-		// reads "panic" by the time it is checked.
+		// Own recover(): this defer runs after the panic-recovery defer has
+		// already returned, so a panic in here (setSessionStatus, Publish) would
+		// escape RunLoop and crash the process. The turn is over; failing to
+		// publish loop.done must not be fatal.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("loop.done publish panicked", "session", sessionID, "err", r, "stack", string(debug.Stack()))
+			}
+		}()
+		// The turn is over: a clean finish (stop, length, step_limit) and a user
+		// abort both clear the running marker; only an error or panic leaves it
+		// failed. This defer runs after the panic-recovery defer, so exitReason
+		// already reads "panic" by the time it is checked.
 		// No tool part may outlive the turn that produced it. An exit between
 		// writing the assistant message and executing its calls — a step limit,
 		// an abort, a panic — leaves parts marked running or pending, and the
 		// client reads a live tool as a live loop: the finished turn keeps a
 		// "Running N tools" row and the composer stays in guidance mode.
 		lr.closeNonTerminalToolParts(sessionID)
-		if runErr != nil || exitReason == "error" || exitReason == "panic" {
+		// An abort is intentional, not a failure: every abort path returns
+		// ctx.Err()/ErrSessionDeleted (a non-nil runErr), so without this special
+		// case a user Stop would always be marked failed, contradicting the
+		// comment above and showing the session as errored.
+		if exitReason == "aborted" {
+			lr.setSessionStatus(sessionID, "")
+		} else if runErr != nil || exitReason == "error" || exitReason == "panic" {
 			lr.setSessionStatus(sessionID, session.StatusFailed)
 		} else {
 			lr.setSessionStatus(sessionID, "")
@@ -613,10 +764,63 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			"sessionId": string(sessionID),
 			"reason":    exitReason,
 		}
-		if runErr != nil {
+		// Carry the error text for genuine failures only — an abort is not one,
+		// and the client treats a loop.done with an error as a failure banner.
+		if runErr != nil && exitReason != "aborted" {
 			payload["error"] = runErr.Error()
 		}
 		lr.Bus.Publish("loop.done", payload)
+	}()
+
+	// Turn-end summary + memory, written on EVERY exit, not just the clean ones.
+	// finishTurn is nil until the model is resolved below; set then, it carries
+	// the provider, model and the turn-active gates, and reads exitReason/runErr
+	// at exit time to tell the summary how the turn ended. A stopped, errored or
+	// panicked turn leaves real work behind (files edited, a question answered),
+	// and because the next turn sends only its own messages on the wire, this
+	// summary is the only record of it the next turn sees — so it must be written
+	// even when the turn did not finish cleanly.
+	//
+	// Registered after the publish defer and before the panic-recovery defer, so
+	// at exit it runs AFTER recovery (exitReason already reads "panic") and
+	// BEFORE the publish (the summary is dispatched before loop.done fires, the
+	// same order the clean path used to have).
+	var finishTurn func()
+	defer func() {
+		// Own recover(): this defer runs AFTER the panic-recovery defer below
+		// has already returned, so a panic in finishTurn's synchronous portion
+		// (a message load, the digest build, the memory barrier) would escape
+		// RunLoop and take the process down — the exact outcome that recovery
+		// defer exists to prevent. The turn is already over; a failed summary
+		// must never be fatal.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("finishTurn panicked; summary skipped", "session", sessionID, "err", r, "stack", string(debug.Stack()))
+			}
+		}()
+		if finishTurn != nil {
+			finishTurn()
+		}
+	}()
+
+	// A cancelled turn is a stop, whichever call happened to surface the
+	// cancellation as an error. Registered after the finishTurn invoker, so it
+	// settles exitReason before the summary and loop.done read it.
+	defer func() {
+		if exitReason == "error" && errors.Is(ctx.Err(), context.Canceled) {
+			exitReason = "aborted"
+		}
+	}()
+
+	// Close the loop's guidance channel on the way out, before loop.done fires
+	// and before finishTurn runs (registered after the finishTurn invoker, so it
+	// runs before it). Guidance that arrives after this turn has committed to
+	// exiting is then rejected (handleGuidance returns 409) instead of stranding
+	// a "queued" badge that no later loop.done would clear.
+	defer func() {
+		if lc := LoopControlFromContext(ctx); lc != nil {
+			lc.Close()
+		}
 	}()
 
 	// Registered after the publish defer, so it runs BEFORE it (LIFO) and the
@@ -783,15 +987,25 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		}()
 	}
 
+	// The turn's boundary, captured on the loop's first load: the message the
+	// server stored to start this turn, and the request it carries. finishTurn
+	// scopes its request scan to that message, so a prompt that arrives while
+	// this turn is still unwinding (a new send starts a turn and cancels the
+	// running loop) is not taken for this turn's request.
+	var turnTriggerID session.MessageID
+	var turnRequestText string
+
 	// The per-turn markdown route is the only memory now, governed solely by its
 	// env gate (OGCODE_TURN_MEMORY, default on). When off, there is no memory.
-	turnMemoryActive := lr.TurnMemory && lr.MemFiles != nil
-	// Turn-summary continuity is narrower than markdown memory: utility/
-	// ephemeral sessions (recalls, subagents, notes, indexing, search) are
-	// not units of work worth a synthesis call or a summary row, so they
-	// neither store nor inject summaries. No subagent exception — that
-	// exception only serves the search-only indexing path in writeTurnMemory.
-	turnSummaryActive := turnMemoryActive && turnMemorableSession(sess.SessionType)
+	turnMemoryActive := lr.turnMemoryArmed()
+	// Turn-summary continuity has its own switch: it needs only the store, not
+	// the markdown memory index, so OGCODE_TURN_MEMORY=0 (or a nil MemFiles) no
+	// longer silently disables it. Utility/ephemeral sessions (recalls,
+	// subagents, notes, indexing, search) are not units of work worth a
+	// synthesis call or a summary row, so they neither store nor inject
+	// summaries. No subagent exception — that exception only serves the
+	// search-only indexing path in writeTurnMemory.
+	turnSummaryActive := lr.TurnSummary && turnMemorableSession(sess.SessionType)
 
 	// Resolve the provider/model and the two fixed per-run model attributes.
 	p, modelID, modelSupportsImages, modelContextWindow := lr.resolveRunModel(ctx, sess, sessionID)
@@ -807,6 +1021,63 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// Delegated work (task sub-agents) inherits it through ctx.
 	effort := resolveRunEffort(p, sess, modelID)
 	ctx = withRunEffort(ctx, effort)
+
+	// Now that the provider, model and turn-active gates are known, arm the
+	// turn-end writers. The closure reads exitReason/runErr at exit (see the
+	// finishTurn defer above), so one definition covers every exit path — clean
+	// finish, step limit, user stop, provider error and panic alike. The
+	// writers skip a turn that never ran a step (see their own guards), so an
+	// exit during setup writes nothing.
+	if turnSummaryActive || turnMemoryActive {
+		finishTurn = func() {
+			if lr.Store == nil {
+				return
+			}
+			// One history load and one digest per turn, shared by both writers
+			// (the writers used to each do this, loading 1000 messages twice and
+			// building the identical digest twice before loop.done).
+			messages, err := lr.Store.GetMessages(sessionID, "", 1000)
+			if err != nil {
+				slog.Warn("finishTurn: failed to load messages", "session", sessionID, "err", err)
+				return
+			}
+			// A prompt that superseded this turn may already be stored: nothing
+			// from it belongs in this turn's record.
+			messages = throughTurnEnd(messages, turnTriggerID)
+			userMsgIdx, userText, scoped := turnRequest(messages, turnTriggerID)
+			if !scoped {
+				// The turn produced more history than this load window holds (the
+				// step budget allows a 10,000-step turn): summarize from the request
+				// captured when the turn started, over the oldest messages still
+				// loaded, rather than dropping the record.
+				userMsgIdx, userText = 0, turnRequestText
+			}
+			if userText == "" || userMsgIdx == len(messages)-1 {
+				// No request, or nothing ran this turn yet (setup-time exit).
+				slog.Info("finishTurn: no request or no assistant activity this turn, continuity skipped", "session", sessionID)
+				return
+			}
+			// A turn left resumable (a 429/5xx/network interruption that offers a
+			// Resume button) may yet be re-run, but the developer may just as well
+			// type something else, and the summary is all that next turn would
+			// know of this one. So the summary is written now and replaced if the
+			// turn is resumed; the memory file, which is append-only, waits for
+			// the resume so one logical turn does not leave two of them.
+			resumable := exitReason != "aborted" && lastAssistantResumable(messages)
+			digest := appendTurnEnding(buildTurnDigest(messages, userMsgIdx, userText), turnEnding(exitReason, runErr))
+			// One announcer for the turn: each armed writer registers with it
+			// before it can bail, and it publishes turn.remembered once, after
+			// every one of them has ended, if any record landed.
+			rem := newTurnRememberer(lr, sessionID)
+			if turnSummaryActive {
+				lr.writeTurnSummary(ctx, sessionID, p, modelID, messages, userMsgIdx, userText, digest, rem)
+			}
+			if turnMemoryActive && !resumable {
+				lr.writeTurnMemory(ctx, sessionID, sess, p, modelID, messages, userMsgIdx, userText, digest, rem)
+			}
+			rem.announce()
+		}
+	}
 	// Whether this endpoint takes each assistant message's own reasoning back
 	// (DeepSeek's reasoning_content and the like). Fixed for the run, so every
 	// step resends the history in the same shape.
@@ -1046,36 +1317,19 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	slog.Info("agent loop starting", "session", sessionID, "agent", agent.ID, "model", modelID,
 		"tools", len(providerTools))
 
-	// Turn-memory route: the message path sends only the current turn, so to keep
-	// continuity across turns we re-inject just the PREVIOUS turn's final assistant
-	// response — the common "what did I just do" case — without the agent having to
-	// call recall for it. Captured once here, before the step loop: recomputing it
-	// per step would instead pick up this turn's own output. Anything older stays
-	// on demand via the recall tools.
-	var prevTurnResponse string
-	if turnMemoryActive {
-		msgs, _ := lr.Store.GetMessages(sessionID, "", 1000)
-		prevTurnResponse = extractLastAssistantText(msgs)
-	}
 	// Recent turn summaries, loaded once per turn (turn-constant, so the
 	// prompt cache prefix survives the whole turn). The step loop below
 	// appends this string verbatim; querying per step would just re-read
 	// the same rows and could change mid-turn.
 	var recentTurnSummaries string
 	if turnSummaryActive && recentTurnSummariesWindow() > 0 {
-		// If the previous turn's summary is still being written in the
-		// background, wait for it (bounded) so this turn can inject it. No
-		// entry means it already finished or the process restarted — either
-		// way, no wait. Gated on turnSummaryActive and window>0, same as the load below.
-		if _, inFlight := turnSummaryInFlight.Load(sessionID); inFlight {
-			lr.setSessionStatus(sessionID, session.StatusRunning)
-		}
-		waitTurnSummary(ctx, sessionID)
+		// The previous turn's summary may still be being written. The rows
+		// themselves are read after the first message load, which names the
+		// request this turn answers.
+		lr.awaitPreviousSummary(ctx, sessionID)
 		if ctx.Err() != nil {
+			exitReason = "aborted"
 			return ctx.Err()
-		}
-		if recents, err := lr.Store.RecentTurnSummaries(sessionID, recentTurnSummariesWindow()); err == nil {
-			recentTurnSummaries = formatRecentTurnSummaries(recents)
 		}
 	}
 
@@ -1205,6 +1459,27 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				return fmt.Errorf("load messages: %w", err)
 			}
 			messagesLoaded = true
+			// The row the server stored to start this turn is the last one here
+			// (the prompt is written before the loop starts), and the request it
+			// carries is what finishTurn summarizes this turn as.
+			if n := len(messages); n > 0 {
+				turnTriggerID = messages[n-1].Info.ID
+			}
+			reqIdx, reqText := findTurnRequest(messages)
+			if reqText != "" {
+				turnRequestText = reqText
+			}
+			if window := recentTurnSummariesWindow(); turnSummaryActive && window > 0 {
+				var requestID session.MessageID
+				if reqIdx >= 0 {
+					requestID = messages[reqIdx].Info.ID
+				}
+				// One row spare: a resumed turn finds its own earlier record
+				// here, and its messages are already on the wire.
+				if recents, rerr := lr.Store.RecentTurnSummaries(sessionID, window+1); rerr == nil {
+					recentTurnSummaries = formatRecentTurnSummaries(priorSummaries(recents, requestID, window))
+				}
+			}
 		} else {
 			for _, mid := range newMessageIDs {
 				m, gerr := lr.Store.GetMessage(mid)
@@ -1256,12 +1531,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				exitReason = finish
 				// Turn-end registry sweep for the intent gate (intent_gate.go).
 				sweepIntentReminderSeen()
-				if turnSummaryActive {
-					lr.writeTurnSummary(ctx, sessionID, p, modelID)
-				}
-				if turnMemoryActive {
-					lr.writeTurnMemory(ctx, sessionID, p, modelID)
-				}
+				// The turn summary and memory are written by finishTurn on the
+				// way out (see the defer above), so every exit path is covered
+				// once; only the project index refresh stays inline here.
 				lr.autoIndexTurn(agent.ID, sessionID, modelID, providerID)
 				return nil
 			}
@@ -1318,8 +1590,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch, lr.notesOn())
 		// Only the current user turn goes on the wire — from the last text-user
 		// message forward — unless the agent narrowed it itself via compact_context.
-		// Earlier turns live on disk as summaries reachable through recall; the
-		// previous turn's final response is re-injected for cheap continuity, and
+		// Earlier turns live on disk as summaries reachable through recall, with
+		// the recent ones injected into the system prompt for cheap continuity;
 		// compaction (if it ever fires) covers anything older within the session.
 		turnStartIdx := findLastTextUserMessageIndex(messages)
 		// assembleMessages builds the conversation half of a request from exactly
@@ -1335,9 +1607,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				msgs = convertMessages(watermark.sliceTurn(messages, turnStartIdx), modelSupportsImages, modelID, echoReasoning, echoToolExtra)
 			} else {
 				msgs = convertMessages(messages, modelSupportsImages, modelID, echoReasoning, echoToolExtra)
-			}
-			if prevTurnResponse != "" {
-				msgs = prependPreviousResponse(msgs, prevTurnResponse)
 			}
 			if watermark.active() && (turnStartIdx < 0 || watermark.sliceStart(messages, turnStartIdx) > turnStartIdx) {
 				msgs = prependCompactionSummary(msgs, watermark.summary)
@@ -1514,6 +1783,23 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lc.RestoreNotices(wireFresh)
 				streamCancelFn()
 				lc.ClearStreamCancel()
+				// The assistant message for this step was created above but never
+				// streamed into, so it is an empty row. The mid-stream cancel path
+				// deletes its orphan after the stream; this pre-stream path must do
+				// the same, or an empty assistant message is left in the transcript
+				// (and the working set) on every pre-stream-gap hit.
+				if derr := lr.Store.DeleteMessage(assistantID); derr == nil {
+					lr.Bus.Publish("message.deleted", map[string]string{
+						"sessionId": string(sessionID),
+						"messageId": string(assistantID),
+					})
+					for i, mid := range newMessageIDs {
+						if mid == assistantID {
+							newMessageIDs = append(newMessageIDs[:i], newMessageIDs[i+1:]...)
+							break
+						}
+					}
+				}
 				continue
 			}
 		}
@@ -1666,6 +1952,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		const maxRetries = 3
 		for attempt := 1; attempt <= maxRetries; attempt++ {
 			if ctx.Err() != nil {
+				// A user stop (or shutdown) cancelled the turn before this
+				// attempt dispatched. Mark it aborted like every other
+				// cancellation exit (e.g. the backoff-sleep cancel below), so
+				// the turn summary reads "interrupted" rather than "error" and
+				// loop.done reports an abort, not a failure.
+				exitReason = "aborted"
 				return ctx.Err()
 			}
 			// Stamped per attempt, not once before the loop: a retry can sleep
@@ -1727,6 +2019,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				streamErr = nil
 				break
 			}
+			// The user stopped the turn while the request was being sent. That
+			// is an abort, not a provider failure to offer a Resume for.
+			if ctx.Err() != nil {
+				abortedReason := "aborted"
+				assistantMsg.Finish = &abortedReason
+				if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+					slog.Warn("mark aborted message", "session", sessionID, "err", err)
+				}
+				lr.Bus.Publish("message.updated", assistantMsg)
+				exitReason = "aborted"
+				return ctx.Err()
+			}
 			slog.Warn("stream chat attempt failed", "session", sessionID, "attempt", attempt, "err", streamErr)
 			// Context length exceeded: summarize old history with the LLM and retry.
 			// The budget is run-wide (maxCompactions per RunLoop), not per step, so
@@ -1778,18 +2082,27 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				attempt-- // don't count compaction as a retry attempt
 				continue
 			}
-			if attempt < maxRetries && isTransientError(streamErr) {
+			// A provider that already re-sent the request on its own schedule
+			// has spent the cheap retries; the loop gets one more try after a
+			// longer wait rather than a full second budget on top (3 × 4 = 12
+			// requests for one persistent 429).
+			retryLimit := maxRetries
+			if provider.RetriesSpent(streamErr) {
+				retryLimit = maxRetriesAfterProvider
+			}
+			if attempt < retryLimit && isTransientError(streamErr) {
 				// Default to a quadratic backoff (1s, 4s, 9s). When the server sent
 				// a Retry-After, honor it — it knows the rate-limit window better
 				// than our fixed schedule — but cap it so a pathological value can't
-				// stall the loop for minutes.
+				// stall the loop for minutes. Jitter keeps agents that share a
+				// limit from waking together.
 				backoff := time.Duration(attempt*attempt) * time.Second
+				fromServer := false
 				if ra := retryAfterFromError(streamErr); ra > 0 {
-					backoff = ra
-					if backoff > maxRetryBackoff {
-						backoff = maxRetryBackoff
-					}
+					backoff = min(ra, maxRetryBackoff)
+					fromServer = true
 				}
+				backoff = jitterBackoff(backoff, fromServer)
 				slog.Info("retrying stream chat", "session", sessionID, "attempt", attempt, "backoff", backoff)
 				select {
 				case <-ctx.Done():
@@ -1978,6 +2291,10 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// instead of surfacing. Handled just after this loop, where the step can
 		// be restarted cleanly.
 		retryStream := false
+		// retryStreamAfter carries a server-provided Retry-After from the failure
+		// that triggered the re-dispatch, so the wait honors it; zero (and the
+		// silent-close path, which has no error) keeps the linear schedule.
+		var retryStreamAfter time.Duration
 
 	consume:
 		for evt := range streamCh {
@@ -2255,10 +2572,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// Once text exists the replay WOULD duplicate visible output, and
 				// those keep the resumable error the user can act on.
 				if midStreamRetries < maxMidStreamRetries &&
-					isTransientError(streamEventErr(evt)) &&
+					isRetriableStreamEvent(evt) &&
 					streamTextPart == nil && len(pendingToolCalls) == 0 &&
 					currentText.Len() == 0 {
 					midStreamRetries++
+					retryStreamAfter = retryAfterFromError(streamEventErr(evt))
 					slog.Info("stream died before producing output, re-dispatching",
 						"session", sessionID, "step", step, "attempt", midStreamRetries, "err", evt.Error)
 					retryStream = true
@@ -2331,11 +2649,20 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				lc.ClearStreamCancel()
 			}
 			streamCancelFn()
+			// The retry rebuilds this step's request from scratch, but the take
+			// above already moved this step's fresh notices out of unshown, and the
+			// dispatch that just died stamped their rows. Without handing them back
+			// the retry would show the model only their one-line headlines, "already
+			// shown in full", for text it never read — a user's board post demoted to
+			// a headline by one dropped connection. The marks are idempotent, so the
+			// re-send's stamp is harmless.
+			lc.RestoreNotices(wireFresh)
 
-			backoff := time.Duration(midStreamRetries) * midStreamBackoffStep
-			if backoff > midStreamMaxBackoff {
-				backoff = midStreamMaxBackoff
-			}
+			// Honor a server-provided Retry-After when the failure carried one —
+			// a 429 that lands mid-stream knows its window better than the fixed
+			// schedule — but clamp it to the same ceiling so a pathological value
+			// cannot stall the turn.
+			backoff := jitterBackoff(midStreamBackoff(midStreamRetries, retryStreamAfter), retryStreamAfter > 0)
 			select {
 			case <-ctx.Done():
 				exitReason = "aborted"
@@ -2480,6 +2807,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				"sessionId": string(sessionID),
 				"messageId": string(assistantID),
 			})
+			// The cancelled generation is discarded, so whatever notices it was the
+			// first to carry were never answered. The next iteration rebuilds the
+			// request without them in full unless they go back on unshown; a
+			// headline claiming "already shown" would point at a response that no
+			// longer exists.
+			lc.RestoreNotices(wireFresh)
 		}
 
 		// Release the stream child context and clear the registration so a
@@ -2651,12 +2984,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			slog.Info("agent loop complete", "session", sessionID, "steps", step, "reason", finishReason)
 			exitReason = finishReason
 			sweepIntentReminderSeen()
-			if turnSummaryActive {
-				lr.writeTurnSummary(ctx, sessionID, p, modelID)
-			}
-			if turnMemoryActive {
-				lr.writeTurnMemory(ctx, sessionID, p, modelID)
-			}
+			// Summary + memory run in finishTurn on exit (see the defer above).
 			lr.autoIndexTurn(agent.ID, sessionID, modelID, providerID)
 			return nil
 		}
@@ -2682,12 +3010,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// reason keeps an extended-then-stopped turn from being read as a clean finish.
 	exitReason = "step_limit"
 	sweepIntentReminderSeen()
-	if turnSummaryActive {
-		lr.writeTurnSummary(ctx, sessionID, p, modelID)
-	}
-	if turnMemoryActive {
-		lr.writeTurnMemory(ctx, sessionID, p, modelID)
-	}
+	// Summary + memory run in finishTurn on exit (see the defer above).
 	lr.autoIndexTurn(agent.ID, sessionID, modelID, providerID)
 	return nil
 }
@@ -2919,86 +3242,210 @@ func (lr *LoopRunner) cancelPartialToolCalls(sessionID session.SessionID, assist
 }
 
 // writeTurnSummary synthesizes a turn-local summary (the user request, the
-// tool calls, the final response) and persists it via InsertTurnSummary so
-// the next turn can inject the recent tail (see recentTurnSummariesWindow).
+// tool calls, the final response) plus a spoken briefing of the turn, and
+// persists both via InsertTurnSummary so the next turn can inject the recent
+// tail (see recentTurnSummariesWindow) and the client can announce the turn.
 // The message load and digest build
 // run synchronously (cheap); the LLM synthesis and insert run detached in
-// the background with a 20s timeout, so the turn closes without waiting on
-// the model. If the LLM fails, times out, or returns empty, it falls back
-// to a head+tail truncation of the digest so a summary is always stored. It
-// never fails the turn.
-func (lr *LoopRunner) writeTurnSummary(ctx context.Context, sessionID session.SessionID, chatProvider provider.Provider, chatModel string) {
+// the background under the shared scribe budget (synthTimeout), so the turn
+// closes without waiting on the model. If the LLM fails, times out, is cut at
+// the output cap, or returns empty, it falls back to the request and the
+// agent's final response (never the digest's tool inputs) so a summary is
+// always stored, with no briefing — the client falls back to its transcript
+// excerpt. It never fails the turn.
+//
+// On a stored briefing it publishes turn.briefing {sessionId, turnIndex,
+// briefing}: loop.done fires at turn exit, before this background job
+// finishes, so the voice announcement cannot rely on it and listens for this
+// event instead, keyed to the session it announces.
+// The turn's messages, request index/text and finished digest are prepared once
+// per turn by finishTurn and shared with writeTurnMemory, so neither writer
+// reloads the history or rebuilds the digest (see finishTurn). The no-work guard
+// is kept here too so a direct caller cannot store an empty summary.
+func (lr *LoopRunner) writeTurnSummary(ctx context.Context, sessionID session.SessionID, chatProvider provider.Provider, chatModel string, messages []*session.MessageWithParts, userMsgIdx int, userText, digest string, rem *turnRememberer) {
+	end := rem.writer()
 	if lr.Store == nil {
+		end(false)
+		return
+	}
+	if userText == "" || userMsgIdx < 0 || userMsgIdx == len(messages)-1 {
+		slog.Info("writeTurnSummary: no request or no assistant activity this turn, skipping", "session", sessionID)
+		end(false)
 		return
 	}
 	chatProvider, chatModel = lr.resolveBackgroundProvider(chatProvider, chatModel)
-	// Load messages and find the turn's user text.
-	messages, err := lr.Store.GetMessages(sessionID, "", 1000)
-	if err != nil {
-		slog.Warn("writeTurnSummary: failed to load messages", "err", err)
-		return
+	// The message that opened the turn identifies its row, so a resumed turn
+	// replaces the record instead of adding a second one.
+	var requestID session.MessageID
+	if m := messages[userMsgIdx]; m.Info.Role == session.RoleUser && !m.Info.DisplayOnly && userMessageHasContent(m) {
+		requestID = m.Info.ID
 	}
-	userText := ""
-	userMsgIdx := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Info.Role != session.RoleUser || len(messages[i].Parts) == 0 {
-			continue
-		}
-		found := ""
-		for _, p := range messages[i].Parts {
-			if p.Type == session.PartText {
-				var data session.TextPartData
-				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					found = data.Text
-				}
-			}
-		}
-		if found != "" {
-			userText = found
-			userMsgIdx = i
-			break
-		}
-	}
-	if userText == "" {
-		slog.Info("writeTurnSummary: no user text found, skipping", "session", sessionID)
-		return
-	}
-	digest := buildTurnDigest(messages, userMsgIdx, userText)
-	done := registerTurnSummary(sessionID)
+	prev, done := registerTurnSummary(sessionID, requestID)
+	turnWritesWG.Add(1)
 	go func() {
+		landed := false
+		defer func() { end(landed) }()
+		defer turnWritesWG.Done()
 		defer done()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("writeTurnSummary: panic in background summary", "session", sessionID, "err", r, "stack", string(debug.Stack()))
 			}
 		}()
-		// Detached context so the summary still completes if the turn's
-		// context is cancelled the moment it ends.
-		bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		// Detached context so the summary still completes if the turn's context
+		// is cancelled the moment it ends, and cut short at shutdown so the
+		// fallback row still lands before the database closes (see
+		// WaitForTurnWrites).
+		bgCtx, cancel := turnWriteContext()
 		defer cancel()
-		summary := ""
-		if chatProvider != nil {
-			text, usage, err := newSynthClient(chatProvider, chatModel).Chat(bgCtx, turnSummarySystemPrompt, digest)
-			if err == nil && strings.TrimSpace(text) != "" {
-				summary = strings.TrimSpace(text)
+		summary, briefing := "", ""
+		// A turn stopped or refused before it produced anything has nothing to
+		// synthesize: the request and how it ended are the whole record, and
+		// the next turn need not wait on a model for them.
+		if chatProvider != nil && turnProducedOutput(messages, userMsgIdx) {
+			// The summary is the session's own work at the depth its turns run
+			// at, re-checked against the model that actually writes it (the
+			// background model may take a different ladder).
+			effort := provider.ResolveEffort(chatProvider, chatModel, runEffortFrom(ctx))
+			synth := newSynthClient(chatProvider, chatModel).withEffort(effort).forSummary()
+			// forSummary's budget (the answer plus reasoning headroom) can exceed
+			// a small model's own maximum output, and a host rejects that request
+			// outright: lower it to the ceiling the registry knows.
+			ceiling := 0
+			if lr.Registry != nil {
+				ceiling = lr.Registry.MaxOutputTokens(chatModel)
+				synth = synth.withMaxTokens(ceiling)
+			}
+			ask := func() (cut bool) {
+				text, usage, cut, err := synth.ChatFull(bgCtx, turnSummarySystemPrompt, digest)
+				// A failed attempt can still have been billed, and the summary is
+				// spent on the session's behalf either way, so charge whatever
+				// the call reported — not only a successful one.
 				lr.recordUtilityUsage(sessionID, providerIDOf(chatProvider), chatModel, usage)
-			} else {
 				if err != nil {
-					slog.Warn("writeTurnSummary: synthesis failed, using head+tail fallback", "session", sessionID, "err", err)
-				} else {
-					slog.Warn("writeTurnSummary: empty synthesis, using head+tail fallback", "session", sessionID)
+					slog.Warn("writeTurnSummary: synthesis failed, using fallback", "session", sessionID, "err", err)
+					return false
 				}
+				if strings.TrimSpace(text) != "" {
+					summary, briefing = parseTurnSummaryResult(text)
+				}
+				if strings.TrimSpace(summary) == "" {
+					slog.Warn("writeTurnSummary: synthesis carried no usable summary", "session", sessionID, "cut", cut)
+				}
+				return cut
+			}
+			// Reasoning shares the budget with the answer, so a deep-effort reply
+			// can spend all of it before the JSON starts. Ask once more with the
+			// model's whole ceiling rather than keeping the fallback.
+			if ask() && summary == "" && ceiling > synth.maxTokens {
+				synth.maxTokens = ceiling
+				ask()
 			}
 		}
 		if summary == "" {
-			summary = truncateHeadTail(digest, 1500, 1500)
+			// No synthesis: store only the request and the final response (plus
+			// the turn-ending note), never the digest's raw tool inputs — the row
+			// is injected into the next turns' system prompts, and 3 KB of tool
+			// calls there was neither useful nor safe.
+			summary = fallbackTurnSummary(userText, turnFinalText(messages, userMsgIdx), digestEnding(digest))
 		}
-		if _, err := lr.Store.InsertTurnSummary(sessionID, summary, userText); err != nil {
-			slog.Warn("writeTurnSummary: failed to store summary", "session", sessionID, "err", err)
+		if prev != nil {
+			// The previous turn's row goes in first, so turns are numbered in
+			// the order they happened.
+			select {
+			case <-prev:
+			case <-time.After(turnSummaryWaitBackstop):
+			}
+		}
+		ts, err := lr.Store.SaveTurnSummary(sessionID, requestID, summary, userText, briefing)
+		if err != nil {
+			// A session deleted during the (now long) synthesis window makes the
+			// insert fail its foreign key. That is an expected race, not a fault
+			// worth a warning.
+			if lr.sessionDeleted(sessionID) {
+				slog.Debug("writeTurnSummary: session deleted while summarizing; summary dropped", "session", sessionID)
+			} else {
+				slog.Warn("writeTurnSummary: failed to store summary", "session", sessionID, "err", err)
+			}
 			return
 		}
+		landed = true
 		slog.Info("writeTurnSummary: turn summary stored", "session", sessionID)
+		if briefing != "" && lr.Bus != nil {
+			lr.Bus.Publish("turn.briefing", map[string]string{
+				"sessionId": string(sessionID),
+				"turnIndex": fmt.Sprintf("%d", ts.TurnIndex),
+				"briefing":  briefing,
+			})
+		}
 	}()
+}
+
+// turnMemoryArmed reports whether the markdown memory writer is switched on
+// and able to run. finishTurn uses it to arm the writer.
+func (lr *LoopRunner) turnMemoryArmed() bool {
+	return lr.TurnMemory && lr.MemFiles != nil
+}
+
+// turnRememberer owns the one turn.remembered announcement for a finished
+// turn. Every armed continuity writer registers before it can bail and reports
+// at its end whether a record reached disk; announce waits for all of them and
+// publishes once if any did. The announcement therefore survives one writer
+// failing after the other landed (a memory write with no background provider,
+// say) and is never doubled when both succeed.
+type turnRememberer struct {
+	lr        *LoopRunner
+	sessionID session.SessionID
+	pending   sync.WaitGroup
+	landed    atomic.Bool
+	announced sync.Once
+}
+
+// newTurnRememberer returns the announcer for one finished turn.
+func newTurnRememberer(lr *LoopRunner, sessionID session.SessionID) *turnRememberer {
+	return &turnRememberer{lr: lr, sessionID: sessionID}
+}
+
+// writer registers one armed writer and returns the func that writer must call
+// exactly once when it can no longer produce a record — landed says whether it
+// left one on disk.
+func (r *turnRememberer) writer() func(landed bool) {
+	r.pending.Add(1)
+	return func(landed bool) {
+		if landed {
+			r.landed.Store(true)
+		}
+		r.pending.Done()
+	}
+}
+
+// announce waits, off the calling goroutine (a writer may run for the whole
+// scribe budget), for every registered writer to end, then publishes the
+// announcement if any of them left a record. Call it after the writers were
+// invoked, so every registration is in place before the wait starts.
+func (r *turnRememberer) announce() {
+	r.announced.Do(func() {
+		go func() {
+			r.pending.Wait()
+			if r.landed.Load() {
+				r.lr.publishTurnRemembered(r.sessionID)
+			}
+		}()
+	})
+}
+
+// publishTurnRemembered announces that a finished turn's continuity record is
+// on disk — the summary row, the markdown memory file, or both, whichever this
+// install has enabled. It is published once per turn by the turn's
+// turnRememberer, after every armed writer has ended and one of them left a
+// record. The session composer answers with a brief accent bloom, the only
+// acknowledgement that this background turn-end work (as opposed to the answer
+// itself) finished.
+func (lr *LoopRunner) publishTurnRemembered(sessionID session.SessionID) {
+	if lr.Bus == nil {
+		return
+	}
+	lr.Bus.Publish("turn.remembered", map[string]string{"sessionId": string(sessionID)})
 }
 
 // turnSummaryWindowEnv names how many recent turn summaries the next turn
@@ -3029,13 +3476,188 @@ func recentTurnSummariesWindow() int {
 
 // turnSummarySystemPrompt instructs the synthesis LLM to produce a short,
 // turn-local summary for continuity injection (not the full memory-file
-// format). It must be brief — a few sentences — so a couple of them fit in the
-// next turn's system prompt without bloat.
-const turnSummarySystemPrompt = `You are summarizing one completed turn between a developer and a coding agent for continuity in the NEXT turn. The digest shows the developer's request, the agent's tool calls (inputs only), and the final response.
+// format) plus a short spoken briefing of the same turn. The narration is
+// kept to a few sentences so a couple of summaries fit in the next turn's
+// system prompt without bloat — but a question the agent put to the user,
+// an enumerated set, and exact names/values are preserved in full even when
+// that runs longer, because the next turn sees only this summary (not the
+// turn) and a reply like "go with 2" is meaningless without them. The
+// briefing is what the voice announcement reads aloud, so it is plain
+// everyday language with no code talk: no file paths, line numbers, symbol
+// names, URLs, or tool output — just what happened and what it means for the
+// listener.
+const turnSummarySystemPrompt = `You are summarizing one completed turn between a developer and a coding agent. The digest shows the developer's request, the agent's tool calls (inputs only), and the final response.
 
-Write a TURN-LOCAL summary of ONLY this turn — 3-5 sentences max, plain prose, no markdown headings. Capture: what the user asked, what the agent did/changed, any decision or preference stated, and what (if anything) is left open or needs the user's next input. Do not summarize earlier turns. Be specific (file paths, names, values) but concise.
+Respond with a single JSON object and nothing else — no preamble, no code fence:
+{"summary": "...", "briefing": "..."}
 
-Output ONLY the summary text, no preamble.`
+summary: a TURN-LOCAL summary of ONLY this turn, written so the NEXT turn can act on it WITHOUT seeing this turn — the next turn is sent only the user's new message plus this summary, not the turn itself. Plain prose, no markdown headings. Do not summarize earlier turns.
+
+Keep the narration short — a few sentences — but these specifics are the point of the summary, so never drop one to stay short:
+- If the agent ENDED THE TURN WITH A QUESTION or offered the user a CHOICE, copy the exact question and EVERY option, in full. The user's next message often answers it ("go with 2", "the first one"), and that reply is meaningless without the options here.
+- If the turn produced an ENUMERATED SET — a numbered list, options, steps, findings, files, fields — keep every item (its number and a one-line gist), in order. The user may refer to items by number ("fix 3 and 7").
+- Copy identifiers, file paths, names, numbers and values verbatim — never round, rename or paraphrase them.
+- Keep any decision, preference or constraint the user stated, in their own words.
+
+STATUS — say how far things got, never further. The digest lists tool calls by their INPUTS ONLY; a tool call shows only that something was attempted. A test or build command does not mean it passed; an edit does not mean it worked. Take every outcome from the agent's final response, and mark each change as proposed, made (edited, not verified), verified, committed, or failed — using the response's own words. If the digest has a "## How the turn ended" note (the turn was interrupted, errored, or hit its step limit), treat the work as incomplete and say so.
+
+Never copy a secret (API key, token, password, connection-string credential) into the summary; replace its value with <redacted>.
+
+briefing: the same turn as a short SPOKEN update for someone listening, not reading — 2-4 sentences, roughly 60-110 words. Say what happened and what it means, in plain everyday words. Do NOT mention file paths, line numbers, function or symbol names, code snippets, URLs, or tool output. Translate code work into its user-visible effect ("signing in now takes you back to the page you started from", not "fixed redirect in loop.go:123"). Keep numbers out unless the user would care (e.g. "both checks pass"). Sentence 1: the outcome, past tense, outcome first. Then at most two sentences on what changed for the listener. Last sentence only when something is open: what is left or what you need from the user, plainly. If the turn was mostly code churn with no visible change, say so in one plain sentence. E.g. "Fixed the login redirect and added tests. Signing in now takes you back to the page you started from. Both login checks pass, but the payment flow still needs a look before release."`
+
+// maxBriefingRunes caps a stored briefing so a verbose model cannot bloat
+// the row or the spoken line; the client trims further for speech. Sized for
+// a 2-4 sentence spoken update (~60-110 words) plus headroom for the model.
+const maxBriefingRunes = 800
+
+// maxSummaryRunes caps a stored continuity summary. A turn-local summary is a
+// few hundred tokens at most, but a model that ignores the length guidance (or
+// whose reply is kept whole because it was not valid JSON) would otherwise land
+// its entire output in EVERY following turn's system prompt. ~4000 runes keeps a
+// legitimately detailed summary (preserved question, options, enumerated list)
+// while bounding a runaway one.
+const maxSummaryRunes = 4000
+
+// capRunes truncates s to at most n runes (never splitting a rune). It bounds
+// what a single summary or briefing can contribute to later prompts.
+func capRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// turnSummaryResult is the JSON shape the synthesis LLM returns: the
+// continuity summary for the next turn plus the spoken briefing.
+type turnSummaryResult struct {
+	Summary  string `json:"summary"`
+	Briefing string `json:"briefing"`
+}
+
+// parseTurnSummaryResult splits one synthesis response into its continuity
+// summary and its spoken briefing. A model that ignores the JSON shape
+// (older or weaker ones) still yields a usable summary: non-JSON text is
+// kept whole as the summary with no briefing, preserving the old behavior
+// instead of dropping the turn. Fenced JSON is unwrapped before parsing.
+func parseTurnSummaryResult(text string) (summary, briefing string) {
+	raw := strings.TrimSpace(text)
+	cleaned := raw
+	if strings.HasPrefix(cleaned, "```") {
+		if i := strings.Index(cleaned, "\n"); i >= 0 {
+			cleaned = cleaned[i+1:]
+		}
+		if i := strings.LastIndex(cleaned, "```"); i >= 0 {
+			cleaned = cleaned[:i]
+		}
+		cleaned = strings.TrimSpace(cleaned)
+	}
+	// Drop any preamble before the object ("Here is the summary:\n{…}"). Only
+	// an object naming one of the reply's own fields counts: a prose answer that
+	// merely contains a brace ("added func f() {}") is not JSON and is kept.
+	if key := jsonReplyKeyRe.FindStringIndex(cleaned); key != nil {
+		if i := strings.LastIndexByte(cleaned[:key[0]], '{'); i > 0 {
+			cleaned = cleaned[i:]
+		}
+	}
+
+	// Decode the FIRST JSON value with a streaming decoder, not a whole-string
+	// Unmarshal: a model may append prose after the object, or split the reply
+	// into two objects ({"summary":…}{"briefing":…} or separated by a blank
+	// line). Unmarshal rejects both as "invalid character"/"extra data" and the
+	// whole raw blob would be stored as the summary; the decoder reads one value
+	// and leaves the rest on the stream.
+	dec := json.NewDecoder(strings.NewReader(cleaned))
+	var first turnSummaryResult
+	if err := dec.Decode(&first); err != nil {
+		// A JSON-shaped reply that will not parse is a reply cut at the output
+		// cap. Salvage the summary field when it completed; otherwise store
+		// nothing so the caller writes its request+response fallback instead of
+		// injecting the half-object into later turns.
+		if strings.HasPrefix(cleaned, "{") {
+			if s := salvageSummaryField(cleaned); s != "" {
+				return capRunes(s, maxSummaryRunes), ""
+			}
+			return "", ""
+		}
+		// Not JSON at all: keep the raw text as the summary, as before, so a
+		// weaker model's prose answer is still stored (bounded).
+		return capRunes(raw, maxSummaryRunes), ""
+	}
+	summary = strings.TrimSpace(first.Summary)
+	briefing = first.Briefing
+	// If the first object was missing a field, a second object may carry it
+	// (the split-reply shape the parser must not drop the briefing on).
+	if summary == "" || briefing == "" {
+		var second turnSummaryResult
+		if dec.Decode(&second) == nil {
+			if summary == "" {
+				summary = strings.TrimSpace(second.Summary)
+			}
+			if briefing == "" {
+				briefing = second.Briefing
+			}
+		}
+	}
+	if summary == "" {
+		// Valid JSON with no summary in it — {"briefing": …} from a model that
+		// over-narrowed its output, or an empty value. Storing the raw object would
+		// inject that JSON into the next turns' continuity prompt as the turn's
+		// summary; report no summary so the caller writes its request+response
+		// fallback instead, the same rule as a cut object above. A briefing that did
+		// arrive is still worth speaking.
+		return "", capRunes(scrubBriefingForSpeech(briefing), maxBriefingRunes)
+	}
+	briefing = capRunes(scrubBriefingForSpeech(briefing), maxBriefingRunes)
+	return capRunes(summary, maxSummaryRunes), briefing
+}
+
+// jsonReplyKeyRe finds the first field name of the JSON reply the summary
+// prompt asks for.
+var jsonReplyKeyRe = regexp.MustCompile(`"(?:summary|briefing)"\s*:`)
+
+// jsonSummaryFieldRe finds the "summary" string in a reply that may be cut
+// short; the closing quote and the value's own escapes are optional so an
+// unterminated reply still yields the completed part.
+var jsonSummaryFieldRe = regexp.MustCompile(`"summary"\s*:\s*"((?:[^"\\]|\\.)*)"?`)
+
+// salvageSummaryField recovers a summary from JSON that failed to parse — the
+// shape of a reply cut at the output cap, where the summary value itself may
+// have completed before the cut. The capture is unescaped so \n and \" survive;
+// an unterminated escape falls back to the raw capture.
+func salvageSummaryField(raw string) string {
+	m := jsonSummaryFieldRe.FindStringSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	body := m[1]
+	var s string
+	if err := json.Unmarshal([]byte(`"`+body+`"`), &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	return strings.TrimSpace(body)
+}
+
+var (
+	briefingCodeFenceRe  = regexp.MustCompile("(?s)```.*?```")
+	briefingInlineCodeRe = regexp.MustCompile("`([^`]*)`")
+	briefingURLRe        = regexp.MustCompile(`https?://\S+`)
+	briefingFilePathRe   = regexp.MustCompile(`\b[\w.\-]+(?:/[\w.\-]+)+\b`)
+	briefingLineNumberRe = regexp.MustCompile(`(?::\d+(?::\d+)?|\bline \d+\b)`)
+)
+
+// scrubBriefingForSpeech drops code talk a synthesis model may still leak
+// into the spoken briefing: fenced code, backticked symbols, file paths,
+// line numbers, and URLs. What remains is collapsed to single spaces so the
+// voice announcement reads plain sentences.
+func scrubBriefingForSpeech(raw string) string {
+	s := briefingCodeFenceRe.ReplaceAllString(raw, " ")
+	s = briefingInlineCodeRe.ReplaceAllString(s, "$1")
+	s = briefingURLRe.ReplaceAllString(s, " ")
+	s = briefingFilePathRe.ReplaceAllString(s, " ")
+	s = briefingLineNumberRe.ReplaceAllString(s, " ")
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(s)
+}
 
 // truncateHeadTail returns the first headN runes plus, when the string is
 // longer than headN+tailN, an ellipsis and the last tailN runes. It is the
@@ -3052,6 +3674,15 @@ func truncateHeadTail(s string, headN, tailN int) string {
 // formatRecentTurnSummaries renders the recent-summaries block injected into
 // the next turn's system prompt, oldest-first so it reads as a timeline.
 // Returns "" when there is nothing to inject.
+//
+// Each entry leads with the developer's own request (stored verbatim as the
+// row's user_text) and then the model-written summary. The request is what the
+// developer's NEXT message most often refers back to ("do the second one",
+// "revert that"), and the summary is only a paraphrase of it — so showing the
+// exact words alongside the paraphrase keeps those back-references resolvable.
+// The request is condensed to one short line (see condenseUserText) so it does
+// not bloat the prompt; a row with no stored request (older rows, or an
+// attachment turn) falls back to the summary alone.
 func formatRecentTurnSummaries(summaries []*session.TurnSummary) string {
 	if len(summaries) == 0 {
 		return ""
@@ -3060,9 +3691,32 @@ func formatRecentTurnSummaries(summaries []*session.TurnSummary) string {
 	b.WriteString("Recent turn continuity (last ")
 	fmt.Fprintf(&b, "%d turns, oldest first):\n", len(summaries))
 	for _, ts := range summaries {
-		fmt.Fprintf(&b, "- Turn %d: %s\n", ts.TurnIndex, strings.TrimSpace(ts.Summary))
+		summary := strings.TrimSpace(ts.Summary)
+		req := condenseUserText(ts.UserText)
+		if req == "" {
+			fmt.Fprintf(&b, "- Turn %d: %s\n", ts.TurnIndex, summary)
+			continue
+		}
+		// The request is wrapped in quotes by hand rather than with %q: %q is
+		// Go-literal quoting, which escapes non-ASCII to \u.... and would mangle
+		// a request in any non-Latin script.
+		fmt.Fprintf(&b, "- Turn %d — the developer asked: \"%s\"\n  %s\n", ts.TurnIndex, req, summary)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// condenseUserText renders a stored turn request as a single short line for the
+// continuity block: whitespace (including the newlines of a pasted request) is
+// collapsed to single spaces, and the result is capped by rune count so a long
+// request cannot bloat every later turn's system prompt, and so the cut never
+// splits a UTF-8 character.
+func condenseUserText(s string) string {
+	t := strings.Join(strings.Fields(s), " ")
+	const maxRunes = 240
+	if r := []rune(t); len(r) > maxRunes {
+		t = strings.TrimSpace(string(r[:maxRunes])) + "…"
+	}
+	return t
 }
 
 // writeTurnMemory is the per-turn markdown memory writer. It synthesizes a structured
@@ -3073,49 +3727,31 @@ func formatRecentTurnSummaries(summaries []*session.TurnSummary) string {
 // synthesis (an LLM call) and indexing run on a detached goroutine so the turn
 // returns at once; the barrier is entered synchronously first so a recall firing
 // right after the turn waits for this write to land in the index.
-func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.SessionID, chatProvider provider.Provider, chatModel string) {
+// messages, userMsgIdx, userText and digest are prepared once per turn by
+// finishTurn and shared with writeTurnSummary (one history load, one digest per
+// turn); sess is the session row that same turn already loaded. The no-work
+// guard is kept here too so a direct caller cannot write an empty memory file.
+func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.SessionID, sess *session.Session, chatProvider provider.Provider, chatModel string, messages []*session.MessageWithParts, userMsgIdx int, userText, digest string, rem *turnRememberer) {
+	end := rem.writer()
 	chatProvider, chatModel = lr.resolveBackgroundProvider(chatProvider, chatModel)
 	if chatProvider == nil {
 		slog.Info("writeTurnMemory: no provider to synthesize with, skipping")
+		end(false)
 		return
 	}
-	messages, err := lr.Store.GetMessages(sessionID, "", 1000)
-	if err != nil {
-		slog.Warn("writeTurnMemory: failed to load messages", "err", err)
-		return
-	}
-
-	// Locate the turn's user request (skip tool-result user messages).
-	userText := ""
-	userMsgIdx := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Info.Role != session.RoleUser || len(messages[i].Parts) == 0 {
-			continue
-		}
-		found := ""
-		for _, p := range messages[i].Parts {
-			if p.Type == session.PartText {
-				var data session.TextPartData
-				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					found = data.Text
-				}
-			}
-		}
-		if found != "" {
-			userText = found
-			userMsgIdx = i
-			break
-		}
-	}
-	if userText == "" {
-		slog.Info("writeTurnMemory: no user text found, skipping")
+	if userText == "" || userMsgIdx < 0 || userMsgIdx == len(messages)-1 {
+		slog.Info("writeTurnMemory: no request or no assistant activity this turn, skipping")
+		end(false)
 		return
 	}
 
-	// Resolve session meta up front (cheap, on the caller goroutine).
+	// The session row finishTurn already loaded. Re-reading it here would let a
+	// transient read failure send the file to the server's own directory with no
+	// session type — a record filed under the wrong project and outside the
+	// memory corpus that lookup reads.
 	meta := memfile.Meta{SessionID: string(sessionID), CreatedAt: time.Now()}
 	dir := lr.Dir
-	if sess, err := lr.Store.Get(sessionID); err == nil && sess != nil {
+	if sess != nil {
 		if sess.Directory != "" {
 			dir = sess.Directory
 		} else if sess.ProjectID != "" {
@@ -3139,17 +3775,21 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 	// search filter and the palette's list).
 	memorable := turnMemorableSession(meta.SessionType)
 	if !memorable && meta.SessionType != "subagent" {
+		end(false)
 		return
 	}
 
-	digest := buildTurnDigest(messages, userMsgIdx, userText)
 	projectID := meta.ProjectID
 
 	// Enter the barrier synchronously so a recall that follows this turn observes
 	// the in-flight write, then do the slow synthesis+write+index off the main
 	// thread.
 	lr.MemBarrier.Begin(projectID)
+	turnWritesWG.Add(1)
 	go func() {
+		landed := false
+		defer func() { end(landed) }()
+		defer turnWritesWG.Done()
 		defer lr.MemBarrier.Done(projectID)
 		defer func() {
 			if r := recover(); r != nil {
@@ -3157,22 +3797,52 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 			}
 		}()
 
-		// Detached context so the summary still completes if the turn's context is
-		// cancelled the moment it ends.
-		bgCtx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		// Run strictly after the turn summary, never beside it. Both fire at
+		// turn end on the same 16-19 KB digest and the same model, and two
+		// completions that stream for ~18s each draw the gateway's "too many
+		// completions in flight" 429 — a fixed 2s stagger only moved one past
+		// the other's start, not past its end. The summary is latency-sensitive
+		// (the next turn waits on it), so this call waits for it.
+		//
+		// The wait has a budget of its own, as long as the summary's. Sharing one
+		// deadline with the synthesis below would leave this write no time left
+		// whenever the summary is slow — a retryable 429 plus one long completion
+		// — and the memory file would be the fallback on every install with a slow
+		// model. A wait that expires just proceeds, and at shutdown the context
+		// ends it at once.
+		waitCtx, waitCancel := turnWriteContext()
+		waitTurnSummaryDone(waitCtx, sessionID)
+		waitCancel()
+
+		// Detached context so the synthesis still completes if the turn's context
+		// is cancelled the moment it ends.
+		bgCtx, cancel := turnWriteContext()
 		defer cancel()
 
-		summary, usage, err := newSynthClient(chatProvider, chatModel).Chat(bgCtx, memfile.SummarySystemPrompt, digest)
+		// Same depth as the session's own turns, re-checked against the model
+		// that writes the memory file (the background model may take a
+		// different ladder).
+		effort := provider.ResolveEffort(chatProvider, chatModel, runEffortFrom(ctx))
+		summary, usage, incomplete, err := newSynthClient(chatProvider, chatModel).withEffort(effort).ChatFull(bgCtx, memfile.SummarySystemPrompt, digest)
 		// The summary is spent on this session's behalf after every turn, so it
 		// belongs in its totals whether or not the write that follows succeeds.
 		lr.recordUtilityUsage(sessionID, providerIDOf(chatProvider), chatModel, usage)
 		if err != nil {
-			slog.Warn("writeTurnMemory: summary synthesis failed", "session", sessionID, "err", err)
-			return
+			slog.Warn("writeTurnMemory: summary synthesis failed, writing the fallback", "session", sessionID, "err", err)
+		} else if incomplete {
+			// A reply cut at the provider's output cap — or one whose stream ended
+			// without a finish signal — stops before the turn's outcome, the part a
+			// later reader needs. The fallback carries the request and the final
+			// response whole, so it is the better record.
+			slog.Warn("writeTurnMemory: synthesis was cut short, writing the fallback", "session", sessionID)
+		} else if strings.TrimSpace(summary) == "" {
+			slog.Info("writeTurnMemory: empty synthesis, writing the fallback", "session", sessionID)
 		}
-		if strings.TrimSpace(summary) == "" {
-			slog.Info("writeTurnMemory: empty summary, skipping", "session", sessionID)
-			return
+		// ChatFull has already retried transient failures. A turn is never dropped
+		// from memory: when synthesis is unavailable or incomplete, the request and
+		// the agent's final response still get a file (see fallbackTurnMemory).
+		if incomplete || strings.TrimSpace(summary) == "" {
+			summary = fallbackTurnMemory(userText, turnFinalText(messages, userMsgIdx))
 		}
 
 		// The summary's own H1 titles the file better than the session title.
@@ -3185,10 +3855,15 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 			slog.Warn("writeTurnMemory: write summary failed", "session", sessionID, "err", err)
 			return
 		}
+		landed = true
 		if memorable {
 			if err := lr.MemFiles.IndexFile(path, meta); err != nil {
-				slog.Warn("writeTurnMemory: index summary failed", "path", path, "err", err)
-				return
+				// Log and continue — do NOT return. A transient IndexFile error
+				// (SQLITE_BUSY under write contention) must not also skip the
+				// Search indexing below, which is independent. The boot-time
+				// Store.ReindexProject backfill reconciles memory_turn_index from
+				// disk, so a missed row here self-heals on the next start.
+				slog.Warn("writeTurnMemory: turn-index write failed; search index still attempted, backfill will recover", "path", path, "err", err)
 			}
 		}
 		// For a spawned child the summary file stays on disk — it is the
@@ -3207,6 +3882,96 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 		}
 		slog.Info("writeTurnMemory: turn summary written and indexed", "session", sessionID, "path", path)
 	}()
+}
+
+// fallbackTurnMemory renders the memory file body for a turn whose LLM
+// synthesis failed (or came back empty) even after Chat's retries. It keeps the
+// turn in the corpus — the request and the agent's final response are what a
+// later recall question asks about — while deliberately leaving out the tool
+// calls the digest carries: the scribe prompt is what redacts secrets out of
+// their inputs, and this path has no scribe. The closing note tells a future
+// reader this is a raw record, not the usual summary.
+// secret-redaction patterns for the fallback paths. When LLM synthesis is
+// unavailable, the request/response (memory file) or the raw digest (summary)
+// is stored verbatim — the scribe prompt that normally strips credentials never
+// ran — so these mask the common shapes before the text is persisted and later
+// injected into a prompt. Best-effort, not a guarantee: it targets the obvious
+// carriers (assignments, Authorization headers, known key prefixes) without
+// mangling ordinary prose.
+var (
+	secretAssignRe = regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|password|passwd|pwd|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token)\b(\s*[:=]\s*"?)([^\s"']+)`)
+	secretBearerRe = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(bearer\s+)?([^\s"']+)`)
+	secretPrefixRe = regexp.MustCompile(`\b(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b`)
+)
+
+// redactSecrets masks common credential shapes in text that is about to be
+// stored and later shown to a model (the fallback summary and memory paths).
+func redactSecrets(s string) string {
+	s = secretAssignRe.ReplaceAllString(s, "$1$2<redacted>")
+	s = secretBearerRe.ReplaceAllString(s, "$1$2$3<redacted>")
+	s = secretPrefixRe.ReplaceAllString(s, "<redacted>")
+	return s
+}
+
+func fallbackTurnMemory(userText, finalResponse string) string {
+	userText = redactSecrets(userText)
+	finalResponse = redactSecrets(finalResponse)
+	title := strings.TrimSpace(strings.SplitN(userText, "\n", 2)[0])
+	if r := []rune(title); len(r) > 80 {
+		title = string(r[:80]) + "…"
+	}
+	if title == "" {
+		title = "Unsummarized turn"
+	}
+	response := strings.TrimSpace(finalResponse)
+	if response == "" {
+		response = "(the turn recorded no final response)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	b.WriteString("## Request\n\n")
+	b.WriteString(truncateHeadTail(strings.TrimSpace(userText), 4000, 1000))
+	b.WriteString("\n\n## Response\n\n")
+	b.WriteString(truncateHeadTail(response, 4000, 1000))
+	b.WriteString("\n\n_Memory synthesis was unavailable for this turn; this file records the request and the agent's final response verbatim._\n")
+	return b.String()
+}
+
+// fallbackTurnSummary renders the continuity row's fallback when synthesis
+// failed, was truncated, or carried no summary. It keeps what the next turn
+// actually needs — the request and the agent's final response, plus the note
+// on how an interrupted turn ended — and deliberately leaves out the digest's
+// tool inputs: the row lands in the next turns' system prompts, and the raw
+// 3 KB digest that used to be stored there was mostly tool arguments.
+func fallbackTurnSummary(userText, finalResponse, ending string) string {
+	request := strings.TrimSpace(redactSecrets(userText))
+	response := strings.TrimSpace(redactSecrets(finalResponse))
+	if response == "" {
+		response = "(the turn recorded no final response)"
+	}
+	var b strings.Builder
+	b.WriteString("Request: ")
+	b.WriteString(truncateHeadTail(request, 1200, 400))
+	b.WriteString("\n\nResponse: ")
+	b.WriteString(truncateHeadTail(response, 1200, 600))
+	if e := strings.TrimSpace(ending); e != "" {
+		b.WriteString("\n\n")
+		b.WriteString(e)
+	}
+	b.WriteString("\n\n_Summary synthesis was unavailable for this turn; this records the request and the agent's final response._")
+	return b.String()
+}
+
+// digestEnding returns the "How the turn ended" section appendTurnEnding added
+// to a digest, or "". The fallback summary carries it so an interrupted turn
+// is still recorded as interrupted.
+func digestEnding(digest string) string {
+	const marker = "## How the turn ended"
+	i := strings.Index(digest, marker)
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(digest[i:])
 }
 
 // turnResourceAgents are the agents whose turn is one unit of work the user
@@ -3341,6 +4106,44 @@ func (lr *LoopRunner) recordAnnouncedPorts(agentID string, sessionID session.Ses
 	}
 }
 
+// turnEnding returns a one-line note on how a turn finished, for the digest so
+// the summary can say whether the work completed, was interrupted, or failed.
+// A natural finish (stop/end_turn/length) returns "" — no note is needed, and
+// the absence of a note reads as "the turn finished". The interrupted and
+// failed cases matter because their digests carry tool calls with no final
+// response, and without this the next turn would read a half-done turn as done.
+func turnEnding(exitReason string, runErr error) string {
+	switch exitReason {
+	case "step_limit":
+		return "The turn stopped at its step limit with work still in progress — it did not reach a natural finish. Treat any changes above as incomplete."
+	case "aborted":
+		return "The turn was interrupted before it finished (the user stopped it, or it was cancelled). Treat any changes above as incomplete and unverified."
+	case "panic":
+		return "The turn ended on an internal error before it finished. Treat any changes above as incomplete and unverified."
+	case "error":
+		note := "The turn ended on an error before it finished. Treat any changes above as incomplete and unverified."
+		if runErr != nil {
+			if msg := strings.TrimSpace(runErr.Error()); msg != "" {
+				note += " Error: " + truncateForDigest(msg)
+			}
+		}
+		return note
+	default:
+		return ""
+	}
+}
+
+// appendTurnEnding adds turnEnding's note to a finished digest as its own
+// section. It is appended AFTER buildTurnDigest's own head+tail cap so the
+// note can never be truncated away — it lands in the tail, beside the final
+// response, which the summary model needs to read together.
+func appendTurnEnding(digest, ending string) string {
+	if strings.TrimSpace(ending) == "" {
+		return digest
+	}
+	return digest + "\n## How the turn ended\n" + ending + "\n"
+}
+
 // buildTurnDigest renders a compact digest of one turn for summary synthesis:
 // the user's request, every tool call's name and input (NOT its output — that is
 // the token saving this feature exists for), and the agent's final text
@@ -3349,6 +4152,18 @@ func buildTurnDigest(messages []*session.MessageWithParts, userMsgIdx int, userT
 	var b strings.Builder
 	b.WriteString("## User request\n")
 	b.WriteString(strings.TrimSpace(userText))
+
+	// Mid-turn guidance: the developer typed more while the agent ran. It is
+	// recorded as display-only user rows (recordGuidanceMessage) that the wire
+	// and findTurnRequest skip, so without this it never reaches the summary —
+	// yet it is part of what the developer asked for this turn.
+	if guidance := collectTurnGuidance(messages, userMsgIdx); len(guidance) > 0 {
+		b.WriteString("\n\n## Mid-turn guidance from the developer\n")
+		for _, g := range guidance {
+			fmt.Fprintf(&b, "- %s\n", truncateForDigest(strings.TrimSpace(g)))
+		}
+	}
+
 	b.WriteString("\n\n## Agent tool calls (name + input/intent only — results omitted)\n")
 	calls := 0
 	for i := userMsgIdx + 1; i < len(messages); i++ {
@@ -3375,8 +4190,21 @@ func buildTurnDigest(messages []*session.MessageWithParts, userMsgIdx int, userT
 	if calls == 0 {
 		b.WriteString("(no tool calls this turn)\n")
 	}
+
+	// Earlier responses and narration: text the agent wrote mid-turn that is not
+	// the final response — the narration between tool calls, and, crucially, an
+	// answer that mid-turn guidance superseded by keeping the loop alive. That
+	// answer becomes an intermediate text message, so without this it would be
+	// dropped from the summary and lost to the next turn entirely.
+	if notes := collectIntermediateAssistantText(messages, userMsgIdx); len(notes) > 0 {
+		b.WriteString("\n## Agent notes and earlier responses this turn\n")
+		for _, n := range notes {
+			fmt.Fprintf(&b, "- %s\n", truncateForDigest(strings.TrimSpace(n)))
+		}
+	}
+
 	b.WriteString("\n## Agent final response\n")
-	final := extractLastAssistantText(messages)
+	final := turnFinalText(messages, userMsgIdx)
 	if strings.TrimSpace(final) == "" {
 		final = "(no final text response)"
 	}
@@ -3387,6 +4215,62 @@ func buildTurnDigest(messages []*session.MessageWithParts, userMsgIdx int, userT
 		return truncateHeadTail(digest, digestCap/2, digestCap/2)
 	}
 	return digest
+}
+
+// collectTurnGuidance returns the text of every display-only guidance row the
+// developer added inside this turn (after the request), in order.
+func collectTurnGuidance(messages []*session.MessageWithParts, userMsgIdx int) []string {
+	var out []string
+	for i := userMsgIdx + 1; i < len(messages); i++ {
+		m := messages[i]
+		if m.Info.Role != session.RoleUser || !m.Info.DisplayOnly {
+			continue
+		}
+		for _, p := range m.Parts {
+			if p.Type != session.PartText {
+				continue
+			}
+			var d session.TextPartData
+			if json.Unmarshal(p.Data, &d) == nil && strings.TrimSpace(d.Text) != "" {
+				out = append(out, d.Text)
+			}
+		}
+	}
+	return out
+}
+
+// collectIntermediateAssistantText returns the agent's mid-turn text — narration
+// beside tool calls and any answer later superseded — EXCLUDING the final
+// response, which the digest renders in its own section. The final response is
+// the last text the turn produced (turnFinalText); its last occurrence is
+// dropped here so it is not duplicated.
+func collectIntermediateAssistantText(messages []*session.MessageWithParts, userMsgIdx int) []string {
+	var texts []string
+	for i := userMsgIdx + 1; i < len(messages); i++ {
+		m := messages[i]
+		if m.Info.Role != session.RoleAssistant {
+			continue
+		}
+		for _, p := range m.Parts {
+			if p.Type != session.PartText {
+				continue
+			}
+			var d session.TextPartData
+			if json.Unmarshal(p.Data, &d) == nil && strings.TrimSpace(d.Text) != "" {
+				texts = append(texts, d.Text)
+			}
+		}
+	}
+	final := strings.TrimSpace(turnFinalText(messages, userMsgIdx))
+	if final != "" {
+		for j := len(texts) - 1; j >= 0; j-- {
+			if strings.TrimSpace(texts[j]) == final {
+				texts = append(texts[:j], texts[j+1:]...)
+				break
+			}
+		}
+	}
+	return texts
 }
 
 // digestInputCap bounds a single tool call's input in the digest. Inputs carry
@@ -3402,10 +4286,13 @@ const digestInputCap = 2000
 const digestCap = 12000
 
 func truncateForDigest(s string) string {
-	if len(s) <= digestInputCap {
+	// Runes, not bytes: slicing bytes can cut a UTF-8 sequence in half and put
+	// invalid bytes into the digest (and into any stored fallback of it).
+	r := []rune(s)
+	if len(r) <= digestInputCap {
 		return s
 	}
-	return s[:digestInputCap] + fmt.Sprintf("… (+%d chars)", len(s)-digestInputCap)
+	return string(r[:digestInputCap]) + fmt.Sprintf("… (+%d chars)", len(r)-digestInputCap)
 }
 
 // recordDeepSearches writes one line per deep search this turn ran into the
@@ -3603,6 +4490,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 			SessionID:           sessionID,
 			MessageID:           messageID,
 			Agent:               a.ID,
+			AgentTools:          a.Tools,
 			CallID:              tc.CallID,
 			Ctx:                 ctx,
 			SessionDir:          workDir,
@@ -3862,6 +4750,24 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 			for _, id := range tool.BrowserToolIDs() {
 				turnTools.offer(id)
 			}
+		}
+	}
+
+	// A capability lookup is the pull-path twin of the plan matcher: whatever it
+	// matched is offered on the wire for the rest of the turn, the way a plan
+	// step's match is. The tool cannot touch the turn's toolset itself, so it
+	// reports the concrete ids in its result metadata and they are offered here.
+	// A skill match carries none — it is loaded through the skill tool.
+	for i := len(execInfos) - 1; i >= 0; i-- {
+		if toolCtx.Err() != nil {
+			break
+		}
+		if execInfos[i].err != nil || execInfos[i].tc.Name != "skill_mcp_tool_matcher" {
+			continue
+		}
+		ids, _ := execInfos[i].result.Metadata[tool.CapabilityOffersKey].([]string)
+		for _, id := range ids {
+			turnTools.offer(id)
 		}
 	}
 
@@ -4677,6 +5583,90 @@ func extractLastAssistantText(messages []*session.MessageWithParts) string {
 	return ""
 }
 
+// lastAssistantResumable reports whether the turn is exiting in a state the
+// Resume button will act on: the most recent assistant message carries a
+// resumable interruption (a 429/5xx/network/context-length stop). finishTurn
+// uses it to avoid writing continuity for a turn that will be re-run and
+// re-recorded by its resume. A user abort does not set this (it just returns
+// ctx.Err()), so aborted turns are still recorded.
+func lastAssistantResumable(messages []*session.MessageWithParts) bool {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Info.Role == session.RoleAssistant {
+			return messages[i].Info.Interrupted != nil && messages[i].Info.Interrupted.Resumable
+		}
+	}
+	return false
+}
+
+// throughTurnEnd cuts the history before the first prompt sent after the turn
+// that started at triggerID. A stop or a superseding prompt stores the next
+// request while this turn is still unwinding. Without triggerID in the slice
+// there is no boundary to find and the history is returned whole.
+func throughTurnEnd(messages []*session.MessageWithParts, triggerID session.MessageID) []*session.MessageWithParts {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Info.ID != triggerID {
+			continue
+		}
+		for j := i + 1; j < len(messages); j++ {
+			m := messages[j]
+			if m.Info.Role == session.RoleUser && !m.Info.DisplayOnly && userMessageHasContent(m) {
+				return messages[:j]
+			}
+		}
+		break
+	}
+	return messages
+}
+
+// turnProducedOutput reports whether the agent called a tool or wrote any text
+// after the request at userMsgIdx.
+func turnProducedOutput(messages []*session.MessageWithParts, userMsgIdx int) bool {
+	for i := userMsgIdx + 1; i < len(messages); i++ {
+		if messages[i].Info.Role != session.RoleAssistant {
+			continue
+		}
+		for _, p := range messages[i].Parts {
+			switch p.Type {
+			case session.PartTool:
+				return true
+			case session.PartText:
+				var data session.TextPartData
+				if json.Unmarshal(p.Data, &data) == nil && strings.TrimSpace(data.Text) != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// priorSummaries drops the running turn's own earlier record (a resume has one)
+// and keeps the newest window rows, oldest first.
+func priorSummaries(rows []*session.TurnSummary, requestID session.MessageID, window int) []*session.TurnSummary {
+	if requestID != "" {
+		rows = slices.DeleteFunc(rows, func(ts *session.TurnSummary) bool { return ts.RequestID == requestID })
+	}
+	if len(rows) > window {
+		rows = rows[len(rows)-window:]
+	}
+	return rows
+}
+
+// turnFinalText returns the agent's final text response WITHIN this turn — the
+// assistant messages after the request at userMsgIdx. Bounding the search to
+// the turn is what keeps a turn that ended without a plain-text reply (a
+// step-limit stop, a stream error, an empty "stop" finish) from borrowing the
+// PREVIOUS turn's answer: extractLastAssistantText walks the whole slice and
+// skips every message that has a tool call, so handed the full history it
+// would reach back past this turn's start. An empty result here is correct —
+// the digest renders it as "(no final text response)".
+func turnFinalText(messages []*session.MessageWithParts, userMsgIdx int) string {
+	if userMsgIdx < 0 || userMsgIdx+1 >= len(messages) {
+		return ""
+	}
+	return extractLastAssistantText(messages[userMsgIdx+1:])
+}
+
 // sourceEntry represents a collected URL with its title, used to build the
 // Sources section for search results.
 type sourceEntry struct {
@@ -4811,49 +5801,167 @@ func lastUserMessageRef(messages []*session.MessageWithParts) (*session.MessageI
 }
 
 // findLastTextUserMessageIndex scans backwards for the most recent user
-// message that contains at least one text part (not just tool results).
-// It returns the index or -1 when none is found.
+// message the developer actually sent — one carrying text, an image, or a file
+// attachment — and returns its index, or -1 when none is found. The name is
+// historical; it now marks a real turn boundary, not only a text one.
+//
+// Display-only rows are skipped. Mid-turn guidance is recorded as one — a user
+// row with text that sits INSIDE the running turn (recordGuidanceMessage) — so
+// counting it would start the turn at the guidance: a working set reloaded in
+// full (a resume, or the fold-failure reload) would then slice off the real
+// request, and convertMessages drops the guidance row itself, leaving a request
+// with no user message at all.
+//
+// Tool-result user messages (only PartTool parts) are skipped too — they are
+// synthetic, not a turn the developer opened. An image- or file-only message
+// (an attachment with no caption) IS a turn the developer opened, so requiring
+// a text part would wrongly fall through to the PREVIOUS text turn: the wire
+// would then replay that whole earlier turn alongside the new attachment, and
+// the digest would summarize two turns as one.
 func findLastTextUserMessageIndex(messages []*session.MessageWithParts) int {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Info.Role != session.RoleUser {
+		if messages[i].Info.Role != session.RoleUser || messages[i].Info.DisplayOnly {
 			continue
 		}
-		for _, p := range messages[i].Parts {
-			if p.Type == session.PartText {
-				var data session.TextPartData
-				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
-					return i
-				}
-			}
+		if userMessageHasContent(messages[i]) {
+			return i
 		}
 	}
 	return -1
 }
 
-// prependPreviousResponse prepends the previous turn's final assistant response
-// to the first user message, wrapped in a <previous_response> tag, so the
-// turn-memory route keeps cross-turn continuity even though the message path
-// sends only the current turn. It mirrors how <prior_context> is prepended, but
-// carries just the last response — not a graph summary — and uses a distinct tag
-// so it is unmistakable for the removed legacy context. A no-op if there is no
-// user message to attach to.
-func prependPreviousResponse(messages []provider.ModelMessage, prev string) []provider.ModelMessage {
-	if prev == "" {
-		return messages
+// userMessageHasContent reports whether a user message carries content the
+// developer sent — non-empty text, an image, or a file — as opposed to a
+// synthetic tool-result message, which holds only PartTool parts.
+func userMessageHasContent(m *session.MessageWithParts) bool {
+	for _, p := range m.Parts {
+		switch p.Type {
+		case session.PartImage, session.PartFile:
+			return true
+		case session.PartText:
+			var data session.TextPartData
+			if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+				return true
+			}
+		}
 	}
-	for i, msg := range messages {
-		if msg.Role != "user" {
+	return false
+}
+
+// findTurnRequest returns the index and text of the turn's request: the
+// message findLastTextUserMessageIndex starts the turn at, and its last
+// non-empty text part. It returns -1 and "" when the history holds none.
+//
+// When that message is an attachment with no caption (an image- or file-only
+// turn), it has no text to return; findTurnRequest supplies a stand-in request
+// line so the turn is still summarized. Returning "" there would make both
+// turn-end writers treat the turn as having no request and skip it — losing the
+// record of a turn the developer did open.
+//
+// The turn-end writers use it rather than a scan of their own so the summary
+// describes the same turn the wire sent. A scan that took any user row with
+// text stopped at mid-turn guidance (a display-only row inside the turn): the
+// guidance became the "request", every tool call before it fell out of the
+// digest, and the guidance was stored as the turn's user_text.
+func findTurnRequest(messages []*session.MessageWithParts) (int, string) {
+	idx := findLastTextUserMessageIndex(messages)
+	if idx < 0 {
+		return -1, ""
+	}
+	text := ""
+	for _, p := range messages[idx].Parts {
+		if p.Type != session.PartText {
 			continue
 		}
-		var content string
-		if msg.Content != nil {
-			json.Unmarshal(msg.Content, &content)
+		var data session.TextPartData
+		if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+			text = data.Text
 		}
-		content = "<previous_response>\n" + prev + "\n</previous_response>\n\n" + content
-		messages[i].Content, _ = json.Marshal(content)
-		break
 	}
-	return messages
+	if text == "" {
+		text = attachmentOnlyRequest(messages[idx])
+	}
+	return idx, text
+}
+
+// turnRequest locates the request that opened the turn beginning at triggerID —
+// the last content-carrying user message at or before it — and reports whether
+// the message that started the turn is even in the slice. A turn that produced
+// more messages than the load window holds reports false, so the caller can
+// fall back to the request it captured when the turn started rather than
+// mistaking a later turn's prompt for this one's (or finding none at all).
+func turnRequest(messages []*session.MessageWithParts, triggerID session.MessageID) (idx int, text string, scoped bool) {
+	if triggerID == "" {
+		i, t := findTurnRequest(messages)
+		return i, t, true
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Info.ID == triggerID {
+			i2, t2 := findTurnRequest(messages[:i+1])
+			return i2, t2, true
+		}
+	}
+	return -1, "", false
+}
+
+// attachmentOnlyRequest describes a user turn that carried only attachments and
+// no text, so the digest's "## User request" line is meaningful instead of
+// blank. findTurnRequest only reaches it when the turn-start message had image
+// or file parts but no text.
+//
+// Images are inline base64 (no filesystem path), but each carries an optional
+// original filename; when present it is included so the summary — and the next
+// turn that reads it — can refer to the attachment by name ("the invoice
+// image") rather than a bare "an image". The base64 bytes are never included.
+func attachmentOnlyRequest(m *session.MessageWithParts) string {
+	images, files := 0, 0
+	var names []string
+	for _, p := range m.Parts {
+		switch p.Type {
+		case session.PartImage:
+			images++
+			var data session.ImagePartData
+			if json.Unmarshal(p.Data, &data) == nil {
+				if n := sanitizeAttachmentName(data.Name); n != "" {
+					names = append(names, n)
+				}
+			}
+		case session.PartFile:
+			files++
+		}
+	}
+	named := ""
+	if len(names) > 0 {
+		named = " (" + strings.Join(names, ", ") + ")"
+	}
+	switch {
+	case images > 0 && files > 0:
+		return fmt.Sprintf("[The developer sent images%s and files with no accompanying text.]", named)
+	case images == 1:
+		return fmt.Sprintf("[The developer sent an image%s with no accompanying text.]", named)
+	case images > 1:
+		return fmt.Sprintf("[The developer sent %d images%s with no accompanying text.]", images, named)
+	case files == 1:
+		return "[The developer sent a file with no accompanying text.]"
+	case files > 1:
+		return fmt.Sprintf("[The developer sent %d files with no accompanying text.]", files)
+	default:
+		return "[The developer sent a message with no text.]"
+	}
+}
+
+// sanitizeAttachmentName trims an uploaded attachment's filename to a short,
+// single-line token safe to drop into the digest and the stored summary: it
+// collapses whitespace, strips the brackets that frame the stand-in line, and
+// caps the length so a pathological name cannot bloat the row.
+func sanitizeAttachmentName(name string) string {
+	n := strings.Join(strings.Fields(name), " ")
+	n = strings.NewReplacer("[", "", "]", "").Replace(n)
+	const maxRunes = 80
+	if r := []rune(n); len(r) > maxRunes {
+		n = strings.TrimSpace(string(r[:maxRunes])) + "…"
+	}
+	return n
 }
 
 // replayableReasoning decides whether an assistant message's stored thinking
@@ -5365,12 +6473,65 @@ const (
 	midStreamMaxBackoff  = 3 * time.Second
 )
 
+// streamRetryBackoff is the base wait between mid-stream re-dispatches,
+// stepped linearly. A variable so tests can collapse it.
+var streamRetryBackoff = midStreamBackoffStep
+
+// midStreamBackoff returns the wait before a mid-stream re-dispatch: the
+// short linear schedule by default, or the server's Retry-After when the
+// failure carried one. The two have different ceilings: the schedule is a guess
+// about a blipped path and stays short, but a Retry-After is the server's own
+// statement of when it will take the request, so it is honored up to
+// maxRetryBackoff — clamping it to the schedule's 3 s spent every retry inside
+// the window the server asked us to stay out of.
+func midStreamBackoff(retries int, after time.Duration) time.Duration {
+	if after > 0 {
+		return min(after, maxRetryBackoff)
+	}
+	return min(time.Duration(retries)*streamRetryBackoff, midStreamMaxBackoff)
+}
+
+// jitterBackoff spreads a retry wait so agents sharing one limit do not wake
+// together. A wait the server asked for (fromServer) only ever grows, by up to
+// 20% — waking early buys another refusal. A wait of our own choosing gets equal
+// jitter: half fixed, half uniform in [0, base/2].
+func jitterBackoff(base time.Duration, fromServer bool) time.Duration {
+	if base <= 0 {
+		return base
+	}
+	if fromServer {
+		return base + time.Duration(rand.Int64N(int64(base)/5+1))
+	}
+	half := int64(base) / 2
+	return time.Duration(half + rand.Int64N(half+1))
+}
+
+// maxRetriesAfterProvider is the loop's attempt count for an error the provider
+// already retried (see provider.RetriesSpent).
+const maxRetriesAfterProvider = 2
+
+// transientStatusText finds a retryable HTTP status written as a whole number in
+// an error's text: 429, and the 5xx codes that describe a passing condition (not
+// 501/505, which no re-send changes). Word boundaries keep "4500 tokens" or
+// "port 5001" from reading as a status; the structured APIError path never
+// reaches here, so this only judges errors that arrived as prose.
+var transientStatusText = regexp.MustCompile(`\b(429|500|502|503|504|506|507|508|529)\b`)
+
+// eofWord matches a bare "EOF" so a word that merely contains the letters
+// ("thereof") does not read as a dropped connection.
+var eofWord = regexp.MustCompile(`\beof\b`)
+
 // isTransientError returns true for errors that are worth retrying
 // (rate limits, timeouts, connection resets, server errors). It prefers the
 // provider's structured status code and falls back to string matching for
 // stream-level and network errors that carry no HTTP status.
 func isTransientError(err error) bool {
 	if err == nil {
+		return false
+	}
+	// The endpoint took the request and never answered in time: it is being
+	// served, and a re-send is a second copy of the same work.
+	if provider.IsHeaderTimeout(err) {
 		return false
 	}
 	var apiErr *provider.APIError
@@ -5386,11 +6547,7 @@ func isTransientError(err error) bool {
 	msg := err.Error()
 	lower := strings.ToLower(msg)
 	// Rate limiting
-	if strings.Contains(lower, "rate limit") || strings.Contains(lower, "429") {
-		return true
-	}
-	// Server errors
-	if strings.Contains(lower, "500") || strings.Contains(lower, "502") || strings.Contains(lower, "503") || strings.Contains(lower, "504") {
+	if strings.Contains(lower, "rate limit") || transientStatusText.MatchString(lower) {
 		return true
 	}
 	// Connection-level issues. This arm is the fallback for failures that reach
@@ -5398,13 +6555,17 @@ func isTransientError(err error) bool {
 	// prose for a read that ended early. Keep it in step with
 	// describeStreamReadError: it renders io.EOF as "closed the connection
 	// mid-response", which matches none of the raw syscall wordings.
-	if strings.Contains(lower, "connection reset") || strings.Contains(lower, "eof") ||
+	if strings.Contains(lower, "connection reset") || eofWord.MatchString(lower) ||
 		strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") ||
 		strings.Contains(lower, "refused") || strings.Contains(lower, "temporary") ||
 		strings.Contains(lower, "closed the connection mid-response") ||
 		strings.Contains(lower, "no route to host") || strings.Contains(lower, "unreachable") ||
 		strings.Contains(lower, "broken pipe") || strings.Contains(lower, "connection aborted") ||
-		strings.Contains(lower, "network is down") || strings.Contains(lower, "connection closed") {
+		strings.Contains(lower, "network is down") || strings.Contains(lower, "connection closed") ||
+		// The idle watchdog's own wording: the connection went silent for a
+		// whole budget while producing nothing, so re-dispatching replays a
+		// request that cost no visible output — the retry is nearly free.
+		strings.Contains(lower, "no data received") || strings.Contains(lower, "appears stalled") {
 		return true
 	}
 	// Anthropic overloaded
@@ -5423,6 +6584,32 @@ func streamEventErr(evt provider.StreamEvent) error {
 		return evt.Err
 	}
 	return errors.New(evt.Error)
+}
+
+// isFreeAllowanceError reports whether err is the gateway refusing a model
+// whose free daily allowance is spent. It arrives as a 429, but no window of
+// minutes rolls it back — it refills with the UTC day — so retrying inside
+// the same day cannot get further and the mid-stream re-dispatch must not
+// treat it as a blip worth replaying.
+func isFreeAllowanceError(err error) bool {
+	var apiErr *provider.APIError
+	return errors.As(err, &apiErr) && apiErr.IsFreeAllowance()
+}
+
+// isRetriableStreamEvent reports whether a mid-stream error event is worth
+// re-dispatching. It consults both the structured error the provider attached
+// and the message text, because the two can disagree: an idle-watchdog stall
+// arrives carrying the context.Canceled the watchdog itself caused —
+// non-transient on identity — while the message says the connection went
+// silent, which is transient. A spent free allowance is the reverse: the
+// attached 429 must not be replayed even though its text contains the
+// transient-looking "429".
+func isRetriableStreamEvent(evt provider.StreamEvent) bool {
+	err := streamEventErr(evt)
+	if isFreeAllowanceError(err) {
+		return false
+	}
+	return isTransientError(err) || isTransientError(errors.New(evt.Error))
 }
 
 // isTransientNetErr reports whether err is a transport failure worth re-sending,

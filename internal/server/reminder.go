@@ -266,7 +266,9 @@ func (s *Server) deliverReminder(ctx context.Context, t timer.Timer) {
 	// Push first: between the push and the tracking the worst outcome is a
 	// reminder concluded twice; tracking first and missing the push could
 	// only lose it again.
-	lc.PushNotice(agent.Notice{Text: notice, Cause: agent.ReminderCause})
+	// Key is the reminder's stable identity (its timer ID): dedupes re-pushes of
+	// the same reminder (Text may change as the note or fire time is read).
+	lc.PushNotice(agent.Notice{Text: notice, Cause: agent.ReminderCause, Key: "reminder:" + t.ID})
 	if s.loopRunner != nil {
 		s.loopRunner.TrackBoardReport(lc, id, agent.BoardReport{
 			Text: notice,
@@ -307,7 +309,9 @@ func (s *Server) catchUpReminders(ctx context.Context, sessionID session.Session
 	var fallback []string
 	for _, t := range due {
 		notice := reminderNotice(t)
-		lc.PushNotice(agent.Notice{Text: notice, Cause: agent.ReminderCause})
+		// Key is the reminder's stable identity (its timer ID): dedupes re-pushes
+		// of the same reminder (Text may change as the note or fire time is read).
+		lc.PushNotice(agent.Notice{Text: notice, Cause: agent.ReminderCause, Key: "reminder:" + t.ID})
 		if s.loopRunner == nil {
 			// Defensive: no runner keeps a tracker, so nothing would ever
 			// conclude a tracked report and these rows would sit due forever.

@@ -22,7 +22,7 @@ func TestSubagentAgent_ReadOnlyDepth1(t *testing.T) {
 			t.Errorf("SubagentAgent must NOT have %q (read-only, depth-1 invariant)", forbidden)
 		}
 	}
-	for _, want := range []string{"read", "glob", "grep", "codebase_map"} {
+	for _, want := range []string{"read", "glob", "grep", "codebase_map", "view_image", "analyze_image", "analyze_video"} {
 		if !SubagentAgent.HasTool(want) {
 			t.Errorf("SubagentAgent should have investigation tool %q", want)
 		}
@@ -35,6 +35,21 @@ func TestSubagentAgent_ReadOnlyDepth1(t *testing.T) {
 	if got := GetAgent("subagent"); got.ID != "subagent" {
 		t.Errorf("GetAgent(\"subagent\").ID = %q, want \"subagent\"", got.ID)
 	}
+}
+
+// TestSubagentAgent_AnalyzeVideoIsOnTheFirstWire pins the wire half of the
+// video tool: the subagent never runs the intent matcher, so newTurnToolset
+// keeps its whole allowlist and analyze_video rides the first request. The
+// entry only matters if the model is actually offered it; the prompt names no
+// video tool because its sentence promises an on-demand arrival.
+func TestSubagentAgent_AnalyzeVideoIsOnTheFirstWire(t *testing.T) {
+	tt := newTurnToolset(SubagentAgent.Tools, SubagentAgent.canUpdateIntent())
+	for _, id := range tt.wireIDs() {
+		if id == "analyze_video" {
+			return
+		}
+	}
+	t.Errorf("analyze_video is in SubagentAgent.Tools but not on its first wire: %v", tt.wireIDs())
 }
 
 // TestRunTaskSession_ReturnsFinalTextAndCleansUp drives RunTaskSession end-to-end

@@ -2,8 +2,10 @@ package agent
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 
+	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
@@ -64,5 +66,20 @@ func TestClassifyInterruption_StreamReadFailures(t *testing.T) {
 				t.Errorf("Step = %d, want 3", got.Step)
 			}
 		})
+	}
+}
+
+// TestClassifyInterruption_RequestTimeout pins 408 alongside IsTransient: the
+// server timed out waiting, so resume (not a prompt/model change) is the fix.
+func TestClassifyInterruption_RequestTimeout(t *testing.T) {
+	got := classifyInterruption(&provider.APIError{Provider: "ogx", StatusCode: http.StatusRequestTimeout, Body: "request timeout"}, 2)
+	if got == nil {
+		t.Fatal("classifyInterruption returned nil for a 408 APIError")
+	}
+	if got.Reason != session.InterruptNetwork {
+		t.Errorf("Reason = %q, want %q", got.Reason, session.InterruptNetwork)
+	}
+	if !got.Resumable {
+		t.Error("Resumable = false, want true")
 	}
 }

@@ -32,6 +32,10 @@ type resetProvider struct {
 	silentClose bool
 	// err is the failure text; defaults to the real-world reset.
 	err string
+	// errObj is the structured error attached to the failure event, as the
+	// providers attach the Go error behind a read failure (e.g. the
+	// context.Canceled an idle watchdog causes when it fires).
+	errObj error
 }
 
 func (m *resetProvider) ID() string { return "mock-reset" }
@@ -74,7 +78,7 @@ func (m *resetProvider) StreamChat(ctx context.Context, req provider.StreamReque
 			if msg == "" {
 				msg = "stream read failed: read tcp [2409::1]:64593->[2606:4700::1]:443: read: connection reset by peer"
 			}
-			send(provider.StreamEvent{Type: provider.EventError, Error: msg})
+			send(provider.StreamEvent{Type: provider.EventError, Error: msg, Err: m.errObj})
 			return
 		}
 		if !send(provider.StreamEvent{Type: provider.EventTextDelta, Text: "the answer"}) {
@@ -282,6 +286,40 @@ func TestStreamClosedSilently_RetriesWhenNothingWasProduced(t *testing.T) {
 	}
 	if assistants[0].Error != nil {
 		t.Errorf("the surviving message should carry no error, got %q", *assistants[0].Error)
+	}
+}
+
+// An idle-watchdog stall that lands before any output is re-dispatched, even
+// though the attached error is the non-transient context.Canceled the
+// watchdog itself caused — the message says the connection went silent.
+func TestMidStreamReset_RetriesIdleStall(t *testing.T) {
+	p := &resetProvider{
+		resetsBeforeSuccess: 1,
+		err:                 "stream read failed: no data received for 2m0s, connection appears stalled",
+		errObj:              context.Canceled,
+	}
+	err, _, _ := runResetScript(t, p)
+
+	if err != nil {
+		t.Fatalf("an idle stall with zero output should be re-dispatched, got error: %v", err)
+	}
+	if p.calls != 2 {
+		t.Errorf("expected one re-dispatch after an idle stall, got %d calls", p.calls)
+	}
+}
+
+// A spent free allowance arriving mid-stream is not re-dispatched: no window
+// of minutes rolls it back, so replaying only burns the wait.
+func TestMidStreamReset_DoesNotRetryFreeAllowance(t *testing.T) {
+	free := &provider.APIError{Provider: "ogx", StatusCode: 429, Body: `{"free":true,"daily_used":10,"daily_limit":10,"daily_reset":1799999999}`}
+	p := &resetProvider{resetsBeforeSuccess: 1, err: free.Error(), errObj: free}
+	err, _, _ := runResetScript(t, p)
+
+	if err == nil {
+		t.Fatal("a spent free allowance must surface")
+	}
+	if p.calls != 1 {
+		t.Errorf("expected no re-dispatch for a spent free allowance, got %d calls", p.calls)
 	}
 }
 

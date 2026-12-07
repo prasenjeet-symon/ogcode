@@ -195,7 +195,7 @@ func TestStepReminder_TextAsksForAJudgement(t *testing.T) {
 // pinned in the same section that states the rule.
 func TestCompactContextPrompt_CarvesOutTheStepCheck(t *testing.T) {
 	p := compactContextPrompt()
-	for _, want := range []string{"Step check", "deliberately not a directive", "has stopped making progress"} {
+	for _, want := range []string{"Step check", "(Advisory)", "wrap up if the task is done or stalled"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("compactContextPrompt is missing %q", want)
 		}

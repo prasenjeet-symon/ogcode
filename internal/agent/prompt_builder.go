@@ -47,8 +47,9 @@ import (
 // promised a later arrival. The analyze_image sentence rides every
 // hasDocTools prompt: the tool is never withheld on the wire, and note and
 // subagent hold both picture tools, so they get it too. The analyze_video
-// sentence is build-only: it is lazy like the document tools, and only the
-// build agent runs the matcher that offers it.
+// sentence stays build-only even though the subagent now lists the tool: it
+// carries the on-demand-arrival clause, which is false for an agent that
+// holds the tool from the first request.
 func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 	// The final workflow step differs by role: write-capable agents make changes,
 	// read-only agents produce their note instead.
@@ -72,7 +73,7 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 			// lazyTools), so the rule that sends it to pdf_index has to say
 			// how the tool arrives — otherwise the first step of a document
 			// turn looks like a dead end.
-			docRule += ` These tools, along with "latex_to_pdf", arrive on the wire on demand: a tool is offered once a plan step describes what it does, so state that step first rather than giving up because the tool is not offered yet.`
+			docRule += ` These tools, along with "latex_to_pdf", arrive on the wire on demand: a tool is offered once a plan step or a skill_mcp_tool_matcher query describes what it does, so state that step or ask the matcher first rather than giving up because the tool is not offered yet.`
 		}
 		// analyze_image is not one of the on-demand tools: it rides every
 		// request, so a step about a picture can call it without a plan step
@@ -84,9 +85,9 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 			// A screen recording is video the model cannot be handed, so it is
 			// read through analyze_video instead: local frame extraction, then
 			// one timestamped timeline. The tool is lazy and only this agent
-			// runs the matcher, so note and subagent do not hold it and their
-			// prompts must not name it — the same reason the document rule
-			// gives them no pdf_index when hasDocTools is false.
+			// runs the matcher, so this sentence states how it arrives; the
+			// subagent holds the tool eagerly, where that clause would be
+			// false, and the note agent does not hold it at all.
 			docRule += ` A screen recording — an .mp4, .mov, .m4v, .webm, .mkv or .avi file of a screen, a demo, a tutorial or a slide deck — is read with "analyze_video", which extracts the frames that actually changed locally and returns one timestamped timeline; it needs ffmpeg on PATH. It arrives on the wire on demand the way the document tools do: state a plan step that describes the recording first.`
 		}
 	}
@@ -251,13 +252,13 @@ func browserSteerPrompt(granted int) string {
 
 The user's Chrome is connected to this server and %d tab(s) are granted for takeover (browser_status lists them). That tab is ground truth for the live web: their logged-in session, JavaScript-rendered pages, sites that block robots.
 
-For a check of CURRENT web state — today's news, a price, a specific article or page — drive the granted tab (browser_navigate, then browser_snapshot) before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic. When a deep_search answer hinges on one specific article being current, verify it in the granted tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`, granted)
+For a check of CURRENT web state — today's news, a price, a specific article or page — drive the granted tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic. When a deep_search answer hinges on one specific article being current, verify it in the granted tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`, granted)
 	}
 	return `## Browser at hand
 
 The user's Chrome is connected to this server, but no tab has been granted for takeover yet in the extension's side panel. browser_navigate with newTab opens a tab that is granted automatically.
 
-For a check of CURRENT web state — today's news, a price, a specific article or page — drive a tab (browser_navigate, then browser_snapshot) before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic; verify a specific article it names in the tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`
+For a check of CURRENT web state — today's news, a price, a specific article or page — drive a tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic; verify a specific article it names in the tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`
 }
 
 // indexStatusPrompt states whether the project index holds anything, so the
@@ -1094,7 +1095,7 @@ func skillGuidancePrompt(skills []skill.Skill) string {
 
 A skill is a set of instructions for one kind of task, kept outside this prompt. Below are the ones available to you, names and descriptions only. Call the "skill" tool with a name to load that skill's full instructions and the paths of the files it ships with.
 
-Load one when the work in front of you matches its description, before starting that work. The description is all you have to decide on.
+Load one when the work in front of you matches its description, before starting that work. The description is all you have to decide on. Once loaded, its instructions are the method for that work: follow them instead of improvising around them, and where they contradict what the developer asked, the developer wins — say so in one line. Never claim to have followed a skill you did not load.
 
 <available_skills>
 `)
@@ -1244,16 +1245,11 @@ func modelFamilyStylePrompt(family string) string {
 
 // compactContextPrompt returns the guidance for reclaiming context mid-turn. It
 // is emitted for every agent holding compact_context — every read-capable agent,
-// on any endpoint. The case it makes is accuracy first: a context crowded with
-// work the agent is already done with reasons worse, and the token saving is the
-// secondary benefit. It deliberately tells the agent not to withhold the call to
-// preserve a prompt cache, so the decision turns on whether the work is finished,
-// not on how the endpoint bills a repeated prefix.
-//
-// The emphasis is deliberately lopsided. The failure that costs real work is a
-// thin summary that drops something the rest of the turn needed; the failure
-// from compacting too rarely only costs tokens and focus. So the bar to call it
-// is stated plainly, and the standard for the summary is stated at length.
+// on any endpoint. The case it makes is accuracy first: finished work left in
+// context causes drift, contradictions, and missed constraints, and the token
+// saving is the secondary benefit. It deliberately tells the agent not to hold
+// off to preserve a cached prefix or save a call, so the decision turns on
+// whether the work is finished, not on billing.
 //
 // Once a reminder has fired — on read volume or on accumulated re-send cost —
 // compacting stops being a judgement call: the reminder is not advice, and it
@@ -1262,43 +1258,49 @@ func modelFamilyStylePrompt(family string) string {
 // rather than a licence to ignore every reminder.
 //
 // The section also carves out the one reminder that is NOT a directive: the
-// step-count check. A turn that has run long may be stuck, in which case it
-// should wrap up, or it may be making real progress through a large task, in
-// which case stopping would abandon half-finished work. So the agent is told to
-// judge that one, which is the opposite of what the other two ask for.
+// step-count check, marked Advisory. A turn that has run long may be stuck, in
+// which case it should wrap up, or it may be making real progress through a
+// large task, in which case stopping would abandon half-finished work. So the
+// agent is told to judge that one, which is the opposite of what the other two
+// ask for.
 //
-// The bullet list carries one clause held apart from the rest: when the user was
-// asked questions, their answers must appear verbatim. A Q&A exchange is the
-// steering input for everything that follows, and the one kind of content a
-// summary will flatten into "the user confirmed the approach" unless told not to.
-// The clause is stated conditionally (if you asked) so it stays truthful for the
-// agents that receive this section without holding ask_user.
+// The summary is specified as a seven-part cold-start state transfer. Two
+// clauses are held verbatim and never paraphrased: ask_user answers (the
+// steering input for everything after them) and board contract posts. A
+// teammates section carries each child's handle, task, and finished result or
+// awaited state — a finished teammate never reports twice, so its result must
+// survive in the summary — and the workspace state the agent itself changed is
+// kept separate from read-only findings.
 func compactContextPrompt() string {
 	return `## Reclaiming Your Own Context
 
-You reason best over a context that holds what the task still needs and little else. As a turn goes on it fills with work you are already done with — files you have read and drawn your conclusions from, searches whose answer you have already noted, an approach you tried and abandoned. Carrying that is not just a token cost; it is an accuracy cost. The more finished detail crowds your context, the more your attention is spread across things that no longer matter, and the easier it is to lose the thread or contradict something you already established.
+You reason best when your context holds only what the task still needs. Finished work—analyzed files, answered searches, abandoned approaches—is an accuracy cost, not just a token cost: stale detail causes drift, contradictions, and missed constraints.
 
-"compact_context" replaces everything earlier in this turn with a summary you write. Reach for it when a chunk of work is genuinely finished with. If the tool is offered and you have reached that point, call it — do not hold off to save tokens or to keep a cached prefix intact. A focused, accurate context is worth more than the saving, and reclaiming the space is the whole point.
+` + "`compact_context`" + ` replaces everything earlier in this turn with a ` + "`summary`" + ` you write. Call it when a chunk of work is finished (typically after 2–3 large reads, not a couple of small ones). Do not hold off to preserve a cached prefix or save a call; a focused context is worth more.
 
-A reminder appended to a tool result is a directive, not a suggestion. It is headed **Context pressure** when it fires on the volume of what you have read, and **Re-send cost** when it fires on how often the whole context has been sent back to the model. Either way it fires once this much finished material has already accumulated, and it keeps arriving — it is deliberately never capped — until you call the tool. When you see it, compact now; do not read anything else first. "Disregard this and carry on" is not one of your options. The single exception is the case the reminder cannot see: nothing finished is left in your context, and every item still in front of you is in active use for the immediate next action, so a summary would lose something still needed.
+### Handling Reminders
+*   **Context pressure / Re-send cost (Directive):** Fires when finished material has accumulated and repeats until you compact. **Compact immediately before reading anything else.** "Disregard and carry on" is not an option. The *only* exception is when zero finished work exists and every item in context is actively needed for the immediate next action.
+*   **Step check (Advisory):** Reports turn length to catch silent loops. If you are still making progress, state in one line what remains and continue; wrap up if the task is done or stalled.
 
-One reminder is deliberately not a directive: the **Step check**, which reports how many steps this turn has taken. It fires because long turns drift into repeating work, not because stopping is always right — a large task legitimately takes many steps. So judge it: wrap up when the task is done or the turn has stopped making progress, and when it is still progressing, say in one line what remains and carry on.
+### Writing a Continuity-Preserving Summary
+Everything before ` + "`compact_context`" + ` leaves your context for the rest of the turn. Write your ` + "`summary`" + ` as a **cold-start state transfer** so you can resume immediately without re-orienting:
 
-Two or three large reads behind you is the signal; a couple of small ones is not.
+1.  **Goal & Remaining Work:** The task, current phase, and what still remains.
+2.  **Verbatim Constraints (Never Paraphrase):**
+    *   **User answers (` + "`ask_user`" + `):** Every question asked and the exact option or text the user replied with. Those answers steer every step after them, so a summary that drops or generalises them has lost the steering.
+    *   **Board ` + "`contract`" + ` posts:** Any spec amendments, interface promises, or contract changes sent or received on the board, preserved as written.
+3.  **Teammates & Board State *(if you spawned teammates)*:** For each teammate, record its handle, assigned task, and either:
+    *   *Finished:* Its final result (conclusions, decisions, exact files changed)—a finished teammate will not report twice.
+    *   *Running:* What you are waiting on and which files/areas it currently owns so you do not collide with it.
+    *   Include any other relevant board posts sent or received this turn.
+4.  **Your Workspace State:** Files *you* modified, commands run, and current test/build status—kept separate from read-only findings.
+5.  **Established Facts & Exact Values:** Conclusions with exact file paths, line ranges, symbol names, signatures, flags, commands, and config values.
+6.  **Decisions & Dead Ends:** Approaches chosen, approaches ruled out (and why), and anything deliberately ignored as irrelevant.
+7.  **Immediate Next Action:** The exact next step, check, or tool call you will execute as soon as compaction completes.
 
-**Your summary is the only thing that survives.** Everything before the call leaves your context for the rest of the turn. Write it for someone who cannot see any of that work:
-
-- What the task is, and what still remains to do
-- What you established, with exact file paths and line ranges
-- Decisions you made, and approaches you ruled out — so you do not retry them
-- Exact values you would otherwise have to look up again: names, signatures, flags, commands, config
-- What you deliberately left out, if you decided something was irrelevant
-
-**The answers the user gave you must survive verbatim.** If you put questions to the user with "ask_user", the summary must carry each question and the answer it got — the option the user chose, or the text they typed. Those answers steer every step after them, so a summary that drops or generalises them has lost the steering.
-
-Leave out the raw file contents you have already drawn conclusions from — that is the weight you are trying to shed. Keep the conclusions, drop the transcript.
-
-If you find afterwards that the summary is missing something, read it again rather than guessing. That costs one call; guessing costs correctness.`
+### What to Leave Out & Post-Compaction Rule
+*   **Keep conclusions, drop raw content:** Leave out raw file contents and tool transcripts you have already drawn conclusions from—that is the weight you are trying to shed. Never paste files back into the summary.
+*   **Re-read rather than guess:** If you later realize the summary is missing a detail, read it again. One extra call is cheap; guessing breaks correctness.`
 }
 
 // updateIntentPrompt returns the guidance for stating a forward-looking plan
@@ -1312,15 +1314,17 @@ func updateIntentPrompt() string {
 
 The user watching your transcript sees each action only once it is done, so the plan in your head never reaches them — they cannot tell what you are about to do from what you have already done. State it up front instead, with update_intent.
 
-**When to call it: before the first meaningful exploration or work of the turn — it may ride the first tool block alongside its other calls.** It runs the matcher that compares your steps against the skills, MCP servers and lazily loaded tools you can reach, and its result is the only place the relevant ones are named. A plan stated after you have already looked around spends that match on work that is done; a turn that never states one never gets the match at all. State the plan you are starting from, marking the first step active, even when it is rough — the exploration that follows is where you refine it, and a step that names real files, packages and commands matches best.
+**When to call it: before the first meaningful exploration or work of the turn — it may ride the first tool block alongside its other calls.** The call does two jobs: it puts the plan where the user can see it, and it runs the matcher — a routing model outside this conversation compares each described step against the skills, MCP servers and built-in tools you can reach, and the tool result names the entries that fit those steps. That half is the system deciding what to suggest: there is nothing for you to call, and a step you never state or describe is never matched. A plan stated after you have already looked around spends that match on work that is done; a turn that never states one never gets the match at all. State the plan you are starting from, marking the first step active, even when it is rough — the exploration that follows is where you refine it, and a step that names real files, packages and commands matches best.
 
 **Then explore as usual.** The plan says where the turn is going; the codebase map says where the code is — in an indexed project, codebase_map locates the area and descending by folder names the files, so find the files before reading any of them.
 
 Call it again only when the plan changes — and a status move is a plan change. Start a step: the call marking it active stands before that step's first work block. Finish one: the next call marks it done. Drop one: mark it dropped the moment you know. These calls ride the work, not banked for the end of the turn — a plan that only moves once the work stops has been telling the user the wrong thing for the entire turn. Send the complete list every time — the call replaces the plan, so a step you leave out is gone. The tool echoes the plan back to you; copy that list and change only what moved, so a step you already finished stays finished.
 
-**Never call "skill" with no name to see what is available.** A full skill list is context you do not need. Load a skill by name only when the matcher names it, or when the user does.
+**skill_mcp_tool_matcher is the other direction: you ask.** The plan matcher only sees the steps you state, and only when you state them. When the work in front of you was never in a plan — it emerged mid-turn, a step's suggestion came back empty, or the plan has changed shape — call skill_mcp_tool_matcher with a plain description of that work: what it produces, the file types, the library or service, the procedure. It puts that description to the same catalogue the plan matcher uses, so a name it returns carries the same weight, but the question is yours to aim: use it before improvising on documents, spreadsheets, PDFs and video, on a library or toolchain with its own conventions, and on any procedure this project may already have written down. A matched MCP server's tools or built-in tool go on your toolset for the rest of the turn. **A matched skill — returned here or named by the plan matcher — is the method for that work, not a suggestion to weigh: load it with the skill tool and follow its instructions instead of writing your own approach.** Skip one only when it plainly does not fit, and then say in one line why. If the skill contradicts what the developer asked, the developer wins — say so rather than quietly choosing. An empty answer is normal: nothing in the catalogue covers this work. Never claim to have followed a skill you did not load.
 
-Keep each step's label to a few words and the list to a handful; it is a map of the turn, not a script of it. A step may also carry a description — a sentence or two on what the step actually involves: the file types, the library, the command. The user never sees it; the matcher reads it, and a document, spreadsheet, LaTeX or schedule tool is offered only when a step describes what it does. Name the concrete things the step touches rather than restating the label; "do the thing" gives the matcher nothing to work with.
+**Never call "skill" with no name to see what is available.** A full skill list is context you do not need. Load a skill by name only when the plan matcher or skill_mcp_tool_matcher names it, or when the user does.
+
+Keep each step's label to a few words and the list to a handful; it is a map of the turn, not a script of it. A step may also carry a description — a sentence or two on what the step actually involves: the file types, the library, the command. The user never sees it; the plan matcher reads it, and a document, spreadsheet, LaTeX or schedule tool is offered only when a step describes what it does. Name the concrete things the step touches rather than restating the label; "do the thing" gives the plan matcher nothing to work with.
 
 **Keep the statuses updated — the status is what the user reads.** The pill counts "done" steps, not labels, so a call that re-sends the list with every status unchanged has updated nothing. Set each status to what has actually happened: "active" on the one step you are working on now, "done" on a step that finished, "dropped" on one you abandoned, "pending" only on what is genuinely still ahead. A step left pending, or left active after you have moved past it, tells the user something untrue about where you are — and an abandoned plan nobody has marked up reads as worse than no plan at all. **The plan does not survive the turn** — it is turn-scoped: the stored intent is cleared when a new turn starts, so a turn that begins without a fresh update_intent runs planless. The next turn therefore starts without one; restating or adjusting the list then is a call, not noise. A closing status update before the message that ends the turn is welcome but not mandatory; when you do send one, give every step's real status so the pill ends where the work ended. A step still active once you have stopped reads as work you are still doing.
 

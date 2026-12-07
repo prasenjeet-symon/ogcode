@@ -71,7 +71,7 @@ func (t ProjectMemoryRecallTool) Execute(ctx context.Context, args json.RawMessa
 
 	// Wait for any in-flight summary write for this project, then delegate.
 	if t.Barrier != nil {
-		t.Barrier.Wait(projectID)
+		t.Barrier.Wait(ctx, projectID)
 	}
 	title := "Project Memory Recall"
 	slog.Info("project_memory_recall delegating to recall agent",

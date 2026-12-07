@@ -79,8 +79,6 @@ func Write(projectDir string, meta Meta, body string) (string, error) {
 	if created.IsZero() {
 		created = time.Now()
 	}
-	path := uniquePath(dir, Filename(created, meta.SessionID, meta.Title))
-
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "title: %s\n", yamlString(meta.Title))
@@ -92,28 +90,45 @@ func Write(projectDir string, meta Meta, body string) (string, error) {
 	b.WriteString(strings.TrimRight(body, "\n"))
 	b.WriteString("\n")
 
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+	path, err := writeUnique(dir, Filename(created, meta.SessionID, meta.Title), []byte(b.String()))
+	if err != nil {
 		return "", fmt.Errorf("memfile: write summary: %w", err)
 	}
 	return path, nil
 }
 
-// uniquePath returns base under dir, or base with a numeric suffix if a file of
-// that name already exists — two turns can complete within the same second.
-func uniquePath(dir, base string) string {
-	path := filepath.Join(dir, base)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return path
-	}
+// writeUnique writes data to base under dir, bumping a numeric suffix until it
+// finds a name no file holds, and returns the path it used. It creates each
+// candidate with O_CREATE|O_EXCL so two detached memory-write goroutines that
+// resolve the same name cannot clobber each other: the loser of the race sees
+// EEXIST and tries the next suffix, rather than both writing the same path. The
+// previous stat-then-write split left that TOCTOU gap open.
+func writeUnique(dir, base string, data []byte) (string, error) {
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
-	for i := 2; i < 1000; i++ {
-		candidate := filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, i, ext))
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate
+	for i := 0; i < 1000; i++ {
+		candidate := filepath.Join(dir, base)
+		if i > 0 {
+			candidate = filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, i+1, ext))
 		}
+		f, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", err
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil {
+			return "", werr
+		}
+		if cerr != nil {
+			return "", cerr
+		}
+		return candidate, nil
 	}
-	return path // give up de-duping; overwrite rather than loop forever
+	return "", fmt.Errorf("memfile: no free filename for %q after 1000 tries", base)
 }
 
 // yamlString renders a value as a safe double-quoted YAML scalar.

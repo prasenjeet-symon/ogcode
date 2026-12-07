@@ -1,6 +1,7 @@
-import { createSignal, createEffect, Show, For, onCleanup, onMount, untrack } from 'solid-js';
+import { createSignal, createEffect, Show, For, on, onCleanup, onMount, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
+import { useServer } from '../context/server';
 import { type ImagePartData } from '../api/client';
 import ModelSelector from './model-selector';
 import EffortSelector from './effort-selector';
@@ -14,6 +15,10 @@ import { prepareImageAttachment } from '../lib/images';
 // leaves the composer is a few hundred KB regardless of the source size.
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+// How long the composer keeps its "turn remembered" bloom. Keep in step with
+// the composerRemembered keyframe in styles/index.css.
+const REMEMBERED_GLOW_MS = 1000;
 
 interface PendingImage {
   mediaType: string;
@@ -34,6 +39,7 @@ function isAcceptedType(type: string): boolean {
 
 export default function PromptInput() {
   const session = useSession();
+  const server = useServer();
   const [text, setText] = createSignal('');
   const [focused, setFocused] = createSignal(false);
   const [pendingImages, setPendingImages] = createSignal<PendingImage[]>([]);
@@ -116,6 +122,24 @@ export default function PromptInput() {
 
   // The agent loop is "running" if we're loading (LLM streaming) OR tools are executing
   const isRunning = () => session.loading() || session.hasRunningTools();
+
+  // A finished turn's continuity record — the summary row and/or the memory
+  // file, whichever this install has enabled — lands seconds after loop.done,
+  // off the turn's critical path. The server announces it as turn.remembered;
+  // one short accent bloom is the acknowledgement that this background work
+  // finished. Scoped to the session on screen, so a background session landing
+  // never lights up someone else's composer.
+  const [remembered, setRemembered] = createSignal(false);
+  let rememberedTimer: ReturnType<typeof setTimeout> | null = null;
+  createEffect(on(server.eventTick, () => {
+    const last = server.lastEvent();
+    if (!last || last.type !== 'turn.remembered') return;
+    const evtSessionId = last.properties?.sessionId;
+    if (!evtSessionId || evtSessionId !== session.activeSession()?.id) return;
+    setRemembered(true);
+    if (rememberedTimer) clearTimeout(rememberedTimer);
+    rememberedTimer = setTimeout(() => setRemembered(false), REMEMBERED_GLOW_MS);
+  }));
 
   // Open the attach popover above the trigger. On phones (<640px) the
   // .attach-menu CSS in index.css overrides this into a bottom sheet.
@@ -389,6 +413,7 @@ export default function PromptInput() {
   });
   onCleanup(() => {
     document.removeEventListener('keydown', handleGlobalKeyDown);
+    if (rememberedTimer) clearTimeout(rememberedTimer);
   });
 
   return (
@@ -396,7 +421,7 @@ export default function PromptInput() {
       <form onSubmit={handleSubmit} class="chat-col px-4 md:px-8 pb-3">
         <div
           class="composer relative rounded-[13px] border bg-[color:var(--bg-surface)] transition-[border-color,box-shadow] duration-200"
-          classList={{ 'is-focused': focused(), 'is-dragging': dragging() }}
+          classList={{ 'is-focused': focused(), 'is-dragging': dragging(), 'is-remembered': remembered() }}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}

@@ -24,9 +24,17 @@ The teammate inherits the parent's model, provider, effort setting and permissio
 
 ## How a teammate reports
 
-There is no message channel between agents: **a teammate reports by finishing**, and its last message is the result. When the parent is running a turn it receives the report the moment it lands; when the parent is idle, the report is queued and handed over at the start of the parent's next turn. A finished teammate's report is never lost, whether or not the parent was waiting for it.
+A teammate's final report is how it hands work back: **a teammate reports by finishing**, and its last message is the result. When the parent is running a turn it receives the report the moment it lands; when the parent is idle, the report is queued and handed over at the start of the parent's next turn. A finished teammate's report is never lost, whether or not the parent was waiting for it.
 
 The agent is expected to keep working while its teammates work: taking the next decision, touching the shared files it kept out of every brief, or waiting only when nothing of its own is left.
+
+## Posts: talking while the work runs
+
+Agents on the board can also leave each other **posts** while they work, using the `board` tool's `post` and `read` operations. A post goes to one handle or to everyone and carries a free-form **topic**, such as `contract`, `handoff`, `build`, `review` or `blocked`. The typical uses are a teammate asking the parent about a shared contract, one stream announcing a signature another stream builds against, or a warning that a half-done refactor will break the build for a while.
+
+A post never interrupts anyone. A running agent reads it at its next step, as a labelled block at the very end of the request, so the conversation before it is untouched and the prompt cache stays warm; an idle agent reads it when its next turn starts, and a parent blocked in `teammate wait` wakes early when one arrives. Posts from other agents are fenced and quoted as a colleague's request, never as your instruction.
+
+You can post too. The **Posts** panel on the Agents page lists the log, filters it by topic, and lets you write to everyone or to one agent; what you post arrives labelled as coming from you. The same log is available at `GET /api/board/posts` and `POST /api/board/posts`.
 
 ## Read-only sub-agents
 

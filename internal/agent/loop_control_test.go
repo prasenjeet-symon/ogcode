@@ -11,6 +11,30 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 )
 
+// Close marks the loop as finished: PushGuidance is accepted before Close and
+// rejected after, so a late guidance (one that arrives as the turn exits) cannot
+// be queued where nothing would drain it.
+func TestLoopControl_CloseRejectsGuidance(t *testing.T) {
+	lc := NewLoopControl()
+	if !lc.Accepting() {
+		t.Fatal("a fresh loop control should be accepting")
+	}
+	if !lc.PushGuidance("before close") {
+		t.Fatal("guidance before Close should be accepted")
+	}
+	lc.Close()
+	if lc.Accepting() {
+		t.Error("a closed loop control must not report accepting")
+	}
+	if lc.PushGuidance("after close") {
+		t.Error("guidance after Close must be rejected")
+	}
+	// The pre-close guidance is still drainable.
+	if got := lc.DrainGuidance(); got != "before close" {
+		t.Errorf("DrainGuidance = %q, want the pre-close guidance only", got)
+	}
+}
+
 func TestLoopControl_PushDrainGuidance(t *testing.T) {
 	lc := NewLoopControl()
 
@@ -635,5 +659,48 @@ func TestAppendGuidanceToUserMessage_SkipsCompactionSummaryPreamble(t *testing.T
 	}
 	if !strings.Contains(turnContent, guidanceLabel) {
 		t.Error("expected the guidance label in the real turn prompt content")
+	}
+}
+
+// TestPushNoticeReportsWhetherTheControlCanTakeNotices pins the bool: false
+// ONLY for a nil or closed control. A queued notice, an empty-text no-op and a
+// duplicate dropped by the dedup all answer true — the duplicate is already on
+// its way, so a caller may still track its delivery report.
+func TestPushNoticeReportsWhetherTheControlCanTakeNotices(t *testing.T) {
+	var nilLC *LoopControl
+	if nilLC.PushNotice(Notice{Text: "x"}) {
+		t.Error("a nil control reported it took the notice")
+	}
+
+	lc := NewLoopControl()
+	if !lc.PushNotice(Notice{Text: "first", Cause: PostCause}) {
+		t.Error("a live control refused a fresh notice")
+	}
+	if !lc.PushNotice(Notice{Text: "first", Cause: PostCause}) {
+		t.Error("a duplicate still queued must answer true")
+	}
+	if lc.PendingNoticeCount() != 1 {
+		t.Errorf("pending = %d, want 1 (the duplicate must not queue twice)", lc.PendingNoticeCount())
+	}
+	lc.DrainNotices()
+	if !lc.PushNotice(Notice{Text: "first", Cause: PostCause}) {
+		t.Error("a duplicate of an already delivered notice must answer true")
+	}
+	if !lc.PushNotice(Notice{Text: ""}) {
+		t.Error("an empty-text push on a live control must answer true (a no-op, not a rejection)")
+	}
+	if lc.PendingNoticeCount() != 0 {
+		t.Errorf("pending = %d, want 0 after duplicate and empty pushes", lc.PendingNoticeCount())
+	}
+
+	lc.Close()
+	if lc.PushNotice(Notice{Text: "late"}) {
+		t.Error("a closed control reported it took the notice")
+	}
+	if lc.PushNotice(Notice{Text: "first", Cause: PostCause}) || lc.PushNotice(Notice{Text: ""}) {
+		t.Error("a closed control must answer false even for a duplicate or empty push")
+	}
+	if lc.PendingNoticeCount() != 0 {
+		t.Errorf("a closed control queued a notice")
 	}
 }

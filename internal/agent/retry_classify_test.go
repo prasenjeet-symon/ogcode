@@ -142,14 +142,13 @@ func TestIsTransientError_ProviderProse(t *testing.T) {
 		}
 	}
 
-	// The idle watchdog firing is deliberately NOT transient. It means the
-	// connection went silent for a whole budget, and re-dispatching would buy
-	// another full budget of silence — up to maxMidStreamRetries of them, 30
-	// minutes on the buffered budget, before the user learns anything at all.
-	// A stall is surfaced so the answer can be to raise OGCODE_STREAM_IDLE_TIMEOUT.
+	// The idle watchdog firing IS transient: the connection went silent while
+	// producing nothing, so re-dispatching replays a request that cost no
+	// visible output. A stall that keeps recurring exhausts the run-wide
+	// mid-stream budget and surfaces as a resumable network interruption.
 	stalled := "stream read failed: no data received for 10m0s, connection appears stalled"
-	if isTransientError(errors.New(stalled)) {
-		t.Error("an idle-watchdog stall must not be auto-retried")
+	if !isTransientError(errors.New(stalled)) {
+		t.Error("an idle-watchdog stall should be auto-retried")
 	}
 }
 
@@ -170,5 +169,124 @@ func TestStreamEventErr(t *testing.T) {
 	}
 	if !isTransientError(got) {
 		t.Error("an overloaded provider message should still classify as transient")
+	}
+}
+
+// TestIsTransientError_ServerStatuses pins the text fallback for server
+// failures that carry no structured status. The structured APIError path
+// treats every 5xx but 501/505 as transient; these cover the string-only cases
+// and must agree with it. 501 and 505 describe the endpoint, not the moment, so
+// re-sending them only repeats the refusal.
+func TestIsTransientError_ServerStatuses(t *testing.T) {
+	for _, code := range []string{"500", "502", "503", "504", "506", "507", "508", "529"} {
+		if !isTransientError(errors.New("provider failed with status " + code)) {
+			t.Errorf("status %s should be transient via fallback", code)
+		}
+	}
+	for _, code := range []string{"501", "505"} {
+		if isTransientError(errors.New("provider failed with status " + code)) {
+			t.Errorf("status %s should not be retried", code)
+		}
+	}
+}
+
+// TestIsRetriableStreamEvent covers the mid-stream re-dispatch gate: both the
+// attached error and the message text classify, because the two can disagree.
+func TestIsRetriableStreamEvent(t *testing.T) {
+	// The idle watchdog cancels the request context itself, so the attached
+	// error is a non-transient context.Canceled while the message says the
+	// connection went silent. The text is what makes it retriable.
+	stalled := provider.StreamEvent{
+		Type:  provider.EventError,
+		Error: "stream read failed: no data received for 2m0s, connection appears stalled",
+		Err:   context.Canceled,
+	}
+	if !isRetriableStreamEvent(stalled) {
+		t.Error("an idle-watchdog stall with zero output should be re-dispatched")
+	}
+
+	// A spent free allowance is the reverse: the attached 429 must not be
+	// replayed even though its text contains the transient-looking "429".
+	free := &provider.APIError{Provider: "ogx", StatusCode: 429, Body: `{"free":true,"daily_used":10,"daily_limit":10,"daily_reset":1799999999}`}
+	freeEvt := provider.StreamEvent{Type: provider.EventError, Error: free.Error(), Err: free}
+	if isRetriableStreamEvent(freeEvt) {
+		t.Error("a spent free allowance must not be re-dispatched")
+	}
+
+	reset := provider.StreamEvent{Type: provider.EventError, Error: "stream read failed: read: connection reset by peer"}
+	if !isRetriableStreamEvent(reset) {
+		t.Error("a connection reset should be re-dispatched")
+	}
+
+	fatal := provider.StreamEvent{Type: provider.EventError, Error: "invalid request: unknown model"}
+	if isRetriableStreamEvent(fatal) {
+		t.Error("a non-transient error must not be re-dispatched")
+	}
+}
+
+// TestMidStreamBackoff_HonorsRetryAfter pins the wait before a mid-stream
+// re-dispatch: linear by default, the server's Retry-After when present,
+// clamped to the same ceiling either way.
+func TestMidStreamBackoff_HonorsRetryAfter(t *testing.T) {
+	if got := midStreamBackoff(2, 0); got != 2*midStreamBackoffStep {
+		t.Errorf("default backoff = %v, want %v", got, 2*midStreamBackoffStep)
+	}
+	if got := midStreamBackoff(1, time.Second); got != time.Second {
+		t.Errorf("Retry-After backoff = %v, want 1s", got)
+	}
+	// A Retry-After is the server's own window: it is honored far past the
+	// schedule's 3 s ceiling, up to the loop-wide cap.
+	if got := midStreamBackoff(1, 30*time.Second); got != 30*time.Second {
+		t.Errorf("long Retry-After backoff = %v, want 30s", got)
+	}
+	if got := midStreamBackoff(1, time.Hour); got != maxRetryBackoff {
+		t.Errorf("clamped backoff = %v, want %v", got, maxRetryBackoff)
+	}
+	if got := midStreamBackoff(100, 0); got != midStreamMaxBackoff {
+		t.Errorf("runaway linear backoff = %v, want %v", got, midStreamMaxBackoff)
+	}
+}
+
+// TestJitterBackoff pins the two jitter shapes: our own schedule gets equal
+// jitter (never below half, never above the base), while a wait the server asked
+// for only ever grows, by at most 20%.
+func TestJitterBackoff(t *testing.T) {
+	base := 10 * time.Second
+	for i := 0; i < 500; i++ {
+		if got := jitterBackoff(base, false); got < base/2 || got > base {
+			t.Fatalf("own-schedule jitter %v outside [%v, %v]", got, base/2, base)
+		}
+		if got := jitterBackoff(base, true); got < base || got > base+base/5 {
+			t.Fatalf("server-asked jitter %v outside [%v, %v]", got, base, base+base/5)
+		}
+	}
+	if got := jitterBackoff(0, true); got != 0 {
+		t.Errorf("zero wait jittered to %v", got)
+	}
+}
+
+// TestIsTransientError_TextFallback pins the prose matcher: a status code counts
+// only as a whole number, and a header timeout is never retried.
+func TestIsTransientError_TextFallback(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want bool
+	}{
+		{"upstream said 503 service unavailable", true},
+		{"upstream said 429", true},
+		{"request used 4500 tokens of 8192", false},
+		{"listening on port 15001", false},
+		{"HTTP 501 not implemented", false},
+		{"unexpected EOF", true},
+		{"rejected thereof", false},
+	}
+	for _, c := range cases {
+		if got := isTransientError(errors.New(c.msg)); got != c.want {
+			t.Errorf("isTransientError(%q) = %v, want %v", c.msg, got, c.want)
+		}
+	}
+	hdr := fmt.Errorf("send request: %w", errors.New("net/http: timeout awaiting response headers"))
+	if isTransientError(hdr) {
+		t.Error("a header timeout must not be retried: the request is being served")
 	}
 }
