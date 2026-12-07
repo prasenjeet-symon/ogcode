@@ -76,8 +76,8 @@ func videoTestExtractor(t *testing.T, calls *int) func(context.Context, VideoExt
 			SampleFPS:        opts.SampleFPS,
 			MaxFrames:        opts.MaxFrames,
 			FocusFrames:      opts.FocusFrames,
-		SegmentStartSec:  opts.SegmentStart,
-		SegmentEndSec:    opts.SegmentEnd,
+			SegmentStartSec:  opts.SegmentStart,
+			SegmentEndSec:    opts.SegmentEnd,
 			Sampled:          126,
 			Kept:             len(frames),
 			Dropped:          120,
@@ -508,8 +508,10 @@ func TestAnalyzeVideoToolFailuresAreErrors(t *testing.T) {
 	}
 
 	empty := AnalyzeVideoTool{
-		Run:     (&videoRunCounter{}).run,
-		Extract: func(context.Context, VideoExtractOptions) (*VideoManifest, error) { return &VideoManifest{Source: "x"}, nil },
+		Run: (&videoRunCounter{}).run,
+		Extract: func(context.Context, VideoExtractOptions) (*VideoManifest, error) {
+			return &VideoManifest{Source: "x"}, nil
+		},
 	}
 	if _, err := empty.Execute(context.Background(), videoTestArgs(t, name, "describe", "", false), in); err == nil {
 		t.Error("empty extraction was success text, want a real error")

@@ -98,6 +98,7 @@ export default function GeneralSettings() {
         </Row>
       </Group>
 
+
       <CatalogueGroup hide={hide} />
 
       <Group

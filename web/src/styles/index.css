@@ -172,6 +172,19 @@
   --link:           #ffb38a;
   --link-hover:     #ffc9a8;
 
+  /* Syntax inks for inline code — the same groups the fenced blocks get from
+     github-dark-dimmed, exposed as tokens so the light block can restate them. */
+  --syntax-key:     #f47067;
+  --syntax-str:     #96d0ff;
+  --syntax-num:     #6cb6ff;
+  --syntax-fn:      #dcbdfb;
+  --syntax-var:     #6cb6ff;
+  --syntax-path:    #f69d50;
+  --syntax-cmd:     #f69d50;
+  --syntax-flag:    #6cb6ff;
+  --syntax-attr:    #f69d50;
+  --syntax-prop:    #6cb6ff;
+
   /* Radius ladder — one reduction of ~1/3 from the original 6/10/14/18 px
      (the UI read too round). Every `rounded-*` utility resolves to these
      variables, so the whole system moves with one edit. --radius-2xl pins the
@@ -283,6 +296,18 @@
   --doc-fg:         #3f3f46;
   --link:           #a35200; /* 4.62:1 on #e9e9ee — was 4.28:1 */
   --link-hover:     #9a3412;
+
+  /* GitHub's light token palette, matching the .hljs restatement below. */
+  --syntax-key:     #cf222e;
+  --syntax-str:     #0a3069;
+  --syntax-num:     #0550ae;
+  --syntax-fn:      #7c3aed; /* 5.01:1 on --bg-overlay #f0f0f3 */
+  --syntax-var:     #0550ae;
+  --syntax-path:    #953800;
+  --syntax-cmd:     #953800;
+  --syntax-flag:    #0550ae;
+  --syntax-attr:    #953800;
+  --syntax-prop:    #0550ae;
 
   /* Zinc ramp inverted: the app's utilities assume light-on-dark steps, so on
      a light surface a low zinc index has to read dark. */
@@ -759,6 +784,21 @@ textarea.auto-resize {
   display: inline;
 }
 
+/* Inline-code token inks (lib/inline-code.ts). Kept on the code element's own
+   rules so a backticked identifier and the same line inside a fence read as one
+   system; plain words carry no span and keep the code's base ink. */
+.prose-chat code .ic-key  { color: var(--syntax-key); }
+.prose-chat code .ic-str  { color: var(--syntax-str); }
+.prose-chat code .ic-num  { color: var(--syntax-num); }
+.prose-chat code .ic-fn   { color: var(--syntax-fn); }
+.prose-chat code .ic-var  { color: var(--syntax-var); }
+.prose-chat code .ic-path { color: var(--syntax-path); }
+.prose-chat code .ic-cmd  { color: var(--syntax-cmd); }
+.prose-chat code .ic-flag { color: var(--syntax-flag); }
+.prose-chat code .ic-attr { color: var(--syntax-attr); }
+.prose-chat code .ic-prop { color: var(--syntax-prop); }
+.prose-chat code .ic-punc { color: var(--text-tertiary); }
+
 .prose-chat pre {
   background: var(--code-bg);
   border: 1px solid var(--border-default);
@@ -904,20 +944,54 @@ textarea.auto-resize {
   color: var(--link-hover);
 }
 
-.prose-chat table {
+/* Tables scroll as one unit: the wrapper is the card and the scroll
+   container, so a wide table swipes sideways instead of crushing its
+   columns. The table floor keeps a squeezed chat column from wrapping
+   every cell into a tower of fragments. */
+.prose-chat .md-table {
+  max-width: 100%;
+  margin: 0.9em 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.prose-chat .md-table table {
+  width: 100%;
+  min-width: 560px;
+  margin: 0;
   border-collapse: collapse;
-  margin: 0.75em 0;
   font-size: 0.875em;
 }
-.prose-chat th,
-.prose-chat td {
-  border: 1px solid var(--border-default);
-  padding: 0.4em 0.7em;
+.prose-chat .md-table th,
+.prose-chat .md-table td {
+  padding: 0.6em 0.9em;
   text-align: left;
+  vertical-align: top;
+  line-height: 1.55;
 }
-.prose-chat th {
+.prose-chat .md-table th {
   background: var(--bg-overlay);
+  color: var(--text-secondary);
   font-weight: 600;
+  font-size: 0.92em;
+  letter-spacing: 0.01em;
+  /* Short labels such as "Required?" read as one line, not two. */
+  white-space: nowrap;
+}
+.prose-chat .md-table td {
+  border-top: 1px solid var(--border-subtle);
+}
+.prose-chat .md-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--bg-overlay) 45%, transparent);
+}
+/* Identifiers and paths are single tokens: never break them mid-word
+   (the prose `overflow-wrap: anywhere` above would split MSG91_AUTH_KEY). */
+.prose-chat .md-table code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* ============================================================
@@ -1376,6 +1450,35 @@ textarea.auto-resize {
 }
 .composer.is-dragging {
   border-color: transparent;
+}
+
+/* Turn remembered — a one-second accent bloom when a finished turn's
+   continuity work (the summary row and/or the memory file) lands. It rides a
+   pseudo-element rather than the composer's own border/shadow so the focus
+   ring and drag state keep their geometry; every colour is a mode-aware token,
+   and reduced motion gets the same halo without the fade. Duration must match
+   REMEMBERED_GLOW_MS in prompt-input.tsx. */
+.composer.is-remembered::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 0 22px -2px color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: composerRemembered 1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes composerRemembered {
+  0%   { opacity: 0; }
+  18%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer.is-remembered::after {
+    animation: none;
+    opacity: 1;
+  }
 }
 
 /* Send button — square-ish pill that fills with the accent the moment the

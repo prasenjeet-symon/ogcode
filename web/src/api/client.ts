@@ -13,15 +13,59 @@ export class ApiError extends Error {
   }
 }
 
+// Jittered, growing pause between read attempts (about 0.3 s, then 0.6 s).
+function retryPause(attempt: number): Promise<void> {
+  const ms = 300 * attempt * (0.5 + Math.random() * 0.5);
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export function isNotFoundError(e: unknown): boolean {
   return e instanceof ApiError && e.status === 404;
 }
 
+// Reads are safe to repeat, so they get a deadline and a few attempts; anything
+// that changes state is sent once, exactly as the caller asked, with no deadline
+// of ours (some of those calls legitimately run for a long time).
+const GET_TIMEOUT_MS = 60_000;
+const GET_ATTEMPTS = 3;
+// A gateway that is restarting or briefly out of workers.
+const RETRYABLE_STATUS = new Set([502, 503, 504]);
+
+function withDeadline(signal: AbortSignal | null | undefined): AbortSignal | undefined {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') {
+    return signal ?? undefined;
+  }
+  const deadline = AbortSignal.timeout(GET_TIMEOUT_MS);
+  if (!signal) return deadline;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, deadline]) : signal;
+}
+
 export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...opts?.headers },
-    ...opts,
-  });
+  const method = (opts?.method ?? 'GET').toUpperCase();
+  const isRead = method === 'GET' || method === 'HEAD';
+  let res!: Response;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(`${API}${path}`, {
+        headers: { 'Content-Type': 'application/json', ...opts?.headers },
+        ...opts,
+        ...(isRead ? { signal: withDeadline(opts?.signal) } : {}),
+      });
+    } catch (err) {
+      // The caller cancelled: that is an answer, not a failure to retry.
+      // A deadline that expired means the server is hung, not blinking;
+      // three more minutes of waiting would not change that.
+      if ((err as Error)?.name === 'TimeoutError') throw err;
+      if (!isRead || attempt >= GET_ATTEMPTS || opts?.signal?.aborted) throw err;
+      await retryPause(attempt);
+      continue;
+    }
+    if (isRead && attempt < GET_ATTEMPTS && RETRYABLE_STATUS.has(res.status)) {
+      await retryPause(attempt);
+      continue;
+    }
+    break;
+  }
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
     const text = await res.text();
@@ -546,6 +590,8 @@ export interface ProviderConfig {
   providerId: string;
   apiKey: string;       // "__SET__" if stored in DB, "" otherwise
   baseUrl: string;        // the persisted value — what the edit form shows
+  /** Per-provider in-flight ceiling; 0 inherits the machine-wide budget. */
+  maxConcurrent: number;
   effectiveBaseUrl: string; // the endpoint the provider is actually calling
   updatedAt: number;
   envKeySet: boolean;     // env var (e.g. ANTHROPIC_API_KEY) is present
@@ -1033,6 +1079,42 @@ export function setProviderConcurrency(value: number): Promise<ProviderConcurren
     method: 'POST',
     body: JSON.stringify({ value }),
   });
+}
+
+// Spoken turn summaries voice (machine-wide). Engine 'browser' speaks locally;
+// engine 'openai' proxies text through the server to any OpenAI-compatible
+// /audio/speech endpoint (Ollama, OpenAI, ElevenLabs, ...).
+export interface VoiceTTSPref {
+  engine: string;
+  baseUrl: string;
+  model: string;
+  voice: string;
+  apiKey?: string;
+}
+
+export function getVoiceTTS(): Promise<VoiceTTSPref> {
+  return fetchAPI('/voice');
+}
+
+export function setVoiceTTS(pref: VoiceTTSPref): Promise<VoiceTTSPref> {
+  return fetchAPI('/voice', {
+    method: 'POST',
+    body: JSON.stringify(pref),
+  });
+}
+
+// Ask the server to speak text through the configured endpoint. Returns raw
+// audio bytes; callers play them with `new Audio(objectURL)`. Throws when the
+// endpoint is unconfigured or unreachable — callers fall back to the browser
+// voice.
+export async function speakVoiceTTS(text: string): Promise<Blob> {
+  const res = await fetch('/api/voice/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error(`voice speech failed: ${res.status}`);
+  return res.blob();
 }
 
 // Left-hand navigation fold state (per project). Stored in the project DB, so
@@ -1655,9 +1737,11 @@ export function unpublishPreviewPort(port: number): Promise<void> {
 
 // Board API. The board is the tree of agents working in this directory: one row
 // per session or teammate, with the spawned_by edge that nests a teammate under
-// the parent that spawned it. There is no post log — agents coordinate by
-// editing files, and a child reports back by finishing. Timestamps arrive as
-// RFC 3339 strings (Go time.Time), not epoch milliseconds.
+// the parent that spawned it. Agents (and the user) also post to each other on
+// the board, grouped by a free-form topic; a post reaches a running agent at its
+// next step and an idle one when its next turn starts, and never interrupts
+// either. Timestamps arrive as RFC 3339 strings (Go time.Time), not epoch
+// milliseconds.
 
 // One entry on the tree: an agent session or a teammate. Status is running,
 // idle, done, stopped or stale; kind is session or teammate. spawnedBy is the
@@ -1700,4 +1784,47 @@ export function stopBoardTeammate(handle: string): Promise<{
   Live: number;
 }> {
   return fetchAPI(`/board/teammate/${encodeURIComponent(handle)}/stop`, { method: 'POST' });
+}
+
+// One post on the board. `from` is the author's handle, or "user" for a post
+// written from the UI; `to` is a handle, or absent for everyone ("user" means
+// the panel only). `topic` is a free-form lower-case word (general, contract,
+// handoff, build, review, blocked, …). `seq` orders posts within a project.
+export interface BoardPost {
+  seq: number;
+  id: string;
+  topic: string;
+  from: string;
+  to?: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface BoardPostsParams {
+  topic?: string;
+  /** Only posts with a seq above this. */
+  after?: number;
+  /** At most this many, the newest; the server defaults to 20 and caps at 100. */
+  limit?: number;
+}
+
+// getBoardPosts reads the board's posts, newest last. With a limit the server
+// returns the LAST `limit` that match.
+export function getBoardPosts(params: BoardPostsParams = {}): Promise<{ posts: BoardPost[] }> {
+  const q = new URLSearchParams();
+  if (params.topic) q.set('topic', params.topic);
+  if (params.after) q.set('after', String(params.after));
+  if (params.limit) q.set('limit', String(params.limit));
+  const s = q.toString();
+  return fetchAPI(`/board/posts${s ? `?${s}` : ''}`);
+}
+
+// postBoardPost writes a post as the user. `delivery` is the server's one-line
+// account of who will see it and when (queued for a running agent's next step,
+// or waiting for an idle one's next turn).
+export function postBoardPost(body: { to?: string; topic?: string; text: string }): Promise<{
+  post: BoardPost;
+  delivery: string;
+}> {
+  return fetchAPI('/board/posts', { method: 'POST', body: JSON.stringify(body) });
 }

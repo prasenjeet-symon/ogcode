@@ -239,7 +239,9 @@ func NewWithOptions(port int, dir string, opts Options) *Server {
 
 // Serve runs the HTTP server until ctx is cancelled, a SIGINT/SIGTERM arrives,
 // or Stop is called — then shuts down gracefully (in-flight requests drained
-// within the 10s shutdown timeout, MCP torn down, DBs closed) and returns. The
+// within the 3s shutdown grace (httpShutdownGrace — the event streams are
+// released first, so what remains is ordinary requests), MCP torn down, DBs
+// closed) and returns. The
 // signal path keeps standalone `ogcode serve` behavior unchanged; a ctx-driven
 // caller (the worker hosting one server per worktree) cancels its ctx per
 // worktree and never has signals racing across N servers. Serve must be called
@@ -611,6 +613,7 @@ func (s *Server) serve(ctx context.Context) error {
 		MemBarrier:     memBarrier,
 		Search:         memorySearch,
 		TurnMemory:     memfile.TurnMemoryEnabled(),
+		TurnSummary:    memfile.TurnSummaryEnabled(),
 		NoteStore:      s.noteStore,
 		// The runner reads the server's own flag, so the refresher's one store
 		// reaches every turn (and every sub-agent runner copied from this one).
@@ -755,8 +758,22 @@ func (s *Server) serve(ctx context.Context) error {
 				return
 			}
 			slog.Info("memory search backfill done", "dir", s.dir, "scanned", stats.Scanned, "indexed", stats.Indexed, "purged", stats.Purged)
+			// Reconcile memory_turn_index too (the table memory_map reads). Unlike
+			// memory_search this had no backfill, so a turn whose live IndexFile
+			// failed transiently was invisible to recall forever; this recovers it
+			// on the next boot and drops rows whose file was deleted.
+			if n, terr := memfileStore.ReindexProject(s.dir, ""); terr != nil {
+				slog.Warn("memory turn-index backfill failed", "dir", s.dir, "err", terr)
+			} else if n > 0 {
+				slog.Info("memory turn-index backfill done", "dir", s.dir, "indexed", n)
+			}
 		}()
 	}
+
+	// Register the CTA tool: cta_enumerate reads the live Chrome tab over the
+	// browser bridge — no source path, fixture or standalone boot.
+	wireCTA(toolRegistry, s)
+	slog.Info("cta tool registered")
 
 	// Register deep_search after loopRunner is built (needs RunSearchSession).
 	if searchBackend != nil {
@@ -784,6 +801,13 @@ func (s *Server) serve(ctx context.Context) error {
 		Cache:        s.webCache,
 	})
 	slog.Info("analyze_video tool registered")
+
+	// Register skill_mcp_tool_matcher after loopRunner is built (needs
+	// MatchCapabilities). It is the agent-initiated twin of the plan matcher:
+	// the same catalogue, asked about the work in front of the agent rather
+	// than about a stated plan's steps.
+	toolRegistry.Register(tool.SkillMCPToolMatcher{Find: s.loopRunner.MatchCapabilities})
+	slog.Info("skill_mcp_tool_matcher tool registered")
 
 	// Register the task sub-agent tool (needs RunTaskSession). Available
 	// regardless of the search bridge — the sub-agent is a read-only codebase
@@ -895,12 +919,17 @@ func (s *Server) serve(ctx context.Context) error {
 	}
 
 	addr := listener.Addr().String()
+	// ReadTimeout and WriteTimeout stay 0: the /api/event stream is
+	// long-lived in both directions (writes) and request bodies can be
+	// large (reads). ReadHeaderTimeout alone bounds header reads, which is
+	// what a slowloris-style client stalls on.
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      r,
-		ReadTimeout:  0,
-		WriteTimeout: 0,
-		IdleTimeout:  120 * time.Second,
+		Addr:              addr,
+		Handler:           r,
+		ReadTimeout:       0,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      0,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	url := fmt.Sprintf("http://localhost:%d", s.port.Load())
@@ -1000,10 +1029,9 @@ func (s *Server) serve(ctx context.Context) error {
 		_ = srv.Close()
 	}
 
-	// Close listener explicitly
-	if err := listener.Close(); err != nil {
-		slog.Warn("close listener", "err", err)
-	}
+	// No explicit listener.Close: srv.Serve(listener) registers the listener
+	// with the server, so Shutdown already closed it — a second Close only
+	// logs a spurious "use of closed network connection" warning.
 
 	// Stop the resource sampler.
 	if s.resourcesCancel != nil {
@@ -1056,6 +1084,12 @@ func (s *Server) serve(ctx context.Context) error {
 		}
 	}
 
+	// Drain in-flight turn-end writes (summary + memory) before the database
+	// closes under them — otherwise a write caught mid-synthesis at shutdown is
+	// abandoned and that turn's continuity is lost. Bounded so a wedged write
+	// cannot hang shutdown.
+	agent.WaitForTurnWrites(5 * time.Second)
+
 	// Close database
 	if s.db != nil {
 		if err := s.db.Close(); err != nil {
@@ -1106,6 +1140,43 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 		return ""
 	}
 
+	for _, lane := range []struct{ id, envKey, envGatewayURL string }{
+		{provider.OpenCodeProviderID, "OPENCODE_GO_API_KEY", "OPENCODE_GO_GATEWAY_URL"},
+		{provider.OpenCodeZenProviderID, "OPENCODE_ZEN_API_KEY", "OPENCODE_ZEN_GATEWAY_URL"},
+	} {
+		// Env wins over the DB row, like every other first-party slot: a
+		// headache-free OPENCODE_*_API_KEY export needs no settings click.
+		// Key and endpoint resolve independently: an env key must not
+		// discard a saved endpoint, and an env endpoint must not need an
+		// env key alongside it.
+		key := os.Getenv(lane.envKey)
+		if key == "" {
+			if c, ok := dbProviderMap[lane.id]; ok {
+				key = c.APIKey
+			}
+		}
+		baseURL := os.Getenv(lane.envGatewayURL)
+		if baseURL == "" {
+			if c, ok := dbProviderMap[lane.id]; ok {
+				baseURL = c.BaseURL
+			}
+		}
+		// The vendor documents a single OPENCODE_API_KEY for both lanes — a
+		// Console key reaches every model it can serve. Either lane-specific
+		// key wins over it; without one the shared key serves both.
+		if key == "" {
+			key = os.Getenv("OPENCODE_API_KEY")
+		}
+		if key == "" {
+			continue
+		}
+		if p, err := provider.NewProviderWithConfig(lane.id, key, baseURL); err == nil {
+			providers[lane.id] = p
+			slog.Info("registered opencode provider", "id", lane.id)
+		} else {
+			slog.Warn("skipped opencode provider", "id", lane.id, "err", err)
+		}
+	}
 	if key := resolveKey(os.Getenv("ANTHROPIC_API_KEY"), "anthropic"); key != "" {
 		baseURL := resolveBaseURL(os.Getenv("ANTHROPIC_BASE_URL"), "anthropic")
 		p, _ := provider.NewProviderWithConfig("anthropic", key, baseURL)
@@ -1162,7 +1233,10 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 		// the onboarding gate from bouncing the user back to the wizard when Ollama
 		// is merely stopped (not uninstalled). We only insert when no row exists yet
 		// so we never clobber a user-saved key or custom base URL.
-		if _, exists := dbProviderMap["ollama"]; !exists && ollamaBaseURL != "" {
+		// A row may exist for its per-provider settings (max concurrency) with
+		// an empty base URL; treat that as nothing saved yet so detection still
+		// persists the endpoint without clobbering a user-saved key.
+		if c, exists := dbProviderMap["ollama"]; (!exists || c.BaseURL == "") && ollamaBaseURL != "" {
 			if err := session.SetProviderConfig(s.globalDB, &session.ProviderConfig{
 				ProviderID: "ollama",
 				APIKey:     "",

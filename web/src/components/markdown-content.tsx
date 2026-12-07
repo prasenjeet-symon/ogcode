@@ -4,6 +4,7 @@ import { marked } from 'marked';
 import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
+import { highlightInlineCode } from '../lib/inline-code';
 import mermaid from 'mermaid';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -92,6 +93,17 @@ marked.use(
     },
   })
 );
+
+// Inline code is too short for highlight.js to guess a grammar, so it is
+// tokenized by shape instead (lib/inline-code.ts). Same inks as the fenced
+// blocks, rendered through the same theme tokens.
+marked.use({
+  renderer: {
+    codespan({ text }: { text: string }) {
+      return `<code>${highlightInlineCode(text)}</code>`;
+    },
+  },
+});
 
 marked.setOptions({
   breaks: true,
@@ -274,7 +286,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
     currentHtmlBlocks = htmlBlocks;
 
     const wrapped = withPlaceholders
-      .replace(/<table\b([^>]*)>/g, '<div class="overflow-auto max-w-full"><table$1>')
+      .replace(/<table\b([^>]*)>/g, '<div class="md-table"><table$1>')
       .replace(/<\/table>/g, '</table></div>')
       .replace(
         /<pre><code class="hljs language-mermaid">([\s\S]*?)<\/code><\/pre>/g,

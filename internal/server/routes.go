@@ -74,6 +74,10 @@ func (s *Server) routes() http.Handler {
 		r.Get("/appearance", s.handleGetAppearance)
 		r.Post("/appearance", s.handleSetAppearance)
 
+		r.Get("/voice", s.handleGetVoice)
+		r.Post("/voice", s.handleSetVoice)
+		r.Post("/voice/speech", s.handleVoiceSpeech)
+
 		// Which navigation panels this project has folded. Stored in the
 		// project DB, unlike the machine-wide theme above.
 		r.Get("/ui/nav", s.handleGetNavState)
@@ -201,6 +205,11 @@ func (s *Server) routes() http.Handler {
 		// user can end one without going through the session routes.
 		r.Get("/board/roster", s.handleBoardRoster)
 		r.Post("/board/teammate/{handle}/stop", s.handleBoardStopTeammate)
+		// Board posts: the notes agents and the user leave for each other. The
+		// POST authors as "user" and is delivered like an agent's post — as an
+		// ephemeral notice at the recipient's next step, never an interruption.
+		r.Get("/board/posts", s.handleBoardPosts)
+		r.Post("/board/posts", s.handleBoardPost)
 
 		// The mutation history behind the file-change gate: what changed each
 		// file, who said they were doing it and the diff — the review surface a
@@ -232,9 +241,18 @@ func (s *Server) routes() http.Handler {
 
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		// Reflect the caller's origin instead of answering "*": the UI is
+		// same-origin in production and on a dev server in development, so a
+		// wildcard buys nothing — and stamped next to a service's own header
+		// (as on preview hosts) it is rejected by browsers. Scoped to actual
+		// cross-origin callers: same-origin requests carry no Origin and get
+		// no ACAO header stamped on them.
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Headers", "Content-Type, x-ogcode-directory")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, x-ogcode-directory")
 		// A cross-origin client (the web app on a dev server) can read only the
 		// response headers listed here; the transcript pager needs this one.
 		w.Header().Set("Access-Control-Expose-Headers", hasOlderHeader)
