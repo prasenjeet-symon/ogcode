@@ -2,7 +2,16 @@ import { createContext, useContext, type Accessor, type ParentComponent } from '
 import { createSignal, createEffect, on } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { useServer } from './server';
-import { getSession } from '../api/client';
+import { useSession } from './session';
+import { getBoardRoster, getSession, type BoardHandle } from '../api/client';
+import { childSessionIds } from '../lib/board-tree';
+import { playTurnDone } from '../lib/turn-chime';
+import {
+  cancelTurnAnnouncement,
+  deliverTurnBriefing,
+  queueTurnAnnouncement,
+  speakTurnSummary,
+} from '../lib/turn-voice';
 
 // Desktop notifications: the browser's native Notification API, so finished
 // loops and pending approvals reach the OS notification center while the
@@ -14,6 +23,12 @@ import { getSession } from '../api/client';
 //   permission.requested → a tool call is waiting for approval
 // Sub-agent loops ride the same session and publish loop.done the same way, so
 // listening only to loop.done here avoids double notifications for one event.
+// The chime rides the same handler and fires when the turn of the session
+// currently open in this tab finishes (a main session — the loop.done of a
+// teammate or a suppressed sub-loop stays silent, and so does a session open
+// in another tab or not open at all). Unlike the notifications it plays
+// whenever that turn ends, not only while the tab is hidden — the point is
+// to reach someone who is away from the machine and not watching the tab.
 //
 // Two gates before any notification fires:
 //   - permission: 'granted' — the user opted in via the banner
@@ -72,6 +87,7 @@ function isDuplicate(kind: string, sessionId: string): boolean {
 
 export const DesktopNotificationProvider: ParentComponent = (props) => {
   const server = useServer();
+  const session = useSession();
   const navigate = useNavigate();
   const [permission, setPermission] = createSignal<DesktopPermissionState>('default');
 
@@ -157,6 +173,40 @@ export const DesktopNotificationProvider: ParentComponent = (props) => {
 
   const trunc = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
+  // Is this session a teammate child — a loop.done the human didn't ask for?
+  // Only the board roster knows: a teammate's session is an ordinary 'build'
+  // session (see childSessionIds), and its spawned_by edge is what separates
+  // it from a main session the user is parked in front of. Rows can be absent
+  // (a session that never joined the board), and absent means NOT a child —
+  // the chime stays on the forgiving side.
+  // The roster is cached for a short window: a family of teammates finishing
+  // in a burst must not refetch it once per event, and minutes separate a
+  // teammate's spawn from its first finish, so a 10 s cache never mis-sorts one.
+  const ROSTER_TTL_MS = 10_000;
+  let rosterCache: { rows: BoardHandle[]; at: number } | undefined;
+  const rosterRows = async (): Promise<BoardHandle[]> => {
+    if (rosterCache && Date.now() - rosterCache.at < ROSTER_TTL_MS) return rosterCache.rows;
+    try {
+      const res = await getBoardRoster();
+      const rows = res.agents ?? [];
+      rosterCache = { rows, at: Date.now() };
+      return rows;
+    } catch {
+      // A failed read keeps whatever we last had; with nothing cached, treat
+      // the session as a main one (sound) rather than dropping the signal.
+      return rosterCache?.rows ?? [];
+    }
+  };
+  const isTeammateSession = async (sessionId: string): Promise<boolean> => {
+    const rows = await rosterRows();
+    if (rows.length === 0) return false;
+    const ids = childSessionIds(
+      rows,
+      rows.map((r) => r.sessionId).filter((s): s is string => Boolean(s)),
+    );
+    return ids.has(sessionId);
+  };
+
   const isLeader = () => leader;
 
   // --- SSE event handling -------------------------------------------------
@@ -181,8 +231,39 @@ export const DesktopNotificationProvider: ParentComponent = (props) => {
       const errText = props?.error ? String(props.error) : '';
       if (errText && /context canceled|context deadline exceeded/i.test(errText)) return;
 
-      sessionInfo(sessionId).then(({ title, sessionType }) => {
+      sessionInfo(sessionId).then(async ({ title, sessionType }) => {
         if (SUPPRESSED_SESSION_TYPES.has(sessionType)) return;
+        // The chime answers “the loop of the session I'm looking at is done”.
+        // Only the tab with that session open chimes: background sessions —
+        // teammates, or mains open in another tab — stay silent. A teammate's
+        // own finish stays silent too; one roster read settles it.
+        if (session.activeSession()?.id !== sessionId) return;
+        if (await isTeammateSession(sessionId)) return;
+        // Leader-only so two tabs on the same session chime once, not once
+        // each; and always — the user asked for the cue while away, where
+        // document.hidden is unknowable and unnecessary.
+        if (isLeader()) playTurnDone();
+        // The announcement answers "the turn of the session I'm looking at is
+        // done" — same session/teammate gates as the chime above, captured now
+        // and re-checked at delivery: the briefing lands seconds later, and a
+        // tab switch in between must not move the voice.
+        const gatesHold = async (): Promise<boolean> => {
+          if (session.activeSession()?.id !== sessionId) return false;
+          if (await isTeammateSession(sessionId)) return false;
+          return isLeader();
+        };
+        if (errText) {
+          // Failures carry no briefing — announce at once, transcript excerpt.
+          if (await gatesHold()) speakTurnSummary(sessionId, { title, failed: true });
+        } else if (await gatesHold()) {
+          // Success waits for its turn.briefing below; the excerpt only fires
+          // as a fallback when the briefing never lands.
+          queueTurnAnnouncement(sessionId, {
+            title,
+            canSpeak: () =>
+              session.activeSession()?.id === sessionId && !document.hidden && isLeader(),
+          });
+        }
         if (errText) {
           const err = trunc(errText, 160);
           notify(
@@ -199,6 +280,23 @@ export const DesktopNotificationProvider: ParentComponent = (props) => {
             trunc(title ? `“${title}” finished.` : 'Agent loop finished.', 200),
           );
         }
+      });
+    } else if (last.type === 'loop.summary_wait') {
+      // A follow-up is already waiting on that summary: the user has moved on,
+      // so the finished turn's announcement is not read out over the new one.
+      if (props?.sessionId && props?.status === 'waiting') cancelTurnAnnouncement(props.sessionId);
+    } else if (last.type === 'turn.briefing') {
+      const sessionId = props?.sessionId;
+      const briefing = typeof props?.briefing === 'string' ? props.briefing : '';
+      if (!sessionId || !briefing) return;
+      void sessionInfo(sessionId).then(async ({ sessionType }) => {
+        if (SUPPRESSED_SESSION_TYPES.has(sessionType)) return;
+        // Same gates as the loop.done that parked this turn. Suppressed here
+        // (not parked) only when the briefing arrives for a session nobody
+        // queued — a stale or foreign event, never spoken cold.
+        deliverTurnBriefing(sessionId, briefing, () =>
+          session.activeSession()?.id === sessionId && !document.hidden && isLeader(),
+        );
       });
     } else if (last.type === 'permission.requested') {
       const sessionId = props?.sessionId;

@@ -57,6 +57,13 @@ const PAGES: Page[] = [
     icon: 'M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 002.25-2.25V6.75a2.25 2.25 0 00-2.25-2.25H6.75A2.25 2.25 0 004.5 6.75v10.5a2.25 2.25 0 002.25 2.25zm.75-12h9v9h-9v-9z',
   },
   {
+    id: 'voice',
+    label: 'Voice',
+    href: '/settings/voice',
+    match: (p) => p.startsWith('/settings/voice'),
+    icon: 'M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13',
+  },
+  {
     id: 'search',
     label: 'Search',
     href: '/settings/search',
