@@ -90,6 +90,8 @@ stream is drained, so a client that missed the last published event can see
 it is behind and resync — a loss at the very tail leaves no later gap to spot
 otherwise — and reconnect refetches are jittered so tabs do not stampede.
 
+# Release Notes — v0.60.0
+
 ## Minor: A finished turn is summarized for the next one
 
 A turn used to end and leave nothing behind but its messages, so the next
