@@ -169,10 +169,10 @@ func getPreviewProxy() *httputil.ReverseProxy {
 				return nil
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				where := ""
-				if base, ok := r.Context().Value(previewTargetKey{}).(*url.URL); ok && base != nil {
-					where = base.String() + r.URL.Path
-				}
+				// Name the browser-facing address, not the loopback target: the
+				// 127.0.0.1:port target is meaningless to a viewer on another
+				// machine following a shared preview link.
+				where := r.Host + r.URL.EscapedPath()
 				http.Error(w,
 					"no service is reachable at "+where+": "+err.Error(),
 					http.StatusBadGateway)

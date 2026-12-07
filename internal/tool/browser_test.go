@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -499,9 +500,17 @@ func TestBrowserToolsRefuseWithoutADispatcher(t *testing.T) {
 		{"browser_click", BrowserClickTool{}, map[string]any{"ref": 3}, browserTctx()},
 		{"browser_type", BrowserTypeTool{}, map[string]any{"ref": 2, "text": "hello"}, browserTctx()},
 		{"browser_key", BrowserKeyTool{}, map[string]any{"key": "Enter"}, browserTctx()},
+		{"browser_hover", BrowserHoverTool{}, map[string]any{"ref": 1}, browserTctx()},
+		{"browser_drag", BrowserDragTool{}, map[string]any{"fromRef": 1, "toRef": 2}, browserTctx()},
+		{"browser_select", BrowserSelectTool{}, map[string]any{"ref": 1, "index": 0}, browserTctx()},
+		{"browser_upload", BrowserUploadTool{}, map[string]any{"ref": 1, "files": []string{"/tmp/a.txt"}}, browserTctx()},
+		{"browser_evaluate", BrowserEvaluateTool{}, map[string]any{"expression": "1"}, browserTctx()},
+		{"browser_wait", BrowserWaitTool{}, map[string]any{"text": "ready"}, browserTctx()},
+		{"browser_dialog", BrowserDialogTool{}, map[string]any{}, browserTctx()},
 		{"browser_scroll", BrowserScrollTool{}, map[string]any{"direction": "down"}, browserTctx()},
 		{"browser_screenshot", BrowserScreenshotTool{}, map[string]any{}, visionTctx},
 		{"browser_network", BrowserNetworkTool{}, nil, browserTctx()},
+		{"browser_tab", BrowserTabTool{}, map[string]any{"action": "close"}, browserTctx()},
 		{"browser_console", BrowserConsoleTool{}, nil, browserTctx()},
 	}
 	for _, tc := range cases {
@@ -560,16 +569,24 @@ func TestBrowserScreenshotTreatsADroppedBridgeAsUnpaired(t *testing.T) {
 	assertUnpaired(t, res, err, "dropped bridge")
 }
 
-func TestNewBrowserToolsElevenUniqueIDs(t *testing.T) {
+func TestNewBrowserToolsNineteenUniqueIDs(t *testing.T) {
 	tools := NewBrowserTools(nil)
 	want := map[string]bool{
 		"browser_status":     true,
 		"browser_navigate":   true,
+		"browser_tab":        true,
 		"browser_snapshot":   true,
 		"browser_content":    true,
 		"browser_click":      true,
 		"browser_type":       true,
 		"browser_key":        true,
+		"browser_hover":      true,
+		"browser_drag":       true,
+		"browser_select":     true,
+		"browser_upload":     true,
+		"browser_evaluate":   true,
+		"browser_wait":       true,
+		"browser_dialog":     true,
 		"browser_scroll":     true,
 		"browser_screenshot": true,
 		"browser_network":    true,
@@ -590,12 +607,27 @@ func TestNewBrowserToolsElevenUniqueIDs(t *testing.T) {
 	}
 }
 
+// TestBrowserToolSchemasAreValidJSON guards every hand-built Parameters
+// schema: an unparseable one would reach the model as a broken tool definition,
+// which no compile step catches.
+func TestBrowserToolSchemasAreValidJSON(t *testing.T) {
+	for _, tl := range NewBrowserTools(nil) {
+		var schema map[string]any
+		if err := json.Unmarshal(tl.Parameters(), &schema); err != nil {
+			t.Errorf("%s: parameters are not valid JSON: %v", tl.ID(), err)
+		}
+		if strings.TrimSpace(tl.Description()) == "" {
+			t.Errorf("%s: empty description", tl.ID())
+		}
+	}
+}
+
 // TestBrowserToolIDsMatchesRegistration pins BrowserToolIDs against the list
 // NewBrowserTools actually builds: the lazy turn toolset offers these ids by
 // name, so a registration order that drifts from the reported ids would put
 // the wrong family on the wire.
 func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
-	want := make([]string, 0, 11)
+	want := make([]string, 0, 19)
 	for _, tl := range NewBrowserTools(nil) {
 		want = append(want, tl.ID())
 	}
@@ -610,8 +642,8 @@ func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	if len(got) != 11 {
-		t.Errorf("got %d ids, want 11", len(got))
+	if len(got) != 19 {
+		t.Errorf("got %d ids, want 19", len(got))
 	}
 }
 
@@ -620,6 +652,102 @@ func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
 // `[ref] tag "text"` plus non-empty extras. The selector plumbing, the raw
 // tag name, empty optional fields and an unchecked flag never render; the
 // truncation flag gets its own short line.
+// TestBrowserSnapshotViewportScrollSuffix pins the scroll echo: a snapshot on
+// a scrolled page renders `viewport WxH scrolled +X+Y`; a top-of-page
+// snapshot keeps the bare WxH form.
+func TestBrowserSnapshotViewportScrollSuffix(t *testing.T) {
+	if got := snapshotViewport(map[string]any{"w": 1280.0, "h": 800.0, "scrollX": 0.0, "scrollY": 640.0}); got != "1280x800 scrolled +0+640" {
+		t.Errorf("scrolled viewport = %q, want the scroll suffix", got)
+	}
+	if got := snapshotViewport(map[string]any{"w": 1280.0, "h": 800.0}); got != "1280x800" {
+		t.Errorf("top viewport = %q, want the bare WxH", got)
+	}
+	// An emulated device renders its dpr factor and the emulated marker;
+	// dpr 1 is the default and adds nothing.
+	if got := snapshotViewport(map[string]any{"w": 390.0, "h": 844.0, "dpr": 3.0, "emulated": true}); got != "390x844 @3x (emulated)" {
+		t.Errorf("emulated viewport = %q, want the dpr and emulated markers", got)
+	}
+	if got := snapshotViewport(map[string]any{"w": 390.0, "h": 844.0, "dpr": 1.0, "emulated": true}); got != "390x844 (emulated)" {
+		t.Errorf("dpr 1 viewport = %q, want no dpr suffix", got)
+	}
+	if got := snapshotViewport("1280x800"); got != "1280x800" {
+		t.Errorf("plain string viewport = %q, want it passed through", got)
+	}
+}
+
+// TestBrowserSnapshotForwardsScrollAndViewport pins the optional page-offset
+// and device-emulation args: forwarded verbatim when supplied, absent from
+// the wire entirely when not.
+func TestBrowserSnapshotForwardsScrollAndViewport(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	args := map[string]any{
+		"scroll":   map[string]any{"x": 0, "y": 640},
+		"viewport": map[string]any{"w": 390, "h": 844, "dpr": 3},
+	}
+	if _, err := execBrowser(t, BrowserSnapshotTool{Disp: fake}, args); err != nil {
+		t.Fatalf("viewport snapshot: %v", err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0].op != browser.OpSnapshot {
+		t.Fatalf("calls = %#v, want one snapshot", fake.calls)
+	}
+	scroll, ok := fake.calls[0].args["scroll"].(map[string]any)
+	if !ok || scroll["x"] != float64(0) || scroll["y"] != float64(640) {
+		t.Errorf("scroll arg = %#v, want {x:0,y:640}", fake.calls[0].args["scroll"])
+	}
+	vp, ok := fake.calls[0].args["viewport"].(map[string]any)
+	if !ok || vp["w"] != float64(390) || vp["h"] != float64(844) || vp["dpr"] != 3.0 {
+		t.Errorf("viewport arg = %#v, want {w:390,h:844,dpr:3}", fake.calls[0].args["viewport"])
+	}
+
+	plain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserSnapshotTool{Disp: plain}, nil); err != nil {
+		t.Fatalf("plain snapshot: %v", err)
+	}
+	for _, key := range []string{"scroll", "viewport"} {
+		if _, present := plain.calls[0].args[key]; present {
+			t.Errorf("unset %s must not be sent: %#v", key, plain.calls[0].args)
+		}
+	}
+}
+
+// TestBrowserTabForwardsAction pins browser_tab: each supported action rides
+// the tab op in the shared tab selector, and an unknown one is refused before
+// anything reaches the extension.
+func TestBrowserTabForwardsAction(t *testing.T) {
+	for _, action := range []string{"close", "reload", "back", "forward"} {
+		fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+		tab := int64(7)
+		res, err := execBrowser(t, BrowserTabTool{Disp: fake}, map[string]any{"action": action, "tab": tab})
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		if len(fake.calls) != 1 || fake.calls[0].op != browser.OpTab {
+			t.Fatalf("%s calls = %#v, want one tab op", action, fake.calls)
+		}
+		if got := fake.calls[0].args["action"]; got != action {
+			t.Errorf("%s action arg = %#v, want it forwarded verbatim", action, got)
+		}
+		if fake.calls[0].tab == nil || *fake.calls[0].tab != tab {
+			t.Errorf("%s tab = %v, want %d", action, fake.calls[0].tab, tab)
+		}
+		if res.Output == "" {
+			t.Errorf("%s produced no output", action)
+		}
+	}
+
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	res, err := execBrowser(t, BrowserTabTool{Disp: fake}, map[string]any{"action": "detach"})
+	if err != nil {
+		t.Fatalf("malformed action: %v", err)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("malformed action dispatched %#v", fake.calls)
+	}
+	if !strings.Contains(res.Output, "action must be close, reload, back, or forward") {
+		t.Errorf("malformed action output = %q, want the action refusal", res.Output)
+	}
+}
+
 func TestBrowserSnapshotRendersCompactLines(t *testing.T) {
 	fake := &fakeDispatcher{status: browser.Status{Connected: true}, data: map[string]any{
 		"url":       "https://shop.example.test/",
@@ -748,5 +876,253 @@ func TestBrowserSnapshotFallsBackToJSONWhenPayloadIsNotASnapshot(t *testing.T) {
 	}
 	if !strings.Contains(res.Output, "extension error") || !strings.Contains(res.Output, "{\n") {
 		t.Errorf("output = %q, want the plain JSON fallback", res.Output)
+	}
+}
+
+// TestBrowserContentRendersTextAndTruncationFooter pins the content renderer:
+// the model gets the prose with a header and, when the extension cut it, an
+// explicit continuation offset instead of a JSON object it has to interpret.
+func TestBrowserContentRendersTextAndTruncationFooter(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}, data: map[string]any{
+		"url":        "https://docs.example.test/guide",
+		"title":      "Guide",
+		"text":       "first part of the page",
+		"offset":     0.0,
+		"totalChars": 120.0,
+		"truncated":  true,
+		"nextOffset": 20.0,
+	}}
+	res, err := execBrowser(t, BrowserContentTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("content: %v", err)
+	}
+	for _, want := range []string{
+		"url https://docs.example.test/guide | title Guide",
+		"first part of the page",
+		"chars 0-20 of 120; call browser_content with offset 20 to continue",
+	} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("output does not carry %q:\n%s", want, res.Output)
+		}
+	}
+	if strings.Contains(res.Output, `"text"`) || strings.Contains(res.Output, "{\n") {
+		t.Errorf("output = %q, want the rendered text, not JSON", res.Output)
+	}
+
+	whole := &fakeDispatcher{status: browser.Status{Connected: true}, data: map[string]any{
+		"url": "https://docs.example.test/", "title": "Docs", "text": "all of it",
+		"offset": 0.0, "totalChars": 9.0, "truncated": false, "nextOffset": nil,
+	}}
+	res, err = execBrowser(t, BrowserContentTool{Disp: whole}, nil)
+	if err != nil {
+		t.Fatalf("content (whole): %v", err)
+	}
+	if strings.Contains(res.Output, "truncated") {
+		t.Errorf("output = %q, want no truncation footer on a complete read", res.Output)
+	}
+}
+
+// TestBrowserContentForwardsOffsetAndMaxChars pins that the pagination args
+// reach the extension verbatim, and that a plain call sends neither (the
+// extension then applies its own default).
+func TestBrowserContentForwardsOffsetAndMaxChars(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserContentTool{Disp: fake}, map[string]any{"offset": 20000, "maxChars": 5000}); err != nil {
+		t.Fatalf("content args: %v", err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0].op != browser.OpReadText {
+		t.Fatalf("calls = %#v, want one read_text", fake.calls)
+	}
+	args := fake.calls[0].args
+	if args["offset"] != float64(20000) || args["maxChars"] != float64(5000) {
+		t.Errorf("args = %#v, want offset/maxChars forwarded", args)
+	}
+
+	plain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserContentTool{Disp: plain}, nil); err != nil {
+		t.Fatalf("content plain: %v", err)
+	}
+	if _, ok := plain.calls[0].args["offset"]; ok {
+		t.Errorf("args = %#v, want no offset key on a plain call", plain.calls[0].args)
+	}
+	if _, ok := plain.calls[0].args["maxChars"]; ok {
+		t.Errorf("args = %#v, want no maxChars key on a plain call", plain.calls[0].args)
+	}
+}
+
+// TestBrowserNewToolsForwardArgs pins the M5-M11 tool mirror: each new tool
+// decodes its own args and forwards exactly the keys the extension contract
+// names, leaving unset optionals out so the extension's defaults apply.
+func TestBrowserNewToolsForwardArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		make func(BrowserDispatcher) ToolDef
+		args map[string]any
+		op   string
+		want map[string]any
+	}{
+		{"hover by ref", func(d BrowserDispatcher) ToolDef { return BrowserHoverTool{Disp: d} }, map[string]any{"ref": 4, "tab": 2}, browser.OpHover, map[string]any{"ref": float64(4)}},
+		{"hover by selector", func(d BrowserDispatcher) ToolDef { return BrowserHoverTool{Disp: d} }, map[string]any{"selector": "#menu"}, browser.OpHover, map[string]any{"selector": "#menu"}},
+		{"drag both sides", func(d BrowserDispatcher) ToolDef { return BrowserDragTool{Disp: d} }, map[string]any{"fromRef": 1, "toSelector": "#drop", "steps": 30}, browser.OpDrag, map[string]any{"fromRef": float64(1), "toSelector": "#drop", "steps": float64(30)}},
+		{"select by value", func(d BrowserDispatcher) ToolDef { return BrowserSelectTool{Disp: d} }, map[string]any{"selector": "#size", "value": "L"}, browser.OpSelect, map[string]any{"selector": "#size", "value": "L"}},
+		{"select by label", func(d BrowserDispatcher) ToolDef { return BrowserSelectTool{Disp: d} }, map[string]any{"ref": 2, "label": "Large"}, browser.OpSelect, map[string]any{"ref": float64(2), "label": "Large"}},
+		{"select index zero", func(d BrowserDispatcher) ToolDef { return BrowserSelectTool{Disp: d} }, map[string]any{"ref": 2, "index": 0}, browser.OpSelect, map[string]any{"index": float64(0)}},
+		{"upload files", func(d BrowserDispatcher) ToolDef { return BrowserUploadTool{Disp: d} }, map[string]any{"ref": 9, "files": []string{"/tmp/a.txt", "/tmp/b.txt"}}, browser.OpUpload, map[string]any{"files": []any{"/tmp/a.txt", "/tmp/b.txt"}}},
+		{"evaluate", func(d BrowserDispatcher) ToolDef { return BrowserEvaluateTool{Disp: d} }, map[string]any{"expression": "document.title", "awaitPromise": true, "timeoutMs": 5000}, browser.OpEvaluate, map[string]any{"expression": "document.title", "awaitPromise": true, "timeoutMs": float64(5000)}},
+		{"wait", func(d BrowserDispatcher) ToolDef { return BrowserWaitTool{Disp: d} }, map[string]any{"text": "Ready", "timeoutMs": 9000, "intervalMs": 250}, browser.OpWait, map[string]any{"text": "Ready", "timeoutMs": float64(9000), "intervalMs": float64(250)}},
+		{"dialog", func(d BrowserDispatcher) ToolDef { return BrowserDialogTool{Disp: d} }, map[string]any{"accept": false, "promptText": "ok"}, browser.OpDialog, map[string]any{"accept": false, "promptText": "ok"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+			if _, err := execBrowser(t, tc.make(fake), tc.args); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if len(fake.calls) != 1 || fake.calls[0].op != tc.op {
+				t.Fatalf("calls = %#v, want one %s", fake.calls, tc.op)
+			}
+			got := fake.calls[0].args
+			for k, v := range tc.want {
+				if !reflect.DeepEqual(got[k], v) {
+					t.Errorf("arg %q = %#v, want %#v", k, got[k], v)
+				}
+			}
+			if _, ok := got["tab"]; ok {
+				t.Errorf("tab leaked into the op args: %#v", got)
+			}
+		})
+	}
+}
+
+// TestBrowserClickForwardsPointerOptions pins the M5 click extras and the
+// reverse: a plain click sends none of them, so the extension's own defaults
+// (left, single, no modifiers) stay in charge.
+func TestBrowserClickForwardsPointerOptions(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserClickTool{Disp: fake}, map[string]any{
+		"ref": 3, "button": "right", "clicks": 2, "modifiers": []string{"ctrl", "shift"},
+	}); err != nil {
+		t.Fatalf("click extras: %v", err)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("calls = %#v, want one click", fake.calls)
+	}
+	args := fake.calls[0].args
+	if args["button"] != "right" || args["clicks"] != float64(2) {
+		t.Errorf("args = %#v, want button right and clicks 2", args)
+	}
+	if !reflect.DeepEqual(args["modifiers"], []any{"ctrl", "shift"}) {
+		t.Errorf("modifiers = %#v, want [ctrl shift]", args["modifiers"])
+	}
+
+	plain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserClickTool{Disp: plain}, map[string]any{"ref": 3}); err != nil {
+		t.Fatalf("plain click: %v", err)
+	}
+	for _, key := range []string{"button", "clicks", "modifiers"} {
+		if _, ok := plain.calls[0].args[key]; ok {
+			t.Errorf("args = %#v, want no %s key on a plain click", plain.calls[0].args, key)
+		}
+	}
+}
+
+// TestBrowserKeyForwardsModifiersAndCombo pins M6: a combo stays in key and an
+// explicit modifiers list rides beside it; neither is rewritten in Go.
+func TestBrowserKeyForwardsModifiersAndCombo(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserKeyTool{Disp: fake}, map[string]any{
+		"key": "Ctrl+Shift+T", "modifiers": []string{"alt"},
+	}); err != nil {
+		t.Fatalf("key combo: %v", err)
+	}
+	args := fake.calls[0].args
+	if args["key"] != "Ctrl+Shift+T" {
+		t.Errorf("key = %#v, want the combo untouched", args["key"])
+	}
+	if !reflect.DeepEqual(args["modifiers"], []any{"alt"}) {
+		t.Errorf("modifiers = %#v, want [alt]", args["modifiers"])
+	}
+
+	plain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserKeyTool{Disp: plain}, map[string]any{"key": "Enter"}); err != nil {
+		t.Fatalf("plain key: %v", err)
+	}
+	if _, ok := plain.calls[0].args["modifiers"]; ok {
+		t.Errorf("args = %#v, want no modifiers key on a plain key", plain.calls[0].args)
+	}
+}
+
+// TestBrowserCaptureClearForwardsAndDefaults pins M8's clear flag on both
+// capture readers: set means clear:true reaches the extension, and a plain read
+// says nothing so the extension lists its ring as before.
+func TestBrowserCaptureClearForwardsAndDefaults(t *testing.T) {
+	netFake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserNetworkTool{Disp: netFake}, map[string]any{"clear": true}); err != nil {
+		t.Fatalf("network clear: %v", err)
+	}
+	if netFake.calls[0].args["clear"] != true {
+		t.Errorf("network args = %#v, want clear:true", netFake.calls[0].args)
+	}
+	netPlain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserNetworkTool{Disp: netPlain}, nil); err != nil {
+		t.Fatalf("network plain: %v", err)
+	}
+	if _, ok := netPlain.calls[0].args["clear"]; ok {
+		t.Errorf("network args = %#v, want no clear key on a plain read", netPlain.calls[0].args)
+	}
+
+	consoleFake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserConsoleTool{Disp: consoleFake}, map[string]any{"clear": true}); err != nil {
+		t.Fatalf("console clear: %v", err)
+	}
+	if consoleFake.calls[0].args["clear"] != true {
+		t.Errorf("console args = %#v, want clear:true", consoleFake.calls[0].args)
+	}
+	consolePlain := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserConsoleTool{Disp: consolePlain}, nil); err != nil {
+		t.Fatalf("console plain: %v", err)
+	}
+	if _, ok := consolePlain.calls[0].args["clear"]; ok {
+		t.Errorf("console args = %#v, want no clear key on a plain read", consolePlain.calls[0].args)
+	}
+}
+
+// TestBrowserNewToolsDefaultsAndRefusals pins the tool-side guards: dialog
+// sends neither key so the extension's accept:true default holds, while wait
+// without selector or text, select with two selectors, and drag with a missing
+// side refuse before anything is dispatched.
+func TestBrowserNewToolsDefaultsAndRefusals(t *testing.T) {
+	dialog := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserDialogTool{Disp: dialog}, nil); err != nil {
+		t.Fatalf("dialog default: %v", err)
+	}
+	if got := dialog.calls[0].args; len(got) != 0 {
+		t.Errorf("dialog args = %#v, want none so the extension defaults to accept", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		make func(BrowserDispatcher) ToolDef
+		args map[string]any
+		want string
+	}{
+		{"wait without a target", func(d BrowserDispatcher) ToolDef { return BrowserWaitTool{Disp: d} }, nil, "wait requires selector or text"},
+		{"select picks two", func(d BrowserDispatcher) ToolDef { return BrowserSelectTool{Disp: d} }, map[string]any{"ref": 1, "value": "a", "label": "b"}, "only one of value, label or index"},
+		{"drag without a target", func(d BrowserDispatcher) ToolDef { return BrowserDragTool{Disp: d} }, map[string]any{"fromRef": 1}, "toRef or toSelector"},
+		{"upload without files", func(d BrowserDispatcher) ToolDef { return BrowserUploadTool{Disp: d} }, map[string]any{"ref": 1}, "files must list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+			res, err := execBrowser(t, tc.make(fake), tc.args)
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if !strings.Contains(res.Output, tc.want) {
+				t.Errorf("output = %q, want %q", res.Output, tc.want)
+			}
+			if len(fake.calls) != 0 {
+				t.Errorf("a refused call dispatched anyway: %#v", fake.calls)
+			}
+		})
 	}
 }

@@ -30,7 +30,7 @@ func unpaired(status browser.Status) Result {
 	}
 }
 
-// browserBase carries what the eleven tools share: the dispatcher and the
+// browserBase carries what the nineteen tools share: the dispatcher and the
 // args decode.
 type browserBase struct {
 	disp BrowserDispatcher
@@ -181,7 +181,7 @@ type BrowserNavigateTool struct{ Disp BrowserDispatcher }
 func (BrowserNavigateTool) ID() string { return "browser_navigate" }
 
 func (BrowserNavigateTool) Description() string {
-	return "Navigate a granted browser tab to a URL and wait for the load, or set newTab to open the URL in a brand-new tab instead: the extension grants that new tab automatically and returns its tab id, so snapshot it next and act there. Re-snapshot after navigating: element refs from the previous page are stale."
+	return "Navigate a granted browser tab to a URL and wait for the load, or set newTab to open the URL in a brand-new tab instead: the extension grants that new tab automatically and returns its tab id, so snapshot it next and act there. Re-snapshot after navigating: element refs from the previous page are stale. Prefer a URL that lands on the target itself — a search with the query in it, a product or article page — since landing there saves the click and the snapshot a browse would cost."
 }
 
 func (BrowserNavigateTool) Parameters() json.RawMessage {
@@ -203,26 +203,75 @@ func (t BrowserNavigateTool) Execute(ctx context.Context, args json.RawMessage, 
 	return browserBase{t.Disp}.run(ctx, "Browser navigate", browser.OpNavigate, map[string]any{"url": in.URL, "newTab": in.NewTab}, in.Tab)
 }
 
+// BrowserTabTool closes, reloads, or moves a granted tab through its history.
+type BrowserTabTool struct{ Disp BrowserDispatcher }
+
+func (BrowserTabTool) ID() string { return "browser_tab" }
+
+func (BrowserTabTool) Description() string {
+	return "Close, reload, or go back/forward in a granted browser tab. A click that opens a new tab reports it in browser_click's openedTabs — grant that tab in the side panel to drive it, or close it with browser_tab."
+}
+
+func (BrowserTabTool) Parameters() json.RawMessage {
+	return browserParams(`"action":{"type":"string","enum":["close","reload","back","forward"],"description":"close the tab, reload it, or go back/forward in its history."},`+tabSchema, `"required":["action"]`)
+}
+
+func (t BrowserTabTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Action string `json:"action"`
+		Tab    *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_tab", err), nil
+	}
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	switch action {
+	case "close", "reload", "back", "forward":
+	default:
+		return Result{Title: "Browser tab", Output: "action must be close, reload, back, or forward."}, nil
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser tab", browser.OpTab, map[string]any{"action": action}, in.Tab)
+}
+
 // BrowserSnapshotTool returns the compact numbered interactive-element view.
 type BrowserSnapshotTool struct{ Disp BrowserDispatcher }
 
 func (BrowserSnapshotTool) ID() string { return "browser_snapshot" }
 
 func (BrowserSnapshotTool) Description() string {
-	return "Read a granted browser tab as a compact list of numbered interactive elements (links, buttons, inputs, selects, textareas) with refs you act on. Always snapshot before clicking or typing: refs belong to this snapshot and go stale the moment the page changes. Element text is capped, so the whole snapshot stays small; pass query to narrow the elements or limit to cap their count."
+	return "Read a granted browser tab as a compact list of numbered interactive elements (links, buttons, inputs, selects, textareas) with refs you act on. Always snapshot before clicking or typing: refs belong to this snapshot and go stale the moment the page changes. Element text is capped, so the whole snapshot stays small; pass query to narrow the elements or limit to cap their count. Pass scroll {x,y} to measure the page at that pixel offset, and viewport {w,h,dpr} to emulate a device size for the measurement (the tab is restored afterwards). It is the default first call when the turn ends in a click — limit around 60 keeps it viewport-first — and when the turn ends in reading the page instead, browser_content carries the text without refs."
 }
 
 func (BrowserSnapshotTool) Parameters() json.RawMessage {
 	return browserParams(tabSchema + `,` +
 		`"query":{"type":"string","description":"Optional filter the extension applies: only elements whose text or value contains this string are reported."},` +
-		`"limit":{"type":"integer","description":"Optional positive cap on how many elements the extension reports; absent keeps the snapshot's normal cap (300 elements). A non-positive value is ignored."}`)
+		`"limit":{"type":"integer","description":"Optional positive cap on how many elements the extension reports; absent keeps the snapshot's normal cap (300 elements). A non-positive value is ignored."},` +
+		`"scroll":{"type":"object","description":"Optional {x,y} pixel offset applied with window.scrollTo before anything is measured, so every rect belongs to that offset.","properties":{"x":{"type":"integer"},"y":{"type":"integer"}}},` +
+		`"viewport":{"type":"object","description":"Optional {w,h,dpr} device size emulated around the measurement; w is clamped 320..3840, h 240..2160 and dpr 1..3, and the tab is restored afterwards.","properties":{"w":{"type":"integer"},"h":{"type":"integer"},"dpr":{"type":"number"}}}`)
+}
+
+// snapshotScroll is the snapshot tool's optional page offset: applied by the
+// extension before anything is measured and forwarded only when supplied.
+type snapshotScroll struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// snapshotViewportArg is the snapshot tool's optional device emulation. dpr
+// stays a pointer so an absent value is not sent as an explicit 1.
+type snapshotViewportArg struct {
+	W   int      `json:"w"`
+	H   int      `json:"h"`
+	DPR *float64 `json:"dpr"`
 }
 
 func (t BrowserSnapshotTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var in struct {
-		Tab   *int64 `json:"tab"`
-		Query string `json:"query"`
-		Limit *int   `json:"limit"`
+		Tab      *int64               `json:"tab"`
+		Query    string               `json:"query"`
+		Limit    *int                 `json:"limit"`
+		Scroll   *snapshotScroll      `json:"scroll"`
+		Viewport *snapshotViewportArg `json:"viewport"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
 		return browserBase{}.malformed("browser_snapshot", err), nil
@@ -233,6 +282,16 @@ func (t BrowserSnapshotTool) Execute(ctx context.Context, args json.RawMessage, 
 	}
 	if in.Limit != nil {
 		callArgs["limit"] = *in.Limit
+	}
+	if in.Scroll != nil {
+		callArgs["scroll"] = map[string]any{"x": in.Scroll.X, "y": in.Scroll.Y}
+	}
+	if in.Viewport != nil {
+		vp := map[string]any{"w": in.Viewport.W, "h": in.Viewport.H}
+		if in.Viewport.DPR != nil {
+			vp["dpr"] = *in.Viewport.DPR
+		}
+		callArgs["viewport"] = vp
 	}
 	return browserBase{t.Disp}.run(ctx, "Browser snapshot", browser.OpSnapshot, callArgs, in.Tab, renderSnapshotResult)
 }
@@ -314,13 +373,27 @@ func snapshotInt(v any) int {
 }
 
 // snapshotViewport renders the snapshot's viewport, which the extension
-// sends as {w,h} (rendered WxH); a plain string passes through verbatim.
+// sends as {w,h} plus the live {scrollX,scrollY} page offset and, when the op
+// emulated a device size, its {dpr,emulated} markers (rendered WxH scrolled
+// +X+Y, then @<dpr>x when dpr is present and not 1, then (emulated)); a plain
+// string passes through verbatim.
 func snapshotViewport(v any) string {
 	switch t := v.(type) {
 	case map[string]any:
 		w, h := snapshotInt(t["w"]), snapshotInt(t["h"])
 		if w > 0 || h > 0 {
-			return fmt.Sprintf("%dx%d", w, h)
+			s := fmt.Sprintf("%dx%d", w, h)
+			sx, sy := snapshotInt(t["scrollX"]), snapshotInt(t["scrollY"])
+			if sx != 0 || sy != 0 {
+				s += fmt.Sprintf(" scrolled +%d+%d", sx, sy)
+			}
+			if dpr, ok := t["dpr"].(float64); ok && dpr != 1 {
+				s += fmt.Sprintf(" @%gx", dpr)
+			}
+			if emulated, ok := t["emulated"].(bool); ok && emulated {
+				s += " (emulated)"
+			}
+			return s
 		}
 		return ""
 	case string:
@@ -335,21 +408,68 @@ type BrowserContentTool struct{ Disp BrowserDispatcher }
 func (BrowserContentTool) ID() string { return "browser_content" }
 
 func (BrowserContentTool) Description() string {
-	return "Read a granted browser tab's visible text (body innerText, capped). Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead."
+	return "Read a granted browser tab's visible text (body innerText). Returns up to maxChars characters from offset (default 20000, max 200000); the result reports totalChars, truncated and nextOffset, so pass nextOffset as offset to continue through a long page. Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead. When the turn ends in an answer, one read at maxChars around 4000 is the cheapest path and a second slice is worth it only when nextOffset says the text was cut; when the turn ends in a click, go straight to browser_snapshot."
 }
 
 func (BrowserContentTool) Parameters() json.RawMessage {
-	return browserParams(tabSchema)
+	return browserParams(tabSchema + `,` +
+		`"offset":{"type":"integer","description":"Character offset into the page text to start at (default 0). Pass the previous result's nextOffset to continue past a truncation."},` +
+		`"maxChars":{"type":"integer","description":"Maximum characters to return in this call (default 20000, capped at 200000)."}`)
 }
 
 func (t BrowserContentTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var in struct {
-		Tab *int64 `json:"tab"`
+		Tab      *int64 `json:"tab"`
+		Offset   *int   `json:"offset"`
+		MaxChars *int   `json:"maxChars"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
 		return browserBase{}.malformed("browser_content", err), nil
 	}
-	return browserBase{t.Disp}.run(ctx, "Browser content", browser.OpReadText, map[string]any{}, in.Tab)
+	callArgs := map[string]any{}
+	if in.Offset != nil {
+		callArgs["offset"] = *in.Offset
+	}
+	if in.MaxChars != nil {
+		callArgs["maxChars"] = *in.MaxChars
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser content", browser.OpReadText, callArgs, in.Tab, renderContentResult)
+}
+
+// renderContentResult renders browser_content's payload as the text itself,
+// with a header line and a footer naming the next offset when the extension
+// had to truncate — the pretty-JSON output buried that inside the object.
+func renderContentResult(data map[string]any) (string, bool) {
+	text, ok := data["text"].(string)
+	if !ok {
+		return "", false
+	}
+	var b strings.Builder
+	if u := mapStr(data, "url"); u != "" {
+		b.WriteString("url " + u)
+	}
+	if title := mapStr(data, "title"); title != "" {
+		if b.Len() > 0 {
+			b.WriteString(" | ")
+		}
+		b.WriteString("title " + title)
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
+	b.WriteString(text)
+	trunc, _ := data["truncated"].(bool)
+	if trunc {
+		offset, total := snapshotInt(data["offset"]), snapshotInt(data["totalChars"])
+		next := snapshotInt(data["nextOffset"])
+		if next <= 0 {
+			next = offset + len([]rune(text))
+		}
+		b.WriteString(fmt.Sprintf("\n(truncated — chars %d-%d of %d; call browser_content with offset %d to continue)\n", offset, next, total, next))
+	} else if !strings.HasSuffix(text, "\n") {
+		b.WriteString("\n")
+	}
+	return b.String(), true
 }
 
 // BrowserClickTool clicks a snapshot ref or a CSS selector.
@@ -358,18 +478,21 @@ type BrowserClickTool struct{ Disp BrowserDispatcher }
 func (BrowserClickTool) ID() string { return "browser_click" }
 
 func (BrowserClickTool) Description() string {
-	return "Click an element in a granted browser tab by its ref from the latest browser_snapshot (or a CSS selector). The click is delivered as real mouse input (mousePressed + mouseReleased), so focus and click handlers work; hover-only menus may not open — click the menu, then re-snapshot. Before a submit, checkout, delete, or anything that sends data — ask the user first."
+	return "Click an element in a granted browser tab by its ref from the latest browser_snapshot (or a CSS selector). The click is delivered as real mouse input (mousePressed + mouseReleased), so focus and click handlers work; for hover-only menus use browser_hover, then click the item. button left/right/middle, clicks 1 or 2 (double-click) and modifiers alt/ctrl/meta/shift change the gesture; the extension refuses an unknown button (unsupported button: X (left, right, middle)) or count (unsupported clicks: N (1 or 2)). A click that opens a new tab reports it in openedTabs: grant that tab in the side panel to drive it, or close it with browser_tab. Before a submit, checkout, delete, or anything that sends data — ask the user first."
 }
 
 func (BrowserClickTool) Parameters() json.RawMessage {
-	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector to click; takes precedence over ref when both are given."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector to click; takes precedence over ref when both are given."},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button to click (default left)."},"clicks":{"type":"integer","enum":[1,2],"description":"1 for a single click, 2 for a double-click (default 1)."},"modifiers":{"type":"array","items":{"type":"string"},"description":"Keys held during the click: alt, ctrl, meta, shift (aliases control, cmd/command/win, option accepted)."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
 }
 
 func (t BrowserClickTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var in struct {
-		Ref      *int   `json:"ref"`
-		Selector string `json:"selector"`
-		Tab      *int64 `json:"tab"`
+		Ref       *int     `json:"ref"`
+		Selector  string   `json:"selector"`
+		Button    string   `json:"button"`
+		Clicks    int      `json:"clicks"`
+		Modifiers []string `json:"modifiers"`
+		Tab       *int64   `json:"tab"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
 		return browserBase{}.malformed("browser_click", err), nil
@@ -384,6 +507,15 @@ func (t BrowserClickTool) Execute(ctx context.Context, args json.RawMessage, tct
 	if in.Selector != "" {
 		callArgs["selector"] = in.Selector
 	}
+	if in.Button != "" {
+		callArgs["button"] = in.Button
+	}
+	if in.Clicks != 0 {
+		callArgs["clicks"] = in.Clicks
+	}
+	if len(in.Modifiers) > 0 {
+		callArgs["modifiers"] = in.Modifiers
+	}
 	return browserBase{t.Disp}.run(ctx, "Browser click", browser.OpClick, callArgs, in.Tab)
 }
 
@@ -393,7 +525,7 @@ type BrowserTypeTool struct{ Disp BrowserDispatcher }
 func (BrowserTypeTool) ID() string { return "browser_type" }
 
 func (BrowserTypeTool) Description() string {
-	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. Typing replaces the field's current value; the clear parameter is currently ignored. With submit true it presses Enter after the text, which submits most forms. A <select> has no type path — snapshot and click it instead."
+	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. Typing replaces the field's current value; the clear parameter is currently ignored. With submit true it presses Enter after the text, which submits most forms. A <select> has no type path — snapshot and click it instead. Other non-text controls (button, checkbox, radio, file/range inputs) are refused before any click."
 }
 
 func (BrowserTypeTool) Parameters() json.RawMessage {
@@ -427,17 +559,18 @@ type BrowserKeyTool struct{ Disp BrowserDispatcher }
 func (BrowserKeyTool) ID() string { return "browser_key" }
 
 func (BrowserKeyTool) Description() string {
-	return "Press a named key (Enter, Tab, Escape, ArrowDown, ArrowUp, Backspace) into a granted browser tab. For typing text into a field use browser_type instead; keys are for navigation, dismissal and submission."
+	return "Press a key in a granted browser tab: a named key (Enter, Tab, Escape, Backspace, Delete, Space, arrows, Home, End, PageUp, PageDown, Insert, F1-F12), a single printable character, or an inline combo such as Ctrl+Shift+T, Cmd+A or Meta+Enter. modifiers holds alt/ctrl/meta/shift for the same key (aliases control, cmd/command/win, option accepted). The extension refuses a name it does not know with unsupported key: X (named keys, a single character, or a Ctrl/Cmd/Alt/Shift combo) or an unknown modifier with unsupported modifier: X (Alt, Ctrl, Meta, Shift). For typing text into a field use browser_type instead; keys are for navigation, dismissal and shortcuts."
 }
 
 func (BrowserKeyTool) Parameters() json.RawMessage {
-	return browserParams(`"key":{"type":"string","description":"The key to press, e.g. Enter, Tab, Escape."},`+tabSchema, `"required":["key"]`)
+	return browserParams(`"key":{"type":"string","description":"The key to press: a name such as Enter, Tab, Escape, a single character, or an inline combo such as Ctrl+Shift+T."},"modifiers":{"type":"array","items":{"type":"string"},"description":"Modifiers held with the key: alt, ctrl, meta, shift (aliases control, cmd/command/win, option accepted)."},`+tabSchema, `"required":["key"]`)
 }
 
 func (t BrowserKeyTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var in struct {
-		Key string `json:"key"`
-		Tab *int64 `json:"tab"`
+		Key       string   `json:"key"`
+		Modifiers []string `json:"modifiers"`
+		Tab       *int64   `json:"tab"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
 		return browserBase{}.malformed("browser_key", err), nil
@@ -445,7 +578,303 @@ func (t BrowserKeyTool) Execute(ctx context.Context, args json.RawMessage, tctx 
 	if strings.TrimSpace(in.Key) == "" {
 		return Result{Title: "Browser key", Output: "key is required."}, nil
 	}
-	return browserBase{t.Disp}.run(ctx, "Browser key", browser.OpKey, map[string]any{"key": in.Key}, in.Tab)
+	callArgs := map[string]any{"key": in.Key}
+	if len(in.Modifiers) > 0 {
+		callArgs["modifiers"] = in.Modifiers
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser key", browser.OpKey, callArgs, in.Tab)
+}
+
+// BrowserHoverTool moves the pointer over an element without clicking.
+type BrowserHoverTool struct{ Disp BrowserDispatcher }
+
+func (BrowserHoverTool) ID() string { return "browser_hover" }
+
+func (BrowserHoverTool) Description() string {
+	return "Move the mouse over an element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. It dispatches one real mouseMoved and no click, after the same snapshot drift gate and overlay hit test browser_click uses, so hover menus, tooltips and hover styles open the way a user opens them — re-snapshot before acting on what appeared. The extension refuses a stale ref (snapshot stale — run snapshot again), an offscreen element, or a point covered by an overlay."
+}
+
+func (BrowserHoverTool) Parameters() json.RawMessage {
+	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector to hover; takes precedence over ref when both are given."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+}
+
+func (t BrowserHoverTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Ref      *int   `json:"ref"`
+		Selector string `json:"selector"`
+		Tab      *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_hover", err), nil
+	}
+	if in.Ref == nil && strings.TrimSpace(in.Selector) == "" {
+		return Result{Title: "Browser hover", Output: "Give ref (from the latest browser_snapshot) or selector."}, nil
+	}
+	callArgs := map[string]any{}
+	if in.Ref != nil {
+		callArgs["ref"] = *in.Ref
+	}
+	if in.Selector != "" {
+		callArgs["selector"] = in.Selector
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser hover", browser.OpHover, callArgs, in.Tab)
+}
+
+// BrowserDragTool drags one element onto another with real pointer input.
+type BrowserDragTool struct{ Disp BrowserDispatcher }
+
+func (BrowserDragTool) ID() string { return "browser_drag" }
+
+func (BrowserDragTool) Description() string {
+	return "Drag from one element to another in a granted browser tab with real pointer input: mouse down on the from side, interpolated moves with the button held, release on the to side. Name each side by ref from the latest browser_snapshot or a CSS selector; steps (2..60, default 12) sets how many move events are sent, which matters for sliders and drop zones that need continuous movement. A side that no longer matches the snapshot is refused with snapshot stale — run snapshot again."
+}
+
+func (BrowserDragTool) Parameters() json.RawMessage {
+	return browserParams(`"fromRef":{"type":"integer","description":"Source element's ref from the latest browser_snapshot."},"fromSelector":{"type":"string","description":"Source element's CSS selector; takes precedence over fromRef."},"toRef":{"type":"integer","description":"Target element's ref from the latest browser_snapshot."},"toSelector":{"type":"string","description":"Target element's CSS selector; takes precedence over toRef."},"steps":{"type":"integer","description":"Interpolated move events between press and release (2..60, default 12)."},`+tabSchema,
+		`"anyOf":[{"required":["fromRef","toRef"]},{"required":["fromRef","toSelector"]},{"required":["fromSelector","toRef"]},{"required":["fromSelector","toSelector"]}]`)
+}
+
+func (t BrowserDragTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		FromRef      *int   `json:"fromRef"`
+		FromSelector string `json:"fromSelector"`
+		ToRef        *int   `json:"toRef"`
+		ToSelector   string `json:"toSelector"`
+		Steps        int    `json:"steps"`
+		Tab          *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_drag", err), nil
+	}
+	if in.FromRef == nil && strings.TrimSpace(in.FromSelector) == "" {
+		return Result{Title: "Browser drag", Output: "Give fromRef or fromSelector for the element to drag."}, nil
+	}
+	if in.ToRef == nil && strings.TrimSpace(in.ToSelector) == "" {
+		return Result{Title: "Browser drag", Output: "Give toRef or toSelector for the drop target."}, nil
+	}
+	callArgs := map[string]any{}
+	if in.FromRef != nil {
+		callArgs["fromRef"] = *in.FromRef
+	}
+	if in.FromSelector != "" {
+		callArgs["fromSelector"] = in.FromSelector
+	}
+	if in.ToRef != nil {
+		callArgs["toRef"] = *in.ToRef
+	}
+	if in.ToSelector != "" {
+		callArgs["toSelector"] = in.ToSelector
+	}
+	if in.Steps != 0 {
+		callArgs["steps"] = in.Steps
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser drag", browser.OpDrag, callArgs, in.Tab)
+}
+
+// BrowserSelectTool chooses an option in a <select> element.
+type BrowserSelectTool struct{ Disp BrowserDispatcher }
+
+func (BrowserSelectTool) ID() string { return "browser_select" }
+
+func (BrowserSelectTool) Description() string {
+	return "Choose an option in a <select> element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. Give exactly one of value (exact option value), label (exact trimmed option text) or index (0-based; the extension defaults to index 0). The extension sets selectedIndex and fires bubbling input then change events, so framework-bound forms update. A non-select element is refused with element is not a <select>: <selector>; no matching option is no option matches value \"X\" (<select> has N options)."
+}
+
+func (BrowserSelectTool) Parameters() json.RawMessage {
+	return browserParams(`"ref":{"type":"integer","description":"The select element's ref from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector for the select element; takes precedence over ref."},"value":{"type":"string","description":"Option value to choose (exact match)."},"label":{"type":"string","description":"Option text to choose (exact match on trimmed text)."},"index":{"type":"integer","description":"Zero-based option index (default 0 when value and label are absent)."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+}
+
+func (t BrowserSelectTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Ref      *int    `json:"ref"`
+		Selector string  `json:"selector"`
+		Value    *string `json:"value"`
+		Label    *string `json:"label"`
+		Index    *int    `json:"index"`
+		Tab      *int64  `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_select", err), nil
+	}
+	if in.Ref == nil && strings.TrimSpace(in.Selector) == "" {
+		return Result{Title: "Browser select", Output: "Give ref (from the latest browser_snapshot) or selector for the <select>."}, nil
+	}
+	chosen := 0
+	for _, set := range []bool{in.Value != nil, in.Label != nil, in.Index != nil} {
+		if set {
+			chosen++
+		}
+	}
+	if chosen > 1 {
+		return Result{Title: "Browser select", Output: "Give only one of value, label or index."}, nil
+	}
+	callArgs := map[string]any{}
+	if in.Ref != nil {
+		callArgs["ref"] = *in.Ref
+	}
+	if in.Selector != "" {
+		callArgs["selector"] = in.Selector
+	}
+	if in.Value != nil {
+		callArgs["value"] = *in.Value
+	}
+	if in.Label != nil {
+		callArgs["label"] = *in.Label
+	}
+	if in.Index != nil {
+		callArgs["index"] = *in.Index
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser select", browser.OpSelect, callArgs, in.Tab)
+}
+
+// BrowserUploadTool sets files on a file input.
+type BrowserUploadTool struct{ Disp BrowserDispatcher }
+
+func (BrowserUploadTool) ID() string { return "browser_upload" }
+
+func (BrowserUploadTool) Description() string {
+	return "Attach local files to an <input type=file> in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector, bypassing the user's file picker. files holds 1..10 absolute paths on the machine running ogcode; the reply names the uploaded basenames and count. A target that is not a file input is refused with element is not a file input: <selector>, and a bad list with files must be 1..10 absolute paths."
+}
+
+func (BrowserUploadTool) Parameters() json.RawMessage {
+	return browserParams(`"ref":{"type":"integer","description":"The file input's ref from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector for the file input; takes precedence over ref."},"files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of 1..10 files, as a native array."},`+tabSchema, `"required":["files"],"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+}
+
+func (t BrowserUploadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Ref      *int     `json:"ref"`
+		Selector string   `json:"selector"`
+		Files    []string `json:"files"`
+		Tab      *int64   `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_upload", err), nil
+	}
+	if in.Ref == nil && strings.TrimSpace(in.Selector) == "" {
+		return Result{Title: "Browser upload", Output: "Give ref (from the latest browser_snapshot) or selector for the file input."}, nil
+	}
+	if len(in.Files) == 0 {
+		return Result{Title: "Browser upload", Output: "files must list 1..10 absolute paths."}, nil
+	}
+	callArgs := map[string]any{"files": in.Files}
+	if in.Ref != nil {
+		callArgs["ref"] = *in.Ref
+	}
+	if in.Selector != "" {
+		callArgs["selector"] = in.Selector
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser upload", browser.OpUpload, callArgs, in.Tab)
+}
+
+// BrowserEvaluateTool runs JavaScript in the page.
+type BrowserEvaluateTool struct{ Disp BrowserDispatcher }
+
+func (BrowserEvaluateTool) ID() string { return "browser_evaluate" }
+
+func (BrowserEvaluateTool) Description() string {
+	return "Run a JavaScript expression in a granted browser tab (up to 20000 characters) and return its value. awaitPromise waits for a returned promise; timeoutMs (100..30000) bounds the run. The result is {type, value}, truncated at 100000 characters; a page exception fails with evaluate failed: <exception text>. This is direct page scripting — read page data with it, and ask the user before an expression that changes data or spends their standing."
+}
+
+func (BrowserEvaluateTool) Parameters() json.RawMessage {
+	return browserParams(`"expression":{"type":"string","description":"JavaScript expression to evaluate in the page (max 20000 chars)."},"awaitPromise":{"type":"boolean","description":"Wait for a returned promise to settle (default false)."},"timeoutMs":{"type":"integer","description":"Evaluation timeout in milliseconds (100..30000)."},`+tabSchema, `"required":["expression"]`)
+}
+
+func (t BrowserEvaluateTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Expression   string `json:"expression"`
+		AwaitPromise *bool  `json:"awaitPromise"`
+		TimeoutMs    *int   `json:"timeoutMs"`
+		Tab          *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_evaluate", err), nil
+	}
+	if strings.TrimSpace(in.Expression) == "" {
+		return Result{Title: "Browser evaluate", Output: "expression is required (max 20000 chars)."}, nil
+	}
+	callArgs := map[string]any{"expression": in.Expression}
+	if in.AwaitPromise != nil {
+		callArgs["awaitPromise"] = *in.AwaitPromise
+	}
+	if in.TimeoutMs != nil {
+		callArgs["timeoutMs"] = *in.TimeoutMs
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser evaluate", browser.OpEvaluate, callArgs, in.Tab)
+}
+
+// BrowserWaitTool polls the page until a selector or text appears.
+type BrowserWaitTool struct{ Disp BrowserDispatcher }
+
+func (BrowserWaitTool) ID() string { return "browser_wait" }
+
+func (BrowserWaitTool) Description() string {
+	return "Wait until a selector resolves or a text substring appears in the page's visible text (document.body.innerText), then report found, elapsedMs, url and title. Give selector, text, or both (either one is enough; the extension refuses with wait requires selector or text when neither is given). timeoutMs defaults to 5000 and clamps to 100..30000; intervalMs defaults to 100 and clamps to 50..1000. A timeout is found:false, not an error — snapshot or read the page next to see what actually rendered."
+}
+
+func (BrowserWaitTool) Parameters() json.RawMessage {
+	return browserParams(`"selector":{"type":"string","description":"CSS selector to wait for (uses the same frame/shadow-aware resolver as snapshot)."},"text":{"type":"string","description":"Substring to wait for in the page's visible text."},"timeoutMs":{"type":"integer","description":"How long to wait in milliseconds (default 5000, clamped 100..30000)."},"intervalMs":{"type":"integer","description":"Poll interval in milliseconds (default 100, clamped 50..1000)."},` + tabSchema)
+}
+
+func (t BrowserWaitTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Selector   string `json:"selector"`
+		Text       string `json:"text"`
+		TimeoutMs  *int   `json:"timeoutMs"`
+		IntervalMs *int   `json:"intervalMs"`
+		Tab        *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_wait", err), nil
+	}
+	if strings.TrimSpace(in.Selector) == "" && strings.TrimSpace(in.Text) == "" {
+		return Result{Title: "Browser wait", Output: "wait requires selector or text."}, nil
+	}
+	callArgs := map[string]any{}
+	if in.Selector != "" {
+		callArgs["selector"] = in.Selector
+	}
+	if in.Text != "" {
+		callArgs["text"] = in.Text
+	}
+	if in.TimeoutMs != nil {
+		callArgs["timeoutMs"] = *in.TimeoutMs
+	}
+	if in.IntervalMs != nil {
+		callArgs["intervalMs"] = *in.IntervalMs
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser wait", browser.OpWait, callArgs, in.Tab)
+}
+
+// BrowserDialogTool accepts or dismisses an open JavaScript dialog.
+type BrowserDialogTool struct{ Disp BrowserDispatcher }
+
+func (BrowserDialogTool) ID() string { return "browser_dialog" }
+
+func (BrowserDialogTool) Description() string {
+	return "Accept or dismiss the JavaScript dialog (alert, confirm or prompt) open on a granted browser tab. accept defaults to true; promptText fills a prompt's input. While a dialog is open the extension refuses every other op on that tab with page dialog open (<type>): <message> — call the dialog op to accept or dismiss it, so handle it here before continuing. Read the dialog's own text before accepting anything that confirms a destructive or spending action."
+}
+
+func (BrowserDialogTool) Parameters() json.RawMessage {
+	return browserParams(`"accept":{"type":"boolean","description":"Accept the dialog (true, default) or dismiss it (false)."},"promptText":{"type":"string","description":"Text to enter when the dialog is a prompt."},` + tabSchema)
+}
+
+func (t BrowserDialogTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		Accept     *bool  `json:"accept"`
+		PromptText string `json:"promptText"`
+		Tab        *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_dialog", err), nil
+	}
+	callArgs := map[string]any{}
+	if in.Accept != nil {
+		callArgs["accept"] = *in.Accept
+	}
+	if in.PromptText != "" {
+		callArgs["promptText"] = in.PromptText
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser dialog", browser.OpDialog, callArgs, in.Tab)
 }
 
 // BrowserScrollTool scrolls a granted tab.
@@ -561,11 +990,11 @@ type BrowserNetworkTool struct{ Disp BrowserDispatcher }
 func (BrowserNetworkTool) ID() string { return "browser_network" }
 
 func (BrowserNetworkTool) Description() string {
-	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. Use it to debug the API calls, redirects and failed requests a page makes."
+	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. clear:true empties the ring instead of listing it. The side panel's capture card can turn capture off; it is then refused with capture is off — enable it in the side panel. Use it to debug the API calls, redirects and failed requests a page makes."
 }
 
 func (BrowserNetworkTool) Parameters() json.RawMessage {
-	return browserParams(`"url":{"type":"string","description":"Return only requests whose URL contains this substring."},"requestId":{"type":"string","description":"Fetch this request's response body instead of listing entries (id taken from a previous browser_network call)."},"max":{"type":"integer","description":"How many entries to return, oldest first, newest last (default 100, hard max 300)."},` + tabSchema)
+	return browserParams(`"url":{"type":"string","description":"Return only requests whose URL contains this substring."},"requestId":{"type":"string","description":"Fetch this request's response body instead of listing entries (id taken from a previous browser_network call)."},"max":{"type":"integer","description":"How many entries to return, oldest first, newest last (default 100, hard max 300)."},"clear":{"type":"boolean","description":"Empty the captured request ring instead of listing it."},` + tabSchema)
 }
 
 func (t BrowserNetworkTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -573,6 +1002,7 @@ func (t BrowserNetworkTool) Execute(ctx context.Context, args json.RawMessage, t
 		URL       string `json:"url"`
 		RequestID string `json:"requestId"`
 		Max       int    `json:"max"`
+		Clear     bool   `json:"clear"`
 		Tab       *int64 `json:"tab"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
@@ -588,6 +1018,9 @@ func (t BrowserNetworkTool) Execute(ctx context.Context, args json.RawMessage, t
 	if in.Max > 0 {
 		callArgs["max"] = in.Max
 	}
+	if in.Clear {
+		callArgs["clear"] = true
+	}
 	return browserBase{t.Disp}.run(ctx, "Browser network", browser.OpNetwork, callArgs, in.Tab)
 }
 
@@ -597,11 +1030,11 @@ type BrowserConsoleTool struct{ Disp BrowserDispatcher }
 func (BrowserConsoleTool) ID() string { return "browser_console" }
 
 func (BrowserConsoleTool) Description() string {
-	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture starts with the first browser op on the tab. Use it to see the JavaScript errors a page hits while you drive it."
+	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture starts with the first browser op on the tab. clear:true empties the ring instead of listing it. The side panel's capture card can turn capture off; it is then refused with capture is off — enable it in the side panel. Use it to see the JavaScript errors a page hits while you drive it."
 }
 
 func (BrowserConsoleTool) Parameters() json.RawMessage {
-	return browserParams(`"level":{"type":"string","description":"Return only entries at this level (log, info, warning, error, debug)."},"source":{"type":"string","description":"Return only entries from this source (console, exception, or browser-log)."},"max":{"type":"integer","description":"How many entries to return, oldest first, newest last (default 100, hard max 300)."},` + tabSchema)
+	return browserParams(`"level":{"type":"string","description":"Return only entries at this level (log, info, warning, error, debug)."},"source":{"type":"string","description":"Return only entries from this source (console, exception, or browser-log)."},"max":{"type":"integer","description":"How many entries to return, oldest first, newest last (default 100, hard max 300)."},"clear":{"type":"boolean","description":"Empty the captured console ring instead of listing it."},` + tabSchema)
 }
 
 func (t BrowserConsoleTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -609,6 +1042,7 @@ func (t BrowserConsoleTool) Execute(ctx context.Context, args json.RawMessage, t
 		Level  string `json:"level"`
 		Source string `json:"source"`
 		Max    int    `json:"max"`
+		Clear  bool   `json:"clear"`
 		Tab    *int64 `json:"tab"`
 	}
 	if err := DecodeArgs(args, &in); err != nil {
@@ -624,6 +1058,9 @@ func (t BrowserConsoleTool) Execute(ctx context.Context, args json.RawMessage, t
 	if in.Max > 0 {
 		callArgs["max"] = in.Max
 	}
+	if in.Clear {
+		callArgs["clear"] = true
+	}
 	return browserBase{t.Disp}.run(ctx, "Browser console", browser.OpConsole, callArgs, in.Tab)
 }
 
@@ -637,11 +1074,19 @@ func NewBrowserTools(disp BrowserDispatcher) []ToolDef {
 	return []ToolDef{
 		BrowserStatusTool{Disp: disp},
 		BrowserNavigateTool{Disp: disp},
+		BrowserTabTool{Disp: disp},
 		BrowserSnapshotTool{Disp: disp},
 		BrowserContentTool{Disp: disp},
 		BrowserClickTool{Disp: disp},
 		BrowserTypeTool{Disp: disp},
 		BrowserKeyTool{Disp: disp},
+		BrowserHoverTool{Disp: disp},
+		BrowserDragTool{Disp: disp},
+		BrowserSelectTool{Disp: disp},
+		BrowserUploadTool{Disp: disp},
+		BrowserEvaluateTool{Disp: disp},
+		BrowserWaitTool{Disp: disp},
+		BrowserDialogTool{Disp: disp},
 		BrowserScrollTool{Disp: disp},
 		BrowserScreenshotTool{Disp: disp},
 		BrowserNetworkTool{Disp: disp},
@@ -658,11 +1103,19 @@ func BrowserToolIDs() []string {
 	return []string{
 		"browser_status",
 		"browser_navigate",
+		"browser_tab",
 		"browser_snapshot",
 		"browser_content",
 		"browser_click",
 		"browser_type",
 		"browser_key",
+		"browser_hover",
+		"browser_drag",
+		"browser_select",
+		"browser_upload",
+		"browser_evaluate",
+		"browser_wait",
+		"browser_dialog",
 		"browser_scroll",
 		"browser_screenshot",
 		"browser_network",

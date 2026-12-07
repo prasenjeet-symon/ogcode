@@ -224,8 +224,9 @@ func TestBridgeHelloAcceptsANumericVersion(t *testing.T) {
 	defer srv.Close()
 
 	c := dialExt(t, srv.URL, b, nil)
-	// background.js sends version as a bare JSON number (PROTOCOL.md); the
-	// bridge must land it in Status.Version, not drop the hello as malformed.
+	// Older background.js builds sent version as the bare protocol number; the
+	// bridge must still land it in Status.Version, not drop the hello as
+	// malformed, and leave protocol/ops unknown.
 	raw := []byte(`{"type":"hello","version":1,"tabs":[{"id":3,"url":"https://n.test/","title":"Numeric","granted":true}]}`)
 	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
 		t.Fatalf("write hello: %v", err)
@@ -238,6 +239,39 @@ func TestBridgeHelloAcceptsANumericVersion(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("status never carried the numeric hello (status: %#v)", st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := b.Status()
+	if st.Protocol != 0 || len(st.Ops) != 0 {
+		t.Errorf("legacy hello: protocol = %d, ops = %v; want unknown (0, none)", st.Protocol, st.Ops)
+	}
+}
+
+// TestBridgeHelloCarriesExtensionVersionProtocolAndOps pins the current hello
+// shape: `version` is the extension semver, `protocol` is the wire revision,
+// and `ops` is the capability list the extension will actually dispatch.
+func TestBridgeHelloCarriesExtensionVersionProtocolAndOps(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, nil)
+	raw := []byte(`{"type":"hello","version":"1.4.0","protocol":1,"ops":["snapshot","click"],"tabs":[]}`)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := b.Status()
+		if st.Version == "1.4.0" && st.Protocol == 1 && len(st.Ops) == 2 {
+			if st.Ops[0] != "snapshot" || st.Ops[1] != "click" {
+				t.Fatalf("ops = %v, want [snapshot click]", st.Ops)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status never carried version/protocol/ops (status: %#v)", st)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -442,5 +476,106 @@ func TestBridgeTokenMatchesAndRotates(t *testing.T) {
 	}
 	if !b.MatchesToken(rotated) {
 		t.Error("the rotated token does not match")
+	}
+}
+
+// waitForStatus polls the bridge until ok accepts its status, so a test waits
+// for the asynchronous hello to land rather than for the connected bit alone.
+func waitForStatus(t *testing.T, b *Bridge, what string, ok func(Status) bool) Status {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := b.Status(); ok(st) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("bridge status never carried %s (status: %#v)", what, b.Status())
+	return Status{}
+}
+
+// TestBridgeRefusesAMismatchedProtocol pins the revision gate: a paired
+// extension that announces a known, different wire revision is refused before
+// any op frame is written, with the update remedy in the message.
+func TestBridgeRefusesAMismatchedProtocol(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, map[string]map[string]any{OpSnapshot: {"text": "should not run"}})
+	raw := []byte(`{"type":"hello","version":"9.0.0","protocol":2,"ops":["snapshot"],"tabs":[]}`)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	waitForStatus(t, b, "protocol 2", func(st Status) bool { return st.Protocol == 2 })
+
+	_, err := b.Dispatch(context.Background(), OpSnapshot, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "speaks bridge protocol 2; this server requires 1 — update the extension") {
+		t.Fatalf("err = %v, want the protocol mismatch refusal", err)
+	}
+	select {
+	case f := <-c.ops:
+		t.Fatalf("an op reached an incompatible extension: %#v", f)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestBridgeRefusesAnOpTheHelloDoesNotList pins the capability gate: hello.ops
+// is the set the extension will actually dispatch, so an op missing from it is
+// refused here with the version and the remedy rather than sent to bounce.
+func TestBridgeRefusesAnOpTheHelloDoesNotList(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, map[string]map[string]any{OpSnapshot: {"text": "hello from the page"}})
+	raw := []byte(`{"type":"hello","version":"1.4.0","protocol":1,"ops":["snapshot","click"],"tabs":[]}`)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	waitForStatus(t, b, "the capability list", func(st Status) bool { return len(st.Ops) == 2 })
+
+	_, err := b.Dispatch(context.Background(), OpHover, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `browser extension 1.4.0 does not support op "hover" — update the extension`) {
+		t.Fatalf("err = %v, want the missing-capability refusal", err)
+	}
+
+	// A listed op still goes through: the gate refuses only what the hello
+	// left out.
+	res, err := b.Dispatch(context.Background(), OpSnapshot, nil, nil)
+	if err != nil {
+		t.Fatalf("dispatch a listed op: %v", err)
+	}
+	if res["text"] != "hello from the page" {
+		t.Errorf("res = %#v, want the canned snapshot", res)
+	}
+}
+
+// TestBridgeLegacyHelloWithoutProtocolOrOpsStillDispatches pins the backward
+// compatibility the gates must not break: an older hello that names neither a
+// protocol revision nor a capability list stays fully usable.
+func TestBridgeLegacyHelloWithoutProtocolOrOpsStillDispatches(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, map[string]map[string]any{OpSnapshot: {"text": "legacy page"}})
+	raw := []byte(`{"type":"hello","version":1,"tabs":[{"id":3,"url":"https://n.test/","title":"Numeric","granted":true}]}`)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	st := waitForStatus(t, b, "the legacy hello", func(st Status) bool {
+		return st.Version == "1" && len(st.Tabs) == 1
+	})
+	if st.Protocol != 0 || len(st.Ops) != 0 {
+		t.Fatalf("legacy hello: protocol = %d, ops = %v; want unknown (0, none)", st.Protocol, st.Ops)
+	}
+
+	res, err := b.Dispatch(context.Background(), OpSnapshot, nil, nil)
+	if err != nil {
+		t.Fatalf("dispatch after a legacy hello: %v", err)
+	}
+	if res["text"] != "legacy page" {
+		t.Errorf("res = %#v, want the canned snapshot", res)
 	}
 }

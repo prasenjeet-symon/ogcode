@@ -38,11 +38,32 @@ const (
 	// so the bridge must raise its own read limit. 4 MiB is several times the
 	// largest frame the extension sends (a 1024px JPEG is well under 1 MB).
 	maxResultFrameBytes = 4 << 20
+
+	// pingInterval and pingTimeout drive the server's own liveness probe. The
+	// extension pings the server, but a link that died silently (a laptop that
+	// slept, a NAT that dropped the mapping) sends nothing, so without a probe of
+	// our own the bridge kept reporting Connected and every browser tool call
+	// waited out its whole 30-60 s budget on a socket nobody was reading. The
+	// probe is a protocol-level ping, which the browser answers without any
+	// extension code.
+	pingInterval = 20 * time.Second
+	pingTimeout  = 10 * time.Second
+
+	// writeTimeout bounds one frame write. A stalled socket otherwise holds
+	// writeMu for as long as the caller's context lives, blocking the pong the
+	// read loop owes and every other op behind it.
+	writeTimeout = 10 * time.Second
 )
 
 // ErrNotConnected is returned when no extension holds the bridge: no takeover
 // is possible and the caller should steer the user to pairing.
 var ErrNotConnected = errors.New("browser extension is not connected to this server")
+
+// SupportedProtocol is the bridge wire revision this server speaks. A
+// connected extension that announces a different known revision is refused
+// before any op is sent, because the two sides would silently disagree about
+// argument and reply shapes.
+const SupportedProtocol = 1
 
 // Op names understood by the extension. The server does not parse them
 // further; a new op only needs matching support on both sides.
@@ -52,9 +73,18 @@ const (
 	OpContent    = "content"
 	OpReadText   = "read_text"
 	OpClick      = "click"
+	OpRect       = "rect"
 	OpType       = "type"
 	OpKey        = "key"
+	OpHover      = "hover"
+	OpDrag       = "drag"
+	OpSelect     = "select"
+	OpUpload     = "upload"
+	OpEvaluate   = "evaluate"
+	OpWait       = "wait"
+	OpDialog     = "dialog"
 	OpScroll     = "scroll"
+	OpTab        = "tab"
 	OpScreenshot = "screenshot"
 	OpNetwork    = "network"
 	OpConsole    = "console"
@@ -79,7 +109,9 @@ type TabInfo struct {
 // Status is what GET /api/browser/status and the browser_status tool report.
 type Status struct {
 	Connected bool      `json:"connected"`
-	Version   string    `json:"version,omitempty"`
+	Version   string    `json:"version,omitempty"`  // extension version (semver)
+	Protocol  int       `json:"protocol,omitempty"` // wire revision the extension speaks
+	Ops       []string  `json:"ops,omitempty"`      // ops this extension accepts
 	Tabs      []TabInfo `json:"tabs"`
 }
 
@@ -115,14 +147,17 @@ type resultFrame struct {
 
 // helloFrame announces the extension and its granted tabs.
 type helloFrame struct {
-	Type    string    `json:"type"`
-	Version any       `json:"version"`
-	Tabs    []TabInfo `json:"tabs"`
+	Type     string    `json:"type"`
+	Version  any       `json:"version"`
+	Protocol any       `json:"protocol"`
+	Ops      []string  `json:"ops"`
+	Tabs     []TabInfo `json:"tabs"`
 }
 
-// versionString normalises the hello version: the extension sends a bare JSON
-// number (1) and tests quote it as a string; both must land printable in
-// Status.Version instead of dropping the hello as malformed.
+// versionString normalises the hello version: current builds send the extension
+// semver, older builds sent the bare protocol number (1), and tests quote it as
+// a string; each must land printable in Status.Version instead of dropping the
+// hello as malformed.
 func versionString(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -136,6 +171,20 @@ func versionString(v any) string {
 	}
 }
 
+// protocolNumber normalises the hello protocol revision. The extension sends a
+// bare JSON number; an older build sends nothing, which reads as 0 (unknown).
+func protocolNumber(v any) int {
+	switch x := v.(type) {
+	case float64:
+		return int(x)
+	case string:
+		n, _ := strconv.Atoi(x)
+		return n
+	default:
+		return 0
+	}
+}
+
 // pendingOps carries one in-flight op to the goroutine waiting for it.
 type pendingOps map[string]chan resultFrame
 
@@ -144,14 +193,16 @@ type pendingOps map[string]chan resultFrame
 // serves every session in the process — the takeover browser is the user's,
 // not a session's.
 type Bridge struct {
-	mu      sync.Mutex
-	token   []byte
-	conn    *websocket.Conn
-	version string
-	tabs    []TabInfo
-	pending pendingOps
-	writeMu sync.Mutex // one writer at a time; Conn rejects concurrent writes
-	opSeq   uint64
+	mu       sync.Mutex
+	token    []byte
+	conn     *websocket.Conn
+	version  string
+	protocol int
+	ops      []string
+	tabs     []TabInfo
+	pending  pendingOps
+	writeMu  sync.Mutex // one writer at a time; Conn rejects concurrent writes
+	opSeq    uint64
 }
 
 // New returns a bridge with a fresh pairing token.
@@ -220,7 +271,8 @@ func (b *Bridge) RotateToken() string {
 func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	st := Status{Connected: b.conn != nil, Version: b.version}
+	st := Status{Connected: b.conn != nil, Version: b.version, Protocol: b.protocol}
+	st.Ops = append([]string(nil), b.ops...)
 	st.Tabs = append([]TabInfo(nil), b.tabs...)
 	return st
 }
@@ -264,6 +316,10 @@ func (b *Bridge) Serve(ctx context.Context, conn *websocket.Conn) {
 	// budget — the two are unrelated.
 	conn.SetReadLimit(maxResultFrameBytes)
 
+	probeCtx, stopProbe := context.WithCancel(ctx)
+	defer stopProbe()
+	go b.keepAlive(probeCtx, conn)
+
 	for {
 		msgType, data, err := conn.Read(ctx)
 		if err != nil {
@@ -282,6 +338,33 @@ func (b *Bridge) Serve(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
+// keepAlive pings the extension until ctx ends. A ping that goes unanswered
+// closes the connection, which ends the read loop in Serve and fails every
+// in-flight op at once instead of at the end of its own timer. Ping needs a
+// concurrent reader to see the pong; Serve's loop is that reader.
+func (b *Bridge) keepAlive(ctx context.Context, conn *websocket.Conn) {
+	t := time.NewTicker(pingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		pctx, cancel := context.WithTimeout(ctx, pingTimeout)
+		err := conn.Ping(pctx)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("browser bridge ping unanswered; dropping the link", "err", err)
+			_ = conn.Close(websocket.StatusGoingAway, "ping timeout")
+			return
+		}
+	}
+}
+
 // swapConn installs conn as the current link and returns the link it replaced
 // together with that link's in-flight operations.
 func (b *Bridge) swapConn(conn *websocket.Conn) (*websocket.Conn, pendingOps) {
@@ -291,6 +374,10 @@ func (b *Bridge) swapConn(conn *websocket.Conn) (*websocket.Conn, pendingOps) {
 	stale := b.pending
 	b.conn = conn
 	b.pending = pendingOps{}
+	// Capabilities belong to the link that announced them; a new link must
+	// not inherit the old extension's protocol/ops before its own hello.
+	b.protocol = 0
+	b.ops = nil
 	return old, stale
 }
 
@@ -306,6 +393,8 @@ func (b *Bridge) dropConn(conn *websocket.Conn) {
 	}
 	b.conn = nil
 	b.version = ""
+	b.protocol = 0
+	b.ops = nil
 	b.tabs = nil
 	// The stale set is taken and the field zeroed under the same lock
 	// swapConn hands a re-pair off with — only, with the link dead there is
@@ -335,9 +424,12 @@ func (b *Bridge) handleFrame(ctx context.Context, conn *websocket.Conn, data []b
 		}
 		b.mu.Lock()
 		b.version = versionString(hello.Version)
+		b.protocol = protocolNumber(hello.Protocol)
+		b.ops = append([]string(nil), hello.Ops...)
 		b.tabs = hello.Tabs
 		b.mu.Unlock()
-		slog.Info("browser extension paired", "version", hello.Version, "tabs", len(hello.Tabs))
+		slog.Info("browser extension paired", "version", hello.Version,
+			"protocol", hello.Protocol, "ops", len(hello.Ops), "tabs", len(hello.Tabs))
 	case "ping":
 		// A liveness probe from the extension; answer so it can tell a
 		// half-open socket from a live one.
@@ -388,6 +480,25 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 		b.mu.Unlock()
 		return nil, ErrNotConnected
 	}
+	// An extension that announces a known, different wire revision cannot be
+	// trusted with any op: both sides would disagree about the reply shape.
+	// Legacy hellos leave protocol at 0 (unknown) and are still accepted.
+	if b.protocol != 0 && b.protocol != SupportedProtocol {
+		protocol := b.protocol
+		b.mu.Unlock()
+		return nil, fmt.Errorf("browser extension speaks bridge protocol %d; this server requires %d — update the extension", protocol, SupportedProtocol)
+	}
+	// The hello lists the ops this build actually dispatches; an op missing
+	// from it would come back as a bare "unknown op" from the extension, so
+	// refuse here with the remedy instead. An empty list is a legacy hello.
+	if len(b.ops) > 0 && !containsOp(b.ops, op) {
+		version := b.version
+		b.mu.Unlock()
+		if version == "" {
+			version = "(unknown version)"
+		}
+		return nil, fmt.Errorf("browser extension %s does not support op %q — update the extension", version, op)
+	}
 	b.opSeq++
 	id := fmt.Sprintf("op_%d_%s", b.opSeq, randSuffix())
 	ch := make(chan resultFrame, 1)
@@ -407,7 +518,10 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 	}
 
 	budget := opTimeout
-	if op == OpNavigate || op == OpScreenshot {
+	if op == OpNavigate || op == OpScreenshot || op == OpWait || op == OpEvaluate {
+		// wait and evaluate cap their own timeoutMs at 30s; the wide budget
+		// lets that answer (found:false / the evaluate timeout error) reach
+		// the caller instead of the server's timer firing first.
 		budget = slowOpTimeout
 	}
 	timer := time.NewTimer(budget)
@@ -449,7 +563,20 @@ func (b *Bridge) write(ctx context.Context, conn *websocket.Conn, data []byte) e
 	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
-	return conn.Write(ctx, websocket.MessageText, data)
+	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return conn.Write(wctx, websocket.MessageText, data)
+}
+
+// containsOp reports whether ops lists op. The capability list is short, so a
+// linear scan beats building a set per dispatch.
+func containsOp(ops []string, op string) bool {
+	for _, candidate := range ops {
+		if candidate == op {
+			return true
+		}
+	}
+	return false
 }
 
 func isNormalWSClose(err error) bool {
