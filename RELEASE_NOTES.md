@@ -1,4 +1,94 @@
-# Release Notes — v0.60.0
+# Release Notes — v0.61.0
+
+## Minor: The last turn's summary briefs the next one
+
+A finished turn now leaves a short continuity summary that is briefed into
+the next turn, replacing the transcript carry-over that replayed raw messages
+and grew with every exchange. The summary has its own switch —
+`OGCODE_TURN_SUMMARY`, on by default, `0`/`false`/`off` to turn it away — so a
+project can drop the markdown memory corpus and still keep turn-to-turn
+continuity. Loop-control notices carry stable keys, so the same reminder is
+not served twice in one turn, and a guidance notice is checked against what
+the turn actually did before it is accepted. Recall's barrier now takes the
+turn's context: a cancelled turn stops waiting on it instead of blocking the
+exit.
+
+## Minor: ogcode speaks a finished turn
+
+Turn completion can be spoken aloud. The voice settings page chooses between
+the browser's own `speechSynthesis` (no network, nothing leaves the machine)
+and any OpenAI-compatible `/audio/speech` endpoint — a local Ollama, OpenAI,
+ElevenLabs — named by base URL, model and voice, with the key stored beside
+the other UI preferences (migration 084). The server proxies the latter as
+`POST /api/voice/speech`, so the key never reaches the page. A turn that ends
+can chime and raise a desktop notification as well, and each of the three is
+switched independently.
+
+## Minor: A board post persists and reaches each agent once
+
+Board posts used to live only in memory, so a restart lost them and a running
+agent could miss one between steps. The post log is now a table (migration
+085), grouped by a free-form topic, and each handle carries a delivery cursor
+(`board_agent.last_seq`) that advances only when the request carrying a post
+is actually dispatched — a post is delivered at least once and never lost,
+and the cursor survives restarts. The Agents page shows the log and the user
+can post into it; a model still sees a post only as an ephemeral tail notice,
+never as replayed history. The resume path also refuses to restart a
+teammate or task session directly, pointing at the tool that owns it instead.
+
+## Minor: Every call to action on the live tab, measured once
+
+The `cta_enumerate` tool returns every CTA visible in the tab the user is on —
+button, link, input, select, textarea, tab, checkbox, radio and contenteditable
+— from one measure-only snapshot at the page's current scroll: each with the
+`ref` the ordinary browser tools act on, its role, text, viewport-relative box
+and centre, and its enabled/checked state. It never clicks or types; the agent
+decides what to do with what it sees. There is no cached coordinate and no
+fixture, so the answer is the live page or an honest refusal.
+
+## Minor: OpenCode's Go and Zen lanes are providers
+
+Both lanes of the OpenCode gateway speak the OpenAI Chat Completions API, so
+each is an ordinary OpenAI-compatible provider pointed at its own endpoint with
+the key the connect flow stored — no protocol of its own. Two things differ:
+the gateway's `/v1/models` *is* the catalogue, so an empty list means the lane
+serves nothing and there is no static fallback; and the gateway meters at its
+own rates published on that listing, so its price is the bill and the vendor
+catalogue is only a yardstick. Every request carries `prompt_cache_key` as the
+session identity for routing and prompt caching. Concurrency is now bounded
+per provider (migration 086, `max_concurrent`, `0` inherits the machine-wide
+setting), and OpenAI reasoning effort and refusal handling surface in the
+model picker and settings page.
+
+## Minor: The matcher cannot suggest a tool the turn would refuse
+
+`skill_mcp_tool_matcher` compares a plain description of the work against the
+catalogue of skills, MCP servers and lazily loaded tools, and now keys its
+answer on the turn's effective allowlist: the tool context carries
+`AgentTools`, so a suggestion the turn would refuse is never made. It is
+registered in the coding agent and the read-only agent both, and
+`skills-lock.json` moves to v2.
+
+## Minor: Browser tabs are an inventory, and Chromium dies with the bridge
+
+The browser snapshot groups tabs by window and can manage them, so an agent
+sees which window a tab sits in before it acts. The bridge now runs in its own
+process group, so a crash takes the Chromium it launched with it instead of
+leaving a headless browser behind. The browser skill doc is rewritten around
+the current tool set.
+
+## Patch: A stream fails fast, a range takes a bare pair, a heartbeat names the tail
+
+A worker's half-open stream — read-idle HTTP/2 PINGs, a heartbeat the master
+has already written off — now ends the session instead of waiting on it, and
+the reconnect backoff resets after a healthy session with equal jitter so
+workers do not all return at once. `read` accepts a bare number pair as one
+range (`[455, 530]` used to fail with an error naming neither the entry nor
+the fix), and the array is decoded whole so a per-entry error points at the
+entry it came from. The SSE heartbeat carries the bus's latest sequence when a
+stream is drained, so a client that missed the last published event can see
+it is behind and resync — a loss at the very tail leaves no later gap to spot
+otherwise — and reconnect refetches are jittered so tabs do not stampede.
 
 ## Minor: A finished turn is summarized for the next one
 
