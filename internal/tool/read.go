@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,111 @@ type readRange struct {
 	EndLine   *int `json:"end_line"`
 }
 
+// readRanges is a caller's ranges argument. Its canonical spelling is the list
+// of {"start_line": N, "end_line": M} objects, but a caller working from a
+// `sed -n '455,530p'` window — or copying the "455-530" a file_map entry
+// prints — sends the pair as bare numbers: ranges: [455, 530]. That shape used
+// to die in the per-entry decode with "cannot unmarshal number into Go struct
+// field .ranges of type tool.readRange", which names neither the entry nor the
+// fix. Decoding the whole array rather than each element is what lets the pair
+// mean one window: element by element, a number has already lost the fact that
+// it arrived with a partner.
+//
+// So a bare number followed by another bare number is a window's start and
+// end, and a lone one is that single line. Objects decode exactly as before,
+// so the canonical form keeps its meaning.
+type readRanges []readRange
+
+func (rs *readRanges) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		*rs = nil
+		return nil
+	}
+	if trimmed[0] != '[' {
+		return fmt.Errorf(`ranges must be an array of {"start_line": N, "end_line": M} windows, not %s`, trimmed)
+	}
+	var elems []json.RawMessage
+	if err := json.Unmarshal(trimmed, &elems); err != nil {
+		return fmt.Errorf(`ranges must be an array of {"start_line": N, "end_line": M} windows: %w`, err)
+	}
+	out := make(readRanges, 0, len(elems))
+	for i := 0; i < len(elems); i++ {
+		elem := bytes.TrimSpace(elems[i])
+		if len(elem) == 0 {
+			return fmt.Errorf("ranges[%d] is empty", i)
+		}
+		switch elem[0] {
+		case '{':
+			var r readRange
+			if err := json.Unmarshal(elem, &r); err != nil {
+				return fmt.Errorf("ranges[%d]: %w", i, err)
+			}
+			out = append(out, r)
+		case '[':
+			// A nested pair is the same shorthand written the other way:
+			// ranges: [[455, 530]].
+			var pair []int
+			if err := json.Unmarshal(elem, &pair); err != nil {
+				return fmt.Errorf(`ranges[%d]: %s is not a window — a pair of line numbers is [start_line, end_line]`, i, elem)
+			}
+			switch len(pair) {
+			case 1:
+				out = append(out, singleLineRange(pair[0]))
+			case 2:
+				out = append(out, readRange{StartLine: pair[0], EndLine: intPtr(pair[1])})
+			default:
+				return fmt.Errorf(`ranges[%d]: %s holds %d line numbers — one pair is one window, [start_line, end_line]`, i, elem, len(pair))
+			}
+		default:
+			start, ok := decodeLineNumber(elem)
+			if !ok {
+				return fmt.Errorf(`ranges[%d]: %s is not a window — each entry is {"start_line": N, "end_line": M}, or a bare number pair for one window: [start_line, end_line]`, i, elem)
+			}
+			if end, paired := nextBareNumber(elems, i+1); paired {
+				out = append(out, readRange{StartLine: start, EndLine: intPtr(end)})
+				i++
+				continue
+			}
+			out = append(out, singleLineRange(start))
+		}
+	}
+	*rs = out
+	return nil
+}
+
+// singleLineRange names exactly one line. Leaving the end open would read from
+// that line to the end of the file, which is not what naming one line meant.
+func singleLineRange(n int) readRange {
+	return readRange{StartLine: n, EndLine: intPtr(n)}
+}
+
+func intPtr(n int) *int { return &n }
+
+// decodeLineNumber reads one bare line-number element of a ranges array. Only
+// a number literal counts: null decodes into an int without an error, and a
+// silent zero there would turn a malformed pair into a window past the file.
+func decodeLineNumber(raw json.RawMessage) (int, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || !(raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9')) {
+		return 0, false
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// nextBareNumber returns the bare number at elems[i] when there is one, so the
+// caller can pair it with the number just read.
+func nextBareNumber(elems []json.RawMessage, i int) (int, bool) {
+	if i >= len(elems) {
+		return 0, false
+	}
+	return decodeLineNumber(elems[i])
+}
+
 // readRequest is one file's read with the file already resolved away: the
 // single-file form and one files entry carry exactly the same window fields.
 type readRequest struct {
@@ -33,10 +139,10 @@ type readRequest struct {
 
 // readEntry is one element of the files array.
 type readEntry struct {
-	Path   string      `json:"path"`
-	Offset int         `json:"offset"`
-	Limit  int         `json:"limit"`
-	Ranges []readRange `json:"ranges"`
+	Path   string     `json:"path"`
+	Offset int        `json:"offset"`
+	Limit  int        `json:"limit"`
+	Ranges readRanges `json:"ranges"`
 	// A window pair at the entry level is the shape a caller reaches for after
 	// reading the single-file form. It is decoded only to be refused: left
 	// alone, json.Unmarshal would ignore it and the entry would read the whole
@@ -120,7 +226,7 @@ func (ReadTool) Parameters() json.RawMessage {
 			},
 			"ranges": {
 				"type": "array",
-				"description": "Line windows to read, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive). One entry reads one region; several read every grep hit or file_map entry you need in one call. This is the only form for a range. Send it alone: it cannot be combined with offset or limit.",
+				"description": "Line windows to read, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive). One entry reads one region; several read every grep hit or file_map entry you need in one call. Send it alone: it cannot be combined with offset or limit.",
 				"items": {
 					"type": "object",
 					"properties": {
@@ -137,10 +243,10 @@ func (ReadTool) Parameters() json.RawMessage {
 
 func (ReadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
 	var input struct {
-		Path   string      `json:"path"`
-		Offset int         `json:"offset"`
-		Limit  int         `json:"limit"`
-		Ranges []readRange `json:"ranges"`
+		Path   string     `json:"path"`
+		Offset int        `json:"offset"`
+		Limit  int        `json:"limit"`
+		Ranges readRanges `json:"ranges"`
 		// Files is a pointer so an explicitly empty array is distinct from an
 		// absent one: "files": [] deserves a message naming it rather than the
 		// generic "pass one of the two".

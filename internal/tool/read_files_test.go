@@ -354,6 +354,23 @@ func TestReadTool_FilesAcceptFloatLineNumbers(t *testing.T) {
 	}
 }
 
+// The bare number pair shorthand is decoded per entry as well, so a files
+// entry whose ranges arrived as [3, 5] still names the window it meant.
+func TestReadTool_FilesAcceptBareNumberPairRanges(t *testing.T) {
+	dir := t.TempDir()
+	writeNumberedLines(t, filepath.Join(dir, "f.txt"), 20)
+
+	res, err := ReadTool{}.Execute(context.Background(), json.RawMessage(
+		`{"files":[{"path":"f.txt","ranges":[3,5]}]}`,
+	), Context{SessionDir: dir})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(res.Output, "f.txt:3-5") {
+		t.Errorf("a bare pair in a files entry should be the window 3-5:\n%s", truncate(res.Output))
+	}
+}
+
 // One entry is still the single-file shape, so its title stays the file's name
 // rather than a count of one.
 func TestReadTool_FilesSingleEntryKeepsTitle(t *testing.T) {

@@ -941,6 +941,99 @@ func TestReadTool_RangesAcceptFloatLineNumbers(t *testing.T) {
 	}
 }
 
+// A pair of bare numbers is the short form a caller reaches for after copying
+// a file_map entry or a `sed -n '455,530p'` window. It has to mean ONE window:
+// read as two elements it would be two single lines, which is a different read
+// with nothing to say so.
+func TestReadTool_RangesAcceptBareNumberPair(t *testing.T) {
+	path := numbered(t, 20)
+	args := json.RawMessage(fmt.Sprintf(`{"path":%q,"ranges":[3,5]}`, path))
+
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: filepath.Dir(path)})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(res.Output, "f.txt:3-5") {
+		t.Errorf("a bare pair should be the window 3-5:\n%s", truncate(res.Output))
+	}
+	for _, want := range []string{"3|line3", "4|line4", "5|line5"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("window 3-5 is missing %q:\n%s", want, truncate(res.Output))
+		}
+	}
+	if strings.Contains(res.Output, "6|line6") {
+		t.Errorf("a bare pair read past its end:\n%s", truncate(res.Output))
+	}
+}
+
+// A lone bare number names one line, not a start left open to the end of the
+// file: the caller asked for that line.
+func TestReadTool_RangesAcceptBareSingleNumber(t *testing.T) {
+	path := numbered(t, 20)
+	args := json.RawMessage(fmt.Sprintf(`{"path":%q,"ranges":[7]}`, path))
+
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: filepath.Dir(path)})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(res.Output, "f.txt:7-7") || !strings.Contains(res.Output, "7|line7") {
+		t.Errorf("a lone number should read that single line:\n%s", truncate(res.Output))
+	}
+	if strings.Contains(res.Output, "8|line8") {
+		t.Errorf("a lone number ran on past its line:\n%s", truncate(res.Output))
+	}
+}
+
+// The same shorthand written as nested pairs: one call, every window.
+func TestReadTool_RangesAcceptNestedPairs(t *testing.T) {
+	path := numbered(t, 20)
+	args := json.RawMessage(fmt.Sprintf(`{"path":%q,"ranges":[[3,5],[9,9]]}`, path))
+
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: filepath.Dir(path)})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for _, want := range []string{"f.txt:3-5", "f.txt:9-9", "5|line5", "9|line9"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("nested pairs are missing %q:\n%s", want, truncate(res.Output))
+		}
+	}
+}
+
+// Bare numbers pair up left to right, so an odd list ends on a single line
+// rather than silently dropping its last number.
+func TestReadTool_RangesBareNumbersPairLeftToRight(t *testing.T) {
+	path := numbered(t, 20)
+	args := json.RawMessage(fmt.Sprintf(`{"path":%q,"ranges":[3,5,9]}`, path))
+
+	res, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: filepath.Dir(path)})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for _, want := range []string{"f.txt:3-5", "f.txt:9-9"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("an odd bare list should pair then keep the last line: missing %q\n%s", want, truncate(res.Output))
+		}
+	}
+}
+
+// Anything that is not a number, a pair or a window object is refused by name,
+// so a long list is fixable without bisecting it.
+func TestReadTool_RangesRejectNonWindowEntries(t *testing.T) {
+	path := numbered(t, 20)
+	args := json.RawMessage(fmt.Sprintf(`{"path":%q,"ranges":[true]}`, path))
+
+	_, err := ReadTool{}.Execute(context.Background(), args, Context{SessionDir: filepath.Dir(path)})
+	if err == nil {
+		t.Fatal("a boolean range entry was accepted")
+	}
+	for _, want := range []string{"ranges[0]", "start_line"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %q, got: %v", want, err)
+		}
+	}
+}
+
 // An omitted end_line runs to the end of the file: the caller named a start and
 // left the rest open, and a read is never truncated.
 func TestReadTool_RangeWithoutEndReadsToEOF(t *testing.T) {
