@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -73,7 +76,22 @@ func (s *Server) handleOpenRouterPricing(w http.ResponseWriter, r *http.Request)
 		apiKey = cfg.APIKey
 	}
 
+	openRouterFetchMu.Lock()
+	defer openRouterFetchMu.Unlock()
+	// Another request may have refreshed while this one waited for the lock.
+	cache.mu.RLock()
+	if cache.prices != nil && time.Since(cache.fetchedAt) < time.Hour {
+		prices := cache.prices
+		cache.mu.RUnlock()
+		writeJSON(w, http.StatusOK, prices)
+		return
+	}
+	cache.mu.RUnlock()
+
 	prices, err := fetchOpenRouterPrices(r.Context(), apiKey)
+	if err == nil && len(prices) == 0 {
+		err = errors.New("openrouter returned no priced models")
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "failed to fetch OpenRouter pricing: "+err.Error())
 		return
@@ -86,6 +104,15 @@ func (s *Server) handleOpenRouterPricing(w http.ResponseWriter, r *http.Request)
 
 	writeJSON(w, http.StatusOK, prices)
 }
+
+// openRouterBodyCap bounds the model list read into memory. The real list is a
+// few hundred KB; the cap only stops a misbehaving endpoint from streaming
+// without end.
+const openRouterBodyCap = 8 << 20
+
+// openRouterFetchMu serialises refreshes so a burst of requests that all find
+// the cache expired makes one upstream call, not one each.
+var openRouterFetchMu sync.Mutex
 
 func fetchOpenRouterPrices(ctx context.Context, apiKey string) (map[string]float64, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -105,6 +132,11 @@ func fetchOpenRouterPrices(ctx context.Context, apiKey string) (map[string]float
 		return nil, err
 	}
 	defer resp.Body.Close()
+	// A non-200 carries an error object, not a model list. Decoding it anyway
+	// yields an empty map that looks like a success and was cached for an hour.
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("openrouter returned HTTP %d", resp.StatusCode)
+	}
 
 	var result struct {
 		Data []struct {
@@ -114,7 +146,7 @@ func fetchOpenRouterPrices(ctx context.Context, apiKey string) (map[string]float
 			} `json:"pricing"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, openRouterBodyCap)).Decode(&result); err != nil {
 		return nil, err
 	}
 

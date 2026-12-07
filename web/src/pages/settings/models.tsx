@@ -47,8 +47,9 @@ import {
 // ---------------------------------------------------------------------------
 // Models — one tab per provider.
 //
-// ogcode speaks four protocols and only four: anthropic, openai, openrouter,
-// ollama (see NewProviderWithConfig, which rejects everything else). Other
+// ogcode speaks six slots: the four vendor protocols (anthropic, openai,
+// openrouter, ollama) plus the two OpenCode lanes (opencode-go, opencode-zen),
+// all accepted by NewProviderWithConfig (see internal/provider/provider.go). Other
 // OpenAI-compatible vendors — Gemini, DeepSeek, Groq, a company gateway — are
 // each saved as their OWN tab once the user points at one: their own key,
 // base URL and catalogue, stored as extra provider config rows server-side.
@@ -71,6 +72,10 @@ const CHIP_ICON =
 
 /** The OGLAB plan tab — an account connection, not a provider protocol. */
 const OGX_SLOT = 'ogx';
+
+/** The OpenCode lanes — Console API keys, one per billing model. */
+const OPENCODE_GO_SLOT = 'opencode-go';
+const OPENCODE_ZEN_SLOT = 'opencode-zen';
 
 /** The OGLAB dashboard. Plan state, billing and token usage live there. */
 const OGX_WEB_URL = 'https://oglab.ogcode.in';
@@ -181,14 +186,16 @@ export default function ModelsSettings() {
       // from under the cursor the moment it was toggled.
       .sort((a, b) => a.name.localeCompare(b.name));
 
-  // Does the query point at this slot? The credential vocabulary only counts
-  // for a slot that has credential rows: "key" or "endpoint" would otherwise
-  // match every slot, and the search opens the first match — which is now the
-  // OGX plan tab, holding no keys at all.
+  // Does the query point at this slot? Credential and concurrency vocabulary
+  // only counts for a slot that has those rows: "key" or "endpoint" would
+  // otherwise match every slot, and the search opens the first match — which
+  // is now the OGX plan tab, holding no keys at all.
   const slotSearchMatches = (slot: Slot, q: string) =>
     matches(q, slot.label, slot.id) ||
     modelsFor(slot.id).some((m) => modelMatches(m, q)) ||
-    (!slot.readOnly && CREDENTIAL_TERMS.some((t) => matches(q, t)));
+    (!slot.readOnly &&
+      (CREDENTIAL_TERMS.some((t) => matches(q, t)) ||
+        CONCURRENCY_TERMS.some((t) => matches(q, t))));
 
   /** True when a query is live and nothing anywhere on the page matched it.
    *  Searching "vendor" or the old "point at" is a search for the
@@ -243,7 +250,7 @@ export default function ModelsSettings() {
     setAddVendorBusy(true);
     setAddError('');
     try {
-      const cfg = await setProviderConfig(id, { apiKey: '', baseUrl: baseURL });
+      const cfg = await setProviderConfig(id, { apiKey: '', baseUrl: baseURL, maxConcurrent: 0 });
       setConfigs({ ...configs(), [id]: cfg });
       setShowAddVendor(false);
       setCustomOpen(false);
@@ -449,6 +456,22 @@ export default function ModelsSettings() {
               />
             }
           >
+          <Show
+            when={slot().id !== OPENCODE_GO_SLOT && slot().id !== OPENCODE_ZEN_SLOT}
+            fallback={
+              <LaneNote
+                slot={slot()}
+                models={modelsFor(slot().id)}
+                config={configs()[slot().id]}
+                loadingConfig={loadingConfigs()}
+                configError={configError()}
+                onSaved={(c) => setConfigs({ ...configs(), [slot().id]: c })}
+                onApplied={() => session.reloadModels()}
+                onToggle={(m) => session.toggleModel(m, !m.enabled)}
+                onEditMeta={(m, meta) => session.updateModelMeta(m, meta)}
+              />
+            }
+          >
           <ProviderSection
             slot={slot()}
             models={modelsFor(slot().id)}
@@ -469,10 +492,59 @@ export default function ModelsSettings() {
             }
           />
           </Show>
+          </Show>
         )}
       </Show>
 
     </Show>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// OpenCode lanes — Go (subscription, included usage) and Zen (pay-as-you-go
+// credits) on the Console gateways. Each tab holds a plain API-key form (the
+// shared Credentials component, via its ProviderDef) plus a lane banner that
+// explains the billing model and — for Go — the session-header requirement.
+// The model lists below show the lane's own metered prices straight from the
+// gateway's /v1/models; the catalogue holds no stand-in for them.
+function LaneNote(props: {
+  slot: Slot;
+  models: ModelInfo[];
+  config: ProviderConfig | undefined;
+  loadingConfig: boolean;
+  configError: string;
+  onSaved: (c: ProviderConfig) => void;
+  onApplied: () => Promise<void>;
+  onToggle: (m: ModelInfo) => void | Promise<void>;
+  onEditMeta: (m: ModelInfo, meta: CustomModelMeta) => Promise<void>;
+}) {
+  const go = () => props.slot.id === OPENCODE_GO_SLOT;
+  return (
+    <div class="page-enter space-y-4">
+      <Banner tone="accent">
+        {go()
+          ? 'Go bills against your subscription\u2019s included usage. One Console API key serves both lanes — paste it here and it works in Zen too. Every chat request carries a session ID (x-opencode-session) so the gateway can route and bill it.'
+          : 'Zen bills per token from Console credits at the prices below. One Console API key serves both lanes — paste it here and it works in Go too (where the plan covers the model). Decision and embedding calls never carry a session ID.'}
+      </Banner>
+      <ProviderSection
+        slot={props.slot}
+        models={props.models}
+        config={props.config}
+        loadingConfig={props.loadingConfig}
+        configError={props.configError}
+        onSaved={props.onSaved}
+        onApplied={props.onApplied}
+        onToggle={props.onToggle}
+        onEditMeta={props.onEditMeta}
+        onRemove={async (m) => {
+          if (!confirm(`Remove "${m.name}"? This deletes the custom model.`)) return;
+          await useSession().removeCustomModel(m.id, m.providerId);
+        }}
+        onAdd={(id, name, collection, meta) =>
+          useSession().addCustomModel(id, props.slot.id, name, collection || undefined, meta)
+        }
+      />
+    </div>
   );
 }
 
@@ -907,6 +979,15 @@ function OGXMark(props: { class?: string }) {
  *  "endpoint" finds them under every provider. */
 const CREDENTIAL_TERMS = ['API key', 'Base URL', 'endpoint', 'credentials', 'models'];
 
+/** Terms that keep the per-provider concurrency row reachable from the settings
+ *  search, beside the credential vocabulary. */
+const CONCURRENCY_TERMS = [
+  'max concurrency',
+  'in-flight requests',
+  'parallel teammates',
+  'semaphore',
+];
+
 // Searching "vendor" or the old "point at" names the affordance rather than
 // any slot: the add-a-vendor lane (and only it) answers that query.
 const ADD_VENDOR_TERMS = ['vendor', 'point at'];
@@ -1020,6 +1101,15 @@ function ProviderSection(props: {
         />
       </Show>
 
+      <Show when={props.slot.def && !props.loadingConfig && !props.configError}>
+        <MaxConcurrencyRow
+          slot={props.slot}
+          config={props.config}
+          onSaved={props.onSaved}
+          hidden={hideRow('max concurrency', 'in-flight requests', 'parallel teammates', 'semaphore')}
+        />
+      </Show>
+
       <Row
         label="Models"
         helper="Which of this provider's models appear in the picker."
@@ -1063,6 +1153,117 @@ function ProviderSection(props: {
   );
 }
 
+// ---------- Max concurrency --------------------------------------------------
+
+/** Per-provider in-flight ceiling. Zero is stored as "unset" and reads as the
+ *  machine-wide budget, so the field's own blank value means Default. It saves
+ *  on blur or Enter, separately from the credential save: changing a limit
+ *  must not require touching a working API key. */
+function MaxConcurrencyRow(props: {
+  slot: Slot;
+  config: ProviderConfig | undefined;
+  onSaved: (c: ProviderConfig) => void;
+  hidden: boolean;
+}) {
+  const [value, setValue] = createSignal('');
+  const [saved, setSaved] = createSignal(0);
+  const [saving, setSaving] = createSignal(false);
+  const [flash, setFlash] = createSignal(false);
+  const [error, setError] = createSignal('');
+  let flashTimer: number | undefined;
+  onCleanup(() => clearTimeout(flashTimer));
+
+  // Re-seed when the tab changes or the stored number moves; the guard keeps a
+  // catalogue refresh from wiping a half-typed value.
+  let seededFor = '';
+  let seededValue = -1;
+  createEffect(() => {
+    const id = props.slot.id;
+    const n = props.config?.maxConcurrent ?? 0;
+    if (id === seededFor && n === seededValue) return;
+    seededFor = id;
+    seededValue = n;
+    untrack(() => {
+      setSaved(n);
+      setValue(n > 0 ? String(n) : '');
+      setError('');
+      setFlash(false);
+    });
+  });
+
+  const save = async () => {
+    if (saving()) return;
+    const raw = value().trim();
+    if (raw !== '' && !/^\d+$/.test(raw)) {
+      setError('Use a whole number, or leave it blank for the machine-wide budget.');
+      return;
+    }
+    const next = raw === '' ? 0 : Number.parseInt(raw, 10);
+    if (next === saved()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const cfg = await setProviderConfig(props.slot.id, {
+        // The sentinel keeps a stored key; every other value is written
+        // verbatim, so an untouched form must never send "".
+        apiKey: props.config?.apiKey === '__SET__' ? '__SET__' : '',
+        baseUrl: props.config?.baseUrl || '',
+        maxConcurrent: next,
+      });
+      props.onSaved(cfg);
+      setSaved(next);
+      setValue(next > 0 ? String(next) : '');
+      setFlash(true);
+      clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => setFlash(false), 2500);
+    } catch {
+      setError('Could not save. Is the ogcode server still running?');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Row
+      label="Max concurrency"
+      helper={
+        <>
+          <span>
+            In-flight request limit for this provider and ceiling for parallel teammates. Leave blank for the machine-wide budget.
+          </span>
+          <Show when={error()}>
+            <span class="block mt-1 text-micro" style={{ color: 'var(--danger)' }}>{error()}</span>
+          </Show>
+        </>
+      }
+      hidden={props.hidden}
+    >
+      <div class="flex items-center gap-2">
+        <Show when={saving()}>
+          <Spinner class="w-3.5 h-3.5 text-[color:var(--text-muted)]" />
+        </Show>
+        <Show when={flash() && !saving()}>
+          <span class="text-micro" style={{ color: 'var(--success)' }}>Saved</span>
+        </Show>
+        <TextField
+          value={value()}
+          onInput={(v) => {
+            setValue(v);
+            setError('');
+          }}
+          onEnter={save}
+          onBlur={save}
+          width="w-24"
+          disabled={saving()}
+          ariaLabel={`${props.slot.label} max concurrency`}
+          placeholder="Default"
+        />
+      </div>
+    </Row>
+  );
+}
+
+// ---------- Credentials ------------------------------------------------------
 // ---------- Credentials ------------------------------------------------------
 
 function Credentials(props: {
@@ -1136,6 +1337,7 @@ function Credentials(props: {
       result = await setProviderConfig(props.def.id, {
         apiKey: typed === '' && dbKeySet() ? '__SET__' : typed,
         baseUrl: baseURL().trim(),
+        maxConcurrent: props.config?.maxConcurrent ?? 0,
       });
     } catch {
       setError('Could not save. Is the ogcode server still running?');
@@ -1192,7 +1394,11 @@ function Credentials(props: {
     setSaving(true);
     let result: ProviderConfig;
     try {
-      result = await setProviderConfig(props.def.id, { apiKey: '', baseUrl: baseURL().trim() });
+      result = await setProviderConfig(props.def.id, {
+        apiKey: '',
+        baseUrl: baseURL().trim(),
+        maxConcurrent: props.config?.maxConcurrent ?? 0,
+      });
     } catch {
       setError('Could not remove the key.');
       setSaving(false);
@@ -1240,21 +1446,28 @@ function Credentials(props: {
         hidden={props.hide('API key', 'credentials', 'token', 'Base URL', 'endpoint', 'host')}
       >
         <div class="space-y-4">
-          {/* API key. The state rides the label line as quiet inline text —
-              it is a fact, not a control — and only the action the state
-              actually enables is shown: remove a stored key, or fetch one
-              when there is none. */}
+          {/* API key. Status rides beside the label and the contextual action
+              (remove stored key, or get one) sits on the trailing edge so the
+              input itself stays clean. */}
           <div>
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <span class="text-meta font-medium text-[color:var(--text-primary)]">API key</span>
-              <Show when={keyState()}>
-                <span
-                  class="inline-flex items-center gap-1.5 text-micro font-medium"
-                  style={{ color: 'var(--success)' }}
-                >
-                  <span class="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--success)' }} />
-                  {keyState()}
-                </span>
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span class="text-meta font-medium text-[color:var(--text-primary)]">API key</span>
+                <Show when={keyState()}>
+                  <span
+                    class="inline-flex items-center gap-1.5 text-micro font-medium"
+                    style={{ color: 'var(--success)' }}
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--success)' }} />
+                    {keyState()}
+                  </span>
+                </Show>
+              </div>
+              <Show when={dbKeySet()}>
+                <LinkAction onClick={clearKey}>Remove stored key</LinkAction>
+              </Show>
+              <Show when={!dbKeySet() && !envKeySet() && guide()?.keysURL}>
+                <LinkAction href={guide()!.keysURL}>Get a key at {guide()!.keysLabel}</LinkAction>
               </Show>
             </div>
             <Show when={keyHelper()} fallback={null}>
@@ -1276,21 +1489,18 @@ function Credentials(props: {
                 }
               />
             </div>
-            <div class="mt-1.5 flex items-center gap-3 flex-wrap">
-              <Show when={dbKeySet()}>
-                <LinkAction onClick={clearKey}>Remove stored key</LinkAction>
-              </Show>
-              <Show when={!dbKeySet() && !envKeySet() && guide()?.keysURL}>
-                <LinkAction href={guide()!.keysURL}>Get a key at {guide()!.keysLabel}</LinkAction>
-              </Show>
-            </div>
           </div>
 
           {/* Base URL — the second half of the same save. One commit covers
               both, so the single Save below is the only button. */}
           <Show when={props.def.hasBaseURL}>
             <div>
-              <span class="block text-meta font-medium text-[color:var(--text-primary)]">Base URL</span>
+              <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span class="text-meta font-medium text-[color:var(--text-primary)]">Base URL</span>
+                <Show when={baseURL().trim() !== '' && guide()?.defaultBaseURL}>
+                  <LinkAction onClick={() => setBaseURL('')}>Use default</LinkAction>
+                </Show>
+              </div>
               <p class="mt-1 text-meta leading-[1.5] text-[color:var(--text-tertiary)]">
                 Where requests are sent. Leave blank for the default
                 <Show when={guide()?.defaultBaseURL}> — <Mono>{guide()!.defaultBaseURL}</Mono></Show>.
@@ -1307,7 +1517,7 @@ function Credentials(props: {
                 />
               </div>
               <Show when={endpointOverridden()}>
-                <div class="mt-1.5">
+                <div class="mt-2">
                   <Banner tone="warn">
                     Currently calling <Mono>{effectiveURL()}</Mono>
                     {props.config?.envBaseURLSet
@@ -1319,9 +1529,14 @@ function Credentials(props: {
             </div>
           </Show>
 
-          {/* The outcome line: status on the left, the one Save on the right —
-              both fields travel in the same POST. */}
-          <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
+          {/* Save sits on the left axis alongside the fields it commits, with
+              outcome feedback right next to it. */}
+          <div class="flex items-center gap-3 flex-wrap pt-0.5">
+            <span class="shrink-0">
+              <Button onClick={commit} disabled={busy()}>
+                {saving() ? 'Saving…' : refreshing() ? 'Fetching…' : 'Save'}
+              </Button>
+            </span>
             <div class="min-w-0 flex items-center gap-3 flex-wrap">
               <Show when={refreshing()}>
                 <span class="inline-flex items-center gap-1.5 text-micro text-[color:var(--text-muted)]">
@@ -1336,11 +1551,6 @@ function Credentials(props: {
                 <span class="text-micro" style={{ color: 'var(--danger)' }}>{error()}</span>
               </Show>
             </div>
-            <span class="shrink-0">
-              <Button onClick={commit} disabled={busy()}>
-                {saving() ? 'Saving…' : refreshing() ? 'Fetching…' : 'Save'}
-              </Button>
-            </span>
           </div>
         </div>
       </Row>
@@ -1419,63 +1629,80 @@ function ModelList(props: {
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   });
 
+  const hasOutputCol = createMemo(() => capped().some((m) => !!m.maxOutputTokens));
+
   return (
     <div>
-      <Show when={props.all.length > 5}>
-        <div class="relative mb-1.5">
-          <svg
-            class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--text-muted)]"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-          <input
-            type="text"
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setQuery('');
-            }}
-            placeholder={`Search ${props.slot.label} models…`}
-            aria-label={`Search ${props.slot.label} models`}
-            spellcheck={false}
-            class={`${fieldClass} w-full pl-7 ${query() ? 'pr-7' : ''} text-meta`}
-          />
-          <Show when={query()}>
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label="Clear model search"
-              class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded
-                     text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors"
-            >
-              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+      <Show when={props.all.length > 5 || (props.all.length > 0 && props.bulk !== false)}>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 mb-3">
+          <Show when={props.all.length > 5}>
+            <div class="relative flex-1 min-w-0">
+              <svg
+                class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--text-muted)]"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
-            </button>
+              <input
+                type="text"
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setQuery('');
+                }}
+                placeholder={`Search ${props.slot.label} models…`}
+                aria-label={`Search ${props.slot.label} models`}
+                spellcheck={false}
+                class={`${fieldClass} w-full pl-8 ${query() ? 'pr-7' : ''} text-meta`}
+              />
+              <Show when={query()}>
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear model search"
+                  class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded
+                         text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors"
+                >
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </Show>
+            </div>
           </Show>
-        </div>
-      </Show>
 
-      <Show when={props.all.length > 0 && props.bulk !== false}>
-        <div class="flex items-center gap-1.5 flex-wrap mb-1.5">
-          <Chip active={enabledOnly()} onClick={() => setEnabledOnly(!enabledOnly())}>
-            Enabled only
-          </Chip>
-          <Chip onClick={() => setAll(true)}>{bulkBusy() ? 'Working…' : 'Enable all'}</Chip>
-          <Chip onClick={() => setAll(false)}>Disable all</Chip>
-          <Show when={query().trim() && rows().length > 0}>
-            <span class="ml-0.5 text-micro tabular-nums text-[color:var(--text-muted)]">
-              {rows().length} match{rows().length === 1 ? '' : 'es'}
-            </span>
+          <Show when={props.all.length > 0 && props.bulk !== false}>
+            <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+              <Chip active={enabledOnly()} onClick={() => setEnabledOnly(!enabledOnly())}>
+                Enabled only
+              </Chip>
+              <Chip onClick={() => setAll(true)}>{bulkBusy() ? 'Working…' : 'Enable all'}</Chip>
+              <Chip onClick={() => setAll(false)}>Disable all</Chip>
+              <Show when={query().trim() && rows().length > 0}>
+                <span class="ml-0.5 text-micro tabular-nums text-[color:var(--text-muted)]">
+                  {rows().length} match{rows().length === 1 ? '' : 'es'}
+                </span>
+              </Show>
+            </div>
           </Show>
         </div>
       </Show>
 
       <Show when={rows().length > 0}>
+        <div class="hidden sm:flex items-center gap-3 pb-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-[color:var(--text-muted)]">
+          <span class="w-[15px] shrink-0" />
+          <span class="min-w-0 flex-1">Model</span>
+          <span class="hidden md:block shrink-0 w-[10rem]">ID</span>
+          <span class="shrink-0 w-[3.5rem] text-right">Ctx</span>
+          <Show when={hasOutputCol()}>
+            <span class="shrink-0 w-[3rem] text-right">Out</span>
+          </Show>
+          <span class="shrink-0 w-[7rem] text-right">Price / 1M</span>
+          <span class="w-12 shrink-0" />
+        </div>
         <div class="border-t border-[color:var(--border-subtle)]">
           {/* <Index>, not <For>: sections() yields fresh tuples on every toggle,
               which a reference-keyed <For> would treat as new — re-mounting the
@@ -1502,6 +1729,7 @@ function ModelList(props: {
                       <ModelItem
                         model={m}
                         included={props.included}
+                        showOutput={hasOutputCol()}
                         onToggle={() => props.onToggle(m)}
                         onRemove={() => props.onRemove(m)}
                         onSave={(meta) => props.onEditMeta(m, meta)}
@@ -1563,6 +1791,7 @@ function ModelList(props: {
 function ModelItem(props: {
   model: ModelInfo;
   included?: string;
+  showOutput?: boolean;
   onToggle: () => void;
   onRemove: () => void;
   /** Save what the user configured about this model. Every row has one: a
@@ -1579,7 +1808,7 @@ function ModelItem(props: {
   return (
     <>
     <div
-      class={`group/row flex items-center gap-3 h-8 border-b border-[color:var(--border-subtle)] last:border-b-0
+      class={`group/row flex items-center gap-3 h-9 px-2 -mx-2 rounded-md border-b border-[color:var(--border-subtle)] last:border-b-0
               hover:bg-[color:var(--bg-hover)]/40 transition-colors`}
     >
       <button
@@ -1630,18 +1859,17 @@ function ModelItem(props: {
         </Show>
       </span>
 
-      {/* The output ceiling, when one is known: catalogue for a built-in, the
-          user's own figure for a custom model. Absent means no column at all,
-          so every other row keeps exactly the width it had. */}
-      <Show when={props.model.maxOutputTokens}>
-        {(out) => (
-          <span
-            class={`hidden sm:block shrink-0 w-[3rem] text-micro font-mono tabular-nums text-right ${numColor()}`}
-            title={`Max output: ${out().toLocaleString()} tokens`}
-          >
-            {fmtWindow(out())}
-          </span>
-        )}
+      {/* The output ceiling, when one is known in this table: catalogue for a
+          built-in, the user's own figure for a custom model. */}
+      <Show when={props.showOutput}>
+        <span
+          class={`hidden sm:block shrink-0 w-[3rem] text-micro font-mono tabular-nums text-right ${numColor()}`}
+          title={props.model.maxOutputTokens ? `Max output: ${props.model.maxOutputTokens.toLocaleString()} tokens` : 'Max output unknown'}
+        >
+          <Show when={props.model.maxOutputTokens} fallback={<span class="text-[color:var(--text-muted)]">—</span>}>
+            {(out) => fmtWindow(out())}
+          </Show>
+        </span>
       </Show>
 
       <span
@@ -1653,9 +1881,9 @@ function ModelItem(props: {
         </Show>
       </span>
 
-      <span class="w-14 shrink-0 flex items-center justify-end gap-0.5">
+      <span class="w-12 shrink-0 flex items-center justify-end gap-0.5">
         <span
-          class={`transition-opacity ${editing() ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100'}`}
+          class={`transition-opacity ${editing() ? 'opacity-100' : 'opacity-40 group-hover/row:opacity-100 focus-within:opacity-100'}`}
         >
           <IconButton
             onClick={() => setEditing(true)}

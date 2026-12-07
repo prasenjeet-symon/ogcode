@@ -479,7 +479,9 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-api-key", p.apiKey)
+		if p.apiKey != "" {
+			req.Header.Set("x-api-key", p.apiKey)
+		}
 		req.Header.Set("anthropic-version", "2023-06-01")
 		if p.usesExtendedCacheTTL() {
 			req.Header.Set("anthropic-beta", extendedCacheTTLBeta)
@@ -495,24 +497,69 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := sendStreamingRequest(streamHTTPClient, httpReq, buildRequest)
-	if err != nil {
-		return nil, fmt.Errorf("send request: %w", err)
+	var resp *http.Response
+	var attempt int
+	for attempt = 0; ; attempt++ {
+		var reqErr error
+		resp, reqErr = sendStreamingRequest(streamHTTPClient, httpReq, buildRequest)
+		if reqErr != nil {
+			// The request never got a response, so a re-send cannot duplicate
+			// work — but only while no stream output exists. This loop runs
+			// pre-stream, before any reader goroutine takes ownership of the
+			// body, so that guard holds by construction.
+			if attempt >= len(streamRetryBases) || !isTransientTransportError(reqErr) {
+				return nil, markRetried(fmt.Errorf("send request: %w", reqErr), attempt)
+			}
+			delay := streamRetryBackoff(attempt, 0)
+			slog.Warn("transient transport error, retrying", "provider", "anthropic", "attempt", attempt+1, "delay", delay, "err", reqErr)
+			releaseSlot, err = waitForRetrySlot(reqCtx, release, delay)
+			if err != nil {
+				return nil, err
+			}
+			released = false
+			httpReq, err = buildRequest()
+			if err != nil {
+				return nil, fmt.Errorf("create retry request: %w", err)
+			}
+			continue
+		}
+		// streamRetryDecision reads the body (bounded) and restores it, so the
+		// error path below still sees it. Only pre-stream responses are
+		// eligible: once the reader goroutine owns a 200 body there is output
+		// to lose, and this loop never runs again.
+		if resp.StatusCode != http.StatusOK && attempt < len(streamRetryBases) {
+			retry, retryAfter := streamRetryDecision("anthropic", resp)
+			if retry {
+				resp.Body.Close()
+				delay := streamRetryBackoff(attempt, retryAfter)
+				slog.Warn("retrying request", "provider", "anthropic", "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
+				releaseSlot, err = waitForRetrySlot(reqCtx, release, delay)
+				if err != nil {
+					return nil, err
+				}
+				released = false
+				httpReq, err = buildRequest()
+				if err != nil {
+					return nil, fmt.Errorf("create retry request: %w", err)
+				}
+				continue
+			}
+		}
+		break
 	}
 	slog.Info("anthropic stream connected", "model", model, "status", resp.StatusCode)
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap))
 		resp.Body.Close()
-		return nil, NewAPIError("anthropic", resp, string(body))
+		return nil, markRetried(NewAPIError("anthropic", resp, string(body)), attempt)
 	}
 
 	ch := make(chan StreamEvent, 256)
-	// A gateway in front of an Anthropic-shaped endpoint may still name the
-	// engine that served the request, so report it first, before any stream
-	// delta: a caller that keys per-response state on it (the Auto-mode risk
-	// gate's cache) must see it before content arrives. When nobody sets the
-	// header no event is emitted and the caller keeps its fail-safe behaviour.
+	// The router names the engine that served the request. Report it first, so a
+	// caller that keeps state per response (the Auto-mode risk gate's cache) can
+	// see it before any content arrives. Absent from providers that do not send
+	// it, in which case no event is emitted at all.
 	if engine := reportedEngine(resp.Header.Get(engineHeader)); engine != "" {
 		ch <- StreamEvent{Type: EventEngine, Engine: engine}
 	}

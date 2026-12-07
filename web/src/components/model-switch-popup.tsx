@@ -10,6 +10,8 @@ const PROVIDER_DOT: Record<string, string> = {
   openrouter: 'bg-violet-400',
   ollama: 'bg-sky-400',
   ogx: 'bg-cyan-400',
+  'opencode-go': 'bg-teal-400',
+  'opencode-zen': 'bg-cyan-400',
   google: 'bg-blue-400',
   mistral: 'bg-rose-400',
 };
@@ -20,6 +22,8 @@ const COLLECTION_DOT: Record<string, string> = {
   Groq: 'bg-amber-400',
   Together: 'bg-teal-400',
   Mistral: 'bg-rose-400',
+  Go: 'bg-teal-400',
+  Zen: 'bg-cyan-400',
 };
 
 function groupDot(group: string): string {

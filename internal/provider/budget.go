@@ -307,12 +307,43 @@ func waitForChange(ctx context.Context, changed <-chan struct{}, widensIn time.D
 	return nil
 }
 
-// acquire routes one request to the lane its context earns.
+// acquire routes one request to the lane its context earns. A request that
+// must wait before resending — a rate-limit backoff between attempts — must
+// not hold its slot across the wait: use waitForRetry, which releases first
+// and takes a fresh slot in the same lane afterwards.
 func (b *requestBudget) acquire(ctx context.Context) (func(), error) {
 	if isIndexSession(ctx) {
 		return b.acquireIndex(ctx)
 	}
 	return b.acquireInteractive(ctx)
+}
+
+// waitForRetry carries a request across a retry backoff without holding its
+// slot while it sleeps: it releases the slot first, waits out delay with
+// nothing held, and then takes a fresh slot in the lane the context earns.
+// The wait holds no capacity, so a backing-off request neither starves the
+// other lane nor counts against its own; the re-acquire queues like any new
+// request, keeping interactive priority and the index's narrow share intact.
+// A cancelled context ends the wait at once with ctx.Err(), in which case no
+// slot is held and none is returned. The release func passed in must not be
+// used again; the returned func releases the new slot and replaces it.
+func (b *requestBudget) waitForRetry(ctx context.Context, release func(), delay time.Duration) (func(), error) {
+	release()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	return b.acquire(ctx)
+}
+
+// waitForRetrySlot is waitForRetry against the process-wide in-flight budget:
+// the retry path's way to sleep out a backoff without pinning the slot its
+// current attempt holds. See waitForRetry for the contract.
+func waitForRetrySlot(ctx context.Context, release func(), delay time.Duration) (func(), error) {
+	return requestBudgetForProcess.waitForRetry(ctx, release, delay)
 }
 
 // indexSessionKey marks a context as belonging to a background project-index

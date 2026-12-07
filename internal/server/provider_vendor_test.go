@@ -64,14 +64,14 @@ func TestVendorSlotSavesListsAndRegisters(t *testing.T) {
 		t.Fatal("a vendor slot must not report an env-sourced key or base URL")
 	}
 
-	// Ordering: the vendor rows come after the four builtins — the last
+	// Ordering: the vendor rows come after the builtins — the last
 	// entry in a single-vendor list is the vendor.
 	var cfgs []providerConfigResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &cfgs); err != nil {
 		t.Fatalf("decode provider configs: %v", err)
 	}
-	if len(cfgs) != 5 || cfgs[len(cfgs)-1].ProviderID != "testvendor" {
-		t.Fatalf("expected 4 builtins then testvendor, got %d entries", len(cfgs))
+	if len(cfgs) != len(knownProviders)+1 || cfgs[len(cfgs)-1].ProviderID != "testvendor" {
+		t.Fatalf("expected %d builtins then testvendor, got %d entries", len(knownProviders), len(cfgs))
 	}
 }
 
@@ -153,7 +153,7 @@ func TestDeleteVendorSlot(t *testing.T) {
 	}
 
 	// The builtins and ogx are not removable through this route.
-	for _, id := range []string{"openai", "ogx"} {
+	for _, id := range []string{"openai", "ogx", "opencode-go", "opencode-zen"} {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/providers/config/"+id, nil))
 		if rec.Code != http.StatusBadRequest {

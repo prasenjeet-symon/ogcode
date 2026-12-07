@@ -36,6 +36,13 @@ const (
 	// TaskMemory is the end-of-turn memory summary written into the project's
 	// memory file.
 	TaskMemory Task = "memory"
+	// TaskTurnSummary is the short turn-continuity summary injected into the
+	// NEXT turn's system prompt. It is distinct from TaskMemory — the two fire
+	// together at turn end but want different handling: this one is latency-
+	// sensitive (the next turn waits on it) and asks for a short JSON reply, so
+	// a router can send it to a fast model instead of the memory-file model it
+	// used to inherit when both carried TaskMemory.
+	TaskTurnSummary Task = "turn_summary"
 	// TaskCompaction is the summary a conversation is compacted into.
 	TaskCompaction Task = "compaction"
 	// TaskTitle is a generated conversation title.

@@ -20,6 +20,8 @@ const KEY_HINTS: Record<string, string> = {
   openai: 'sk-...',
   openrouter: 'sk-or-...',
   ollama: 'Optional — only for secured/remote Ollama',
+  'opencode-go': 'Console API key — Go subscription included usage',
+  'opencode-zen': 'Console API key — OPENCODE_API_KEY works for both lanes',
 };
 
 // isCloudURL mirrors the backend (internal/provider.openai.go isCloudURL) so the
@@ -193,6 +195,7 @@ export default function Onboarding() {
       await setProviderConfig(providerId(), {
         apiKey: typed === '' && storedKey(providerId()) ? '__SET__' : typed,
         baseUrl: baseUrl().trim(),
+        maxConcurrent: stored()[providerId()]?.maxConcurrent ?? 0,
       });
     } catch (e: any) {
       setError(e?.message || 'Failed to save provider configuration.');

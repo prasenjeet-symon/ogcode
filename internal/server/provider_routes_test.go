@@ -101,6 +101,75 @@ func TestSetProviderConfigHotReload(t *testing.T) {
 	}
 }
 
+// TestProviderConfigMaxConcurrencyPersistsGlobally pins the Models settings
+// write path: the per-provider ceiling travels with the credential save, lands
+// in the global config DB, comes back on the masked GET, and a negative value
+// is refused before it can touch the stored row.
+func TestProviderConfigMaxConcurrencyPersistsGlobally(t *testing.T) {
+	srv := newTestServer(t)
+	h := srv.routes()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/providers/config/anthropic",
+		strings.NewReader(`{"apiKey":"sk-ant-dummy","maxConcurrent":5}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST set provider = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var posted struct {
+		MaxConcurrent int `json:"maxConcurrent"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &posted); err != nil {
+		t.Fatalf("decode POST response: %v (body: %s)", err, rec.Body.String())
+	}
+	if posted.MaxConcurrent != 5 {
+		t.Fatalf("POST returned maxConcurrent=%d, want 5", posted.MaxConcurrent)
+	}
+
+	stored, err := session.GetProviderConfig(srv.globalDB, "anthropic")
+	if err != nil {
+		t.Fatalf("read global config: %v", err)
+	}
+	if stored.MaxConcurrent != 5 {
+		t.Fatalf("global DB maxConcurrent=%d, want 5", stored.MaxConcurrent)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/providers/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET provider configs = %d, want 200", rec.Code)
+	}
+	var cfgs []struct {
+		ProviderID    string `json:"providerId"`
+		MaxConcurrent int    `json:"maxConcurrent"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfgs); err != nil {
+		t.Fatalf("decode provider configs: %v", err)
+	}
+	var found bool
+	for _, c := range cfgs {
+		if c.ProviderID == "anthropic" && c.MaxConcurrent == 5 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected GET to report anthropic maxConcurrent=5, got %v", cfgs)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/providers/config/anthropic",
+		strings.NewReader(`{"apiKey":"__SET__","maxConcurrent":-1}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative maxConcurrent = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	stored, err = session.GetProviderConfig(srv.globalDB, "anthropic")
+	if err != nil {
+		t.Fatalf("read global config after refusal: %v", err)
+	}
+	if stored.MaxConcurrent != 5 {
+		t.Fatalf("global DB maxConcurrent after refusal=%d, want the stored 5", stored.MaxConcurrent)
+	}
+}
+
 // TestValidateProviderConfigStructure verifies the validate endpoint always
 // returns a well-formed {ok,error} body. A pre-cancelled request context makes
 // the underlying provider call fail fast, so the test needs no network and is

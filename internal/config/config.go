@@ -147,10 +147,12 @@ type Config struct {
 // envNames maps each provider ID ogcode knows about to the environment
 // variables it already reads for that provider elsewhere (server, cli).
 var envNames = map[string]struct{ Key, BaseURL string }{
-	"anthropic":  {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
-	"openai":     {"OPENAI_API_KEY", "OPENAI_BASE_URL"},
-	"openrouter": {"OPENROUTER_API_KEY", ""},
-	"ollama":     {"OLLAMA_API_KEY", "OLLAMA_BASE_URL"},
+	"anthropic":    {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
+	"openai":       {"OPENAI_API_KEY", "OPENAI_BASE_URL"},
+	"openrouter":   {"OPENROUTER_API_KEY", ""},
+	"ollama":       {"OLLAMA_API_KEY", "OLLAMA_BASE_URL"},
+	"opencode-go":  {"OPENCODE_GO_API_KEY", "OPENCODE_GO_GATEWAY_URL"},
+	"opencode-zen": {"OPENCODE_ZEN_API_KEY", "OPENCODE_ZEN_GATEWAY_URL"},
 }
 
 // Load reads the global config (~/.config/ogcode/config.json) and the

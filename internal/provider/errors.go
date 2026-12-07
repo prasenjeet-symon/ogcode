@@ -33,15 +33,66 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("%s API error %d: %s", e.Provider, e.StatusCode, e.Body)
 }
 
-// IsTransient reports whether the status is worth retrying: 429 (rate limited),
-// 529 (Anthropic overloaded), or any 5xx. A spent free allowance arrives as a
-// 429 too, but is not transient: it refills with the UTC day, so retrying
-// inside the same day cannot get further and only burns the wait.
+// IsTransient reports whether the status is worth retrying: 408 (the server
+// timed out waiting, so a resend may get through), 429 (rate limited),
+// 529 (Anthropic overloaded), or a 5xx that describes a passing condition. 501
+// (not implemented) and 505 (HTTP version not supported) are properties of the
+// endpoint, not of the moment, so a re-send can only repeat them. A spent free
+// allowance arrives as a 429 too, but is not transient: it refills with the UTC
+// day, so retrying inside the same day cannot get further and only burns the
+// wait.
 func (e *APIError) IsTransient() bool {
 	if e.IsFreeAllowance() {
 		return false
 	}
-	return e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500
+	switch e.StatusCode {
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		return false
+	}
+	return e.StatusCode == http.StatusTooManyRequests || e.StatusCode == http.StatusRequestTimeout || e.StatusCode >= 500
+}
+
+// RetriedError wraps the final failure of a request the provider already
+// re-sent on its own schedule. The layers above retry too, and without this
+// mark they cannot tell a first failure from one that has already waited out
+// the provider's whole budget, so a persistent 429 multiplied into
+// attempts-per-layer requests. It keeps the wrapped error's text and identity
+// (errors.As still finds the APIError underneath).
+type RetriedError struct {
+	Err      error
+	Attempts int // sends made, including the first
+}
+
+func (e *RetriedError) Error() string { return e.Err.Error() }
+func (e *RetriedError) Unwrap() error { return e.Err }
+
+// markRetried tags err as the outcome of a request that was re-sent. attempt is
+// the zero-based index of the send that failed, so 0 means nothing was retried
+// and the error is returned as it is.
+func markRetried(err error, attempt int) error {
+	if err == nil || attempt <= 0 {
+		return err
+	}
+	return &RetriedError{Err: err, Attempts: attempt + 1}
+}
+
+// RetriesSpent reports whether err is the outcome of a request the provider
+// already re-sent. A caller with its own retry loop should give such an error
+// fewer attempts than a fresh one.
+func RetriesSpent(err error) bool {
+	var re *RetriedError
+	return errors.As(err, &re)
+}
+
+// IsHeaderTimeout reports whether err is the transport giving up on response
+// headers. The request reached the endpoint and was queued or is being served;
+// the only thing a re-send adds is a second copy of the same work, so no layer
+// retries it — the user decides whether to resume.
+func IsHeaderTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "timeout awaiting response headers")
 }
 
 // freeAllowanceBody is the wire shape of the gateway's free-allowance 429. Only
@@ -57,6 +108,12 @@ type freeAllowanceBody struct {
 // the fallback when the body does not parse as JSON — a proxy or a truncated
 // read can still hand back the sentence without the object around it.
 const freeAllowancePhrase = "free daily allowance exhausted"
+
+// freeAllowanceFallback matches the gateway's refusal sentence when the body
+// does not parse as JSON (proxy/truncated read). Word boundaries keep a body
+// that merely mentions "free" (e.g. "free tier models are not enabled")
+// from classifying as a spent allowance.
+var freeAllowanceFallback = regexp.MustCompile(`(?i)\bfree\s+daily\s+allowance\s+exhausted\b`)
 
 // IsFreeAllowance reports whether the error is the gateway refusing a model the
 // account gets free because that free daily allowance is spent. It is a 429,
@@ -74,7 +131,7 @@ func (e *APIError) IsFreeAllowance() bool {
 	if json.Unmarshal([]byte(e.Body), &body) == nil && body.Free {
 		return true
 	}
-	return strings.Contains(strings.ToLower(e.Body), freeAllowancePhrase)
+	return freeAllowanceFallback.MatchString(e.Body)
 }
 
 // FreeAllowance returns the reported consumption of the free daily allowance:
@@ -124,6 +181,10 @@ func (e *APIError) IsImageRejection() bool {
 	return IsImageRejectionMessage(e.Body)
 }
 
+// malformedBodyFallback matches the gateway's terse unreadable-body sentence.
+// Word boundaries keep longer phrases from matching by accident.
+var malformedBodyFallback = regexp.MustCompile(`(?i)\binvalid\s+request\s+body\b`)
+
 // IsMalformedBody reports the gateway's terse 400 for a body it could not
 // read: over its size cap, or not valid JSON. The body it sends back is
 // exactly {"error":"invalid request body"}, which says nothing actionable on
@@ -132,52 +193,84 @@ func (e *APIError) IsMalformedBody() bool {
 	if e.StatusCode != http.StatusBadRequest {
 		return false
 	}
-	return strings.Contains(strings.ToLower(e.Body), "invalid request body")
+	return malformedBodyFallback.MatchString(e.Body)
 }
+
+// imageRejectionFallback is the last-resort text matcher for errors that carry
+// no HTTP status (stream/probe text). It stays a strict subset of what a 400
+// with the same body would classify via IsImageRejection: capability language
+// only (support/image, modality/multimodal, vision, no-images). Removed: the
+// bare "image" substring — any mention of an image (e.g. "image bytes too
+// large") is not a capability refusal.
+var imageRejectionFallback = regexp.MustCompile(`(?i)does\s+not\s+support\s+image|not\s+support[^\n]*image|image[^\n]*not\s+(supported|accepted)|no\s+images?\b|unsupported\s+modalit|\bmodalit|multimodal|\bvision\b`)
 
 // IsImageRejectionMessage reports whether a message/body indicates the model
 // does not accept image input. Shared by APIError.IsImageRejection, the probe's
 // classifyProbeError, and the loop's string-matching fallback so they never drift.
+//
+// Structured path first: callers with an HTTP status must gate on 400 via
+// APIError.IsImageRejection and use this only for the body text. The fallback
+// itself is the tight imageRejectionFallback regex above.
 func IsImageRejectionMessage(s string) bool {
-	lower := strings.ToLower(s)
-	for _, hint := range imageRejectionHints {
-		if strings.Contains(lower, hint) {
-			return true
-		}
-	}
-	return false
+	return imageRejectionFallback.MatchString(s)
+}
+
+// effortFieldPattern names the request fields an effort writer sets. It is
+// deliberately broad: a 400 that mentions one of them at all is about the
+// effort, in either order — Meta names the field first ("reasoning_effort
+// 'none' is not supported"), OpenAI names it last ("Unsupported value: 'max'
+// ... for parameter 'reasoning_effort'").
+var effortFieldPattern = regexp.MustCompile(`(?i)reasoning_effort|enable_thinking|reasoning|thinking`)
+
+// effortRefusalPattern is the rejection half: the words a host uses when it
+// will not take a parameter, or a level of one.
+var effortRefusalPattern = regexp.MustCompile(`(?i)not\s+supported|unsupported|not\s+accepted|not\s+allowed|invalid|unknown`)
+
+// IsUnsupportedEffortMessage reports whether a message/body says an effort
+// field or level is not something the endpoint takes. Callers with an HTTP
+// status gate on 400, the status an unsupported parameter arrives as.
+func IsUnsupportedEffortMessage(s string) bool {
+	return effortFieldPattern.MatchString(s) && effortRefusalPattern.MatchString(s)
 }
 
 // NewAPIError builds an APIError from a non-2xx HTTP response, parsing the
-// Retry-After header. The caller supplies the already-read body.
+// Retry-After header. The caller supplies the already-read body. A nil
+// response (no HTTP round trip happened) yields StatusCode 0, which no
+// transient/context/image classifier matches.
 func NewAPIError(providerID string, resp *http.Response, body string) *APIError {
 	var retryAfter time.Duration
+	statusCode := 0
 	if resp != nil {
 		retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		statusCode = resp.StatusCode
 	}
 	return &APIError{
 		Provider:   providerID,
-		StatusCode: resp.StatusCode,
+		StatusCode: statusCode,
 		RetryAfter: retryAfter,
 		Body:       body,
 	}
 }
 
+// contextLengthFallback is the last-resort text matcher for errors that carry
+// no HTTP status. It must stay a superset of the phrasings
+// contextWindowPatterns matches — the loop learns a window from exactly the
+// bodies this function classifies, so a pattern whose sample body is not
+// classified is dead code (pinned by
+// TestParseContextWindowFromBody_PhrasingsClassifyAsOverflow). Removed: the bare
+// "too long" substring — without a prompt/context/token anchor it matches
+// unrelated rejections.
+var contextLengthFallback = regexp.MustCompile(`(?i)context[_\s-]*length|maximum\s+context|maximum\s+of\s+\d+\s+tokens|tokens\s*>\s*\d+\s+maximum|maximum\s+number\s+of\s+tokens\s+allowed|prompt\s+is\s+too\s+long|context_length_exceeded|exceeds?\s+the\s+maximum`)
+
 // IsContextLengthMessage reports whether a message/body indicates the prompt
 // exceeded the model's context window. Shared by APIError.IsContextLength and the
-// loop's string-matching fallback so the two never drift. The hints must stay a
-// superset of the phrasings contextWindowPatterns matches — the loop learns a
-// window from exactly the bodies this function classifies, so a pattern whose
-// sample body is not classified is dead code (pinned by
-// TestParseContextWindowFromBody_PhrasingsClassifyAsOverflow).
+// loop's string-matching fallback so the two never drift.
+//
+// Structured path first: callers with an HTTP status must gate on 400 via
+// APIError.IsContextLength (with the Ollama empty-body carve-out) and use this
+// only for the body text.
 func IsContextLengthMessage(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "too long") ||
-		strings.Contains(lower, "context length") ||
-		strings.Contains(lower, "maximum context") ||
-		strings.Contains(lower, "context_length_exceeded") ||
-		strings.Contains(lower, "prompt is too long") ||
-		strings.Contains(lower, "exceeds the maximum number of tokens")
+	return contextLengthFallback.MatchString(s)
 }
 
 // minPlausibleContextWindow / maxPlausibleContextWindow bound the windows

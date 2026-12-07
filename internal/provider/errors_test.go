@@ -2,6 +2,7 @@ package provider
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -76,8 +77,8 @@ func TestAPIError_IsTransient(t *testing.T) {
 		200: false,
 		400: false,
 		404: false,
-		408: false, // request timeout is a 4xx we don't treat as transient here
-		429: true,  // rate limited
+		408: true, // request timeout: the server timed out waiting, a resend may get through
+		429: true, // rate limited
 		500: true,
 		502: true,
 		503: true,
@@ -207,6 +208,16 @@ func TestNewAPIError_ParsesRetryAfter(t *testing.T) {
 	}
 }
 
+func TestNewAPIError_NilResponse(t *testing.T) {
+	e := NewAPIError("openai", nil, "no response")
+	if e.StatusCode != 0 || e.RetryAfter != 0 {
+		t.Errorf("unexpected APIError fields: %+v", e)
+	}
+	if e.IsTransient() {
+		t.Error("nil-response APIError should not be transient")
+	}
+}
+
 func TestAPIError_IsImageRejection(t *testing.T) {
 	cases := []struct {
 		name string
@@ -301,5 +312,64 @@ func TestAPIError_FreeAllowance(t *testing.T) {
 				t.Errorf("FreeAllowance(%q) = %v, %v, %v, true; want ok=false", c.body, used, limit, reset)
 			}
 		})
+	}
+}
+
+func TestAPIError_IsTransient_EndpointProperties(t *testing.T) {
+	for _, code := range []int{501, 505} {
+		if (&APIError{StatusCode: code}).IsTransient() {
+			t.Errorf("%d describes the endpoint, not the moment; a re-send only repeats it", code)
+		}
+	}
+}
+
+func TestRetriesSpent(t *testing.T) {
+	base := &APIError{Provider: "p", StatusCode: 429}
+	if RetriesSpent(base) {
+		t.Error("a first failure is not a spent one")
+	}
+	if got := markRetried(base, 0); got != error(base) {
+		t.Error("attempt 0 must return the error untouched")
+	}
+	wrapped := fmt.Errorf("stream: %w", markRetried(base, 3))
+	if !RetriesSpent(wrapped) {
+		t.Error("an error that went through retries must say so, even when wrapped")
+	}
+	var api *APIError
+	if !errors.As(wrapped, &api) || api != base {
+		t.Error("marking must not hide the APIError underneath")
+	}
+	if wrapped.Error() != fmt.Sprintf("stream: %s", base.Error()) {
+		t.Errorf("marking changed the text: %q", wrapped.Error())
+	}
+}
+
+func TestIsHeaderTimeout(t *testing.T) {
+	err := fmt.Errorf("send request: %w", errors.New("Post \"x\": net/http: timeout awaiting response headers"))
+	if !IsHeaderTimeout(err) {
+		t.Error("header timeout not recognised")
+	}
+	if isTransientTransportError(err) {
+		t.Error("a header timeout must not be re-sent")
+	}
+	if IsHeaderTimeout(errors.New("connection reset by peer")) {
+		t.Error("an unrelated error read as a header timeout")
+	}
+}
+
+// TestStreamRetryBackoff_NeverUnderRetryAfter pins that a server-named window is
+// a floor: jitter extends it, and the fixed schedule keeps equal jitter.
+func TestStreamRetryBackoff_NeverUnderRetryAfter(t *testing.T) {
+	ra := 20 * time.Second
+	for i := 0; i < 500; i++ {
+		if got := streamRetryBackoff(0, ra); got < ra || got > ra+ra/5 {
+			t.Fatalf("Retry-After wait %v outside [%v, %v]", got, ra, ra+ra/5)
+		}
+		if got := streamRetryBackoff(1, 0); got < streamRetryBases[1]/2 || got > streamRetryBases[1] {
+			t.Fatalf("scheduled wait %v outside [%v, %v]", got, streamRetryBases[1]/2, streamRetryBases[1])
+		}
+	}
+	if got := streamRetryBackoff(0, time.Hour); got > streamRetryMaxBackoff+streamRetryMaxBackoff/5 {
+		t.Errorf("hour-long Retry-After not capped: %v", got)
 	}
 }

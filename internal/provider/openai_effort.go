@@ -189,6 +189,41 @@ func userEffortWriter(o userEffortOverride, spec EffortSpec) effortWriter {
 	}
 }
 
+// Refused efforts. A host that does not take a level answers 400 and names it;
+// StreamChat clears the effort fields and re-sends, and records the level here
+// so later requests skip it. A user ladder says what they want, not what the
+// endpoint takes — Meta's API refuses the "none" a ladder lists — and paying
+// for the same refusal on every utility call would make a working turn look
+// broken.
+var rejectedEfforts sync.Map // overrideKey(model, providerID) → *rejectedEffortLevels
+
+type rejectedEffortLevels struct {
+	mu     sync.Mutex
+	levels map[string]bool // "" stands for the whole effort field
+}
+
+// markEffortRejected remembers that provider refused level for model. An empty
+// level means the field itself was refused, whatever level it carried.
+func markEffortRejected(providerID, model, level string) {
+	v, _ := rejectedEfforts.LoadOrStore(overrideKey(model, providerID), &rejectedEffortLevels{levels: map[string]bool{}})
+	r := v.(*rejectedEffortLevels)
+	r.mu.Lock()
+	r.levels[level] = true
+	r.mu.Unlock()
+}
+
+// effortRejected reports whether provider already refused level for model.
+func effortRejected(providerID, model, level string) bool {
+	v, ok := rejectedEfforts.Load(overrideKey(model, providerID))
+	if !ok {
+		return false
+	}
+	r := v.(*rejectedEffortLevels)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.levels[level] || r.levels[""]
+}
+
 // EffortSpec reports the effort levels a model takes through this endpoint.
 func (p *OpenAIProvider) EffortSpec(model string) EffortSpec {
 	spec, _ := p.effortPlan(model)
@@ -424,6 +459,31 @@ func writeReasoningEffort(body *oaiRequest, level string) {
 	body.ReasoningEffort = level
 }
 
+// clearEffort removes every field an effort writer sets and returns the graded
+// level the body carried ("" when it carried none), so a request a host refused
+// over its effort can be resent without one and the refusal remembered for the
+// level that caused it.
+func clearEffort(body *oaiRequest) string {
+	level := effortLevelOf(body)
+	body.ReasoningEffort = ""
+	body.Reasoning = nil
+	body.Thinking = nil
+	body.EnableThinking = nil
+	return level
+}
+
+// effortLevelOf names the graded level the body carries, if any. A switch
+// (thinking/enable_thinking) carries no level of its own, so it yields "".
+func effortLevelOf(body *oaiRequest) string {
+	if body.ReasoningEffort != "" {
+		return body.ReasoningEffort
+	}
+	if body.Reasoning != nil {
+		return body.Reasoning.Effort
+	}
+	return ""
+}
+
 // writeOllamaEffort sends reasoning_effort, which Ollama maps onto `think`:
 // "none" is false, and any level turns an on/off model's thinking on — "high"
 // is the value every Ollama version accepts for that.
@@ -522,7 +582,8 @@ func (p *OpenAIProvider) applyEffort(body *oaiRequest, req StreamRequest) {
 		// an unknown ladder is left alone rather than guessed at, since a value
 		// a host does not document is a failed request.
 		if req.Effort == EffortNone && body.ReasoningEffort == "" {
-			if spec, write := p.effortPlan(body.Model); write != nil && spec.Allows(EffortNone) {
+			if spec, write := p.effortPlan(body.Model); write != nil && spec.Allows(EffortNone) &&
+				!effortRejected(p.id, body.Model, EffortNone) {
 				write(body, EffortNone)
 			}
 		}
@@ -550,6 +611,12 @@ func (p *OpenAIProvider) applyEffort(body *oaiRequest, req StreamRequest) {
 			return
 		}
 		level = EffortLow
+	}
+	// A level this endpoint already refused is dropped rather than sent
+	// again: the ladder said it takes it, the 400 said otherwise (StreamChat
+	// records the refusal), and a resend would only repeat it.
+	if effortRejected(p.id, body.Model, level) {
+		return
 	}
 	write(body, level)
 }

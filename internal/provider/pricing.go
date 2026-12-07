@@ -60,7 +60,7 @@ func billsPerToken(providerID string) bool {
 // its own rates, so a catalogue price would invent a bill and only the
 // gateway's published rate (or the user's edit of it) quotes.
 func meteredByOwnListing(providerID string) bool {
-	return providerID == OGXProviderID
+	return providerID == OGXProviderID || providerID == OpenCodeProviderID || providerID == OpenCodeZenProviderID
 }
 
 // BillsPerToken is billsPerToken for callers that must tell an unmetered
@@ -74,7 +74,16 @@ func BillsPerToken(providerID string) bool { return billsPerToken(providerID) }
 // same model as "OGX-Free" and the gateway serves it hyphenated, so the id is
 // compared case-insensitively — a listing may report either spelling.
 func freeModel(providerID, modelID string) bool {
-	return providerID == OGXProviderID && strings.EqualFold(modelID, "ogx-free")
+	if providerID == OGXProviderID && strings.EqualFold(modelID, "ogx-free") {
+		return true
+	}
+	// The OpenCode gateways serve every signed-in account free models (e.g.
+	// *-free suffixed ids) outside any paid lane — like ogx-free, metered
+	// against a daily allowance rather than a balance, so never quoted.
+	if (providerID == OpenCodeProviderID || providerID == OpenCodeZenProviderID) && strings.HasSuffix(strings.ToLower(modelID), "-free") {
+		return true
+	}
+	return false
 }
 
 // ListPrice is the model's first-party price from the catalogue, whatever served

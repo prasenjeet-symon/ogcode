@@ -10,6 +10,10 @@ const PROVIDER_LABELS: Record<string, string> = {
   openrouter: 'OpenRouter',
   ollama: 'Ollama',
   ogx: 'OGX',
+  'opencode-go': 'OpenCode Go',
+  'opencode-zen': 'OpenCode Zen',
+  Go: 'OpenCode Go',
+  Zen: 'OpenCode Zen',
   google: 'Google',
   mistral: 'Mistral',
 };
@@ -20,6 +24,8 @@ const PROVIDER_DOT: Record<string, string> = {
   openrouter: 'bg-violet-400',
   ollama: 'bg-sky-400',
   ogx: 'bg-cyan-400',
+  'opencode-go': 'bg-teal-400',
+  'opencode-zen': 'bg-cyan-400',
   google: 'bg-blue-400',
   mistral: 'bg-rose-400',
 };
@@ -30,6 +36,8 @@ const PROVIDER_TEXT: Record<string, string> = {
   openrouter: 'text-violet-400',
   ollama: 'text-sky-400',
   ogx: 'text-cyan-400',
+  'opencode-go': 'text-teal-400',
+  'opencode-zen': 'text-cyan-400',
   google: 'text-blue-400',
   mistral: 'text-rose-400',
 };
@@ -43,6 +51,8 @@ const COLLECTION_DOT: Record<string, string> = {
   Groq: 'bg-amber-400',
   Together: 'bg-teal-400',
   Mistral: 'bg-rose-400',
+  Go: 'bg-teal-400',
+  Zen: 'bg-cyan-400',
 };
 
 const COLLECTION_TEXT: Record<string, string> = {
@@ -51,6 +61,8 @@ const COLLECTION_TEXT: Record<string, string> = {
   Groq: 'text-amber-400',
   Together: 'text-teal-400',
   Mistral: 'text-rose-400',
+  Go: 'text-teal-400',
+  Zen: 'text-cyan-400',
 };
 
 export function groupLabel(group: string): string {

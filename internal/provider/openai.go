@@ -5,10 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/prasenjeet-symon/ogcode/internal/version"
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -16,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -209,7 +214,7 @@ func (p *OpenAIProvider) RefreshCatalog(ctx context.Context) []ModelInfo {
 		p.storeCatalog(fetched)
 		return fetched
 
-	case OGXProviderID:
+	case OGXProviderID, OpenCodeProviderID, OpenCodeZenProviderID:
 		// The gateway's catalogue is the plan: it reports exactly what the
 		// account can reach. Everything it lists is what the user paid for, so
 		// all of it starts enabled, and there is no static fallback — an empty
@@ -285,9 +290,26 @@ type oaiModelsResponse struct {
 
 type oaiModelEntry struct {
 	ID      string `json:"id"`
-	Name    string `json:"name"` // populated by OpenRouter, empty for Ollama
+	Name    string `json:"name"` // populated by OpenRouter and the OpenCode gateways, empty for Ollama
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
+	// Type is the OpenCode gateways' model kind: chat, decision, embedding,
+	// image, video, realtime, transcription. Only chat models are offered —
+	// decision and embedding calls never carry x-opencode-session and ride a
+	// different endpoint.
+	Type string `json:"type,omitempty"`
+	// OpenCodeCost is the gateway's own metered price, in USD per 1M tokens —
+	// what the account actually pays, unlike the vendor's catalogue price.
+	OpenCodeCost *oaiOpenCodeCost `json:"cost,omitempty"`
+	// OpenCodeLimit is the gateway's context envelope: {"context": N, ...}.
+	OpenCodeLimit *oaiOpenCodeLimit `json:"limit,omitempty"`
+	// OpenCodeModalities carries what the model reads at the listing's top
+	// level: {"input": ["text", "image/jpeg", ...]}. An image input there
+	// marks vision in the picker.
+	OpenCodeModalities *oaiOpenCodeModalities `json:"modalities,omitempty"`
+	// OpenCodeCapabilities is kept for shape tolerance; the gateway nests
+	// tool/reasoning flags here, not modalities.
+	OpenCodeCapabilities *oaiOpenCodeCapabilities `json:"capabilities,omitempty"`
 	// ContextLength is populated by OpenRouter's /models (and any other
 	// OpenAI-compatible endpoint that mirrors the field); Ollama leaves it out.
 	// Parsed leniently below — some mirrors send it as a string — and 0 means
@@ -376,6 +398,77 @@ type oaiModelPricing struct {
 	InputCacheWrite any `json:"input_cache_write,omitempty"`
 }
 
+// oaiOpenCodeCost mirrors the gateway's cost object: {"text": {"input":
+// {"price": N, "cache": {"read": N}}, "output": {"price": N}}}.
+type oaiOpenCodeCost struct {
+	Text *oaiOpenCodeCostText `json:"text,omitempty"`
+}
+
+type oaiOpenCodeCostText struct {
+	Input  *oaiOpenCodeCostPrice `json:"input,omitempty"`
+	Output *oaiOpenCodeCostPrice `json:"output,omitempty"`
+}
+
+type oaiOpenCodeCostPrice struct {
+	Price any `json:"price,omitempty"`
+	Cache *struct {
+		Read any `json:"read,omitempty"`
+	} `json:"cache,omitempty"`
+}
+
+// oaiOpenCodeLimit mirrors the gateway's limit object: {"context": N,
+// "output": N, ...}. Only the context length is read; the output ceiling is
+// left to the endpoint's own default.
+type oaiOpenCodeLimit struct {
+	Context any `json:"context,omitempty"`
+}
+
+// oaiOpenCodeModalities mirrors the gateway's top-level modalities object.
+type oaiOpenCodeModalities struct {
+	Input []string `json:"input,omitempty"`
+}
+
+// oaiOpenCodeCapabilities mirrors the gateway's capabilities object (tool
+// and reasoning flags). Kept so the listing still decodes; nothing is read
+// from it today.
+type oaiOpenCodeCapabilities struct {
+	Raw map[string]any `json:"-"`
+}
+
+// ocPricePerM reads the gateway's own metered price, already quoted in USD
+// per 1M tokens (unlike OpenRouter's per-token strings, which oaiPricePerM
+// scales up). Anything non-positive or unparsable is 0 — unknown, never
+// guessed.
+func ocPricePerM(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		if n > 0 && !math.IsInf(n, 0) {
+			return math.Round(n*1e6) / 1e6
+		}
+	case float32:
+		if f := float64(n); f > 0 && !math.IsInf(f, 0) {
+			return math.Round(f*1e6) / 1e6
+		}
+	case int:
+		if n > 0 {
+			return float64(n)
+		}
+	case int64:
+		if n > 0 {
+			return float64(n)
+		}
+	case json.Number:
+		if f, err := n.Float64(); err == nil && f > 0 && !math.IsInf(f, 0) {
+			return math.Round(f*1e6) / 1e6
+		}
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(n), 64); err == nil && f > 0 && !math.IsInf(f, 0) {
+			return math.Round(f*1e6) / 1e6
+		}
+	}
+	return 0
+}
+
 // oaiPricePerM converts a models-list per-token price to per million tokens.
 // Anything unparsable, negative or zero is 0 — unknown, never guessed — and the
 // result is rounded to a millionth of a dollar so "0.000003" reads back as
@@ -456,8 +549,15 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 
 	var models []ModelInfo
 	for _, m := range listResp.Data {
+		// The gateways list every kind they serve (chat, decision, embedding,
+		// image, ...). Only chat models take the session header and ride the
+		// completions endpoint below — the rest are never offered. Endpoints
+		// without the field (everyone else) list chat models only.
+		if m.Type != "" && !strings.EqualFold(m.Type, "chat") {
+			continue
+		}
 		name := m.Name
-		if name == "" && p.id != OGXProviderID {
+		if name == "" && p.id != OGXProviderID && p.id != OpenCodeProviderID && p.id != OpenCodeZenProviderID {
 			// Some endpoints (a local Ollama, say) report no human name,
 			// only an id. Prefer the catalogue's curated name when we
 			// recognise the id, so the model shows up as "DeepSeek V4.1
@@ -473,17 +573,53 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		if name == "" {
 			name = m.ID
 		}
+		images := modelNameSuggestsVision(m.ID)
+		// The gateway's modalities name what the model reads; an image input
+		// there means vision even when the id hints at nothing.
+		if mods := m.OpenCodeModalities; mods != nil {
+			for _, in := range mods.Input {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(in)), "image/") {
+					images = true
+					break
+				}
+			}
+		}
+		// The gateway reports the window inside `limit.context`, not
+		// `context_length` — prefer it where present.
+		window := oaiContextWindow(m.ContextLength)
+		if m.OpenCodeLimit != nil {
+			if w := oaiContextWindow(m.OpenCodeLimit.Context); w > 0 {
+				window = w
+			}
+		}
 		info := ModelInfo{
 			ID:             m.ID,
 			Name:           name,
 			ProviderID:     p.id,
-			SupportsImages: modelNameSuggestsVision(m.ID),
+			SupportsImages: images,
 			Collection:     p.collection,
 			// Only an endpoint-reported length is stored; 0 stays 0 so callers
 			// keep treating the window as unknown rather than guessing.
-			ContextWindow: oaiContextWindow(m.ContextLength),
+			ContextWindow: window,
 		}
-		if m.Pricing != nil {
+		// The gateways publish prices in their own `cost` shape, already in USD
+		// per 1M tokens (unlike OpenRouter's per-token strings). Where the
+		// gateway publishes its own rate that is the bill — the catalogue's
+		// first-party price is only a comparison yardstick (see
+		// meteredByOwnListing). When the gateway publishes no usable rate, the
+		// listing's own per-token price (when one is present) still quotes.
+		if oc := m.OpenCodeCost; oc != nil && oc.Text != nil {
+			if oc.Text.Input != nil {
+				info.InputPricePerM = ocPricePerM(oc.Text.Input.Price)
+				if oc.Text.Input.Cache != nil {
+					info.CacheReadPricePerM = ocPricePerM(oc.Text.Input.Cache.Read)
+				}
+			}
+			if oc.Text.Output != nil {
+				info.OutputPricePerM = ocPricePerM(oc.Text.Output.Price)
+			}
+		}
+		if info.InputPricePerM == 0 && info.OutputPricePerM == 0 && m.Pricing != nil {
 			info.InputPricePerM = oaiPricePerM(m.Pricing.Prompt)
 			info.OutputPricePerM = oaiPricePerM(m.Pricing.Completion)
 			info.CacheReadPricePerM = oaiPricePerM(m.Pricing.InputCacheRead)
@@ -599,7 +735,7 @@ func (p *OpenAIProvider) staticFallback() []ModelInfo {
 		// Show only what the endpoint actually serves. A cold start before the
 		// first fetch shows nothing rather than a guess at the catalogue.
 		return nil
-	case OGXProviderID:
+	case OGXProviderID, OpenCodeProviderID, OpenCodeZenProviderID:
 		return nil
 	case "openai":
 		return openAICatalog()
@@ -698,6 +834,15 @@ func shapeForOpenAIModel(body *oaiRequest, thinking bool) {
 // and every endpoint preset it offers must be a host recognised here.
 func collectionFromBaseURL(baseURL string) string {
 	u := strings.ToLower(baseURL)
+	// OpenCode's Console gateways serve both lanes from one inference host, so
+	// the lane path — not the host — names the collection: Go (the
+	// subscription lane) and Zen (pay-as-you-go) group apart in the picker.
+	if strings.Contains(u, "opencode.ai/inference/go") {
+		return "Go"
+	}
+	if strings.Contains(u, "opencode.ai/inference") {
+		return "Zen"
+	}
 	switch {
 	case strings.Contains(u, "generativelanguage.googleapis.com"):
 		return "Gemini"
@@ -772,21 +917,55 @@ func CollectionForBaseURL(baseURL string) string {
 // session identity it attributes token spend to, so omitting it would leave the
 // plan's usage unattributed rather than uncached.
 
+// SessionHeaderName is the session identity the OpenCode gateways require on
+// every chat request: a stable id for the conversation, so the gateway can
+// optimize routing and prompt caching. Without it the account's calls count
+// against restrictive anonymous limits. Decision and embedding requests never
+// carry it (see openai.go: only StreamChat stamps it).
+const SessionHeaderName = "x-opencode-session"
+
+// isOpenCode reports whether this provider reaches an OpenCode gateway
+// (Go or Zen), by id or by its inference hostname — a custom
+// OpenAI-compatible slot can point straight at one.
+func (p *OpenAIProvider) isOpenCode() bool {
+	if p.id == OpenCodeProviderID || p.id == OpenCodeZenProviderID {
+		return true
+	}
+	u := strings.ToLower(p.baseURL)
+	return strings.Contains(u, "opencode.ai/inference")
+}
+
+// SessionHeaderCarrier reports whether this provider stamps the session
+// identity header on chat requests. Callers skip session-scoped work (or
+// fail closed) when the session id is missing on a carrier.
+func SessionHeaderCarrier(p Provider) bool {
+	c, ok := p.(interface{ isOpenCode() bool })
+	return ok && c.isOpenCode()
+}
+
+// OpenCodeUserAgent is the client identity ogcode presents to the gateways.
+// The vendor requires a product UA rather than a generic SDK or HTTP-library
+// name for abuse monitoring. Version is appended at send time.
+const OpenCodeUserAgent = "ogcode"
+
 // sendsPromptCacheKey reports whether this endpoint understands
 // prompt_cache_key. OpenRouter is included: it accepts the field for its
 // OpenAI-backed models and ignores it elsewhere. Ollama is included by id (any
 // base URL) and by its cloud hostname, for a custom slot pointed straight at
 // ollama.com. OGX is included by id and by its gateway hostname, where the
-// field is the session identity rather than a cache hint.
+// field is the session identity rather than a cache hint. The OpenCode lanes
+// are included the same way: the gateway reads the field as the session
+// identity for routing and prompt caching.
 func (p *OpenAIProvider) sendsPromptCacheKey() bool {
-	if p.id == "ollama" || p.id == OGXProviderID {
+	if p.id == "ollama" || p.id == OGXProviderID || p.isOpenCode() {
 		return true
 	}
 	u := strings.ToLower(p.baseURL)
 	return strings.Contains(u, "api.openai.com") ||
 		strings.Contains(u, "openrouter.ai") ||
 		strings.Contains(u, "ollama.com") ||
-		strings.Contains(u, "ogx.ogcode.in")
+		strings.Contains(u, "ogx.ogcode.in") ||
+		strings.Contains(u, "opencode.ai/inference")
 }
 
 // sendsParallelToolCalls reports whether this endpoint documents
@@ -802,6 +981,24 @@ func (p *OpenAIProvider) sendsParallelToolCalls() bool {
 	u := strings.ToLower(p.baseURL)
 	return strings.Contains(u, "api.openai.com") ||
 		strings.Contains(u, "openrouter.ai")
+}
+
+// sendsJSONResponseFormat reports whether this host accepts
+// response_format:{type:"json_object"}. The OpenAI API and the compatible hosts
+// below document it; local Ollama ignores an unknown field harmlessly. OGX is
+// left out on purpose — it routes to a model chosen per request, so json_object
+// support cannot be assumed there, and the tolerant parser covers it instead.
+func (p *OpenAIProvider) sendsJSONResponseFormat() bool {
+	if p.id == "openai" || p.id == "ollama" {
+		return true
+	}
+	u := strings.ToLower(p.baseURL)
+	return strings.Contains(u, "api.openai.com") ||
+		strings.Contains(u, "openrouter.ai") ||
+		strings.Contains(u, "ollama.com") ||
+		strings.Contains(u, "api.deepseek.com") ||
+		strings.Contains(u, "api.groq.com") ||
+		strings.Contains(u, "generativelanguage.googleapis.com")
 }
 
 // needsExplicitCacheBreakpoints reports whether this request must carry
@@ -868,6 +1065,114 @@ func attachOAIMessageBreakpoint(messages []oaiMessage) {
 		m.Content = []any{cachedTextPart(text)}
 		return
 	}
+}
+
+// streamRetryBases is the schedule pre-stream retries wait on: how long to
+// hold before re-sending a request that never produced a stream. The
+// OpenAI-compatible and Anthropic providers draw from the same schedule, so a
+// 429 on either endpoint waits the same way. Three re-sends is the whole
+// budget — the agent loop above retries exhausted responses too, and the user
+// is watching.
+var streamRetryBases = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// streamRetryMaxBackoff caps a single pre-stream wait, so a server-provided
+// Retry-After (which can be large) can never stall a turn for minutes. It
+// mirrors the agent loop's own cap (maxRetryBackoff in internal/agent/loop.go).
+const streamRetryMaxBackoff = 120 * time.Second
+
+// streamErrorBodyCap bounds how much of a non-200 response body is read into
+// the APIError: enough for the provider's message and every classifier, without
+// persisting a large body into session.db. It mirrors the gateway probe's bound
+// (ogx.go).
+const streamErrorBodyCap = 4 << 10
+
+// streamRetryBackoff returns how long to wait before re-sending a streaming
+// request for attempt (0-based). A server-provided Retry-After wins over the
+// fixed schedule — the server knows its rate-limit window — clamped to
+// streamRetryMaxBackoff, and jittered upward by up to 20% so agents sharing a
+// limit do not wake together. The fixed schedule uses equal jitter (~50%): half
+// the wait is fixed and the other half is uniform in [0, base/2].
+func streamRetryBackoff(attempt int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		// The server named its window. Waking before it ends only buys another
+		// refusal, so jitter goes on top of the hint, never under it.
+		base := min(retryAfter, streamRetryMaxBackoff)
+		return base + time.Duration(rand.Int64N(int64(base)/5+1))
+	}
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt >= len(streamRetryBases) {
+		attempt = len(streamRetryBases) - 1
+	}
+	base := streamRetryBases[attempt]
+	half := int64(base) / 2
+	if half <= 0 {
+		return base
+	}
+	return time.Duration(half + rand.Int64N(half+1))
+}
+
+// isTransientTransportError reports whether a request that never got a
+// response is worth re-sending: the connection died, not the request. A
+// malformed request or an auth failure never surfaces as one of these. A reset
+// can still land after the endpoint accepted the request, so a re-send may be
+// billed twice; that is the price of papering over a blipped path, which is why
+// a header timeout (the request is demonstrably being served) is excluded.
+func isTransientTransportError(err error) bool {
+	if err == nil || IsHeaderTimeout(err) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	for _, errno := range []syscall.Errno{
+		syscall.ECONNRESET, syscall.ECONNABORTED, syscall.ECONNREFUSED,
+		syscall.EPIPE, syscall.ETIMEDOUT,
+		syscall.EHOSTUNREACH, syscall.EHOSTDOWN,
+		syscall.ENETUNREACH, syscall.ENETDOWN, syscall.ENETRESET,
+	} {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return false
+}
+
+// streamRetryDecision reports whether a streaming response with a non-200
+// status is worth re-sending, with the server's Retry-After hint when it sent
+// one. Transient is what APIError.IsTransient says: 429 (rate limited) and
+// 529/5xx (overloaded or broken) — but never a spent free allowance or a
+// context-window overflow — plus the legacy "failed to read request body" 400
+// some cloud endpoints answer when they drop a request before reading it. The
+// body is read and restored, so the APIError built below still carries it.
+func streamRetryDecision(providerID string, resp *http.Response) (bool, time.Duration) {
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	if apiErr := NewAPIError(providerID, resp, string(bodyBytes)); apiErr.IsTransient() {
+		return true, apiErr.RetryAfter
+	}
+	if resp.StatusCode == http.StatusBadRequest &&
+		strings.Contains(string(bodyBytes), "failed to read request body") {
+		return true, 0
+	}
+	return false, 0
+}
+
+// refusesEffort reports whether a response is a 400 whose body names an effort
+// field or level as unsupported, so StreamChat can resend the request without
+// one (see clearEffort). The body is read and restored, so the error path below
+// still carries it — the same contract as streamRetryDecision.
+func refusesEffort(resp *http.Response) bool {
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	return IsUnsupportedEffortMessage(string(bodyBytes))
 }
 
 func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-chan StreamEvent, error) {
@@ -1008,6 +1313,13 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	if cm, ok := LookupCatalogModel(model); ok && cm.RejectsSampling {
 		body.Temperature = 0
 	}
+	// JSON mode for the callers that parse the reply as JSON, on the hosts that
+	// accept response_format. An unsupported host could 400 the request, so it
+	// is gated rather than sent everywhere; where it is not sent, the caller's
+	// tolerant parser still handles a stray fence or trailing object.
+	if req.JSONResponse && p.sendsJSONResponseFormat() {
+		body.ResponseFormat = &oaiResponseFormat{Type: "json_object"}
+	}
 	if p.sendsPromptCacheKey() {
 		body.PromptCacheKey = req.CacheKey
 	}
@@ -1075,6 +1387,9 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	task := req.Task
 	complexity := req.Complexity
 	workload := req.Workload
+	// The conversation this request belongs to. The agent loop sets it to the
+	// session id; the OpenCode gateways require it on every chat request.
+	sessionID := req.CacheKey
 	buildRequest := func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(reqCtx, "POST", url, bytes.NewReader(jsonBody))
 		if err != nil {
@@ -1082,6 +1397,7 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 		}
 		req.ContentLength = int64(len(jsonBody))
 		p.setChatHeaders(req)
+		p.setSessionHeader(req, sessionID)
 		setTaskHeader(req, task)
 		setComplexityHeader(req, complexity)
 		setWorkloadHeader(req, workload)
@@ -1119,55 +1435,84 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 	}()
 
 	var resp *http.Response
-	retryDelays := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
-	for attempt := 0; ; attempt++ {
+	var attempt int
+	effortStripped := false
+	for attempt = 0; ; attempt++ {
 		var reqErr error
 		resp, reqErr = sendStreamingRequest(client, httpReq, buildRequest)
 		if reqErr != nil {
-			return nil, fmt.Errorf("send request: %w", reqErr)
+			// The request never got a response, so a re-send cannot duplicate
+			// work — but only while no stream output exists. This loop runs
+			// pre-stream, before any reader goroutine takes ownership of the
+			// body, so that guard holds by construction.
+			if attempt >= len(streamRetryBases) || !isTransientTransportError(reqErr) {
+				return nil, markRetried(fmt.Errorf("send request: %w", reqErr), attempt)
+			}
+			delay := streamRetryBackoff(attempt, 0)
+			slog.Warn("transient transport error, retrying", "provider", p.id, "attempt", attempt+1, "delay", delay, "err", reqErr)
+			releaseSlot, err = waitForRetrySlot(reqCtx, release, delay)
+			if err != nil {
+				return nil, err
+			}
+			released = false
+			httpReq, err = buildRequest()
+			if err != nil {
+				return nil, fmt.Errorf("create retry request: %w", err)
+			}
+			continue
 		}
-		shouldRetry := false
-		if attempt < len(retryDelays) {
-			if resp.StatusCode == http.StatusTooManyRequests {
-				shouldRetry = true
-			} else if resp.StatusCode == http.StatusBadRequest {
-				// Retry transient "failed to read request body" errors from cloud providers.
-				// Inspecting the body consumes it, so put it back unconditionally: the
-				// generic error path below reads it to build the APIError, and a body
-				// lost here surfaces as a bare "API error 400: " that hides the
-				// provider's actual complaint — and reads as a context overflow.
-				bodyBytes, _ := io.ReadAll(resp.Body)
+		// A host that refuses the effort field — or the level it carries —
+		// answers 400 and names it. The level was ogcode's to choose, so drop
+		// every effort field, remember the refusal, and send the same request
+		// once more instead of failing the turn over a parameter the endpoint
+		// would have defaulted anyway. effortStripped bounds it to one resend.
+		if resp.StatusCode == http.StatusBadRequest && !effortStripped && refusesEffort(resp) {
+			level := clearEffort(&body)
+			effortStripped = true
+			if level != "" {
+				markEffortRejected(p.id, model, level)
+			}
+			if jsonBody, err = json.Marshal(body); err != nil {
+				return nil, fmt.Errorf("marshal request: %w", err)
+			}
+			resp.Body.Close()
+			slog.Warn("refused effort, retrying without it", "provider", p.id, "model", model, "effort", level)
+			httpReq, err = buildRequest()
+			if err != nil {
+				return nil, fmt.Errorf("create retry request: %w", err)
+			}
+			continue
+		}
+		// streamRetryDecision reads the body (bounded) and restores it, so the
+		// error path below still sees it. Only pre-stream responses are
+		// eligible: once the reader goroutine owns a 200 body there is output
+		// to lose, and this loop never runs again.
+		if resp.StatusCode != http.StatusOK && attempt < len(streamRetryBases) {
+			retry, retryAfter := streamRetryDecision(p.id, resp)
+			if retry {
 				resp.Body.Close()
-				resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-				if strings.Contains(string(bodyBytes), "failed to read request body") {
-					slog.Warn("transient request body error, retrying", "provider", p.id, "attempt", attempt+1)
-					shouldRetry = true
+				delay := streamRetryBackoff(attempt, retryAfter)
+				slog.Warn("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
+				releaseSlot, err = waitForRetrySlot(reqCtx, release, delay)
+				if err != nil {
+					return nil, err
 				}
+				released = false
+				httpReq, err = buildRequest()
+				if err != nil {
+					return nil, fmt.Errorf("create retry request: %w", err)
+				}
+				continue
 			}
 		}
-		if !shouldRetry {
-			break
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		delay := retryDelays[attempt]
-		slog.Warn("retrying request", "provider", p.id, "attempt", attempt+1, "status", resp.StatusCode, "delay", delay)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
-		httpReq, err = buildRequest()
-		if err != nil {
-			return nil, fmt.Errorf("create retry request: %w", err)
-		}
+		break
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap))
 		resp.Body.Close()
 		slog.Error("API error response", "provider", p.id, "status", resp.StatusCode, "body", string(body))
-		return nil, NewAPIError(p.id, resp, string(body))
+		return nil, markRetried(NewAPIError(p.id, resp, string(body)), attempt)
 	}
 	slog.Info("stream connected", "provider", p.id, "model", model)
 
@@ -1370,8 +1715,31 @@ func (p *OpenAIProvider) isOpenRouter() bool {
 // setChatHeaders applies the headers every /chat/completions request needs. The
 // initial attempt and each retry build a fresh *http.Request, so this lives in
 // one place to keep those copies from drifting apart.
+// setSessionHeader stamps req with the conversation's session identity. The
+// OpenCode gateways require it on every chat request; without it the call
+// counts against restrictive anonymous limits. Empty leaves the request
+// untouched, so utility probes and callers with no session behave as before.
+func (p *OpenAIProvider) setSessionHeader(req *http.Request, sessionID string) {
+	if sessionID == "" || !p.isOpenCode() {
+		return
+	}
+	req.Header.Set(SessionHeaderName, sessionID)
+}
+
+// openCodeUserAgent is the client identity ogcode presents to the OpenCode
+// gateways: its own product name and version, never a generic SDK or
+// HTTP-library name — the vendor monitors abuse by it.
+func openCodeUserAgent() string {
+	return "ogcode/" + version.Version
+}
+
 func (p *OpenAIProvider) setChatHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
+	// The gateways require a product UA for abuse monitoring — Go's default
+	// would read "Go-http-client/1.1".
+	if p.isOpenCode() {
+		req.Header.Set("User-Agent", openCodeUserAgent())
+	}
 	if p.apiKey != "" {
 		token := p.apiKey
 		if !strings.Contains(token, " ") {
@@ -1712,6 +2080,17 @@ type oaiRequest struct {
 	// ParallelToolCalls is sent to the endpoints that document it, on every
 	// request that carries tools — see sendsParallelToolCalls.
 	ParallelToolCalls *bool `json:"parallel_tool_calls,omitempty"`
+	// ResponseFormat constrains the reply to JSON when a caller asks for it
+	// (StreamRequest.JSONResponse) and the host accepts it — see
+	// sendsJSONResponseFormat. Omitted otherwise.
+	ResponseFormat *oaiResponseFormat `json:"response_format,omitempty"`
+}
+
+// oaiResponseFormat carries the OpenAI-style structured-output mode. Only
+// {"type":"json_object"} is used — a free-form single JSON object, which is all
+// the turn-summary synthesis needs.
+type oaiResponseFormat struct {
+	Type string `json:"type"`
 }
 
 type oaiStreamOptions struct {

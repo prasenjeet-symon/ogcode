@@ -12,7 +12,10 @@ type ProviderConfig struct {
 	ProviderID string `json:"providerId"`
 	APIKey     string `json:"apiKey"`
 	BaseURL    string `json:"baseUrl"`
-	UpdatedAt  int64  `json:"updatedAt"`
+	// MaxConcurrent caps in-flight requests to this provider. 0 means unset:
+	// the machine-wide provider budget (or the environment variable) applies.
+	MaxConcurrent int   `json:"maxConcurrent"`
+	UpdatedAt     int64 `json:"updatedAt"`
 }
 
 // GetProviderConfig returns the stored config for a provider. Returns a zero-value
@@ -21,9 +24,9 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 	var c ProviderConfig
 	var updated int64
 	err := database.QueryRow(
-		`SELECT provider_id, api_key, base_url, time_updated FROM provider_config WHERE provider_id = ?`,
+		`SELECT provider_id, api_key, base_url, max_concurrent, time_updated FROM provider_config WHERE provider_id = ?`,
 		providerID,
-	).Scan(&c.ProviderID, &c.APIKey, &c.BaseURL, &updated)
+	).Scan(&c.ProviderID, &c.APIKey, &c.BaseURL, &c.MaxConcurrent, &updated)
 	if err == sql.ErrNoRows {
 		return &ProviderConfig{ProviderID: providerID}, nil
 	}
@@ -36,7 +39,7 @@ func GetProviderConfig(database *db.DB, providerID string) (*ProviderConfig, err
 
 // GetAllProviderConfigs returns stored configs for all providers.
 func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
-	rows, err := database.Query(`SELECT provider_id, api_key, base_url, time_updated FROM provider_config`)
+	rows, err := database.Query(`SELECT provider_id, api_key, base_url, max_concurrent, time_updated FROM provider_config`)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -44,7 +47,7 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 	var out []*ProviderConfig
 	for rows.Next() {
 		var c ProviderConfig
-		if err := rows.Scan(&c.ProviderID, &c.APIKey, &c.BaseURL, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ProviderID, &c.APIKey, &c.BaseURL, &c.MaxConcurrent, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &c)
@@ -55,13 +58,14 @@ func GetAllProviderConfigs(database *db.DB) ([]*ProviderConfig, error) {
 // SetProviderConfig upserts a provider config row.
 func SetProviderConfig(database *db.DB, c *ProviderConfig) error {
 	_, err := database.Exec(`
-		INSERT INTO provider_config (provider_id, api_key, base_url, time_updated)
-		VALUES (?, ?, ?, ?)
+		INSERT INTO provider_config (provider_id, api_key, base_url, max_concurrent, time_updated)
+		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(provider_id) DO UPDATE SET
-			api_key      = excluded.api_key,
-			base_url     = excluded.base_url,
-			time_updated = excluded.time_updated
-	`, c.ProviderID, c.APIKey, c.BaseURL, Now())
+			api_key        = excluded.api_key,
+			base_url       = excluded.base_url,
+			max_concurrent = excluded.max_concurrent,
+			time_updated   = excluded.time_updated
+	`, c.ProviderID, c.APIKey, c.BaseURL, c.MaxConcurrent, Now())
 	if err != nil {
 		return fmt.Errorf("set provider config: %w", err)
 	}

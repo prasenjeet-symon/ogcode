@@ -21,6 +21,8 @@ export const PROVIDER_DEFS: ProviderDef[] = [
   { id: 'openai',     label: 'OpenAI',     dot: 'bg-emerald-400', bg: 'bg-emerald-500/10', ring: 'ring-emerald-400/20', hasBaseURL: true,  firstParty: true,  keyOptional: false },
   { id: 'openrouter', label: 'OpenRouter', dot: 'bg-violet-400',  bg: 'bg-violet-500/10',  ring: 'ring-violet-400/20', hasBaseURL: false, firstParty: false, keyOptional: false },
   { id: 'ollama',     label: 'Ollama',     dot: 'bg-sky-400',     bg: 'bg-sky-500/10',     ring: 'ring-sky-400/20',    hasBaseURL: true,  firstParty: false, keyOptional: true  },
+  { id: 'opencode-go',  label: 'OpenCode Go',  dot: 'bg-teal-400', bg: 'bg-teal-500/10',  ring: 'ring-teal-400/20',  hasBaseURL: false, firstParty: false, keyOptional: false },
+  { id: 'opencode-zen', label: 'OpenCode Zen', dot: 'bg-cyan-400', bg: 'bg-cyan-500/10',  ring: 'ring-cyan-400/20',  hasBaseURL: false, firstParty: false, keyOptional: false },
 ];
 
 // ---------------------------------------------------------------------------
@@ -99,6 +101,28 @@ export const PROVIDER_GUIDE: Record<string, ProviderGuide> = {
     keyHint: 'usually blank — local Ollama needs no key',
     defaultBaseURL: 'http://localhost:11434/v1',
   },
+  'opencode-go': {
+    tagline: 'The subscription lane — flat monthly price, included usage.',
+    useWhen: 'You subscribe to Go ($10/mo) or Go Plus/Teams and want that allowance: tested open coding models, billed against the plan instead of per token.',
+    tradeoff: 'Needs a Go subscription on your OpenCode account; only the plan\'s model list is served, not the full pay-as-you-go catalogue.',
+    envKey: 'OPENCODE_GO_API_KEY',
+    envBaseURL: 'OPENCODE_GO_GATEWAY_URL',
+    keysURL: 'https://opencode.ai/console',
+    keysLabel: 'opencode.ai/console',
+    keyHint: 'Console API key with a Go subscription',
+    defaultBaseURL: 'https://opencode.ai/inference/go/openai/v1',
+  },
+  'opencode-zen': {
+    tagline: 'The pay-as-you-go Console lane — credits, no subscription.',
+    useWhen: 'You hold Console credits and want per-token billing across the tested catalogue, including models no plan covers.',
+    tradeoff: 'Billed per token from Console credits; needs a Console account with billing enabled.',
+    envKey: 'OPENCODE_ZEN_API_KEY',
+    envBaseURL: 'OPENCODE_ZEN_GATEWAY_URL',
+    keysURL: 'https://opencode.ai/console',
+    keysLabel: 'opencode.ai/console',
+    keyHint: 'Console API key (OPENCODE_API_KEY works for both lanes)',
+    defaultBaseURL: 'https://opencode.ai/inference/openai/v1',
+  },
 };
 
 // Known OpenAI-compatible endpoints. Connected through Settings → Models'
@@ -151,6 +175,10 @@ const PRESET_HOSTS: { host: string; collection: string }[] = COMPATIBLE_PRESETS.
 export function collectionForBaseURL(baseURL: string): string {
   const u = (baseURL || '').toLowerCase();
   if (!u) return '';
+  // Mirror of the Go/Zen branch in collectionFromBaseURL: the lanes share
+  // the inference host, so the lane path — not the host — names the group.
+  if (u.includes('opencode.ai/inference/go')) return 'Go';
+  if (u.includes('opencode.ai/inference')) return 'Zen';
   for (const { host, collection } of PRESET_HOSTS) {
     if (u.includes(host)) return collection;
   }
@@ -172,9 +200,8 @@ export function collectionForBaseURL(baseURL: string): string {
 // id, so the strip carries no always-on empty tabs.
 // ---------------------------------------------------------------------------
 
-// The ids the four builtin protocols plus the OGX plan slot own. A vendor id
-// must never pass for one of these.
-const RESERVED_PROVIDER_IDS = ['anthropic', 'openai', 'openrouter', 'ollama', 'ogx'];
+// The ids the builtin slots own. A vendor id must never pass for one of these.
+const RESERVED_PROVIDER_IDS = ['anthropic', 'openai', 'openrouter', 'ollama', 'ogx', 'opencode-go', 'opencode-zen', 'opencode'];
 
 // Lowercase ascii, single dashes, nothing else. Capped, so a pathological
 // hostname cannot grow the tab strip forever.
@@ -297,15 +324,12 @@ export const CHAT_PROVIDERS = [
   ...PROVIDER_DEFS.map((p) => ({ id: p.id, label: p.label })),
 ];
 
-// The grouping key used in the model picker and settings. Built-in models group
-// by their providerId; custom models group by their collection (falling back to
-// the providerId when no collection is set, so legacy custom models still group
-// correctly).
+// The grouping key used in the model picker and settings. Models group by
+// their collection when one is set (OpenAI-compatible vendors, the OpenCode
+// Go/Zen lanes), falling back to the providerId — so legacy custom models
+// still group correctly, and the two OpenCode lanes render as separate "Go"
+// and "Zen" groups instead of collapsing under one provider id.
 export function modelGroup(m: { providerId: string; isCustom?: boolean; collection?: string }): string {
-  // Prefer an explicit collection label (e.g. an OpenAI-compatible provider's
-  // collection) so those models group under their collection instead of a raw
-  // provider id. Built-in providers carry no collection and fall back to the
-  // provider id.
   if (m.collection) return m.collection;
   return m.providerId;
 }

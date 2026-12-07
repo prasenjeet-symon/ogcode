@@ -179,6 +179,12 @@ var streamHTTPClient = &http.Client{
 		DialContext:       dialStream,
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      100,
+		// The default keeps 2 idle connections per host. HTTP/2 hosts multiplex
+		// over one and never notice, but an HTTP/1.1 endpoint (local Ollama, a
+		// relay, a proxy) serving a burst up to the in-flight ceiling (8 by
+		// default) dropped 6 sockets as the burst ended and paid fresh
+		// handshakes for the next one. Sized to the ceiling's headroom.
+		MaxIdleConnsPerHost: 16,
 		// Below the ~60s idle-close observed on local relay endpoints (measured:
 		// connections survive 50s idle, are closed by 70s). Pooling a connection
 		// for longer than the peer keeps it alive hands dead sockets to new
@@ -398,8 +404,12 @@ func dialStream(ctx context.Context, network, addr string) (net.Conn, error) {
 // responses this is meant to protect.
 type idleWatchdog struct {
 	r       io.Reader
+	mu      sync.Mutex
 	timer   *time.Timer
 	timeout time.Duration
+	cancel  context.CancelFunc
+	active  time.Time
+	stopped bool
 	fired   atomic.Bool
 }
 
@@ -409,18 +419,39 @@ func newIdleWatchdog(body io.Reader, cancel context.CancelFunc, timeout time.Dur
 	if timeout <= 0 {
 		timeout = streamIdleTimeout
 	}
-	w := &idleWatchdog{r: body, timeout: timeout}
-	w.timer = time.AfterFunc(timeout, func() {
-		w.fired.Store(true)
-		cancel()
-	})
+	w := &idleWatchdog{r: body, timeout: timeout, cancel: cancel, active: time.Now()}
+	w.timer = time.AfterFunc(timeout, w.expire)
 	return w
+}
+
+// expire runs on the timer's goroutine. A Read that lands at the expiry
+// boundary re-arms the timer via Reset while this is already in flight —
+// Reset cannot recall it — so the fire must re-check, under the same mutex,
+// whether the stream has gone quiet for the full budget before cancelling.
+// Without that guard the timer spuriously cancels a healthy stream that just
+// delivered data (cancel is idempotent, so the stream still dies).
+func (w *idleWatchdog) expire() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	if time.Since(w.active) < w.timeout {
+		return
+	}
+	w.fired.Store(true)
+	w.cancel()
 }
 
 func (w *idleWatchdog) Read(p []byte) (int, error) {
 	n, err := w.r.Read(p)
 	if n > 0 {
-		w.timer.Reset(w.timeout)
+		w.mu.Lock()
+		w.active = time.Now()
+		if !w.stopped {
+			w.timer.Reset(w.timeout)
+		}
+		w.mu.Unlock()
 	}
 	return n, err
 }
@@ -434,7 +465,14 @@ func (w *idleWatchdog) Timeout() time.Duration { return w.timeout }
 // context.Canceled on the read.
 func (w *idleWatchdog) Fired() bool { return w.fired.Load() }
 
-func (w *idleWatchdog) Stop() { w.timer.Stop() }
+func (w *idleWatchdog) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped {
+		w.stopped = true
+		w.timer.Stop()
+	}
+}
 
 // postDoneDrainBudget bounds how long a stream that has already delivered its
 // terminator may keep reading. A conforming server ends the response promptly
@@ -617,9 +655,11 @@ type StreamRequest struct {
 	Temperature float64          `json:"temperature,omitempty"`
 	MaxTokens   int              `json:"maxTokens,omitempty"`
 	// Thinking asks for the model's reasoning mode, where the provider and the
-	// model support one. Only the agent loop's main request sets it; the short
-	// utility calls — titles, compaction, the auto-mode risk gate — leave it
-	// off, because none of them is the kind of work reasoning improves.
+	// model support one. The agent loop's main request sets it, and the
+	// turn-end scribes (turn summary, turn memory) set it so they can carry
+	// the session's effort; the short utility calls — titles, compaction, the
+	// auto-mode risk gate — leave it off, because none of them is the kind of
+	// work reasoning improves.
 	//
 	// Leaving it off does NOT mean no reasoning happens: a reasoning model may
 	// emit its chain of thought anyway, into the same output budget, before it
@@ -630,13 +670,22 @@ type StreamRequest struct {
 	Thinking bool `json:"thinking,omitempty"`
 	// Effort is the reasoning effort to ask for, in ogcode's vocabulary (see
 	// effort.go), or "" for the model's default. With Thinking the agent loop
-	// sets it from the session's choice, after checking the model takes the
-	// level (ResolveEffort). EffortNone is the exception: it may ride without
+	// and the turn-end scribes set it from the session's choice, after checking
+	// the model that serves the request takes the level (ResolveEffort).
+	// EffortNone is the exception: it may ride without
 	// Thinking, where a caller must state that the request carries no reasoning
 	// at all — leaving the field off does not say that, and an endpoint that
 	// reasons anyway spends a budget sized for the answer. Each provider
 	// translates it into its own field and drops a level the model would reject.
 	Effort string `json:"effort,omitempty"`
+	// JSONResponse asks the provider to constrain the model to a single JSON
+	// object (OpenAI-style response_format:{type:"json_object"}). Only a utility
+	// caller that parses the reply as JSON sets it — the turn-summary synthesis,
+	// whose prompt demands {"summary","briefing"}. It is sent only to hosts known
+	// to accept it (OpenAIProvider.sendsJSONResponseFormat); others ignore the
+	// field and lean on the prompt plus a tolerant parser. The prompt must still
+	// name JSON, since OpenAI rejects the mode unless a message mentions it.
+	JSONResponse bool `json:"jsonResponse,omitempty"`
 	// StepMechanical marks this request as a mechanical continuation — the
 	// previous step of the turn produced tool calls and no final text, so the
 	// model already spent its plan and this step only carries the results
@@ -1284,7 +1333,8 @@ func (r *Registry) ModelAvailable(modelID, providerID string) bool {
 
 // NewProviderWithConfig creates a Provider with explicit credentials, used when
 // credentials come from the DB rather than environment variables.
-// providerID must be "anthropic", "openai", "openrouter", or "ollama".
+// providerID must be "anthropic", "openai", "openrouter", "ollama",
+// "opencode-go", or "opencode-zen".
 // Env-var values are used as the base; apiKey and baseURL override them when non-empty.
 func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error) {
 	switch providerID {
@@ -1322,8 +1372,21 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 			p.baseURL = baseURL
 		}
 		return p, nil
+	case OpenCodeProviderID, OpenCodeZenProviderID:
+		p, err := NewOpenCodeProvider(providerID, apiKey)
+		if err != nil {
+			return nil, err
+		}
+		if baseURL != "" {
+			p.baseURL = baseURL
+			p.collection = collectionFromBaseURL(baseURL)
+			if p.collection == "" {
+				p.collection = map[string]string{OpenCodeProviderID: "Go", OpenCodeZenProviderID: "Zen"}[providerID]
+			}
+		}
+		return p, nil
 	default:
-		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, or ollama", providerID)
+		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, ollama, opencode-go, or opencode-zen", providerID)
 	}
 }
 
@@ -1397,7 +1460,7 @@ func (r *Registry) RefreshCatalogs(ctx context.Context) map[string][]ModelInfo {
 // deliberate user choice. It ranks below ollama because a local daemon costs the
 // user nothing per token, while OGX draws on a metered plan.
 var ProviderPriority = []string{
-	"anthropic", "openai", "openrouter", "ollama", "ogx",
+	"anthropic", "openai", "openrouter", "ollama", "opencode-go", "opencode-zen", "ogx",
 }
 
 // Default returns the highest-priority registered provider, or nil if the
