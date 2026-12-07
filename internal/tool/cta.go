@@ -1,0 +1,151 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/prasenjeet-symon/ogcode/internal/browser"
+	"github.com/prasenjeet-symon/ogcode/internal/cta"
+)
+
+// CTAEnumerateTool is the one CTA tool: it enumerates every CTA visible in
+// the live Chrome tab the ogweb extension is paired to. The main agent names
+// the tab (or rides the last granted one); the tool runs one measure-only
+// snapshot at the page's current scroll and returns every button, link,
+// input, select, textarea, tab, checkbox, radio and contenteditable in the
+// viewport, with the ref the ordinary browser tools act on. It never clicks
+// or types — the agent decides what to click and how to navigate.
+type CTAEnumerateTool struct{ Disp BrowserDispatcher }
+
+func (CTAEnumerateTool) ID() string { return "cta_enumerate" }
+
+func (CTAEnumerateTool) Description() string {
+	return "Enumerate every CTA visible in the live Chrome tab under focus, with live coordinates. " +
+		"Drive it at the tab the user is on: pass tab from browser_status, or omit it to use the last granted tab. " +
+		"The companion ogweb extension must be paired, and the tab must be granted in its side panel. " +
+		"One measure-only snapshot at the page's current scroll returns each button, link, input, select, textarea, tab, checkbox, radio and contenteditable in the viewport: " +
+		"its ref (use it with browser_click or browser_type immediately), role, text, viewport-relative rect and center, and enabled/checked state. " +
+		"It never clicks or types. Re-run it after the page changes — refs belong to the enumeration that produced them. " +
+		"Reach for it when you need each element's role and viewport box, or the viewport-only cut; when the turn only needs refs to act on, browser_snapshot with limit or query is cheaper."
+}
+
+func (CTAEnumerateTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"tab": {"type": "integer", "description": "Optional tab id to enumerate, from browser_status or the latest snapshot. Defaults to the last granted tab in the extension's inventory."}
+		}
+	}`)
+}
+
+func (t CTAEnumerateTool) Execute(ctx context.Context, args json.RawMessage, _ Context) (Result, error) {
+	var in struct {
+		Tab *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("cta_enumerate", err), nil
+	}
+
+	// Resolve the optional-tab default here as well as in run so the result
+	// can name the tab it drove.
+	tab := in.Tab
+	if tab == nil {
+		tab = lastGrantedTab(browserBase{t.Disp}.status())
+	}
+
+	var (
+		payload  map[string]any
+		snap     cta.Snapshot
+		parseErr error
+	)
+	res, err := browserBase{t.Disp}.run(ctx, "CTA enumerate", browser.OpSnapshot,
+		map[string]any{"rects": true, "viewportOnly": true}, tab,
+		func(data map[string]any) (string, bool) {
+			payload = data
+			snap, parseErr = cta.ParseSnapshot(data)
+			if parseErr != nil {
+				return parseErr.Error(), true
+			}
+			return renderCTAEnumeration(snap), true
+		})
+	if err != nil {
+		return res, err
+	}
+	if payload == nil {
+		// run returned its own refusal (unpaired, or no granted tab) before
+		// dispatching anything.
+		return res, nil
+	}
+	if parseErr != nil {
+		res.Metadata = map[string]any{"error": true}
+		return res, nil
+	}
+	meta := map[string]any{
+		"count": len(snap.Elements),
+		"url":   snap.URL,
+		"title": snap.Title,
+	}
+	if tab != nil {
+		meta["tab"] = *tab
+	}
+	res.Metadata = meta
+	return res, nil
+}
+
+// renderCTAEnumeration turns a measured snapshot into the compact model view:
+// a header with the page identity and viewport, then one line per CTA as
+// [<ref>] <role> "<text>" plus any state/extras and the box/center. Refs pass
+// through untouched, so browser_click/browser_type resolve them exactly as
+// the snapshot stored them.
+func renderCTAEnumeration(snap cta.Snapshot) string {
+	head := make([]string, 0, 4)
+	if snap.URL != "" {
+		head = append(head, "url "+snap.URL)
+	}
+	if snap.Title != "" {
+		head = append(head, "title "+snap.Title)
+	}
+	if vp := snap.Viewport.String(); vp != "" {
+		head = append(head, "viewport "+vp)
+	}
+	if n := len(snap.Elements); n == 1 {
+		head = append(head, "1 CTA in view")
+	} else {
+		head = append(head, fmt.Sprintf("%d CTAs in view", n))
+	}
+
+	var b strings.Builder
+	b.WriteString(strings.Join(head, " | ") + "\n")
+	for _, c := range snap.Elements {
+		cx, cy := c.Rect.Center()
+		line := fmt.Sprintf("[%d] %s %q", c.Ref, c.Role, c.Text)
+		if c.Disabled {
+			line += " disabled"
+		}
+		if c.Checked {
+			line += " checked"
+		}
+		if c.Href != "" {
+			line += " href " + c.Href
+		}
+		if c.Value != "" {
+			line += " value " + strconv.Quote(c.Value)
+		}
+		if c.Placeholder != "" {
+			line += " placeholder " + strconv.Quote(c.Placeholder)
+		}
+		line += fmt.Sprintf(" rect %s center %.0f,%.0f", c.Rect.String(), cx, cy)
+		b.WriteString(line + "\n")
+	}
+	if snap.Truncated {
+		b.WriteString("(truncated — more CTAs in view than one snapshot carries; scroll to the rest)\n")
+	}
+	if len(snap.Elements) == 0 {
+		b.WriteString("No CTA intersects the viewport at this scroll. Scroll the tab, then enumerate again.\n")
+	}
+	b.WriteString("\nAct on one with browser_click ref:<n> (or browser_type for an input). The boxes are viewport-relative at the scroll above; refs go stale when the page changes.")
+	return b.String()
+}
