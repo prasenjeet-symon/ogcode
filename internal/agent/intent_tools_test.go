@@ -579,3 +579,112 @@ func TestIntentFinderNilIsUnbudgeted(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveCapabilityMatches pins the resolver behind skill_mcp_tool_matcher: names
+// resolve against the catalogue, an invented or repeated name is dropped, the
+// answer is capped, and only non-skill kinds carry tool ids to offer.
+func TestResolveCapabilityMatches(t *testing.T) {
+	catalogue := []intentCandidate{
+		{Kind: "skill", Name: "excel", Description: "read spreadsheets"},
+		{Kind: "mcp", Name: "cal", Description: "calendar", ToolIDs: []string{"mcp_cal_list", "mcp_cal_create"}},
+		{Kind: "tool", Name: "query_sheet", Description: "query a sheet", ToolIDs: []string{"query_sheet"}},
+	}
+	res := resolveCapabilityMatches(catalogue, []string{"cal", "invented", "excel", "cal", "query_sheet"}, nil)
+	if res.Total != len(catalogue) {
+		t.Errorf("Total = %d, want the whole catalogue (%d)", res.Total, len(catalogue))
+	}
+	if len(res.Matches) != 3 {
+		t.Fatalf("matches = %+v, want the three real names", res.Matches)
+	}
+	if res.Matches[0].Name != "cal" || res.Matches[1].Name != "excel" || res.Matches[2].Name != "query_sheet" {
+		t.Errorf("matches lost the router's ranking: %+v", res.Matches)
+	}
+	if res.Matches[1].Kind != "skill" || len(res.Matches[1].ToolIDs) != 0 {
+		t.Errorf("a skill match must carry no tools: %+v", res.Matches[1])
+	}
+	if got := strings.Join(res.OfferIDs, ","); got != "mcp_cal_create,mcp_cal_list,query_sheet" {
+		t.Errorf("offer ids = %q, want only the concrete tools, sorted", got)
+	}
+
+	// The answer is a short list, not another catalogue.
+	many := make([]intentCandidate, 0, 8)
+	names := make([]string, 0, 8)
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		many = append(many, intentCandidate{Kind: "skill", Name: n})
+		names = append(names, n)
+	}
+	if got := resolveCapabilityMatches(many, names, nil); len(got.Matches) != maxCapabilityMatches {
+		t.Errorf("capped answer holds %d matches, want %d", len(got.Matches), maxCapabilityMatches)
+	}
+
+	// Naming the takeover skill offers the whole browser family, exactly as a
+	// plan step naming it does.
+	family := []string{"browser_status", "browser_click"}
+	got := resolveCapabilityMatches(
+		[]intentCandidate{{Kind: "skill", Name: browserTakeoverSkillName, Description: "drive Chrome"}},
+		[]string{browserTakeoverSkillName}, family)
+	if strings.Join(got.OfferIDs, ",") != "browser_click,browser_status" {
+		t.Errorf("takeover match offered %v, want the family", got.OfferIDs)
+	}
+}
+
+// TestMatchCapabilitiesRoutesOneQuery pins the pull path end to end at the
+// matcher seam: one completion, the agent's own description as the query, the
+// full catalogue beside it, and the answer resolved back to matches.
+func TestMatchCapabilitiesRoutesOneQuery(t *testing.T) {
+	p := &riskScriptProvider{scripts: [][]provider.StreamEvent{
+		textVerdict(`{"matches":[{"step":0,"names":["cal","query_sheet","invented","cal"]}]}`),
+	}}
+	lr, sessionID, _ := utilityLoopRunner(t, p)
+	lr.Tools = tool.NewRegistry()
+	lr.Tools.Register(fakeCatalogTool{id: "mcp_cal_list", desc: "list events", server: "cal", serverDesc: "Cal", fn: "list"})
+	lr.Tools.Register(fakeCatalogTool{id: "query_sheet", desc: "query a spreadsheet"})
+	agentTools := []string{"skill", "mcp_*", "query_sheet"}
+
+	res, err := lr.MatchCapabilities(context.Background(), tool.Context{
+		Agent: "build", AgentTools: agentTools, SessionDir: lr.Dir,
+		SessionID: sessionID, Model: "mock-model",
+	}, "  export the benchmark results to a spreadsheet  ")
+	if err != nil {
+		t.Fatalf("MatchCapabilities: %v", err)
+	}
+	if len(res.Matches) != 2 || res.Matches[0].Name != "cal" || res.Matches[1].Name != "query_sheet" {
+		t.Errorf("matches = %+v, want cal then query_sheet", res.Matches)
+	}
+	if got := strings.Join(res.OfferIDs, ","); got != "mcp_cal_list,query_sheet" {
+		t.Errorf("offer ids = %q", got)
+	}
+	wantTotal := len(lr.intentCatalogue(Agent{ID: "build", Tools: agentTools}, lr.Dir))
+	if res.Total != wantTotal {
+		t.Errorf("Total = %d, want %d", res.Total, wantTotal)
+	}
+
+	reqs := p.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("matcher calls = %d, want exactly 1", len(reqs))
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(reqs[0].Messages[0].Content), &parts); err != nil || len(parts) != 1 {
+		t.Fatalf("message content = %s (%v)", reqs[0].Messages[0].Content, err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(parts[0].Text), &payload); err != nil {
+		t.Fatalf("payload is not JSON: %v", err)
+	}
+	if _, ok := payload["catalogue"]; !ok {
+		t.Errorf("payload carries no catalogue: %s", parts[0].Text)
+	}
+	if _, ok := payload["steps"]; ok {
+		t.Errorf("a pull request must not be shaped like a plan: %s", parts[0].Text)
+	}
+	var query string
+	if err := json.Unmarshal(payload["query"], &query); err != nil || query != "export the benchmark results to a spreadsheet" {
+		t.Errorf("query = %q (%v), want the trimmed description", query, err)
+	}
+
+	if _, err := lr.MatchCapabilities(context.Background(), tool.Context{Agent: "build", AgentTools: agentTools, SessionDir: lr.Dir, SessionID: sessionID, Model: "mock-model"}, "   "); err == nil {
+		t.Error("a blank description was accepted")
+	}
+}

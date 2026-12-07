@@ -31,7 +31,7 @@ func NewSkillTool(l *skill.Loader) SkillTool { return SkillTool{Loader: l} }
 func (SkillTool) ID() string { return "skill" }
 
 func (SkillTool) Description() string {
-	return "Load one skill's full instructions into your context — the skill's body and the paths of any files it ships with — before doing the work that skill describes. Call it with the name of the skill you need: one the intent matcher named for a stated plan's step, or one the user names; there is no full listing to ask for. Do not call it with no name."
+	return "Load one skill's full instructions into your context — the skill's body and the paths of any files it ships with — before doing the work that skill describes. Call it with the name of the skill you need: one the plan matcher named for a stated plan's step, one skill_mcp_tool_matcher returned for a description of your work, or one the user names; there is no full listing to ask for. Do not call it with no name."
 }
 
 func (SkillTool) Parameters() json.RawMessage {
@@ -67,7 +67,7 @@ func (t SkillTool) Execute(ctx context.Context, args json.RawMessage, tctx Conte
 		// names the contract says no agent needs.
 		return Result{
 			Title:  "Skill",
-			Output: "Call skill with the name of the skill to load — never with no name. The update_intent matcher names the skills fitted to a stated plan's steps, and the user can name one; if you believe a skill exists but lack its name, ask the user. There is no full listing to ask for.",
+			Output: "Call skill with the name of the skill to load — never with no name. The plan matcher behind update_intent names the skills fitted to a stated plan's steps, skill_mcp_tool_matcher matches a description of your work against the skills available, and the user can name one; if you believe a skill exists but lack its name, call skill_mcp_tool_matcher. There is no full listing to ask for.",
 		}, nil
 	}
 	s, ok := reg.Get(name)
@@ -79,7 +79,7 @@ func (t SkillTool) Execute(ctx context.Context, args json.RawMessage, tctx Conte
 		// of enumerating the set.
 		output := fmt.Sprintf("No skill named %q. %s", name, availableList(reg))
 		if tctx.IntentMatcher {
-			output = fmt.Sprintf("No skill named %q. Use the name exactly as the plan matcher gave it.", name)
+			output = fmt.Sprintf("No skill named %q. Use the name exactly as the plan matcher or skill_mcp_tool_matcher gave it, or call skill_mcp_tool_matcher with a description of the work to get the current names.", name)
 		}
 		return Result{
 			Title:  "Skill: " + name,

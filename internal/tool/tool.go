@@ -31,9 +31,14 @@ type MCPToolInfo interface {
 
 // Context is passed to every tool execution.
 type Context struct {
-	SessionID  session.SessionID
-	MessageID  session.MessageID
-	Agent      string
+	SessionID session.SessionID
+	MessageID session.MessageID
+	Agent     string
+	// AgentTools is this turn's effective allowlist — Agent.Tools after the
+	// per-turn gates (schedule outside the project directory, for one). A tool
+	// that catalogs capabilities must match against this, not the static agent,
+	// or it can suggest something the turn will refuse to execute.
+	AgentTools []string
 	CallID     string
 	Ctx        context.Context
 	SessionDir string

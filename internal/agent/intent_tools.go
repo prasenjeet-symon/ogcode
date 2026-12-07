@@ -417,18 +417,7 @@ func (lr *LoopRunner) suggestIntentTools(ctx context.Context, sessionID session.
 		return "", nil
 	}
 
-	model, providerID = lr.resolveBackgroundModel(model, providerID)
-
-	var p provider.Provider
-	if lr.Registry != nil {
-		p = lr.Registry.ResolveProviderFor(model, providerID)
-		if p == nil {
-			p = lr.Registry.DefaultUsable()
-		}
-	}
-	if p == nil {
-		p = lr.DefaultProvider
-	}
+	p, model, providerID := lr.routingProvider(model, providerID)
 	if p == nil {
 		return "", nil
 	}
@@ -477,6 +466,154 @@ func (lr *LoopRunner) suggestIntentTools(ctx context.Context, sessionID session.
 	hint := formatIntentHint(steps, catalogue, matches, browserTakeoverOfferIDs(lr, agent))
 	finder.remember(steps, hint.Counts)
 	return hint.Text, hint.OfferIDs
+}
+
+// routingProvider resolves the provider and model for one routing completion.
+// The background-task model wins when one is configured — the matcher is a
+// utility call, not the user's own model — and a registry that can serve
+// neither the resolved pair nor a default leaves the caller with no provider,
+// which every routing path treats as a silent no-op.
+func (lr *LoopRunner) routingProvider(model, providerID string) (provider.Provider, string, string) {
+	model, providerID = lr.resolveBackgroundModel(model, providerID)
+	var p provider.Provider
+	if lr.Registry != nil {
+		p = lr.Registry.ResolveProviderFor(model, providerID)
+		if p == nil {
+			p = lr.Registry.DefaultUsable()
+		}
+	}
+	if p == nil {
+		p = lr.DefaultProvider
+	}
+	return p, model, providerID
+}
+
+// capabilityRouteSystem is the router's system prompt for a PULL request: the
+// agent asking mid-turn what fits the work in front of it. It deliberately
+// mirrors intentRouteSystem — same answer shape, same high bar, same tolerance
+// for an empty answer — so a name resolved on either path means the same thing.
+// The differences are the ones the ask changes: one query rather than a list of
+// steps, and a ranked short list rather than every match, because the result is
+// read by an agent already mid-work.
+const capabilityRouteSystem = `You match a coding agent's description of work against the capabilities it can reach. You are given a "query" — the agent's own description of the work it is about to do — and a "catalogue" of the skills, MCP servers and built-in tools it can reach.
+
+Rules:
+- Answer with JSON only: {"matches":[{"step":0,"names":["<exact name>", ...]}]}
+- "step" is always 0.
+- Use names exactly as they appear in the catalogue. Never invent one.
+- Rank the names most relevant first, and name at most six.
+- "genuinely help" is a high bar: name only entries that plainly do the work the query describes. Most requests match nothing in the catalogue at all — an empty answer is a correct, expected answer, not a failure.
+- A tool entry is ONE tool, not a group: name every tool the query plainly needs and no others.
+- Do not explain, and add no prose outside the JSON.`
+
+// maxCapabilityMatches caps one skill_mcp_tool_matcher answer. The router is asked for
+// at most six, and the resolver enforces it, because a long list stops being a
+// suggestion and becomes another catalogue for the agent to sift.
+const maxCapabilityMatches = 6
+
+// MatchCapabilities answers the skill_mcp_tool_matcher tool: the agent's own
+// description of the work in front of it, matched against the same catalogue the
+// plan matcher uses. It is the pull path beside update_intent's push path, for
+// the work no plan step described.
+//
+// Every failure is returned to the tool, which turns it into an ordinary result
+// telling the agent to continue on its own judgement: a lookup that cannot run
+// must never look like a failed call the agent has to recover from.
+func (lr *LoopRunner) MatchCapabilities(ctx context.Context, tctx tool.Context, description string) (tool.CapabilityMatchResult, error) {
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return tool.CapabilityMatchResult{}, fmt.Errorf("a description of the work is required")
+	}
+	// The turn's effective allowlist, not the static agent's: a tool the per-turn
+	// gates stripped must not come back through a catalogue entry this turn would
+	// refuse to execute.
+	agent := Agent{ID: tctx.Agent, Tools: tctx.AgentTools}
+	catalogue := lr.intentCatalogue(agent, tctx.SessionDir)
+	if len(catalogue) == 0 {
+		return tool.CapabilityMatchResult{}, nil
+	}
+
+	p, model, _ := lr.routingProvider(tctx.Model, tctx.Provider)
+	if p == nil {
+		return tool.CapabilityMatchResult{}, fmt.Errorf("no model is available to run the matcher")
+	}
+
+	payload, _ := json.Marshal(map[string]any{
+		"query":     description,
+		"catalogue": catalogue,
+	})
+	userContent, _ := json.Marshal([]map[string]any{{"type": "text", "text": string(payload)}})
+
+	reqCtx, cancel := context.WithTimeout(ctx, intentMatchLLMTimeout)
+	defer cancel()
+	ch, err := p.StreamChat(reqCtx, provider.StreamRequest{
+		Model:    model,
+		System:   []string{capabilityRouteSystem},
+		Messages: []provider.ModelMessage{{Role: "user", Content: userContent}},
+		Task:     provider.TaskIntent,
+	})
+	if err != nil {
+		return tool.CapabilityMatchResult{}, fmt.Errorf("matcher: %w", err)
+	}
+	var out strings.Builder
+	var usage *provider.TokenUsage
+	for evt := range ch {
+		switch evt.Type {
+		case provider.EventTextDelta:
+			out.WriteString(evt.Text)
+		case provider.EventUsage:
+			usage = evt.Usage
+		}
+	}
+	lr.recordUtilityUsage(tctx.SessionID, p.ID(), model, usage)
+
+	names := parseIntentMatches(out.String())[0]
+	return resolveCapabilityMatches(catalogue, names, browserTakeoverOfferIDs(lr, agent)), nil
+}
+
+// resolveCapabilityMatches turns the router's names into matches the tool can
+// render and the loop can offer. Names are resolved against the catalogue — an
+// invented one is dropped rather than suggested — a repeated name is kept once,
+// and the answer is capped. A tool match carries the concrete ids it needs on
+// the wire, and the browser-takeover skill carries the whole takeover family,
+// the same as a plan step naming it does.
+func resolveCapabilityMatches(catalogue []intentCandidate, names, browserTools []string) tool.CapabilityMatchResult {
+	res := tool.CapabilityMatchResult{Total: len(catalogue)}
+	byName := make(map[string]intentCandidate, len(catalogue))
+	for _, c := range catalogue {
+		byName[c.Name] = c
+	}
+	offered := map[string]bool{}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if len(res.Matches) >= maxCapabilityMatches {
+			break
+		}
+		c, ok := byName[n]
+		if !ok || seen[n] {
+			continue
+		}
+		seen[n] = true
+		res.Matches = append(res.Matches, tool.CapabilityMatch{
+			Kind:        c.Kind,
+			Name:        c.Name,
+			Description: c.Description,
+			ToolIDs:     c.ToolIDs,
+		})
+		for _, id := range c.ToolIDs {
+			offered[id] = true
+		}
+		if c.Kind == "skill" && c.Name == browserTakeoverSkillName {
+			for _, id := range browserTools {
+				offered[id] = true
+			}
+		}
+	}
+	for id := range offered {
+		res.OfferIDs = append(res.OfferIDs, id)
+	}
+	sort.Strings(res.OfferIDs)
+	return res
 }
 
 // browserTakeoverSkillName is the embedded walkthrough skill for driving the
@@ -639,7 +776,7 @@ func formatIntentHint(steps []session.IntentStep, catalogue []intentCandidate, m
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	text := "\n\nPossible tools for these steps — a matcher compared each step's description against the skills, MCP servers and tools you can reach. A tool named here is offered to you from now on, together with any companion it needs; a skill is loaded through the \"skill\" tool. Use a match when it fits the step; if you skip one, say in one line why it does not fit rather than ignoring it silently.\n" + b.String()
+	text := "\n\nPossible tools for these steps — a matcher outside this conversation compared each step's description against the skills, MCP servers and tools you can reach and appended what fits. A tool named here is offered to you from now on, together with any companion it needs; a skill is loaded through the \"skill\" tool. Use a match when it fits the step; if you skip one, say in one line why it does not fit rather than ignoring it silently. For work no step describes, call skill_mcp_tool_matcher with a description of it.\n" + b.String()
 	if browserFamily {
 		text += "\nThe browser takeover tools are part of this app and are already on the wire for the rest of the turn; start with browser_status to check pairing before using them.\n"
 	}

@@ -32,6 +32,8 @@ Skills are discovered from standard locations automatically: an `.agents/skills/
 
 A skill can also declare the environment variables it needs (an API token, an endpoint), and you can decide per skill whether it is allowed, denied, or gated behind an approval, so a skill you do not fully trust never runs without you saying so.
 
+The agent finds skills, MCP servers and on-demand tools two ways, and the difference is who decides. When it states a plan, a matcher running outside the conversation compares each described step against everything it can reach and adds what fits to the plan's result — the system making the suggestion. When the work in front of it was never in a plan, the agent asks for itself: `skill_mcp_tool_matcher` takes a plain description of the task and returns the skills, MCP servers and built-in tools that match that description, so the work is matched to the capability that fits instead of being improvised. A matched skill is loaded before the work and followed — the agent checks for one before improvising, and a skill returned here or named by the plan matcher is the method for that work; a matched MCP server's tools or built-in tool are put on its toolset for the rest of the turn. The matcher cannot force a choice, so a match that plainly does not fit is explained and skipped in one line.
+
 ## MCP servers
 
 The **Model Context Protocol** (MCP) is how you connect external tools: an issue tracker, a design tool, a documentation service. Once connected, an MCP server's tools become available to the agent like any built-in one.

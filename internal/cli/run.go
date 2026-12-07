@@ -434,6 +434,9 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		ResolveModel: lr.ResolveVisionModel,
 		Cache:        webCache,
 	})
+	// skill_mcp_tool_matcher is the pull path beside update_intent's push path:
+	// the same catalogue, asked about the work in front of the agent.
+	toolRegistry.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

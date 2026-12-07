@@ -195,25 +195,25 @@ func candidateNames(cs []intentCandidate) string {
 	return strings.Join(names, ",")
 }
 
-// TestProjectIndexPrompt_KeepsTheVideoToolWithItsLazyOwner pins the other side of
-// the same seam: analyze_video is lazy, and only the build agent runs the
-// matcher, so the note and subagent prompts must not name a tool they never get
-// — nor hold it in their allowlists, which is the prompt-to-Tools half of
-// tool_reachability_test.go.
-func TestProjectIndexPrompt_KeepsTheVideoToolWithItsLazyOwner(t *testing.T) {
+// TestProjectIndexPrompt_KeepsTheVideoToolWithItsHolders pins both halves of
+// the seam around analyze_video. It stays lazy for the build agent, whose
+// prompt therefore states how it arrives on demand, and the subagent holds it
+// eagerly beside the two picture tools because it never runs the matcher. The
+// note agent holds neither, and no read-only prompt names the tool: the
+// build-only sentence carries an on-demand-arrival clause that is false for an
+// agent that has it from the first request.
+func TestProjectIndexPrompt_KeepsTheVideoToolWithItsHolders(t *testing.T) {
 	if build := projectIndexPrompt("build", true, true); !strings.Contains(build, "analyze_video") {
 		t.Error("the build prompt does not name analyze_video, so the recording rule is never stated")
 	}
 	for _, role := range []string{"note", "subagent"} {
 		if p := projectIndexPrompt(role, true, true); strings.Contains(p, "analyze_video") {
-			t.Errorf("projectIndexPrompt(%q) names analyze_video, but that agent holds no video tool and never runs the matcher", role)
+			t.Errorf("projectIndexPrompt(%q) names analyze_video, but the build-only sentence promises an on-demand arrival", role)
 		}
 	}
-	for _, a := range []Agent{NoteAgent, SubagentAgent} {
-		for _, id := range a.Tools {
-			if id == "analyze_video" {
-				t.Errorf("%s lists analyze_video; only the build agent runs the matcher that offers it", a.Name)
-			}
+	for _, id := range NoteAgent.Tools {
+		if id == "analyze_video" {
+			t.Error("NoteAgent lists analyze_video; only build (matcher) and subagent (eager) hold it")
 		}
 	}
 }
@@ -406,6 +406,169 @@ func TestRunLoop_PDFPairOfferedByMatcher(t *testing.T) {
 	for _, id := range []string{"docx_index", "latex_to_pdf", "query_sheet", "read_docx_page", "schedule"} {
 		if has(second, id) {
 			t.Errorf("a tool the step never named rode the wire: %q; wire = %v", id, second)
+		}
+	}
+}
+
+// capabilityLookupProvider scripts the pull path end to end: the agent's first
+// step calls skill_mcp_tool_matcher, the matcher answers with the PDF reader, and the
+// next step is a plain answer. A routing completion is the one request carrying
+// no tools, so it is recognised wherever it falls in the sequence.
+type capabilityLookupProvider struct {
+	mu    sync.Mutex
+	agent int
+	names [][]string
+}
+
+func (p *capabilityLookupProvider) ID() string { return "mock" }
+
+func (p *capabilityLookupProvider) Models() []provider.ModelInfo {
+	return []provider.ModelInfo{{ID: "mock-model", ProviderID: "mock", ContextWindow: 128000}}
+}
+
+func (p *capabilityLookupProvider) StreamChat(_ context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	routing := len(req.Tools) == 0
+	p.mu.Lock()
+	step := p.agent
+	if !routing {
+		names := make([]string, 0, len(req.Tools))
+		for _, def := range req.Tools {
+			names = append(names, def.Name)
+		}
+		p.names = append(p.names, names)
+		p.agent++
+	}
+	p.mu.Unlock()
+
+	ch := make(chan provider.StreamEvent, 8)
+	go func() {
+		defer close(ch)
+		fr := "stop"
+		switch {
+		case routing:
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: `{"matches":[{"step":0,"names":["read_pdf_page"]}]}`}
+			fr = "stop"
+		case step == 0:
+			callID := "capability_call"
+			ch <- provider.StreamEvent{Type: provider.EventToolCallStart, ToolCallID: callID, ToolName: "skill_mcp_tool_matcher"}
+			input, _ := json.Marshal(map[string]any{"description": "read the invoice pdf page by page and extract the line items"})
+			ch <- provider.StreamEvent{Type: provider.EventToolCallDelta, ToolCallID: callID, ToolInput: input}
+			ch <- provider.StreamEvent{Type: provider.EventToolCallEnd, ToolCallID: callID}
+			fr = "tool_use"
+		default:
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "done"}
+			fr = "stop"
+		}
+		ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &fr}
+	}()
+	return ch, nil
+}
+
+// TestRunLoop_SkillMCPToolMatcherOffersMatchedTools is the end-to-end proof of the
+// pull path: a tool call the agent makes itself puts the matched tools on the
+// NEXT provider request, while the rest of the lazy set stays off it. This is
+// the seam the plan matcher cannot cover — no plan step ever described this work.
+func TestRunLoop_SkillMCPToolMatcherOffersMatchedTools(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+		t.Fatalf("set capability: %v", err)
+	}
+
+	store := session.NewStore(database)
+	reg := provider.NewRegistry()
+	mock := &capabilityLookupProvider{}
+	reg.Register(mock)
+
+	tools := tool.NewRegistry()
+	tools.Register(browserIntentTool{}) // the noop update_intent the other lazy tests use
+	for _, id := range documentToolIDs() {
+		tools.Register(fakeCatalogTool{id: id, desc: "document tool (test)"})
+	}
+	tools.Register(fakeCatalogTool{id: "schedule", desc: "reminder (test)"})
+	tools.Register(fakeCatalogTool{id: "analyze_image", desc: "vision (test)"})
+
+	lr := &LoopRunner{
+		Store:    store,
+		Bus:      bus.New(64),
+		Registry: reg,
+		Tools:    tools,
+		Dir:      t.TempDir(),
+		MaxSteps: 20,
+	}
+	tools.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities})
+
+	sess := &session.Session{
+		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		Title: "t", Model: "mock-model", SessionType: "build",
+		CreatedAt: session.Now(), UpdatedAt: session.Now(),
+	}
+	if err := store.Create(sess); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	userMsg := &session.MessageInfo{ID: session.NewMessageID(), SessionID: sess.ID, Role: session.RoleUser, CreatedAt: session.Now()}
+	if err := store.CreateMessage(userMsg); err != nil {
+		t.Fatalf("create user msg: %v", err)
+	}
+	textData, _ := json.Marshal(session.TextPartData{Text: "pull the line items out of the invoice"})
+	if err := store.CreatePart(&session.Part{ID: session.NewPartID(), MessageID: userMsg.ID, SessionID: sess.ID, Type: session.PartText, Data: textData, CreatedAt: session.Now(), UpdatedAt: session.Now()}); err != nil {
+		t.Fatalf("create user part: %v", err)
+	}
+
+	// Warm the system prompt's cached LaTeX probe before the timer starts: a
+	// cold scan runs kpsewhich dozens of times and would otherwise race the
+	// deadline below.
+	getLatexEnv()
+
+	done := make(chan error, 1)
+	go func() { done <- lr.RunLoop(context.Background(), sess.ID, "build", 0, 0) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunLoop returned error: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("RunLoop did not complete in time")
+	}
+
+	mock.mu.Lock()
+	names := make([][]string, len(mock.names))
+	copy(names, mock.names)
+	mock.mu.Unlock()
+	if len(names) != 2 {
+		t.Fatalf("expected 2 tool-bearing requests (lookup + answer), got %d: %v", len(names), names)
+	}
+
+	has := func(wire []string, id string) bool {
+		for _, n := range wire {
+			if n == id {
+				return true
+			}
+		}
+		return false
+	}
+	first := names[0]
+	if !has(first, "skill_mcp_tool_matcher") {
+		t.Errorf("the lookup tool is missing from the first request; wire = %v", first)
+	}
+	for _, id := range []string{"pdf_index", "read_pdf_page", "query_sheet", "schedule"} {
+		if has(first, id) {
+			t.Errorf("lazy tool %q rode the wire before anything matched it", id)
+		}
+	}
+
+	second := names[1]
+	for _, id := range []string{"pdf_index", "read_pdf_page"} {
+		if !has(second, id) {
+			t.Errorf("the matched PDF pair member %q is missing from the post-lookup wire; wire = %v", id, second)
+		}
+	}
+	for _, id := range []string{"docx_index", "latex_to_pdf", "query_sheet", "read_docx_page", "schedule"} {
+		if has(second, id) {
+			t.Errorf("a tool neither matched rode the wire: %q; wire = %v", id, second)
 		}
 	}
 }
