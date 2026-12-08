@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="580" viewBox="0 0 960 580" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="t d">
+<title id="t">Four guardrail layers</title>
+<desc id="d">Four stacked sketch bands: tool masking, vault-door preconditions, explain-and-retry on blocked steps, and saga rollbacks plus human approval. A wiggly path threads through; one step is blocked and reroutes.</desc>
+<rect width="960" height="580" fill="#151414"/>
+<defs>
+<filter id="wob" x="-5%" y="-5%" width="110%" height="110%">
+<feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="7" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
+</filter>
+<marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahB" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahM" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#9a9390" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<text x="24.0" y="34.0" fill="#fffbf5" font-size="15" font-weight="600">a creative path through guarded physics</text>
+<text x="24.0" y="54.0" fill="#9a9390" font-size="12">the AI may wander · the tools refuse illegal steps</text>
+<text x="936.0" y="34.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(-1 936.0 34.0)">napkin sketch · not to scale</text>
+<g filter="url(#wob)" transform="rotate(-0.2 480.0 138.0)"><rect x="24.0" y="96.0" width="912.0" height="84.0" rx="14" fill="#191817" stroke="#ff5e1f" stroke-width="2.0"/></g>
+<text x="48.0" y="126.0" fill="#ff5e1f" font-size="12.5" font-weight="600">LAYER 1 · mask the tools</text>
+<text x="48.0" y="151.0" fill="#9a9390" font-size="11.5">EmptyCart sees [search, add] — pay does not exist yet</text>
+<g filter="url(#wob)" transform="rotate(-0.2 480.0 238.0)"><rect x="24.0" y="196.0" width="912.0" height="84.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.7"/></g>
+<text x="48.0" y="226.0" fill="#fffbf5" font-size="12.5" font-weight="600">LAYER 2 · vault doors in every tool</text>
+<text x="48.0" y="251.0" fill="#9a9390" font-size="11.5">processPayment() checks owner, status, amount — in code</text>
+<g filter="url(#wob)" transform="rotate(-0.2 480.0 338.0)"><rect x="24.0" y="296.0" width="912.0" height="84.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.7"/></g>
+<text x="48.0" y="326.0" fill="#fffbf5" font-size="12.5" font-weight="600">LAYER 3 · blocked? explain + retry</text>
+<text x="48.0" y="351.0" fill="#9a9390" font-size="11.5">ILLEGAL_TRANSITION returns as english — the plan reroutes</text>
+<g filter="url(#wob)" transform="rotate(-0.2 480.0 438.0)"><rect x="24.0" y="396.0" width="912.0" height="84.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.7"/></g>
+<text x="48.0" y="426.0" fill="#fffbf5" font-size="12.5" font-weight="600">LAYER 4 · undo + ask a human</text>
+<text x="48.0" y="451.0" fill="#9a9390" font-size="11.5">sagas unwind partial paths — money waits for a tap</text>
+<path d="M44,138 Q200,124 330,138 T620,138" fill="none" stroke="#ff5e1f" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
+<text x="660.0" y="142.0" fill="#ff5e1f" font-size="10.5" transform="rotate(-1 660.0 142.0)">any valid order</text>
+<path d="M44,238 Q260,224 470,238" fill="none" stroke="#fffbf5" stroke-width="2" stroke-linecap="round" filter="url(#wob)"/>
+<g stroke="#ef5b5b" stroke-width="2.4" stroke-linecap="round" filter="url(#wob)"><line x1="491.0" y1="228.0" x2="509.0" y2="246.0"/><line x1="491.0" y1="246.0" x2="509.0" y2="228.0"/></g>
+<text x="524.0" y="232.0" fill="#ef5b5b" font-size="11" transform="rotate(-1 524.0 232.0)">blocked: status</text>
+<text x="524.0" y="248.0" fill="#ef5b5b" font-size="11" transform="rotate(-1 524.0 248.0)">not CHECKOUT_READY</text>
+<path d="M470,246 C420,268 380,268 372,282" fill="none" stroke="#9a9390" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#ahM)" filter="url(#wob)"/>
+<path d="M372,282 Q420,300 620,296 T880,292" fill="none" stroke="#fffbf5" stroke-width="2" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<text x="660.0" y="322.0" fill="#9a9390" font-size="10.5" transform="rotate(-1 660.0 322.0)">retry capturePayment() -&gt; shipOrder()</text>
+<path d="M44,438 Q300,424 560,438 T880,438" fill="none" stroke="#fffbf5" stroke-width="2" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<text x="700.0" y="424.0" fill="#ff5e1f" font-size="10.5" transform="rotate(1 700.0 424.0)">paused: tap to approve</text>
+<text x="48.0" y="512.0" fill="#9a9390" font-size="11.5">creativity in the path · law in the physics</text>
+<path d="M48.0,522.0 q25.0,-5.0 50.0,0 q25.0,5.0 50.0,0 q25.0,-5.0 50.0,0 q25.0,5.0 50.0,0 q25.0,-5.0 50.0,0 q25.0,5.0 50.0,0" fill="none" stroke="#ff5e1f" stroke-width="2.2" stroke-linecap="round" opacity="0.85" filter="url(#wob)"/>
+</svg>

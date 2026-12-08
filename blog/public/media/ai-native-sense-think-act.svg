@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="t d">
+<title id="t">Sense Think Act loop</title>
+<desc id="d">Three sketch boxes: sense captures input, think decodes intent and applies rules, act changes the world through side effects, and the loop starts again.</desc>
+<rect width="960" height="470" fill="#151414"/>
+<defs>
+<filter id="wob" x="-5%" y="-5%" width="110%" height="110%">
+<feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="7" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
+</filter>
+<marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahB" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahM" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#9a9390" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<text x="24.0" y="34.0" fill="#fffbf5" font-size="15" font-weight="600">every app is a loop</text>
+<text x="24.0" y="54.0" fill="#9a9390" font-size="12">sense -&gt; think -&gt; act, whatever the framework</text>
+<text x="936.0" y="34.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(-1 936.0 34.0)">napkin sketch · not to scale</text>
+<g filter="url(#wob)" transform="rotate(-0.6 164.0 175.0)"><rect x="24.0" y="100.0" width="280.0" height="150.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<g filter="url(#wob)" transform="rotate(0.4 492.0 175.0)"><rect x="342.0" y="100.0" width="300.0" height="150.0" rx="14" fill="#191817" stroke="#ff5e1f" stroke-width="2.2"/></g>
+<g filter="url(#wob)" transform="rotate(0.5 808.0 175.0)"><rect x="680.0" y="100.0" width="256.0" height="150.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="48.0" y="130.0" fill="#fffbf5" font-size="13" font-weight="600">SENSE · capture</text>
+<text x="48.0" y="154.0" fill="#9a9390" font-size="11.5">taps, swipes, keys</text>
+<text x="48.0" y="173.0" fill="#9a9390" font-size="11.5">voice, camera frames</text>
+<text x="48.0" y="192.0" fill="#9a9390" font-size="11.5">UI is the sensory organ</text>
+<text x="48.0" y="218.0" fill="#6b6462" font-size="11.5">signals in -&gt;</text>
+<text x="366.0" y="130.0" fill="#ff5e1f" font-size="13" font-weight="600">THINK · decide</text>
+<text x="366.0" y="154.0" fill="#fffbf5" font-size="11.5">whose intent is this?</text>
+<text x="366.0" y="173.0" fill="#9a9390" font-size="11.5">apply policy + rules</text>
+<text x="366.0" y="192.0" fill="#9a9390" font-size="11.5">pick what happens next</text>
+<text x="366.0" y="218.0" fill="#ff5e1f" font-size="11.5">the argument lives here</text>
+<text x="704.0" y="130.0" fill="#fffbf5" font-size="13" font-weight="600">ACT · change world</text>
+<text x="704.0" y="154.0" fill="#9a9390" font-size="11.5">charge, reserve, book</text>
+<text x="704.0" y="173.0" fill="#9a9390" font-size="11.5">storage, network</text>
+<text x="704.0" y="192.0" fill="#9a9390" font-size="11.5">camera, gps, bluetooth</text>
+<text x="704.0" y="218.0" fill="#9a9390" font-size="11.5">side effects = the point</text>
+<ellipse cx="492.0" cy="175.0" rx="168.0" ry="92.0" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-dasharray="9 6" opacity="0.8" transform="rotate(-1 492.0 175.0)" filter="url(#wob)"/>
+<path d="M308.0,175.0 Q323.0,167.0 338.0,175.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<path d="M646.0,175.0 Q661.0,183.0 676.0,175.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
+<path d="M808,250 C808,352 164,352 160,254" fill="none" stroke="#9a9390" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2 0" marker-end="url(#ahM)" filter="url(#wob)"/>
+<text x="484.0" y="344.0" fill="#9a9390" font-size="11.5" text-anchor="middle" transform="rotate(-1 484.0 344.0)">the world changed — loop again</text>
+<text x="24.0" y="300.0" fill="#6b6462" font-size="11" transform="rotate(-1 24.0 300.0)">forms exist because</text>
+<text x="24.0" y="316.0" fill="#6b6462" font-size="11" transform="rotate(-1 24.0 316.0)">code cannot guess</text>
+<text x="936.0" y="300.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(1 936.0 300.0)">MethodChannel, sqlite,</text>
+<text x="936.0" y="316.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(1 936.0 316.0)">rest, push, sensors</text>
+<text x="24.0" y="442.0" fill="#6b6462" font-size="11">frameworks change · the loop does not: flutter, swift, kotlin all fit</text>
+</svg>

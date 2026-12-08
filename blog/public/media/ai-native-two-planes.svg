@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="570" viewBox="0 0 960 570" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="t d">
+<title id="t">Two-plane AI-native architecture</title>
+<desc id="d">A control plane of English skill files on top, the LLM semantic runtime in the middle, and a deterministic execution plane of APIs and hardware below. A user goal enters, tools chain downward, world state returns.</desc>
+<rect width="960" height="570" fill="#151414"/>
+<defs>
+<filter id="wob" x="-5%" y="-5%" width="110%" height="110%">
+<feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="7" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
+</filter>
+<marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahB" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahM" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#9a9390" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<text x="24.0" y="34.0" fill="#fffbf5" font-size="15" font-weight="600">split the brain in two</text>
+<text x="24.0" y="54.0" fill="#9a9390" font-size="12">english decides · code enforces · the model runs between</text>
+<text x="936.0" y="34.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(-1 936.0 34.0)">napkin sketch · not to scale</text>
+<g filter="url(#wob)" transform="rotate(-0.2 480.0 152.0)"><rect x="24.0" y="88.0" width="912.0" height="128.0" rx="14" fill="#191817" stroke="#ff5e1f" stroke-width="2.2"/></g>
+<text x="48.0" y="116.0" fill="#ff5e1f" font-size="12.5" font-weight="600">CONTROL PLANE · plain-english skills</text>
+<g filter="url(#wob)" transform="rotate(-0.4 179.0 161.0)"><rect x="44.0" y="130.0" width="270.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="58.0" y="155.0" fill="#fffbf5" font-size="11.5" font-weight="600">refund-policy.md</text>
+<text x="58.0" y="173.0" fill="#6b6462" font-size="10">auditable english</text>
+<g filter="url(#wob)" transform="rotate(-0.4 465.0 161.0)"><rect x="330.0" y="130.0" width="270.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="344.0" y="155.0" fill="#fffbf5" font-size="11.5" font-weight="600">checkout-rules.md</text>
+<text x="344.0" y="173.0" fill="#6b6462" font-size="10">auditable english</text>
+<g filter="url(#wob)" transform="rotate(-0.4 751.0 161.0)"><rect x="616.0" y="130.0" width="270.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="630.0" y="155.0" fill="#fffbf5" font-size="11.5" font-weight="600">privacy+consent.md</text>
+<text x="630.0" y="173.0" fill="#6b6462" font-size="10">auditable english</text>
+<g filter="url(#wob)" transform="rotate(-0.6 149.0 290.0)"><rect x="24.0" y="248.0" width="250.0" height="84.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.6"/></g>
+<text x="40.0" y="275.0" fill="#fffbf5" font-size="11.5" font-weight="600">goal: "fix my</text>
+<text x="40.0" y="293.0" fill="#fffbf5" font-size="11.5" font-weight="600">tuesday delivery…"</text>
+<text x="40.0" y="311.0" fill="#6b6462" font-size="10.5">one sentence, messy</text>
+<path d="M278.0,290.0 Q287.0,284.0 296.0,290.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahM)" filter="url(#wob)"/>
+<g filter="url(#wob)" transform="rotate(0.6 799.0 290.0)"><rect x="686.0" y="248.0" width="226.0" height="84.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.6"/></g>
+<text x="702.0" y="275.0" fill="#fffbf5" font-size="11.5" font-weight="600">world state</text>
+<text x="702.0" y="293.0" fill="#9a9390" font-size="11.5">returns:</text>
+<text x="702.0" y="311.0" fill="#6b6462" font-size="10.5">paid / shipped / …</text>
+<path d="M664.0,290.0 Q673.0,296.0 682.0,290.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahM)" filter="url(#wob)"/>
+<g filter="url(#wob)" transform="rotate(0.3 480.0 290.0)"><rect x="300.0" y="248.0" width="360.0" height="84.0" rx="14" fill="#191817" stroke="#ff5e1f" stroke-width="2.2"/></g>
+<text x="326.0" y="275.0" fill="#ff5e1f" font-size="12.5" font-weight="600">SEMANTIC RUNTIME (LLM)</text>
+<text x="326.0" y="295.0" fill="#9a9390" font-size="11">reads english · chains tools</text>
+<text x="326.0" y="312.0" fill="#9a9390" font-size="11">verifies each step</text>
+<ellipse cx="480.0" cy="290.0" rx="196.0" ry="58.0" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-dasharray="9 6" opacity="0.8" transform="rotate(-1 480.0 290.0)" filter="url(#wob)"/>
+<path d="M480.0,220.0 Q480.0,236.0 480.0,244.0" fill="none" stroke="#ff5e1f" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
+<text x="496.0" y="238.0" fill="#9a9390" font-size="10.5" transform="rotate(-1 496.0 238.0)">loads skills for this goal</text>
+<path d="M480.0,336.0 Q480.0,350.0 480.0,372.0" fill="none" stroke="#ff5e1f" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
+<text x="496.0" y="360.0" fill="#9a9390" font-size="10.5" transform="rotate(-1 496.0 360.0)">calls atomic tools</text>
+<g filter="url(#wob)" transform="rotate(0.2 480.0 444.0)"><rect x="24.0" y="380.0" width="912.0" height="128.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="48.0" y="408.0" fill="#fffbf5" font-size="12.5" font-weight="600">EXECUTION PLANE · deterministic code</text>
+<g filter="url(#wob)" transform="rotate(0.4 144.0 453.0)"><rect x="44.0" y="422.0" width="200.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="58.0" y="447.0" fill="#fffbf5" font-size="11.5" font-weight="600">payments api</text>
+<text x="58.0" y="465.0" fill="#6b6462" font-size="10">typed + tested</text>
+<g filter="url(#wob)" transform="rotate(0.4 360.0 453.0)"><rect x="260.0" y="422.0" width="200.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="274.0" y="447.0" fill="#fffbf5" font-size="11.5" font-weight="600">sqlite + rest</text>
+<text x="274.0" y="465.0" fill="#6b6462" font-size="10">typed + tested</text>
+<g filter="url(#wob)" transform="rotate(0.4 576.0 453.0)"><rect x="476.0" y="422.0" width="200.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="490.0" y="447.0" fill="#fffbf5" font-size="11.5" font-weight="600">methodchannel</text>
+<text x="490.0" y="465.0" fill="#6b6462" font-size="10">typed + tested</text>
+<g filter="url(#wob)" transform="rotate(0.4 792.0 453.0)"><rect x="692.0" y="422.0" width="200.0" height="62.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="706.0" y="447.0" fill="#fffbf5" font-size="11.5" font-weight="600">gps · radio</text>
+<text x="706.0" y="465.0" fill="#6b6462" font-size="10">typed + tested</text>
+<text x="24.0" y="540.0" fill="#9a9390" font-size="11.5">swap the skill folder + toolset — same runtime, new app (advisor -&gt; field tech)</text>
+</svg>

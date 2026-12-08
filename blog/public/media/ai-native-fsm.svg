@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="t d">
+<title id="t">Traditional app as a finite state machine</title>
+<desc id="d">Five states in a row from EmptyCart to Receipt with a crossed-out illegal jump straight from EmptyCart to PaymentSuccess, faint extra states hinting at explosion, and the four trigger kinds below.</desc>
+<rect width="960" height="500" fill="#151414"/>
+<defs>
+<filter id="wob" x="-5%" y="-5%" width="110%" height="110%">
+<feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="7" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
+</filter>
+<marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahB" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#ff5e1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ahM" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0.5,1 L9,5 L0.5,9" fill="none" stroke="#9a9390" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<text x="24.0" y="34.0" fill="#fffbf5" font-size="15" font-weight="600">a traditional app is a frozen machine until poked</text>
+<text x="24.0" y="54.0" fill="#9a9390" font-size="12">states are places · arrows are hardcoded · humans supply the clock</text>
+<text x="936.0" y="34.0" fill="#6b6462" font-size="11" text-anchor="end" transform="rotate(-1 936.0 34.0)">napkin sketch · not to scale</text>
+<g filter="url(#wob)" transform="rotate(-0.5 94.0 140.0)"><rect x="24.0" y="108.0" width="140.0" height="64.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="38.0" y="135.0" fill="#fffbf5" font-size="12" font-weight="600">EmptyCart</text>
+<text x="38.0" y="155.0" fill="#9a9390" font-size="10.5">S1: nothing yet</text>
+<g filter="url(#wob)" transform="rotate(0.5 266.0 140.0)"><rect x="196.0" y="108.0" width="140.0" height="64.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="210.0" y="135.0" fill="#fffbf5" font-size="12" font-weight="600">ActiveCart</text>
+<text x="210.0" y="155.0" fill="#9a9390" font-size="10.5">S2: items in</text>
+<path d="M166.0,140.0 Q179.0,134.0 192.0,140.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<g filter="url(#wob)" transform="rotate(-0.5 438.0 140.0)"><rect x="368.0" y="108.0" width="140.0" height="64.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="382.0" y="135.0" fill="#fffbf5" font-size="12" font-weight="600">Checkout</text>
+<text x="382.0" y="155.0" fill="#9a9390" font-size="10.5">S3: pay ready</text>
+<path d="M338.0,140.0 Q351.0,146.0 364.0,140.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<g filter="url(#wob)" transform="rotate(0.5 610.0 140.0)"><rect x="540.0" y="108.0" width="140.0" height="64.0" rx="14" fill="#191817" stroke="#ff5e1f" stroke-width="2.2"/></g>
+<text x="554.0" y="135.0" fill="#ff5e1f" font-size="12" font-weight="600">PaySuccess</text>
+<text x="554.0" y="155.0" fill="#9a9390" font-size="10.5">S4: money moved</text>
+<path d="M510.0,140.0 Q523.0,134.0 536.0,140.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<g filter="url(#wob)" transform="rotate(-0.5 782.0 140.0)"><rect x="712.0" y="108.0" width="140.0" height="64.0" rx="14" fill="#191817" stroke="#fffbf5" stroke-width="1.8"/></g>
+<text x="726.0" y="135.0" fill="#fffbf5" font-size="12" font-weight="600">Receipt</text>
+<text x="726.0" y="155.0" fill="#9a9390" font-size="10.5">S5: done</text>
+<path d="M682.0,140.0 Q695.0,146.0 708.0,140.0" fill="none" stroke="#fffbf5" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ah)" filter="url(#wob)"/>
+<text x="196.0" y="196.0" fill="#ff5e1f" font-size="11" transform="rotate(-2 196.0 196.0)">you are here</text>
+<path d="M252.0,192.0 Q259.0,190.0 266.0,176.0" fill="none" stroke="#ff5e1f" stroke-width="1.8" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
+<path d="M94,104 C260,70 540,70 606,100" fill="none" stroke="#ef5b5b" stroke-width="2" stroke-linecap="round" stroke-dasharray="8 6" marker-end="url(#ah)" filter="url(#wob)"/>
+<g stroke="#ef5b5b" stroke-width="2.4" stroke-linecap="round" filter="url(#wob)"><line x1="341.0" y1="69.0" x2="359.0" y2="87.0"/><line x1="341.0" y1="87.0" x2="359.0" y2="69.0"/></g>
+<text x="374.0" y="74.0" fill="#ef5b5b" font-size="11.5" transform="rotate(-1 374.0 74.0)">never: EmptyCart -&gt; PaySuccess</text>
+<text x="24.0" y="218.0" fill="#6b6462" font-size="11.5" transform="rotate(-1 24.0 218.0)">…and then the whiteboard fills up:</text>
+<g filter="url(#wob)" transform="rotate(-0.7 96.0 258.0)"><rect x="24.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#151414" stroke="#6b6462" stroke-width="1.4"/></g>
+<text x="36.0" y="252.0" fill="#6b6462" font-size="11">CouponApplied?</text>
+<text x="36.0" y="269.0" fill="#6b6462" font-size="10">its own arrows</text>
+<g filter="url(#wob)" transform="rotate(-0.7 288.0 258.0)"><rect x="216.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#151414" stroke="#6b6462" stroke-width="1.4"/></g>
+<text x="228.0" y="252.0" fill="#6b6462" font-size="11">AddressForm</text>
+<text x="228.0" y="269.0" fill="#6b6462" font-size="10">its own arrows</text>
+<g filter="url(#wob)" transform="rotate(-0.7 480.0 258.0)"><rect x="408.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#151414" stroke="#6b6462" stroke-width="1.4"/></g>
+<text x="420.0" y="252.0" fill="#6b6462" font-size="11">GiftWrap?</text>
+<text x="420.0" y="269.0" fill="#6b6462" font-size="10">its own arrows</text>
+<g filter="url(#wob)" transform="rotate(-0.7 672.0 258.0)"><rect x="600.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#151414" stroke="#6b6462" stroke-width="1.4"/></g>
+<text x="612.0" y="252.0" fill="#6b6462" font-size="11">SplitTender?</text>
+<text x="612.0" y="269.0" fill="#6b6462" font-size="10">its own arrows</text>
+<g filter="url(#wob)" transform="rotate(-0.7 864.0 258.0)"><rect x="792.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#151414" stroke="#6b6462" stroke-width="1.4"/></g>
+<text x="804.0" y="252.0" fill="#6b6462" font-size="11">… × N more</text>
+<text x="804.0" y="269.0" fill="#6b6462" font-size="10">its own arrows</text>
+<text x="24.0" y="318.0" fill="#9a9390" font-size="11.5">every combination needs its own arrow — combinatorial explosion</text>
+<path d="M24.0,328.0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0" fill="none" stroke="#ff5e1f" stroke-width="2.2" stroke-linecap="round" opacity="0.85" filter="url(#wob)"/>
+<text x="24.0" y="372.0" fill="#9a9390" font-size="11.5">the only things that advance the clock:</text>
+<g filter="url(#wob)" transform="rotate(0.4 124.0 412.0)"><rect x="24.0" y="386.0" width="200.0" height="52.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="36.0" y="411.0" fill="#fffbf5" font-size="11.5">tap / swipe</text>
+<text x="36.0" y="428.0" fill="#6b6462" font-size="10">trigger</text>
+<g filter="url(#wob)" transform="rotate(0.4 336.0 412.0)"><rect x="236.0" y="386.0" width="200.0" height="52.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="248.0" y="411.0" fill="#fffbf5" font-size="11.5">timer + OS</text>
+<text x="248.0" y="428.0" fill="#6b6462" font-size="10">trigger</text>
+<g filter="url(#wob)" transform="rotate(0.4 558.0 412.0)"><rect x="448.0" y="386.0" width="220.0" height="52.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="460.0" y="411.0" fill="#fffbf5" font-size="11.5">push / socket / GPS</text>
+<text x="460.0" y="428.0" fill="#6b6462" font-size="10">trigger</text>
+<g filter="url(#wob)" transform="rotate(0.4 796.0 412.0)"><rect x="680.0" y="386.0" width="232.0" height="52.0" rx="14" fill="#191817" stroke="#9a9390" stroke-width="1.5"/></g>
+<text x="692.0" y="411.0" fill="#fffbf5" font-size="11.5">chained: ok -&gt; receipt</text>
+<text x="692.0" y="428.0" fill="#6b6462" font-size="10">trigger</text>
+<text x="24.0" y="472.0" fill="#6b6462" font-size="11">no trigger, no movement · the machine sits frozen</text>
+</svg>
