@@ -1,3 +1,81 @@
+# Release Notes — v0.62.0
+
+## Major: One hub pairs the browser once, for every project
+
+Until now every `ogcode serve` carried its own browser bridge and its own
+pair token, so the companion extension could hold one project at a time and a
+second project meant re-pairing. The new `ogcode hub` is one machine-local
+daemon on one loopback port (7800 by default, walking a few ports up when it
+is taken) with one permanent machine key, and it multiplexes every registered
+project's bridge behind it. Project servers are untouched: the hub speaks
+their existing v1 bridge protocol as a client, tags every frame crossing the
+extension socket with the project it belongs to, and sweeps the project
+registry to pair and dial each server as it appears. `ogcode serve` ensures a
+hub is running (best effort — the project still works without it), and
+`ogcode hub` exposes `run`, `status`, `stop`, `key`, `rotate-key`, `logs`,
+`install` and `uninstall`.
+
+Companion extension **2.0.0** is hub-only: it pairs once, auto-paired through
+the native host, and holds a single socket to a single origin with a single
+credential. Its side panel is regrouped per project — each card has its own
+tab allowlist, a `driving` marker on the active tab, a **Revoke all**, and a
+shared op log naming the asking project with ok/fail. An opened tab is still
+never auto-granted.
+
+## Minor: Compact turns
+
+A new transcript mode folds each user turn into one row: a plan spine
+reconstructed from the turn's `update_intent` parts (a step dropped by a later
+revision stays in place, struck through, instead of vanishing from the
+record), the changed files as chips above the footer, the final answer, and
+the turn's tool calls collapsed into a single activity line. It is a
+machine-wide setting (`ui_prefs.compact_turns`, migration 088, switched on for
+existing installs by 089) with a toggle in Settings → General and a switch in
+the session header. `POST /api/appearance` became a partial patch, so saving
+the theme no longer resets the compact-turn switch and the reverse.
+
+## Minor: The turn footer says what the turn used
+
+Each assistant message now carries the skills the skill tool actually loaded
+during that turn and the MCP servers whose tools it called — cumulative for
+the turn and stamped on every message it writes, so the final answer reports
+work done several steps earlier without the transcript re-deriving it from the
+parts. A skill refusal (denied, or missing env) no longer counts as a load:
+the tool returns `loaded:true` only when a body reached the agent.
+
+## Minor: Input that looks like a hand, capture that is opt-in
+
+The extension's pointer ops approach the target along a jittered path, dwell
+before pressing, hold the button and land a couple of pixels off the centre
+inside a measured element; typing dispatches one keydown/keyup pair per
+character at an uneven cadence with Shift held around shifted characters, and
+scrolling arrives as several wheel ticks — the shape behavioural bot scoring
+looks for, at the transport level the page never sees.
+
+Watch capture flipped to opt-in. A debugger that stays attached between
+automation ops is the clearest automation signal a page can observe, so
+`captureSettings` now defaults to all-false, the debugger attaches only for
+the duration of an op (the Chrome banner flashes instead of staying up), and
+the side panel's capture card explains the trade. Turning it on arms the
+persistent session exactly as before.
+
+## Minor: A year of activity at a glance
+
+The home activity heatmap reads one figure per day. `/api/activity` now
+assembles that series from `usage.DailyEffective`, which sums effective
+tokens per local calendar day without pricing every model or counting the
+sessions behind each one, and memoizes the assembled series for 30 seconds so
+the home page and every new session mount share one query instead of
+queueing behind several.
+
+## Patch: The built-in knowledge base catches up
+
+The `ogcode-knowledge` skill now documents AGENTS.md beside AGENT.md,
+`ogcode.json` discovery walking up to the repo root with its per-block merge
+rules, OAuth on headerless URL MCP servers with tokens in
+`~/.ogcode/mcp-tokens/`, the `disabled` flag and the live Settings toggle, and
+the matcher that decides which MCP tools reach the build agent.
+
 # Release Notes — v0.61.0
 
 ## Minor: The last turn's summary briefs the next one
