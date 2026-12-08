@@ -1,0 +1,485 @@
+// Package hub is the machine-local daemon that multiplexes every ogcode
+// project's browser bridge behind one loopback port and one permanent key.
+//
+// The hub is a server to the companion extension and a client to each project
+// server: it speaks the existing v1 bridge protocol to them, so no server or
+// bridge change is needed. Operations travel project -> hub -> extension and
+// results extension -> hub -> project; every frame crossing the outer socket
+// carries a "server" tag naming the project it belongs to.
+package hub
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/prasenjeet-symon/ogcode/internal/browser"
+	"github.com/prasenjeet-symon/ogcode/internal/version"
+)
+
+const (
+	// DefaultPort is the loopback port the hub prefers. It sits below the
+	// project range (9595+) and nothing else in the repo claims it.
+	DefaultPort = 7800
+	// Protocol is the outer (hub <-> extension) wire revision.
+	Protocol = 2
+
+	// portWalk is how many ports above DefaultPort the hub tries before giving
+	// up, so a foreign listener on 7800 degrades to "hub on another port".
+	portWalk = 10
+
+	// maxFrameBytes bounds one outer frame. A screenshot result is a base64
+	// image, several times coder/websocket's 32 KiB default.
+	maxFrameBytes = 8 << 20
+
+	// writeTimeout bounds one frame write on any socket, so a stalled peer
+	// cannot hold a write lock forever.
+	writeTimeout = 10 * time.Second
+)
+
+// errNoExtension is the result a project gets when it dispatches an op while
+// no extension holds the outer socket. The wording points at the fix.
+const errNoExtension = "browser extension is not connected to the ogcode hub — open Chrome with ogweb"
+
+// Options configures Run.
+type Options struct {
+	// Port is the preferred loopback port. Zero means DefaultPort.
+	Port int
+	// Quiet suppresses the human-facing banner; logs still go to slog.
+	Quiet bool
+}
+
+// serverView is one project card: also the body of `hub_state.servers` and
+// `GET /api/hub/status`.
+type serverView struct {
+	Server  string            `json:"server"`
+	Project string            `json:"project"`
+	Dir     string            `json:"dir"`
+	Port    int               `json:"port"`
+	Status  string            `json:"status"`
+	Version string            `json:"version"`
+	Tabs    []browser.TabInfo `json:"tabs"`
+}
+
+// hubState is what the extension receives on connect and on every change.
+type hubState struct {
+	Type     string       `json:"type"`
+	Protocol int          `json:"protocol"`
+	Version  string       `json:"version"`
+	Port     int          `json:"port"`
+	Servers  []serverView `json:"servers"`
+}
+
+// Hub is one running daemon: its identity, its project links and the single
+// extension socket.
+type Hub struct {
+	port    int
+	version string
+	dir     string
+
+	mu      sync.Mutex
+	key     string
+	reg     map[string]int // canonical dir -> port, refreshed by the sweep
+	links   map[string]*link
+	dialing map[int]bool
+	pending map[string]*pendingOp
+	ext     *extConn
+	stopped bool
+
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
+}
+
+// Run starts the hub in the foreground and returns when ctx ends or
+// POST /api/hub/stop arrives. A second instance exits nil after saying
+// "hub already running".
+func Run(ctx context.Context, opts Options) error {
+	dir := hubDir()
+	if dir == "" {
+		return errors.New("hub: cannot determine the home directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("hub: create %s: %w", dir, err)
+	}
+
+	lock, locked, err := acquireLock(dir)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		if opts.Quiet {
+			slog.Info("hub already running")
+		} else {
+			fmt.Println("hub already running")
+		}
+		return nil
+	}
+	defer releaseLock(lock)
+
+	key, err := loadOrMintKey(dir)
+	if err != nil {
+		return err
+	}
+	ln, port, err := listenLoopback(opts.Port)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+
+	h := &Hub{
+		port:    port,
+		version: version.Version,
+		dir:     dir,
+		key:     key,
+		reg:     map[string]int{},
+		links:   map[string]*link{},
+		dialing: map[int]bool{},
+		pending: map[string]*pendingOp{},
+		stopCh:  make(chan struct{}),
+	}
+
+	info := Info{Port: port, Key: key, Version: h.version, PID: os.Getpid()}
+	if err := saveInfo(dir, info); err != nil {
+		return err
+	}
+
+	// Keep the terminal's one line useful and everything else in the log file.
+	if !opts.Quiet {
+		fmt.Printf("ogcode hub is listening on http://127.0.0.1:%d\n", port)
+		fmt.Printf("Key: %s\n", KeyPath())
+		fmt.Printf("Logs: %s\n", LogPath())
+	}
+	slog.Info("hub listening", "port", port, "version", h.version)
+
+	srv := &http.Server{
+		Handler:           h.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		err := srv.Serve(ln)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveErr <- err
+	}()
+
+	h.wg.Add(1)
+	go h.sweep(ctx)
+
+	exitErr := error(nil)
+	select {
+	case <-ctx.Done():
+	case <-h.stopCh:
+	case err := <-serveErr:
+		exitErr = err
+	}
+
+	h.shutdown()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+	h.wg.Wait()
+	return exitErr
+}
+
+// shutdown closes every socket once: the extension learns the hub is going
+// away and each project link is retired so its bridge fails in-flight ops now
+// instead of at their own timeouts.
+func (h *Hub) shutdown() {
+	h.mu.Lock()
+	if h.stopped {
+		h.mu.Unlock()
+		return
+	}
+	h.stopped = true
+	ext := h.ext
+	h.ext = nil
+	links := make([]*link, 0, len(h.links))
+	for id, l := range h.links {
+		links = append(links, l)
+		delete(h.links, id)
+	}
+	// The projects' own dispatch timers see their socket die, so the hub does
+	// not owe them an error frame here (the server is shutting down anyway).
+	h.pending = map[string]*pendingOp{}
+	h.mu.Unlock()
+
+	if ext != nil {
+		_ = ext.close(websocket.StatusGoingAway, "hub stopping")
+	}
+	for _, l := range links {
+		_ = l.conn.Close(websocket.StatusGoingAway, "hub stopping")
+	}
+}
+
+// stop asks Run to shut down; POST /api/hub/stop uses it.
+func (h *Hub) stop() {
+	h.stopOnce.Do(func() { close(h.stopCh) })
+}
+
+// routes is the hub's whole HTTP surface: health, status, the extension
+// websocket, key rotation and stop.
+func (h *Hub) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/hub/health", h.handleHealth)
+	mux.HandleFunc("/api/hub/status", h.handleStatus)
+	mux.HandleFunc("/api/hub/key", h.handleKey)
+	mux.HandleFunc("/api/hub/stop", h.handleStop)
+	mux.HandleFunc("/api/hub", h.handleExtension)
+	return mux
+}
+
+// handleHealth answers the autostart probe. It is unauthenticated but still
+// loopback-only: the hub never answers a request that reached this machine
+// from off-box.
+func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackPeer(r) {
+		refuseForeignPeer(w, "the hub health endpoint")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	h.mu.Lock()
+	servers := len(h.reg)
+	h.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"protocol": Protocol,
+		"servers":  servers,
+		"version":  h.version,
+	})
+}
+
+// handleStatus reports one row per known project. It needs the key because it
+// names project directories, but it is still loopback-gated first.
+func (h *Hub) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if !h.gate(w, r) {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	h.mu.Lock()
+	views := h.viewsLocked()
+	h.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "servers": views})
+}
+
+// handleKey rotates the permanent key: the new value is persisted first, then
+// the live extension socket is closed with 1012 "key rotated" so it re-reads
+// the key through the native host and pairs again.
+func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
+	if !h.gate(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost || r.URL.Query().Get("action") != "rotate" {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	newKey, err := mintKey(h.dir)
+	if err != nil {
+		slog.Warn("hub: rotating the key failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.mu.Lock()
+	h.key = newKey
+	ext := h.ext
+	h.ext = nil
+	stale := h.takeAllPendingLocked()
+	h.mu.Unlock()
+	if err := saveInfo(h.dir, Info{Port: h.port, Key: newKey, Version: h.version, PID: os.Getpid()}); err != nil {
+		slog.Warn("hub: persisting the rotated key failed", "err", err)
+	}
+	if ext != nil {
+		_ = ext.close(websocket.StatusServiceRestart, "key rotated")
+	}
+	// The old extension can never answer what it owed; the projects learn now.
+	h.failPending(stale)
+	slog.Info("hub: key rotated")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleStop replies first, then asks Run to shut down, so the caller sees a
+// clean 200 rather than a dropped connection.
+func (h *Hub) handleStop(w http.ResponseWriter, r *http.Request) {
+	if !h.gate(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	go h.stop()
+}
+
+// gate is the shared admission check for keyed endpoints, in the order the
+// spec fixes: peer first (403), then the key in constant time (401).
+func (h *Hub) gate(w http.ResponseWriter, r *http.Request) bool {
+	if !isLoopbackPeer(r) {
+		refuseForeignPeer(w, "the hub")
+		return false
+	}
+	if !h.keyMatches(r.URL.Query().Get("key")) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "hub key missing or wrong — run `ogcode hub key --show`",
+		})
+		return false
+	}
+	return true
+}
+
+// keyMatches compares a presented key with the live one in constant time.
+func (h *Hub) keyMatches(presented string) bool {
+	h.mu.Lock()
+	want := h.key
+	h.mu.Unlock()
+	return subtle.ConstantTimeCompare([]byte(want), []byte(presented)) == 1
+}
+
+// viewsLocked renders one card per registry entry, sorted by dir. A project
+// whose link is down keeps its card as "stopped" — that is what lets the panel
+// show a stopped project without losing its grants.
+func (h *Hub) viewsLocked() []serverView {
+	dirs := make([]string, 0, len(h.reg))
+	for dir := range h.reg {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	views := make([]serverView, 0, len(dirs))
+	for _, dir := range dirs {
+		id := serverID(dir)
+		view := serverView{
+			Server:  id,
+			Project: filepath.Base(dir),
+			Dir:     dir,
+			Port:    h.reg[dir],
+			Status:  "stopped",
+			Tabs:    []browser.TabInfo{},
+		}
+		if l := h.links[id]; l != nil {
+			view.Status = "connected"
+			view.Version = l.version
+			if len(l.tabs) > 0 {
+				view.Tabs = append([]browser.TabInfo(nil), l.tabs...)
+			}
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+// broadcastState pushes hub_state to the extension, if one is connected.
+func (h *Hub) broadcastState() {
+	h.mu.Lock()
+	ext := h.ext
+	state := hubState{
+		Type:     "hub_state",
+		Protocol: Protocol,
+		Version:  h.version,
+		Port:     h.port,
+		Servers:  h.viewsLocked(),
+	}
+	h.mu.Unlock()
+	if ext == nil {
+		return
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		slog.Warn("hub: encoding hub_state", "err", err)
+		return
+	}
+	if err := ext.write(data); err != nil {
+		slog.Warn("hub: sending hub_state", "err", err)
+	}
+}
+
+// listenLoopback binds 127.0.0.1. The default port walks a few ports past a
+// foreign listener, so an occupied 7800 degrades to "hub on another port". An
+// explicit non-default port is taken as given, so the operator sees the
+// conflict instead of a silent move.
+func listenLoopback(want int) (net.Listener, int, error) {
+	first, last := want, want
+	if want <= 0 || want == DefaultPort {
+		first, last = DefaultPort, DefaultPort+portWalk-1
+	}
+	var lastErr error
+	for port := first; port <= last; port++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil {
+			return ln, port, nil
+		}
+		lastErr = err
+	}
+	return nil, 0, fmt.Errorf("hub: listen on 127.0.0.1:%d: %w", first, lastErr)
+}
+
+// acquireLock takes the hub's single-instance lock. locked=false with a nil
+// error means another hub already owns it.
+func acquireLock(dir string) (*os.File, bool, error) {
+	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("hub: open the lock file: %w", err)
+	}
+	if err := tryLockFile(f); err != nil {
+		_ = f.Close()
+		return nil, false, nil
+	}
+	return f, true, nil
+}
+
+func releaseLock(f *os.File) {
+	if f == nil {
+		return
+	}
+	_ = unlockFile(f)
+	_ = f.Close()
+}
+
+// isLoopbackPeer reports whether the connection peer names this machine.
+func isLoopbackPeer(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func refuseForeignPeer(w http.ResponseWriter, surface string) {
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error": surface + " answers this machine only",
+	})
+}
+
+func methodNotAllowed(w http.ResponseWriter, method string) {
+	w.Header().Set("Allow", method)
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{
+		"error": "use " + method,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

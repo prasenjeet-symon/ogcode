@@ -17,6 +17,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/config"
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/docindex"
+	"github.com/prasenjeet-symon/ogcode/internal/hub"
 	"github.com/prasenjeet-symon/ogcode/internal/indexer"
 	"github.com/prasenjeet-symon/ogcode/internal/logging"
 	"github.com/prasenjeet-symon/ogcode/internal/modelcatalog"
@@ -75,6 +76,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&ollamaURLFlag, "ollama-url", "", "Ollama server address, e.g. http://100.x.x.x:11434 (overrides OLLAMA_BASE_URL and the config file)")
 	rootCmd.PersistentFlags().StringVar(&ollamaKeyFlag, "ollama-key", "", "API key for a hosted/authenticated Ollama-compatible endpoint (overrides OLLAMA_API_KEY)")
 	rootCmd.AddCommand(serveCmd)
+	rootCmd.AddCommand(hubCmd)
 	rootCmd.AddCommand(indexCmd)
 }
 
@@ -274,6 +276,10 @@ func logTarget(cmd *cobra.Command) (dir, name string) {
 		file = "index.log"
 	case "ogcode worker":
 		file = "worker.log"
+	case "ogcode hub", "ogcode hub run":
+		// The hub serves the whole machine, so it logs at the root beside the
+		// worker rather than in whichever project happened to start it.
+		file = "hub.log"
 	default:
 		return "", ""
 	}
@@ -282,7 +288,7 @@ func logTarget(cmd *cobra.Command) (dir, name string) {
 		return "", ""
 	}
 	root := logging.Root(home)
-	if file == "worker.log" {
+	if file == "worker.log" || file == "hub.log" {
 		return root, file
 	}
 	cwd, err := os.Getwd()
@@ -346,6 +352,16 @@ func serve(cmd *cobra.Command, args []string) error {
 	}
 	if path := config.EnsureProjectFile(dir); path != "" {
 		slog.Info("created project config file", "path", path)
+	}
+
+	// One machine-level hub carries every project to the browser extension, so
+	// the extension is paired once and never per project. Best effort: a project
+	// server is fully usable when the hub cannot start, and the next serve (or
+	// the side panel's native-host request) retries.
+	if info, err := hub.Ensure(context.Background()); err != nil {
+		slog.Warn("browser hub is not running", "err", err)
+	} else {
+		slog.Info("browser hub ready", "port", info.Port)
 	}
 
 	// Per-project port stability. The server walks past a busy port and reports

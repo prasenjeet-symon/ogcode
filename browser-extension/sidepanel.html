@@ -15,32 +15,29 @@
     </div>
   </header>
 
-  <section class="card">
-    <label for="origin">Server origin</label>
-    <input id="origin" type="text" spellcheck="false" autocomplete="off"
-           placeholder="http://localhost:7801">
-    <label for="token">Pair token</label>
-    <input id="token" type="password" spellcheck="false" autocomplete="off"
-           placeholder="paste the token ogcode printed">
-    <div class="buttons">
-      <button id="connectBtn" type="button">Connect</button>
-      <button id="repairBtn" type="button" class="ghost" title="Ask the ogcode app for a fresh pair token (tab grants are kept)">Re-pair</button>
+  <section class="card" id="hubCard">
+    <div class="card-head">
+      <h2>Hub</h2>
+      <button id="repairBtn" type="button" class="ghost small"
+              title="Forget the stored hub and ask the ogcode app for its port + key again (tab grants are kept)">Re-pair</button>
     </div>
-    <p class="hint">Start ogcode and paste the origin + token from the pair URL it
-      prints. Connection is retried automatically if it drops.</p>
+    <p class="hub-line" id="hubLine">hub unavailable</p>
+    <p class="hint">Every project server on this machine is reached through one
+      local hub. Starting <code>ogcode</code> brings it up — there is no token to
+      paste.</p>
   </section>
 
-  <section class="card" id="tabsCard">
+  <section class="card" id="projectsCard">
     <div class="card-head">
-      <h2>Open tabs</h2>
-      <button id="revokeAll" type="button" class="ghost small" disabled>Revoke all</button>
+      <h2>Projects</h2>
+      <span id="projectCount" class="count"></span>
     </div>
-    <input id="search" type="search" spellcheck="false" autocomplete="off"
-           placeholder="Filter tabs by title or URL" aria-label="Filter tabs">
-    <p class="hint">Tick a tab to allow ogcode to view and drive it. Untick at any
-      time; access is checked on every single operation.</p>
-    <ul id="tabs"></ul>
-    <p class="hint" id="tabsEmpty" hidden>No tabs open.</p>
+    <p class="hint">Tick a tab inside a project to let that project view and drive
+      it. Untick at any time; access is checked on every single operation, and one
+      project never sees another's ticks.</p>
+    <div id="projects"></div>
+    <p class="hint" id="projectsEmpty" hidden>No projects yet — start
+      <code>ogcode serve</code> in a project directory.</p>
   </section>
 
   <section class="card" id="captureCard">
@@ -59,9 +56,10 @@
         <input id="capConsole" type="checkbox" checked> console
       </label>
     </div>
-    <p class="hint">Capture is passive: ogcode reads what the page already logged.
-      With capture off, the <code>network</code>/<code>console</code> tools only see
-      what an operation collects itself.</p>
+    <p class="hint">Capture is passive and global to the extension: ogcode reads
+      what the page already logged. With capture off, the
+      <code>network</code>/<code>console</code> tools only see what an operation
+      collects itself.</p>
   </section>
 
   <details class="card" id="oplogCard">
@@ -71,8 +69,8 @@
   </details>
 
   <footer>
-    extension v<span id="ver">?</span> &middot; protocol v1
-    &middot; data only goes to your paired local server
+    extension v<span id="ver">?</span> &middot; hub protocol v2
+    &middot; data only goes to your local ogcode hub
   </footer>
 
   <script src="sidepanel.js"></script>

@@ -17,10 +17,10 @@ Ogcode is local-first software. This page describes what data it handles, where 
 
 The Ogweb extension (`browser-extension/` in the repository) is a companion that lets an ogcode agent view and drive Chrome tabs you explicitly allow.
 
-- **One destination only.** The extension connects over a WebSocket to the single server origin you type into its panel (for example `http://localhost:7801`), identified by a pairing token your own ogcode server generates. It makes no other network request of any kind: no analytics, no fonts, no CDNs, no update pings.
+- **One destination only.** The extension connects over a WebSocket to the ogcode hub — a local daemon on a fixed loopback port (`127.0.0.1:7800` by default) — with a permanent key your own machine generated. The hub relays to every running ogcode server on this machine, so there is no per-project origin or token to enter. It makes no other network request of any kind: no analytics, no fonts, no CDNs, no update pings.
 - **Per-tab consent.** Page data, screenshots, and network or console capture are taken only from tabs you have ticked in the panel. You can untick a tab at any moment and access stops immediately. Chrome also shows its own banner whenever the extension's debugger facility is attached, so takeover is always visible.
 - **One-way data flow.** What is read on a granted tab (snapshot text, page content, screenshots, network and console entries) travels over that same paired WebSocket. The extension cannot send anything anywhere else.
-- **Local storage only.** The panel remembers four things in `chrome.storage.local`: the server origin, the pair token, the list of granted tab ids, and whether you pressed Connect. Nothing else is persisted.
+- **Local storage only.** The panel remembers three things in `chrome.storage.local`: the hub endpoint and its key, the tab ids you granted per project, and the capture settings. Nothing else is persisted.
 
 ## Sharing
 

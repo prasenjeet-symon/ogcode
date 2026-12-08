@@ -3,12 +3,11 @@
 // node sidepanel.test.js).
 //
 // sidepanel.js loads in a vm context with a minimal DOM + chrome.* stub. The
-// pinned contract: the origin field accepts the ws(s):// URL the server hands
-// out (README used to claim http://), a full pair URL fills the token from its
-// ?token= query, only a normalized http(s) origin reaches storage, and the M9
-// panel — search filter, window grouping, keyed rows, revoke-all, capture
-// settings, the in-use marker, the op log and `panel-state` hydration — renders
-// what background.js's §9 contract says it should.
+// pinned contract (hub protocol v2): the panel shows "hub <port> · N projects",
+// one expandable card per project driven by the worker's `servers` (hub_state),
+// per-server tab ticks that never write storage directly (they message the
+// background with {server, tab}), a per-project Revoke all, the global capture
+// card, the op log with the asking project in each row, and Re-pair.
 "use strict";
 
 const fs = require("fs");
@@ -45,6 +44,7 @@ function element(tag) {
     checked: false,
     disabled: false,
     hidden: false,
+    open: false,
     title: "",
     className: "",
     dataset: {},
@@ -83,14 +83,13 @@ function element(tag) {
 function textOf(node) {
   if (!node) return "";
   if (typeof node.text === "string") return node.text;
-  let s = typeof node.textContent === "string" ? node.textContent : "";
-  for (const c of node.children || []) s += " " + textOf(c);
-  return s;
+  let out = node._text || "";
+  for (const child of node.children || []) out += textOf(child);
+  return out;
 }
 
 const PANEL_IDS = [
-  "origin", "token", "connectBtn", "repairBtn", "dot", "statusText", "tabs", "tabsEmpty",
-  "search", "revokeAll", "ver",
+  "dot", "statusText", "hubLine", "projects", "projectsEmpty", "projectCount", "repairBtn", "ver",
   "capEnabled", "capMax", "capNetwork", "capConsole",
   "oplog", "oplogEmpty", "oplogCount",
 ];
@@ -136,6 +135,10 @@ function makeWorld(storage, opts) {
           Object.assign(world.storage, obj);
           if (cb) cb();
         },
+        remove(keys, cb) {
+          for (const k of [].concat(keys)) delete world.storage[k];
+          if (cb) cb();
+        },
       },
       session: {
         get(keys, cb) {
@@ -174,16 +177,33 @@ function makeWorld(storage, opts) {
   };
   world.context = vm.createContext(sandbox);
   vm.runInContext(SOURCE, world.context, { filename: "sidepanel.js" });
-  world.click = () => els.connectBtn.listeners.click();
   world.repair = () => els.repairBtn.listeners.click();
   world.broadcast = (msg) => {
     for (const fn of world.runtimeHandlers) fn(msg, {}, () => {});
   };
-  world.row = (tabId) => els.tabs.children.find((c) => c.dataset && c.dataset.tabId === String(tabId)) || null;
-  world.groups = () => els.tabs.children.filter((c) => String(c.className).indexOf("group") !== -1);
-  world.filter = (text) => {
-    els.search.value = text;
-    els.search.listeners.input();
+  world.card = (server) => els.projects.children.find((c) => c.dataset && c.dataset.server === server) || null;
+  world.cardBody = (server) => {
+    const card = world.card(server);
+    return card ? card.children.find((c) => c.className === "project-body") : null;
+  };
+  world.rowFor = (server, tabId) => {
+    const body = world.cardBody(server);
+    if (!body) return null;
+    const list = body.children.find((c) => c.className === "tab-list");
+    return list ? list.children.find((li) => li.dataset && li.dataset.tabId === String(tabId)) || null : null;
+  };
+  world.checkbox = (server, tabId) => {
+    const row = world.rowFor(server, tabId);
+    return row ? row.children.find((c) => c.className === "check").children[0] : null;
+  };
+  world.revokeOf = (server) => {
+    const body = world.cardBody(server);
+    return body ? body.children.find((c) => String(c.className).indexOf("revoke-server") !== -1) : null;
+  };
+  world.tick = (server, tabId) => {
+    const box = world.checkbox(server, tabId);
+    box.checked = !box.checked; // a real checkbox flips before the change event
+    box.listeners.change();
   };
   return world;
 }
@@ -194,204 +214,165 @@ const TABS = [
   { id: 3, windowId: 2, index: 0, title: "Gamma", url: "https://c.example/" },
 ];
 
+const HUB = { origin: "http://127.0.0.1:7800", key: "k", mode: "native" };
+
+const SERVERS = [
+  { server: "srvA", project: "alpha", dir: "/work/alpha", port: 9595, status: "connected", version: "2.0.0" },
+  { server: "srvB", project: "beta", dir: "/work/beta", port: 9596, status: "stopped", version: "" },
+];
+
+function panelState(extra) {
+  return Object.assign({
+    type: "panel-state", state: "connected", detail: "hub 127.0.0.1:7800",
+    version: MANIFEST_VERSION, protocol: 2,
+    hub: { origin: HUB.origin, port: 7800, mode: "native" },
+    hubPort: 7800, hubVersion: "9.9.9",
+    servers: SERVERS,
+    grants: { srvA: [1] },
+    capture: { enabled: true, max: 300, network: true, console: true },
+    activeTabId: 0, ops: [],
+  }, extra || {});
+}
+
 function main() {
-  // ---- normalizePair unit checks -----------------------------------------
+  // ---- A pre-v2 worker behind the new panel -------------------------------
+  // Chrome keeps the old service worker until the extension is reloaded, while
+  // the panel document is read fresh from disk. Such a worker answers
+  // panel-state without the hub contract; the panel says so instead of
+  // rendering "Hub connected" over an empty hub.
   {
-    const w = makeWorld({});
-    const f = w.context.normalizePair;
-    check("normalizePair: a bare ws:// origin is stored as its http:// form",
-      deepEqual(f("ws://127.0.0.1:7801", ""), { origin: "http://127.0.0.1:7801", token: "" }));
-    check("normalizePair: a bare wss:// origin is stored as https://",
-      deepEqual(f("wss://bridge.example:8443", ""), { origin: "https://bridge.example:8443", token: "" }));
-    check("normalizePair: http:// is unchanged and a trailing path is dropped",
-      deepEqual(f("http://localhost:7801/", "typed"), { origin: "http://localhost:7801", token: "typed" }));
-    check("normalizePair: a full pair URL fills the token and drops path+query",
-      deepEqual(f("ws://127.0.0.1:7801/api/browser/bridge?token=abc123", ""),
-        { origin: "http://127.0.0.1:7801", token: "abc123" }));
-    check("normalizePair: the URL's token wins over a stale typed one",
-      deepEqual(f("ws://127.0.0.1:7801/api/browser/bridge?token=fresh", "stale"),
-        { origin: "http://127.0.0.1:7801", token: "fresh" }));
-    check("normalizePair: a non-URL origin is refused",
-      f("ftp://x", "") === null && f("localhost:7801", "") === null);
+    const old = panelState({ protocol: 1, hub: null, servers: [], grants: {}, detail: "http://localhost:57332" });
+    const w = makeWorld({}, { tabs: TABS, replies: { "panel-state": old } });
+    check("stale worker: the status line asks for a reload",
+      w.els.statusText.textContent.indexOf("older build") !== -1, w.els.statusText.textContent);
+    check("stale worker: the dot is not the green connected dot",
+      w.els.dot.className === "state-reconnecting", w.els.dot.className);
+    check("stale worker: the hub line asks for a reload",
+      w.els.hubLine.textContent.indexOf("reload") !== -1, w.els.hubLine.textContent);
+    check("stale worker: no project cards are invented",
+      w.els.projects.children.length === 0, w.els.projects.children.length);
   }
 
-  // ---- Connect with the pair URL the server actually hands out ------------
+  // ---- Hub status + project cards from panel-state (hub_state render) ----
   {
-    const w = makeWorld({});
-    w.els.origin.value = "ws://127.0.0.1:7801/api/browser/bridge?token=abc123";
-    w.els.token.value = "";
-    w.click();
-    check("pair URL: the connect write stores the normalized http origin + token",
-      deepEqual(w.storage, {
-        serverOrigin: "http://127.0.0.1:7801",
-        pairToken: "abc123",
-        pairMode: "manual",
-        bgConnected: true,
-      }), w.storage);
-    check("pair URL: the fields are normalized in place",
-      w.els.origin.value === "http://127.0.0.1:7801" && w.els.token.value === "abc123",
-      [w.els.origin.value, w.els.token.value]);
-    check("pair URL: the background worker is told to connect",
-      w.messages.some((m) => m && m.type === "connect"), w.messages);
-    check("pair URL: the status line is connecting",
-      w.els.statusText.textContent.indexOf("Connecting") === 0, w.els.statusText.textContent);
-  }
-
-  // ---- A ws:// origin alone keeps the typed token -------------------------
-  {
-    const w = makeWorld({});
-    w.els.origin.value = "ws://127.0.0.1:7801";
-    w.els.token.value = "typed-token";
-    w.click();
-    check("ws origin: stored as http:// and keeps the typed token",
-      deepEqual(w.storage, {
-        serverOrigin: "http://127.0.0.1:7801",
-        pairToken: "typed-token",
-        pairMode: "manual",
-        bgConnected: true,
-      }), w.storage);
-  }
-
-  // ---- Invalid origin: refused before anything is stored ------------------
-  {
-    const w = makeWorld({});
-    w.els.origin.value = "ftp://nope";
-    w.els.token.value = "tok";
-    w.click();
-    check("invalid origin: nothing is stored and no connect is sent",
-      w.storageSetCalls.length === 0 && w.messages.every((m) => m.type !== "connect"),
-      [w.storageSetCalls, w.messages]);
-    check("invalid origin: the error names the accepted schemes",
-      w.els.statusText.textContent.indexOf("ws://") !== -1, w.els.statusText.textContent);
-  }
-
-  // ---- Missing token ------------------------------------------------------
-  {
-    const w = makeWorld({});
-    w.els.origin.value = "http://localhost:7801";
-    w.els.token.value = "";
-    w.click();
-    check("missing token: refused with the token error, nothing stored",
-      w.storageSetCalls.length === 0
-      && w.els.statusText.textContent.indexOf("pair token is required") !== -1,
+    const w = makeWorld({ hub: HUB }, { tabs: TABS, replies: { "panel-state": panelState() } });
+    check("hub: the status line reads connected", w.els.statusText.textContent === "Hub connected",
       w.els.statusText.textContent);
+    check("hub: the hub line names its port and project count",
+      w.els.hubLine.textContent === "hub 7800 · 2 projects", w.els.hubLine.textContent);
+    check("hub: one expandable card per project",
+      w.els.projects.children.length === 2
+      && w.card("srvA") && w.card("srvB")
+      && w.card("srvA").tagName === "details", w.els.projects.children.map((c) => c.dataset && c.dataset.server));
+    check("hub: a card shows the project name and directory",
+      textOf(w.card("srvA")).indexOf("alpha") !== -1
+      && textOf(w.card("srvA")).indexOf("/work/alpha") !== -1, textOf(w.card("srvA")));
+    check("hub: connected and stopped projects are labelled",
+      textOf(w.card("srvA")).indexOf("connected") !== -1
+      && textOf(w.card("srvB")).indexOf("stopped") !== -1,
+      [textOf(w.card("srvA")), textOf(w.card("srvB"))]);
+    check("hub: a greeted project shows its extension version",
+      textOf(w.card("srvA")).indexOf("v2.0.0") !== -1
+      && textOf(w.card("srvB")).indexOf("no hello yet") !== -1,
+      [textOf(w.cardBody("srvA")), textOf(w.cardBody("srvB"))]);
+    check("hub: the project count is shown", w.els.projectCount.textContent === "2", w.els.projectCount.textContent);
+    check("hub: the empty hint is hidden", w.els.projectsEmpty.hidden === true);
+    check("hub: no origin/token form and no scan button remain",
+      !w.els.origin && !w.els.token && !w.els.connectBtn && !w.els.search && !w.els.revokeAll);
+    check("hub: the footer names the extension version and hub protocol",
+      w.els.ver.textContent === MANIFEST_VERSION, w.els.ver.textContent);
   }
 
-  // ---- Re-pair: clear the pair and ask the ogcode app again ---------------
+  // ---- Per-server ticks: each project's card is its own allowlist --------
   {
-    const w = makeWorld({ serverOrigin: "http://127.0.0.1:7801", pairToken: "stale", grantedTabs: [4] });
-    w.els.origin.value = "http://127.0.0.1:7801";
-    w.els.token.value = "stale";
-    w.repair();
-    check("re-pair: clears the pair fields",
-      w.els.origin.value === "" && w.els.token.value === "", [w.els.origin.value, w.els.token.value]);
-    check("re-pair: tells the background worker to pair again",
-      w.messages.some((m) => m && m.type === "repair"), w.messages);
-    check("re-pair: says it is pairing via the ogcode app",
-      w.els.statusText.textContent.indexOf("ogcode app") !== -1, w.els.statusText.textContent);
-    check("re-pair: writes no storage itself (the background owns the pair write)",
-      w.storageSetCalls.length === 0, w.storageSetCalls);
-    check("re-pair: leaves the tab grants alone", deepEqual(w.storage.grantedTabs, [4]), w.storage);
+    const w = makeWorld({ hub: HUB }, {
+      tabs: TABS,
+      replies: { "panel-state": panelState({ grants: { srvA: [1] } }) },
+    });
+    check("grants: srvA's card ticks its own grant and nothing else",
+      w.checkbox("srvA", 1).checked === true && w.checkbox("srvA", 2).checked === false);
+    check("grants: srvB does NOT see srvA's tick (per-server isolation)",
+      w.checkbox("srvB", 1).checked === false, w.checkbox("srvB", 1).checked);
+    check("grants: the per-project Revoke all is enabled only where grants exist",
+      w.revokeOf("srvA").disabled === false && w.revokeOf("srvB").disabled === true);
+
+    w.els.projects.children.length = 0; // no-op guard, cards are rebuilt below
+    w.broadcast({ type: "grants", grants: { srvA: [1], srvB: [3] } });
+    check("grants: a grants broadcast re-ticks both cards",
+      w.checkbox("srvA", 1).checked === true && w.checkbox("srvB", 3).checked === true
+      && w.checkbox("srvA", 3).checked === false,
+      [w.checkbox("srvA", 1).checked, w.checkbox("srvB", 3).checked, w.checkbox("srvA", 3).checked]);
+
+    const before = w.storageSetCalls.length;
+    w.tick("srvA", 2);
+    const grantMsg = w.messages.filter((m) => m && m.type === "grant").pop();
+    check("grants: a tick messages the background with the server + tab",
+      grantMsg && grantMsg.server === "srvA" && grantMsg.tab === 2 && grantMsg.allow === true, grantMsg);
+    check("grants: the panel writes no storage itself (the background owns grants)",
+      w.storageSetCalls.length === before, w.storageSetCalls);
+    check("grants: the tick lands immediately in that server's card only",
+      w.checkbox("srvA", 2).checked === true && w.checkbox("srvB", 2).checked === false);
   }
 
-  // ---- Credentials the background pairs by itself appear in the fields ----
+  // ---- Revoke all for one project ----------------------------------------
   {
-    const w = makeWorld({});
-    check("credentials: the panel subscribed to storage changes",
-      w.storageChangedHandlers.length === 1, w.storageChangedHandlers.length);
-    w.storageChangedHandlers.forEach((fn) => fn({
-      serverOrigin: { newValue: "http://127.0.0.1:7900" },
-      pairToken: { newValue: "fresh-token" },
-    }, "local"));
-    check("credentials: a background pair is mirrored into the fields",
-      w.els.origin.value === "http://127.0.0.1:7900" && w.els.token.value === "fresh-token",
-      [w.els.origin.value, w.els.token.value]);
-  }
-
-  // ---- Window grouping ----------------------------------------------------
-  {
-    const w = makeWorld({}, { tabs: TABS });
-    const groups = w.groups();
-    check("grouping: one header per window", groups.length === 2, groups.map((g) => g.textContent));
-    check("grouping: window 1 header reads `Window 1 · 2 tabs`",
-      groups[0].textContent === "Window 1 · 2 tabs", groups[0].textContent);
-    check("grouping: window 2 header reads `Window 2 · 1 tab`",
-      groups[1].textContent === "Window 2 · 1 tab", groups[1].textContent);
-    check("grouping: every open tab has a keyed row",
-      [1, 2, 3].every((id) => w.row(id)), w.els.tabs.children.map((c) => c.dataset && c.dataset.tabId));
-    check("grouping: rows follow the window/index order",
-      w.els.tabs.children.filter((c) => c.dataset && c.dataset.tabId).map((c) => c.dataset.tabId)
-        .join(",") === "1,2,3",
-      w.els.tabs.children.filter((c) => c.dataset && c.dataset.tabId).map((c) => c.dataset.tabId));
-    check("grouping: the empty hint is hidden when rows exist", w.els.tabsEmpty.hidden === true);
-  }
-
-  // ---- Search filter ------------------------------------------------------
-  {
-    const w = makeWorld({}, { tabs: TABS });
-    w.filter("beta");
-    check("search: filters by title, hiding the other tabs",
-      textOf(w.row(2)) !== "" && w.row(1).hidden === true && w.row(3).hidden === true,
-      [w.row(1) && w.row(1).hidden, w.row(3) && w.row(3).hidden]);
-    check("search: the matching row stays visible", w.row(2).hidden === false);
-    check("search: the group header counts only visible rows",
-      w.groups()[0].textContent === "Window 1 · 1 tab", w.groups()[0].textContent);
-    w.filter("C.EXAMPLE");
-    check("search: matches the URL and is case-insensitive",
-      w.row(3).hidden === false && w.row(1).hidden === true, [w.row(3).hidden, w.row(1).hidden]);
-    w.filter("");
-    check("search: clearing restores every row",
-      w.row(1).hidden === false && w.row(2).hidden === false && w.row(3).hidden === false);
-  }
-
-  // ---- Keyed row updates --------------------------------------------------
-  {
-    const w = makeWorld({}, { tabs: TABS });
-    const row1 = w.row(1);
-    const titleEl = row1.children.find((c) => c.className === "meta")
-      .children.find((c) => c.className === "title");
-    check("keyed: the row shows the tab title", titleEl.textContent === "Alpha docs", titleEl.textContent);
-    w.tabsList[0] = Object.assign({}, TABS[0], { title: "Alpha docs v2" });
-    w.context.renderTabsNow();
-    check("keyed: the same row element is reused after a tab event", w.row(1) === row1);
-    check("keyed: the reused row's title is updated in place",
-      titleEl.textContent === "Alpha docs v2", titleEl.textContent);
-    const urlEl = row1.children.find((c) => c.className === "meta")
-      .children.find((c) => c.className === "url");
-    check("keyed: the row's url is rendered", urlEl.textContent === "https://a.example/docs", urlEl.textContent);
-    check("keyed: an ungranted row carries no granted class",
-      String(row1.className).indexOf("granted") === -1, row1.className);
-  }
-
-  // ---- Revoke all ---------------------------------------------------------
-  {
-    const w = makeWorld({ grantedTabs: [1, 2] }, { tabs: TABS });
-    check("revoke: disabled when there are no grants",
-      makeWorld({}, { tabs: TABS }).els.revokeAll.disabled === true);
-    check("revoke: enabled when grants exist", w.els.revokeAll.disabled === false);
-    check("revoke: a granted row is marked", String(w.row(1).className).indexOf("granted") !== -1,
-      w.row(1).className);
-    w.els.revokeAll.listeners.click();
-    const sent = w.messages.filter((m) => m && m.type === "revoke-all");
-    check("revoke: clicking sends {type:'revoke-all'}", sent.length === 1, w.messages);
-    check("revoke: the panel clears its grants and disables the button",
-      w.els.revokeAll.disabled === true, w.els.revokeAll.disabled);
-    check("revoke: the panel does not write storage itself (the background clears it)",
-      w.storageSetCalls.length === 0, w.storageSetCalls);
-    check("revoke: the rows lose their granted class",
-      String(w.row(1).className).indexOf("granted") === -1, w.row(1).className);
-  }
-
-  // ---- Capture card -------------------------------------------------------
-  {
-    const w = makeWorld({}, {
+    const w = makeWorld({ hub: HUB }, {
       tabs: TABS,
       replies: {
-        "panel-state": {
-          type: "panel-state", state: "connected", detail: "http://127.0.0.1:7801",
-          granted: [], capture: { enabled: false, max: 50, network: true, console: false },
-          activeTabId: 0, ops: [],
-        },
+        "panel-state": panelState(),
+        "revoke-server": panelState({ grants: {} }),
+      },
+    });
+    w.revokeOf("srvA").listeners.click();
+    const msg = w.messages.filter((m) => m && m.type === "revoke-server").pop();
+    check("revoke: the project's Revoke all sends {type:'revoke-server',server}",
+      msg && msg.server === "srvA", msg);
+    check("revoke: the reply re-renders with that project's grants gone",
+      w.checkbox("srvA", 1).checked === false && w.revokeOf("srvA").disabled === true);
+  }
+
+  // ---- hub_state broadcast (servers) renders the cards -------------------
+  {
+    const w = makeWorld({ hub: HUB }, { tabs: TABS });
+    check("hub_state: no projects yet -> the empty hint shows",
+      w.els.projects.children.length === 0 && w.els.projectsEmpty.hidden === false
+      && w.els.hubLine.textContent === "hub 7800 · 0 projects", w.els.hubLine.textContent);
+    w.broadcast({ type: "servers", servers: SERVERS });
+    check("hub_state: a servers broadcast creates the project cards",
+      w.els.projects.children.length === 2 && w.card("srvA") && w.card("srvB"));
+    check("hub_state: the hub line follows the new project count",
+      w.els.hubLine.textContent === "hub 7800 · 2 projects", w.els.hubLine.textContent);
+    check("hub_state: the empty hint is hidden again", w.els.projectsEmpty.hidden === true);
+    check("hub_state: a card carries the project's own tab list",
+      w.rowFor("srvA", 1) !== null && w.rowFor("srvA", 3) !== null
+      && w.rowFor("srvB", 2) !== null);
+
+    w.broadcast({ type: "servers", servers: [SERVERS[0]] });
+    check("hub_state: a vanished project's card goes away",
+      w.card("srvA") !== null && w.card("srvB") === null && w.els.projectCount.textContent === "1",
+      w.els.projects.children.map((c) => c.dataset && c.dataset.server));
+  }
+
+  // ---- Hub unavailable / re-pair -----------------------------------------
+  {
+    const w = makeWorld({}, { tabs: TABS });
+    check("hub: with no hub the line says unavailable",
+      w.els.hubLine.textContent === "hub unavailable", w.els.hubLine.textContent);
+    w.repair();
+    check("re-pair: tells the background worker to fetch the hub again",
+      w.messages.some((m) => m && m.type === "repair"), w.messages);
+    check("re-pair: says it is asking the ogcode app",
+      w.els.statusText.textContent.indexOf("ogcode app") !== -1, w.els.statusText.textContent);
+    check("re-pair: writes no storage itself (the background owns the hub)",
+      w.storageSetCalls.length === 0, w.storageSetCalls);
+  }
+
+  // ---- Capture card (global) ---------------------------------------------
+  {
+    const w = makeWorld({ hub: HUB }, {
+      tabs: TABS,
+      replies: {
+        "panel-state": panelState({ capture: { enabled: false, max: 50, network: true, console: false } }),
       },
     });
     check("capture: panel-state settings hydrate the checkboxes",
@@ -416,11 +397,6 @@ function main() {
     check("capture: the clamped value is reflected back into the input",
       w.els.capMax.value === "20", w.els.capMax.value);
 
-    w.els.capEnabled.checked = true;
-    w.els.capEnabled.listeners.change();
-    msg = w.messages.filter((m) => m && m.type === "capture").pop();
-    check("capture: ticking enabled sends enabled:true", msg && msg.settings.enabled === true, msg);
-
     w.broadcast({ type: "capture", settings: { enabled: true, max: 75, network: false, console: true } });
     check("capture: a capture broadcast updates the controls without resending",
       w.els.capMax.value === "75" && w.els.capNetwork.checked === false
@@ -428,89 +404,69 @@ function main() {
       [w.els.capMax.value, w.els.capNetwork.checked, w.els.capConsole.checked]);
   }
 
-  // ---- In-use marker + grants broadcast -----------------------------------
+  // ---- In-use marker (tab-global) across project cards -------------------
   {
-    const w = makeWorld({}, {
+    const w = makeWorld({ hub: HUB }, {
       tabs: TABS,
-      replies: {
-        "panel-state": { type: "panel-state", state: "connected", granted: [3], activeTabId: 2, ops: [] },
-      },
+      replies: { "panel-state": panelState({ grants: { srvA: [1], srvB: [1] }, activeTabId: 2 }) },
     });
-    check("in-use: panel-state activeTabId marks the row",
-      String(w.row(2).className).indexOf("in-use") !== -1, w.row(2).className);
-    check("in-use: the driving label is shown on that row only",
-      w.row(2).children.some((c) => c.className === "driving" && c.hidden === false)
-      && w.row(1).children.every((c) => c.className !== "driving" || c.hidden === true));
-    check("grants: panel-state granted ids tick the row checkbox",
-      w.row(3).children.find((c) => c.className === "check").children[0].checked === true);
-
+    check("in-use: panel-state activeTabId marks that tab in every card",
+      String(w.rowFor("srvA", 2).className).indexOf("in-use") !== -1
+      && String(w.rowFor("srvB", 2).className).indexOf("in-use") !== -1,
+      [w.rowFor("srvA", 2).className, w.rowFor("srvB", 2).className]);
     w.broadcast({ type: "active", tabId: 1 });
     check("in-use: an active broadcast moves the marker",
-      String(w.row(1).className).indexOf("in-use") !== -1
-      && String(w.row(2).className).indexOf("in-use") === -1,
-      [w.row(1).className, w.row(2).className]);
+      String(w.rowFor("srvA", 1).className).indexOf("in-use") !== -1
+      && String(w.rowFor("srvA", 2).className).indexOf("in-use") === -1);
     w.broadcast({ type: "active", tabId: 0 });
     check("in-use: active 0 clears every marker",
-      [1, 2, 3].every((id) => String(w.row(id).className).indexOf("in-use") === -1));
-
-    w.broadcast({ type: "grants", granted: [2] });
-    check("grants: a grants broadcast re-ticks the rows and enables revoke",
-      w.row(2).children.find((c) => c.className === "check").children[0].checked === true
-      && w.row(3).children.find((c) => c.className === "check").children[0].checked === false
-      && w.els.revokeAll.disabled === false);
+      [1, 2, 3].every((id) => String(w.rowFor("srvA", id).className).indexOf("in-use") === -1));
   }
 
-  // ---- Op log -------------------------------------------------------------
+  // ---- Op log: rows name the asking project ------------------------------
   {
-    const w = makeWorld({}, {
+    const w = makeWorld({ hub: HUB }, {
       tabs: TABS,
       replies: {
-        "panel-state": {
-          type: "panel-state", state: "connected", granted: [], activeTabId: 0,
+        "panel-state": panelState({
           ops: [
-            { at: 1700000000000, op: "click", tabId: 5, ok: true, ms: 12 },
-            { at: 1699999999000, op: "snapshot", tabId: 5, ok: false, ms: 60, error: "tab is not granted" },
+            { at: 1700000000000, op: "click", tabId: 5, server: "srvA", project: "alpha", ok: true, ms: 12 },
+            { at: 1699999999000, op: "snapshot", tabId: 5, server: "srvB", project: "beta", ok: false, ms: 60, error: "tab is not granted" },
           ],
-        },
+        }),
       },
     });
     const items = w.els.oplog.children;
     check("oplog: panel-state ops are rendered", items.length === 2, items.length);
-    check("oplog: an entry reads time · op · tab · ok · ms",
-      textOf(items[0]).indexOf("click") !== -1 && textOf(items[0]).indexOf("tab 5") !== -1
-      && textOf(items[0]).indexOf(" ok ") !== -1 && textOf(items[0]).indexOf("12 ms") !== -1,
-      textOf(items[0]));
-    check("oplog: a failed entry says fail and carries its error text",
-      textOf(items[1]).indexOf("fail") !== -1 && textOf(items[1]).indexOf("tab is not granted") !== -1,
-      textOf(items[1]));
+    check("oplog: an entry reads time · op · project · tab · ok · ms",
+      textOf(items[0]).indexOf("click") !== -1 && textOf(items[0]).indexOf("alpha") !== -1
+      && textOf(items[0]).indexOf("tab 5") !== -1 && textOf(items[0]).indexOf(" ok ") !== -1
+      && textOf(items[0]).indexOf("12 ms") !== -1, textOf(items[0]));
+    check("oplog: a failed entry says fail, names the project and carries its error",
+      textOf(items[1]).indexOf("fail") !== -1 && textOf(items[1]).indexOf("beta") !== -1
+      && textOf(items[1]).indexOf("tab is not granted") !== -1, textOf(items[1]));
     check("oplog: the count is shown", w.els.oplogCount.textContent === "2", w.els.oplogCount.textContent);
-    check("oplog: newest first — a broadcast entry is prepended",
-      (w.broadcast({ type: "oplog", entry: { at: 1700000001000, op: "type", tabId: 7, ok: true, ms: 3 } }),
-        w.els.oplog.children.length === 3 && textOf(w.els.oplog.children[0]).indexOf("type") !== -1),
-      textOf(w.els.oplog.children[0]));
-    check("oplog: a new entry bumps the count", w.els.oplogCount.textContent === "3",
-      w.els.oplogCount.textContent);
+    w.broadcast({ type: "oplog", entry: { at: 1700000001000, op: "type", tabId: 7, project: "alpha", ok: true, ms: 3 } });
+    check("oplog: newest first — a broadcast entry is prepended and counts",
+      w.els.oplog.children.length === 3 && textOf(w.els.oplog.children[0]).indexOf("type") !== -1
+      && textOf(w.els.oplog.children[0]).indexOf("alpha") !== -1
+      && w.els.oplogCount.textContent === "3", textOf(w.els.oplog.children[0]));
   }
 
-  // ---- panel-state hydration ---------------------------------------------
+  // ---- Status states ------------------------------------------------------
   {
-    const w = makeWorld({}, {
-      tabs: TABS,
-      replies: {
-        "panel-state": { type: "panel-state", state: "connected", detail: "http://127.0.0.1:7801", granted: [], ops: [] },
-      },
-    });
-    check("panel-state: requested on load", w.messages.some((m) => m && m.type === "panel-state"),
-      w.messages.map((m) => m && m.type));
-    check("panel-state: the status line is hydrated",
-      w.els.statusText.textContent.indexOf("Connected") === 0, w.els.statusText.textContent);
-    const w2 = makeWorld({}, { tabs: TABS });
-    w2.broadcast({ type: "state", state: "error", detail: "boom" });
-    check("panel-state: a `state` broadcast updates the status line",
-      w2.els.statusText.textContent.indexOf("boom") !== -1, w2.els.statusText.textContent);
-    w2.broadcast({ type: "status", state: "connected", detail: "legacy" });
-    check("panel-state: the legacy `status` broadcast still works",
-      w2.els.statusText.textContent.indexOf("legacy") !== -1, w2.els.statusText.textContent);
+    const w = makeWorld({ hub: HUB }, { tabs: TABS, replies: { "panel-state": panelState() } });
+    w.broadcast({ type: "state", state: "reconnecting", detail: "hub unreachable — retrying in 4s" });
+    check("status: reconnecting reads as hub unreachable",
+      w.els.statusText.textContent.indexOf("Hub unreachable") === 0, w.els.statusText.textContent);
+    w.broadcast({ type: "state", state: "unconfigured", detail: "no ogcode app" });
+    check("status: no hub reads as no ogcode app found",
+      w.els.statusText.textContent.indexOf("No ogcode app found") === 0, w.els.statusText.textContent);
+    w.broadcast({ type: "status", state: "connected", detail: "hub 127.0.0.1:7800" });
+    check("status: the legacy `status` broadcast still works",
+      w.els.statusText.textContent.indexOf("Hub connected") === 0, w.els.statusText.textContent);
+    check("panel-state: requested on load",
+      w.messages.some((m) => m && m.type === "panel-state"), w.messages.map((m) => m && m.type));
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed"

@@ -189,3 +189,53 @@ footer {
   text-align: center;
   padding: 2px 0 10px;
 }
+/* Hub + project cards (hub protocol v2) */
+.hub-line {
+  margin: 8px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #e8e8ea;
+}
+
+details.project {
+  background: #16181d;
+  border: 1px solid #2a2e36;
+  border-radius: 6px;
+  margin-top: 8px;
+  padding: 6px 9px;
+}
+details.project[open] { padding-bottom: 9px; }
+
+summary.project-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.project-name { font-weight: 600; flex: none; }
+.project-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #9aa0aa;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.project-state {
+  flex: none;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  border: 1px solid #6b7280;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #9aa0aa;
+}
+.project-state.state-connected { color: #34d399; border-color: #34d399; }
+.project-state.state-stopped { color: #9aa0aa; border-color: #6b7280; }
+
+.project-body { margin-top: 6px; }
+.project-meta { margin: 0; color: #9aa0aa; font-size: 11px; }
+ul.tab-list { margin: 6px 0; }
+.project-body button.revoke-server { margin-top: 6px; }

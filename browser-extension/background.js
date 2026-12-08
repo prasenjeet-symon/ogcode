@@ -1,17 +1,22 @@
 // ogweb — MV3 service worker.
 //
-// Connects to the ogcode server's browser bridge over WebSocket and executes
-// takeover ops (navigate / snapshot / content / click / type / key / scroll /
-// screenshot) on tabs the user has explicitly granted in the side panel.
+// Connects to THE local ogcode hub over one WebSocket and executes takeover
+// ops (navigate / snapshot / content / click / type / key / scroll /
+// screenshot) on tabs the user has explicitly granted to the project that
+// asked. The hub multiplexes every project server, so there is one socket, one
+// key and one reconnect loop for the whole machine.
 //
-// Wire contract: PROTOCOL.md — this file and the Go server mirror agree on it.
-// Defensive posture: nothing thrown here may kill the ws loop; every op is
-// answered with a result frame, always.
+// Wire contract: PROTOCOL.md — v2 on the hub leg, the unchanged v1 body on the
+// project leg the hub forwards. Defensive posture: nothing thrown here may
+// kill the ws loop; every op is answered with a result frame, always.
 "use strict";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+// The hub leg is protocol 2. The hello body forwarded to a project stays v1, so
+// PROTOCOL_VERSION is what a project server reads and must not change.
+const HUB_PROTOCOL_VERSION = 2;
 const PROTOCOL_VERSION = 1;
 const EXT_VERSION = chrome.runtime.getManifest().version;
 
@@ -44,56 +49,117 @@ const NOT_GRANTED_MSG = "is not granted for takeover";
 
 // chrome.storage.local keys (documented in README.md)
 const K_CAPTURE = "captureSettings"; // {enabled,max,network,console} for passive capture
-const K_ORIGIN = "serverOrigin";   // e.g. "http://localhost:7801"
-const K_TOKEN = "pairToken";       // hex token from the ogcode pair URL
-const K_GRANTED = "grantedTabs";   // array of granted tab ids
-const K_CONNECTED = "bgConnected"; // true after the user pressed Connect
-// "native" = credentials supplied by the ogcode app host (safe to refresh when
-// they stop working); "manual" = pasted by the user (never overwrite).
-const K_PAIR_MODE = "pairMode";
+const K_HUB = "hub";               // {origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}
+const K_GRANTS = "grants";         // {"<serverId>":[tabIds…]}
+
+// v1 storage, read once on the first boot after the upgrade only to remove it:
+// one paired project (origin + token) and a flat tab list. A flat grant names no
+// project, so it cannot be mapped onto a hub server — those grants are dropped
+// and the user re-ticks (documented in PROTOCOL.md).
+const K_V1_ORIGIN = "serverOrigin";
+const K_V1_TOKEN = "pairToken";
+const K_V1_MODE = "pairMode";
+const K_V1_GRANTED = "grantedTabs";
+const V1_KEYS = [K_V1_ORIGIN, K_V1_TOKEN, K_V1_MODE, K_V1_GRANTED];
 
 const NATIVE_HOST_NAME = "com.ogcode"; // native messaging host installed with the ogcode app
-const NATIVE_PAIR_TIMEOUT_MS = 5000;   // native pair attempt: one try, at most this long
-const NATIVE_PAIR_RETRY_MS = 5000;     // cooldown after a failed host attempt
-const CONNECT_FAILURES_BEFORE_ROTATE = 2; // try the next advertised server
-const CONNECT_FAILURES_BEFORE_REPAIR = 3; // refresh a native-supplied token
-const REPAIR_THROTTLE_MS = 60000;      // native re-pair attempt cooldown
+const NATIVE_HUB_TIMEOUT_MS = 8000;   // one hub request: the host may spawn the hub first
+const NATIVE_HUB_RETRY_MS = 5000;     // cooldown after a failed host attempt
+const CONNECT_FAILURES_BEFORE_REPAIR = 3; // then ask the host for a fresh port + key
+const REPAIR_THROTTLE_MS = 60000;      // native re-request cooldown
 const CONTENT_MAX_CHARS = 200000;      // hard ceiling for one browser_content read
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-let ws = null;                     // active WebSocket or null
-let wantConnected = false;         // user intent (survives transient drops)
+let ws = null;                     // the hub socket or null
+let wantConnected = true;          // hub mode has no user "off": always reconnect
 let backoffMs = BACKOFF_MIN_MS;
 let reconnectTimer = null;
 let connecting = false;  // in-flight connect construction (openSocket guard)
-let connectEpoch = 0;    // bumped by disconnect(): async pair attempts from older intents are void
+let connectEpoch = 0;    // bumped by repairHub(): host replies from older intents are void
 let pingTimer = null;
 let helloTimer = null;
+const helloPending = new Set();    // server ids awaiting a hello, "*" for every server
 let status = { state: "disconnected", detail: "" };
 
 let lastPongAt = 0; // heartbeat liveness: a pong must land within the deadline
 let connectFailures = 0; // handshakes that never opened since the last success
-let lastRepairAt = 0; // throttle for a native re-pair attempt
-let pairFallbacks = []; // further servers the host advertised, tried in order
+let lastRepairAt = 0; // throttle for a native hub re-request
+let hubConfig = null; // {origin,key,mode} the socket is (or will be) dialled with
+let hubPort = 0;      // the port the hub announces in hub_state (0 until it does)
+let hubVersion = "";  // the hub's own version, from hub_state
 
-let grantedIds = new Set();        // tab ids the user allow-listed
+let servers = new Map(); // serverId -> {server,project,dir,port,status,version,tabs}
+const greeted = new Set(); // server ids already greeted on the CURRENT socket
+
+let grants = new Map();           // serverId -> Set<tabId> the user allow-listed
 let captureSettings = null;       // sanitized captureSettings (lazy: see getCaptureSettings)
-let recentOps = [];               // last OP_LOG_MAX settled {at,op,tabId,ok,ms,error?}
+let recentOps = [];               // last OP_LOG_MAX settled {at,op,tabId,server,project,ok,ms,error?}
 let activeTabId = 0;              // tab the side panel marks as in use
 let activeClearTimer = null;
-const tabsCache = new Map();       // tabId -> {url, title} for hello bookkeeping
-const snapshots = new Map();       // tabId -> {refToSel: Map, refMeta: Map, url, at}
+const snapshots = new Map();       // "<server>:<tabId>" -> {refToSel: Map, refMeta: Map, url, at}
 const tabLocks = new Map();        // tabId -> promise tail, serialises debugger ops
 const watchedTabs = new Set();     // tabIds holding a persistent capture debugger session
 const attachAttempts = new Map();  // tabId -> unsettled attaches WE started (disambiguates "already attached": ours vs DevTools)
 const netRings = new Map();        // tabId -> capped network request entries (see capture)
-const orphanTabs = new Map();  // opened tabId -> the driven tab whose click opened it
+const orphanTabs = new Map();  // opened tabId -> {opener, server}: the driven click that opened it
 const consoleRings = new Map();    // tabId -> capped console entries (see capture)
 const dialogTabs = new Map();      // tabId -> {type,message,defaultPrompt,url} while a JS dialog is open
 const ringTimers = new Map();      // tabId -> pending capture-ring persistence timer
 const sessionFallback = new Map(); // storage.session stand-in when the API is absent (harness/old Chrome)
+
+// Grants are per hub server: {serverId: Set<tabId>}. The union is what a single
+// debugger watch and the toolbar badge need — Chrome has one session per tab.
+function grantsFor(serverId) {
+  const key = String(serverId || "");
+  let set = grants.get(key);
+  if (!set) { set = new Set(); grants.set(key, set); }
+  return set;
+}
+
+function grantsObject() {
+  const out = {};
+  for (const [server, set] of grants) {
+    if (set && set.size) out[server] = [...set].sort((a, b) => a - b);
+  }
+  return out;
+}
+
+function parseGrants(raw) {
+  const out = new Map();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [server, ids] of Object.entries(raw)) {
+    const set = toIdSet(ids);
+    if (server && set.size) out.set(String(server), set);
+  }
+  return out;
+}
+
+// Read-only lookup: a gate check for an unknown server must not add a set.
+function hasGrant(serverId, tabId) {
+  const set = grants.get(String(serverId || ""));
+  return !!set && set.has(tabId);
+}
+
+function grantedUnion() {
+  const out = new Set();
+  for (const set of grants.values()) for (const id of set) out.add(id);
+  return out;
+}
+
+// A tab stays watched while ANY server holds it; dialog tracking is per tab too.
+function anyGrant(tabId) {
+  for (const set of grants.values()) if (set.has(tabId)) return true;
+  return false;
+}
+
+function saveGrants() {
+  try {
+    chrome.storage.local.set({ [K_GRANTS]: grantsObject() },
+      () => { void chrome.runtime.lastError; });
+  } catch (e) { /* storage unavailable: the in-memory sets still apply */ }
+}
 
 // ---------------------------------------------------------------------------
 // Small utilities
@@ -129,6 +195,20 @@ function toIdSet(raw) {
 // ---------------------------------------------------------------------------
 function storageGet(keys) {
   return new Promise((resolve) => chrome.storage.local.get(keys, (rows) => resolve(rows || {})));
+}
+
+// chrome.storage.local.remove, guarded: the API is absent in some harnesses and
+// very old Chrome, and removing is never worth failing a boot over.
+function storageRemove(keys) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.storage.local || typeof chrome.storage.local.remove !== "function") {
+        resolve();
+        return;
+      }
+      chrome.storage.local.remove(keys, () => { void chrome.runtime.lastError; resolve(); });
+    } catch (e) { resolve(); }
+  });
 }
 
 // chrome.storage.session survives service-worker suspension but is absent on
@@ -330,51 +410,46 @@ function setStatus(state, detail) {
   broadcast({ type: "state", state: state, detail: status.detail, version: EXT_VERSION });
 }
 
-// The toolbar badge shows how many tabs the user has granted. Guarded: the
-// action API is absent in older workers and in some harnesses.
+// The toolbar badge counts DISTINCT tabs granted to any project: a tab shared by
+// two projects is still one tab. Guarded: the action API is absent in older
+// workers and in some harnesses.
 function updateBadge() {
   try {
     const a = chrome.action;
     if (!a || typeof a.setBadgeText !== "function") return;
-    a.setBadgeText({ text: grantedIds.size ? String(grantedIds.size) : "" });
+    const n = grantedUnion().size;
+    a.setBadgeText({ text: n ? String(n) : "" });
     if (typeof a.setBadgeBackgroundColor === "function") {
       a.setBadgeBackgroundColor({ color: "#ff5e1f" });
     }
   } catch (e) { /* no action API: nothing to update */ }
 }
 
-function grantedList() {
-  return [...grantedIds].sort((a, b) => a - b);
-}
-
 function broadcastGrants() {
   updateBadge();
-  broadcast({ type: "grants", granted: grantedList() });
+  broadcast({ type: "grants", grants: grantsObject() });
+}
+
+function serverList() {
+  return [...servers.values()].sort((a, b) => (a.dir || "").localeCompare(b.dir || ""));
+}
+
+function broadcastServers() {
+  broadcast({ type: "servers", servers: serverList() });
 }
 
 // ---------------------------------------------------------------------------
-// Native auto-pair (paste-free fallback). When no credentials are stored, the
-// extension asks the ogcode native messaging host (com.ogcode, installed with
-// the ogcode app) for a fresh pair token once, stores it exactly like the
-// manual paste path does, and lets the regular connect machinery take over.
-// Any failure (host missing, error reply, no reachable server, timeout) falls
-// back to the manual paste flow: no retry, no loop, and stored settings are
-// never overwritten.
+// Native host: {type:"hub"} -> {ok:true, port, key, version}
+// The host ensures the hub is running (reads ~/.ogcode/hub.json, spawns
+// `ogcode hub` when the health probe fails), so one request buys the current
+// port + key. No server list, no per-project token, nothing to rotate here.
 // ---------------------------------------------------------------------------
-
-// ws://127.0.0.1:7801/api/browser/bridge?token=x -> http://127.0.0.1:7801 —
-// the same shape the manual paste path stores: scheme swapped, host kept as-is.
-function originFromWsUrl(url) {
-  const m = /^(wss?):\/\/([^/?#]+)/i.exec(String(url || ""));
-  if (!m) return null;
-  return (m[1].toLowerCase() === "wss" ? "https:" : "http:") + "//" + m[2];
-}
 
 // One native messaging round trip: connect, send, await the first reply, then
-// disconnect from the port. Bounded by NATIVE_PAIR_TIMEOUT_MS so a hung host
-// cannot block the connect loop; chrome.runtime.lastError is read exactly
-// once (onDisconnect), like every other chrome.* wrapper above.
-function nativePairRequest(request) {
+// disconnect from the port. Bounded by NATIVE_HUB_TIMEOUT_MS so a hung host
+// cannot block the connect loop; chrome.runtime.lastError is read exactly once
+// (onDisconnect), like every other chrome.* wrapper above.
+function nativeHostRequest(request) {
   return new Promise((resolve, reject) => {
     let port = null;
     let timer = null;
@@ -387,8 +462,8 @@ function nativePairRequest(request) {
       if (err) reject(err); else resolve(reply);
     };
     timer = setTimeout(() => {
-      finish(new Error("ogcode native host did not answer within " + Math.round(NATIVE_PAIR_TIMEOUT_MS / 1000) + "s"));
-    }, NATIVE_PAIR_TIMEOUT_MS);
+      finish(new Error("ogcode native host did not answer within " + Math.round(NATIVE_HUB_TIMEOUT_MS / 1000) + "s"));
+    }, NATIVE_HUB_TIMEOUT_MS);
     try { port = chrome.runtime.connectNative(NATIVE_HOST_NAME); } catch (e) {
       finish(new Error("ogcode native host is not available: " + asMsg(e)));
       return;
@@ -399,128 +474,119 @@ function nativePairRequest(request) {
       finish(new Error("ogcode native host closed without a reply" + (err ? ": " + err.message : "")));
     });
     try { port.postMessage(request); } catch (e) {
-      finish(new Error("could not send the pair request: " + asMsg(e)));
+      finish(new Error("could not send the hub request: " + asMsg(e)));
     }
   });
+}
+
+// A usable stored/supplied hub: an http(s) origin and a non-empty key.
+function validHub(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const origin = typeof raw.origin === "string" ? raw.origin.trim() : "";
+  const key = typeof raw.key === "string" ? raw.key.trim() : "";
+  if (!origin || !key) return null;
+  let u;
+  try { u = new URL(origin); } catch (e) { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  return {
+    origin: origin.replace(/\/+$/, ""),
+    key: key,
+    mode: typeof raw.mode === "string" ? raw.mode : "",
+  };
 }
 
 // An attempt is memoised only while it is IN FLIGHT, so overlapping triggers
 // share one host launch. The memo is dropped when it settles: a single
-// transient failure used to poison the whole service-worker life. A cooldown
+// transient failure must not poison the whole service-worker life. A cooldown
 // after a failure keeps a reconnect storm from spawning the host repeatedly.
-let nativePairPromise = null;
-let nativePairRetryAt = 0;
+let nativeHubPromise = null;
+let nativeHubRetryAt = 0;
 
-function autoPairViaNativeHost() {
-  if (nativePairPromise) return nativePairPromise;
-  if (Date.now() < nativePairRetryAt) {
-    return Promise.resolve({ ok: false, cooling: true, error: "native auto-pair retry is cooling down" });
+function requestHubFromNativeHost() {
+  if (nativeHubPromise) return nativeHubPromise;
+  if (Date.now() < nativeHubRetryAt) {
+    return Promise.resolve({ ok: false, cooling: true, error: "the native hub request is cooling down" });
   }
-  nativePairPromise = (async () => {
-    let attempt;
+  nativeHubPromise = (async () => {
+    let reply;
     try {
-      attempt = await requestPairFromNativeHost();
+      reply = await nativeHostRequest({ type: "hub" });
     } catch (e) {
-      attempt = { ok: false, error: asMsg(e) };
+      reply = { ok: false, error: asMsg(e) };
     }
-    nativePairPromise = null;
-    if (!attempt.ok) nativePairRetryAt = Date.now() + NATIVE_PAIR_RETRY_MS;
-    return attempt;
+    nativeHubPromise = null;
+    if (!reply || typeof reply !== "object" || typeof reply.ok !== "boolean") {
+      reply = { ok: false, error: "ogcode native host sent an unrecognised hub reply" };
+    }
+    if (reply.ok === true) {
+      const port = Number(reply.port);
+      const key = typeof reply.key === "string" ? reply.key.trim() : "";
+      if (!Number.isInteger(port) || port <= 0 || port > 65535 || !key) {
+        reply = { ok: false, error: "ogcode native host sent an unusable hub reply" };
+      } else {
+        reply = {
+          ok: true,
+          hub: { origin: "http://127.0.0.1:" + port, key: key, mode: "native" },
+          version: typeof reply.version === "string" ? reply.version : "",
+        };
+      }
+    }
+    if (!reply.ok) nativeHubRetryAt = Date.now() + NATIVE_HUB_RETRY_MS;
+    return reply;
   })();
-  return nativePairPromise;
+  return nativeHubPromise;
 }
 
-// One host round trip -> every usable server the host advertised, in order.
-// A malformed first entry must not hide the healthy ones behind it, so the
-// whole list is validated instead of trusting servers[0].
-async function requestPairFromNativeHost() {
-  let reply;
-  try {
-    reply = await nativePairRequest({ type: "pair" });
-  } catch (e) {
-    return { ok: false, error: asMsg(e) };
-  }
-  if (!reply || typeof reply !== "object" || typeof reply.ok !== "boolean") {
-    return { ok: false, error: "ogcode native host sent an unrecognised pair reply" };
-  }
-  if (reply.ok !== true) {
-    return { ok: false, error: reply.error ? safeSnippet(reply.error) : "ogcode native host refused the pair request" };
-  }
-  const servers = Array.isArray(reply.servers) ? reply.servers : [];
-  const candidates = [];
-  for (const server of servers) {
-    if (!server || typeof server.token !== "string" || !server.token) continue;
-    const origin = originFromWsUrl(server.url);
-    if (!origin) continue;
-    candidates.push({ origin: origin, token: server.token });
-  }
-  if (candidates.length === 0) {
-    return { ok: false, error: servers.length === 0 ? "no running ogcode server found" : "ogcode native host offered no usable pair token" };
-  }
-  return { ok: true, candidates: candidates };
-}
-
-// Paste-free pairing driver: used at worker start (nothing stored) and from
-// openSocket when a connect intent finds the stored credentials missing. On
-// success it writes the same keys a manual Connect press writes and re-enters
-// connect(); on any failure it settles into the manual paste flow untouched.
-async function autoPairThenConnect(opts) {
-  const deferConnect = !!(opts && opts.deferConnect);
-  const epoch = connectEpoch; // a Disconnect after this point must void the attempt
-  if (!nativePairPromise && Date.now() >= nativePairRetryAt) {
+// The stored hub, or one native host request that also ensures the hub is up.
+// The reply is discarded when a Re-pair bumped the epoch while the host was
+// thinking, so a stale reply can neither resurrect the old hub nor overwrite
+// the new one.
+async function loadHubConfig() {
+  let rows;
+  try { rows = await storageGet([K_HUB]); } catch (e) { rows = {}; }
+  const stored = validHub(rows[K_HUB]);
+  if (stored) { hubConfig = stored; return stored; }
+  const epoch = connectEpoch;
+  if (!nativeHubPromise && Date.now() >= nativeHubRetryAt) {
     setStatus("connecting", "via the ogcode app"); // the native attempt is in flight
   }
-  const pair = await autoPairViaNativeHost();
-  if (connectEpoch !== epoch) {
-    // The user disconnected while the pair attempt was in flight: the
-    // completed attempt must not rewrite K_CONNECTED or reopen a socket.
-    return;
+  const reply = await requestHubFromNativeHost();
+  if (connectEpoch !== epoch) return null; // a Re-pair landed while the host thought
+  if (!reply.ok) {
+    if (!reply.cooling) console.warn("[ogcode] native hub request unavailable:", reply.error);
+    setStatus("unconfigured", "no ogcode app — open the ogcode app once");
+    return null;
   }
-  if (!pair.ok) {
-    if (!pair.cooling) console.warn("[ogcode] native auto-pair unavailable:", pair.error);
-    wantConnected = false;
-    setStatus("unconfigured", "no ogcode app — paste token to pair");
-    return;
-  }
-  storePairedServer(pair.candidates[0], pair.candidates.slice(1), epoch, !deferConnect);
+  hubConfig = reply.hub;
+  if (reply.version) hubVersion = reply.version;
+  try {
+    chrome.storage.local.set({ [K_HUB]: reply.hub }, () => { void chrome.runtime.lastError; });
+  } catch (e) { /* the in-memory config still connects */ }
+  return hubConfig;
 }
 
-// Persist a native-supplied server as the pair target and keep the ones
-// behind it for a rotation if this one never opens. dial=false leaves the
-// caller to open the socket (openSocket pairs while it holds the connecting
-// guard, so a nested connect() from here would be refused).
-function storePairedServer(server, rest, epoch, dial) {
-  pairFallbacks = rest || [];
-  chrome.storage.local.set({
-    [K_ORIGIN]: server.origin,
-    [K_TOKEN]: server.token,
-    [K_PAIR_MODE]: "native",
-    [K_CONNECTED]: true,
-  }, () => {
-    void chrome.runtime.lastError;
-    if (typeof epoch === "number" && connectEpoch !== epoch) return; // a Disconnect landed during the write
-    if (dial === false) return; // the caller is already constructing the socket
-    connect(); // like a manual Connect press: settings land, socket opens
-  });
-}
-
-// ---------------------------------------------------------------------------
-// WebSocket lifecycle
-// ---------------------------------------------------------------------------
-function buildWsUrl(origin, token) {
+// One socket, one credential: ws(s)://<hub host>/api/hub?key=<key>.
+function buildHubUrl(hub) {
   let u;
-  try { u = new URL(origin); } catch (e) { return null; }
+  try { u = new URL(hub.origin); } catch (e) { return null; }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  // host kept as-is (spec): the substring between the scheme and the first /?#.
-  // URL.parse canonicalises it (dropping :443), so copy it verbatim instead.
-  const m = /^[a-z][a-z\d+.-]*:\/\/([^/?#]+)/i.exec(String(origin));
-  const host = m && m[1] ? m[1] : u.host;
-  if (!host) return null;
+  // host kept as-is: URL.parse canonicalises it (dropping :443), so copy the
+  // substring between the scheme and the first /?# verbatim instead.
+  const m = /^[a-z][a-z\d+.-]*:\/\/([^/?#]+)/i.exec(String(hub.origin));
+  const host = (m && m[1]) || u.host;
+  if (!host || !hub.key) return null;
   const scheme = u.protocol === "https:" ? "wss:" : "ws:";
-  const query = token ? "?token=" + encodeURIComponent(token) : "";
-  return scheme + "//" + host + "/api/browser/bridge" + query;
+  return scheme + "//" + host + "/api/hub?key=" + encodeURIComponent(hub.key);
 }
 
+function hubLabel(hub) {
+  const m = /:\/\/([^/?#]+)/.exec(String((hub && hub.origin) || ""));
+  return "hub " + (m ? m[1] : "?");
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket lifecycle — ONE socket to the hub, for every project.
+// ---------------------------------------------------------------------------
 function connect() {
   wantConnected = true;
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
@@ -529,32 +595,10 @@ function connect() {
   void openSocket();
 }
 
-function disconnect() {
-  wantConnected = false;
-  connectEpoch++; // async pair attempts begun before this must not resurrect the bridge
-  syncConnectAlarm(); // nothing is pending on the connect front any more
-  clearTimeout(reconnectTimer);
-  reconnectTimer = null;
-  const sock = ws;
-  ws = null;
-  stopHeartbeat();
-  if (sock && (sock.readyState === 0 || sock.readyState === 1)) {
-    try { sock.close(); } catch (e) { /* already gone */ }
-  }
-  if (status.state !== "unconfigured") setStatus("disconnected", "");
-}
-
-// Auto (re)connect after a service worker restart if the user had connected;
-// with nothing stored, offer a paste-free pair via the native messaging host.
-async function selfHealConnect() {
-  try {
-    const rows = await storageGet([K_ORIGIN, K_TOKEN, K_CONNECTED]);
-    if (rows[K_ORIGIN] && rows[K_TOKEN] && rows[K_CONNECTED]) {
-      if (!ws || (ws.readyState !== 0 && ws.readyState !== 1)) connect();
-    } else if (!rows[K_ORIGIN] || !rows[K_TOKEN]) {
-      void autoPairThenConnect();
-    }
-  } catch (e) { /* settings not readable: stay put */ }
+// Auto (re)connect after a service worker restart. Hub mode has no user
+// "Connect" toggle to consult: a stored hub (or the native host) is the intent.
+function selfHealConnect() {
+  connect();
 }
 
 async function openSocket() {
@@ -563,54 +607,43 @@ async function openSocket() {
   if (connecting) {
     // Another construction is already in flight (boot, onStartup, a racing
     // storage change, the reconnect timer): it owns the socket — building a
-    // second one would have this call's socket overwrite `ws` while the
-    // first leaks open.
+    // second one would have this call's socket overwrite `ws` while the first
+    // leaks open.
     return;
   }
   connecting = true;
   try {
-    const rows = await storageGet([K_ORIGIN, K_TOKEN]);
-    // A concurrent connect (e.g. the storage-change listener and the panel's
-    // connect message) resolves its settings read first; lose that race quietly
-    // instead of opening a second socket that would leak. The same read window
-    // can also carry the user's Disconnect: intent is re-checked after every
-    // await on this path.
+    const hub = await loadHubConfig();
+    // The settings read and the host round trip both await: a concurrent
+    // construction may have won, and a Re-pair may have voided this intent.
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
     if (!wantConnected) return;
-    let origin = rows[K_ORIGIN] || "";
-    let token = rows[K_TOKEN] || "";
-    if (!origin || !token) {
-      // No (complete) stored credentials: one native auto-pair attempt, then
-      // the manual paste flow. The pair persists the credentials WITHOUT
-      // dialing — this construction still holds the `connecting` guard, so a
-      // nested connect() would be refused — and we read them back below.
-      await autoPairThenConnect({ deferConnect: true });
-      if (!wantConnected) return;
-      const fresh = await storageGet([K_ORIGIN, K_TOKEN]);
-      origin = fresh[K_ORIGIN] || "";
-      token = fresh[K_TOKEN] || "";
-      if (!origin || !token) return;
-    }
-    const url = buildWsUrl(origin, token);
-    if (!url) {
-      wantConnected = false;
-      setStatus("error", "invalid server origin: " + origin);
+    if (!hub) {
+      // No hub config (the host failed or is cooling down). Keep asking on the
+      // backoff cadence instead of stalling until an unrelated event wakes the
+      // worker: the ogcode app may have just been started.
+      scheduleHubRetry();
       return;
     }
-
-    setStatus("connecting", origin);
+    const url = buildHubUrl(hub);
+    if (!url) {
+      setStatus("error", "invalid hub origin: " + hub.origin);
+      return;
+    }
+    hubConfig = hub;
+    setStatus("connecting", hubLabel(hub));
     let opened = false;
     let sock;
     try { sock = new WebSocket(url); } catch (e) {
-      scheduleReconnect("socket open failed: " + asMsg(e));
+      scheduleReconnect("hub socket open failed: " + asMsg(e));
       return;
     }
     ws = sock;
 
     sock.onopen = () => {
       if (ws !== sock || !wantConnected) {
-        // A Disconnect was requested while the open was in flight (or another
-        // construction replaced this socket): never mark connected over it.
+        // A Re-pair replaced this socket while the open was in flight: never
+        // mark connected over it.
         if (ws === sock) ws = null;
         try { sock.close(); } catch (closeErr) { /* already going */ }
         syncConnectAlarm();
@@ -619,27 +652,33 @@ async function openSocket() {
       backoffMs = BACKOFF_MIN_MS;
       opened = true;
       connectFailures = 0;
-      pairFallbacks = []; // the advertised server works: nothing left to rotate to
+      greeted.clear();
+      helloPending.clear();
       startHeartbeat();
-      setStatus("connected", origin);
+      setStatus("connected", hubLabel(hub));
       syncConnectAlarm(); // the open socket keeps the worker alive: drop the alarm
-      void sendHelloNow();
+      // The hub answers with hub_state; the per-server hellos follow from it.
     };
     sock.onmessage = (ev) => onWsMessage(ev);
     sock.onerror = () => { /* onclose follows */ };
     sock.onclose = async () => {
       const current = ws === sock;
       if (current) ws = null;
+      greeted.clear();
+      helloPending.clear();
       stopHeartbeat();
-      if (current && !opened) {
-        // The handshake never completed. A rotated pair token is rejected
-        // before "open", which looks exactly like this — count it and let the
-        // recovery path try the next advertised server or refresh the pair.
-        connectFailures++;
-        if (await maybeRecoverPairing()) return; // it stored new credentials and dialed
+      if (current) {
+        servers.clear(); // cards come from the hub: a dead socket holds no state
+        broadcastServers();
       }
-      if (wantConnected) scheduleReconnect("connection lost");
-      else if (status.state !== "unconfigured") setStatus("disconnected", "");
+      if (current && !opened) {
+        // The handshake never completed: the hub is down, on another port, or
+        // the key rotated. Count it and let the recovery path ask the host.
+        connectFailures++;
+        if (await refreshHubAfterFailures()) return; // it stored a new config and dialled
+      }
+      if (wantConnected) scheduleReconnect("hub unreachable");
+      else setStatus("disconnected", "");
     };
   } finally {
     connecting = false;
@@ -656,37 +695,37 @@ function scheduleReconnect(reason) {
   syncConnectAlarm(); // no open socket keeps this worker alive: the alarm takes over
 }
 
-// A handshake that never opens has two recoverable causes: another running
-// ogcode on the same machine (the host lists them all), or a pair token the
-// server rotated since it was stored. Rotate servers first; if the host
-// supplied the stored credentials, ask it for a fresh token (throttled). A
-// manually pasted token is never overwritten.
-async function maybeRecoverPairing() {
+// A silent retry for the no-hub-config path: same backoff + alarm as a dropped
+// socket, but the status line keeps saying WHY there is no hub.
+function scheduleHubRetry() {
+  if (!wantConnected || reconnectTimer) return;
+  const delay = computeBackoff(backoffMs);
+  backoffMs = Math.min(backoffMs * 2, BACKOFF_MAX_MS);
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; void openSocket(); }, delay);
+  syncConnectAlarm();
+}
+
+// A hub that keeps refusing the handshake is down, moved, or holding a rotated
+// key. After a few failures (throttled) ask the host again — it ensures the hub
+// is up and hands out the current port + key — and dial the fresh config.
+async function refreshHubAfterFailures() {
   if (!wantConnected) return false;
-  const epoch = connectEpoch; // a Disconnect after this point wins every later step
-  if (connectFailures < CONNECT_FAILURES_BEFORE_ROTATE) return false;
-  if (pairFallbacks.length > 0) {
-    connectFailures = 0;
-    const next = pairFallbacks.shift();
-    console.warn("[ogcode] bridge did not open; trying the next server the ogcode app listed");
-    storePairedServer(next, pairFallbacks, epoch);
-    return true;
-  }
   if (connectFailures < CONNECT_FAILURES_BEFORE_REPAIR) return false;
   if (Date.now() - lastRepairAt < REPAIR_THROTTLE_MS) return false;
-  let rows;
-  try { rows = await storageGet([K_PAIR_MODE]); } catch (e) { return false; }
-  if (!wantConnected || connectEpoch !== epoch) return false;
-  if (rows[K_PAIR_MODE] !== "native") return false; // never rewrite a user-pasted token
   lastRepairAt = Date.now();
   connectFailures = 0;
-  nativePairPromise = null; // a memoised failure must not block the refresh
-  nativePairRetryAt = 0;
-  const pair = await autoPairViaNativeHost();
+  nativeHubPromise = null; // a memoised failure must not block the refresh
+  nativeHubRetryAt = 0;
+  const epoch = connectEpoch; // a Re-pair after this point wins every later step
+  const reply = await requestHubFromNativeHost();
   if (!wantConnected || connectEpoch !== epoch) return false;
-  if (!pair.ok) return false; // keep the stored credentials; the backoff loop continues
-  console.warn("[ogcode] refreshing the pair token from the ogcode app");
-  storePairedServer(pair.candidates[0], pair.candidates.slice(1), epoch);
+  if (!reply.ok) return false; // keep the stored hub; the backoff loop continues
+  console.warn("[ogcode] asking the ogcode app for the hub port + key again");
+  hubConfig = reply.hub;
+  try {
+    chrome.storage.local.set({ [K_HUB]: reply.hub }, () => { void chrome.runtime.lastError; });
+  } catch (e) { /* the in-memory config is enough */ }
+  connect();
   return true;
 }
 
@@ -776,42 +815,88 @@ function sendJson(obj) {
 }
 
 // ---------------------------------------------------------------------------
-// Server messages
+// Hub messages
 // ---------------------------------------------------------------------------
 function onWsMessage(ev) {
   if (typeof ev.data !== "string") return; // binary frames are ignored
   let msg;
   try { msg = JSON.parse(ev.data); } catch (e) {
-    console.warn("[ogcode] bridge sent a non-JSON frame; ignored:", safeSnippet(ev.data));
+    console.warn("[ogcode] hub sent a non-JSON frame; ignored:", safeSnippet(ev.data));
     return;
   }
   try {
-    if (msg && msg.type === "pong") { lastPongAt = Date.now(); return; } // heartbeat ack
-    if (msg && typeof msg.id === "string" && typeof msg.op === "string") {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "pong") { lastPongAt = Date.now(); return; } // heartbeat ack
+    if (msg.type === "ping") { sendJson({ type: "pong" }); return; } // the hub's heartbeat
+    if (msg.type === "hub_state") { applyHubState(msg); return; }
+    if (msg.type === "hello" || msg.type === "result") {
+      console.warn("[ogcode] the hub sent a project-leg frame; ignored:", msg.type);
+      return;
+    }
+    if (typeof msg.id === "string" && typeof msg.op === "string") {
       void runOp(msg);
       return;
     }
-    console.warn("[ogcode] unrecognized bridge frame; ignored:", safeSnippet(ev.data));
+    console.warn("[ogcode] unrecognized hub frame; ignored:", safeSnippet(ev.data));
   } catch (e) {
     console.warn("[ogcode] message handling error:", asMsg(e));
   }
 }
 
-async function runOp(op) {
-  const id = op.id;
-  try {
-    const data = await executeOp(op);
-    sendResult(id, true, data);
-  } catch (e) {
-    sendResult(id, false, undefined, asMsg(e));
+// The hub owns the project links; hub_state is the whole server list, sent on
+// connect and on every change. Replacing the map keeps a stopped project's
+// card (and its grants) while dropping the ones the hub no longer knows, and
+// greets every connected server we have not greeted yet on this socket.
+function applyHubState(msg) {
+  const list = Array.isArray(msg.servers) ? msg.servers : [];
+  const next = new Map();
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = typeof raw.server === "string" ? raw.server : "";
+    if (!id) continue;
+    next.set(id, {
+      server: id,
+      project: typeof raw.project === "string" ? raw.project : "",
+      dir: typeof raw.dir === "string" ? raw.dir : "",
+      port: Number(raw.port) || 0,
+      status: raw.status === "connected" ? "connected" : "stopped",
+      version: typeof raw.version === "string" ? raw.version : "",
+      tabs: Array.isArray(raw.tabs) ? raw.tabs : [],
+    });
+  }
+  servers = next;
+  if (typeof msg.version === "string" && msg.version) hubVersion = msg.version;
+  const port = Number(msg.port);
+  if (Number.isInteger(port) && port > 0) hubPort = port;
+  for (const id of [...greeted]) {
+    const info = servers.get(id);
+    if (!info || info.status !== "connected") greeted.delete(id);
+  }
+  broadcastServers();
+  for (const [id, info] of servers) {
+    if (info.status === "connected" && !greeted.has(id)) void sendHelloFor(id);
   }
 }
 
-function sendResult(id, ok, data, error) {
-  const msg = ok ? { type: "result", id: id, ok: true } : { type: "result", id: id, ok: false, error: error || "unknown error" };
-  if (ok && data !== undefined) msg.data = data;
+async function runOp(op) {
+  const id = op.id;
+  const server = typeof op.server === "string" ? op.server : "";
+  try {
+    const data = await executeOp(op);
+    sendResult(server, id, true, data);
+  } catch (e) {
+    sendResult(server, id, false, undefined, asMsg(e));
+  }
+}
+
+// Results carry the server tag the hub put on the op; the hub verifies it and
+// restores the original project op id. The received id is opaque: echo it.
+function sendResult(server, id, ok, data, error) {
+  const msg = { type: "result", server: server, id: id, ok: ok === true };
+  if (ok) { if (data !== undefined) msg.data = data; }
+  else msg.error = error || "unknown error";
   if (!sendJson(msg)) {
-    console.warn("[ogcode] could not deliver result for", id, "— socket not open");
+    console.warn("[ogcode] could not deliver result for", id, "— hub socket not open");
   }
 }
 
@@ -845,7 +930,9 @@ async function hydrateRecentOps() {
 }
 
 // One settled op -> one memory entry, the session copy, and a panel broadcast.
-function recordOp(opName, tabId, ok, ms, error) {
+// The entry names the hub server and its project, so the panel's log can show
+// which project asked even after that project stopped.
+function recordOp(server, opName, tabId, ok, ms, error) {
   const entry = {
     at: Date.now(),
     op: opName || "?",
@@ -853,6 +940,9 @@ function recordOp(opName, tabId, ok, ms, error) {
     ok: ok === true,
     ms: Math.max(0, Math.round(Number(ms) || 0)),
   };
+  if (server) entry.server = String(server);
+  const info = server ? servers.get(String(server)) : null;
+  if (info && info.project) entry.project = info.project;
   if (error) entry.error = String(error);
   recentOps.push(entry);
   while (recentOps.length > OP_LOG_MAX) recentOps.shift();
@@ -861,15 +951,16 @@ function recordOp(opName, tabId, ok, ms, error) {
 }
 
 async function executeOp(op) {
+  const server = op && typeof op === "object" && typeof op.server === "string" ? op.server : "";
   const opName = op && typeof op === "object" && typeof op.op === "string" ? op.op : "";
   const tabId = op && typeof op === "object" && typeof op.tab === "number" ? op.tab : 0;
   const started = Date.now();
   try {
     const data = await executeOpInner(op);
-    recordOp(opName, tabId, true, Date.now() - started);
+    recordOp(server, opName, tabId, true, Date.now() - started);
     return data;
   } catch (e) {
-    recordOp(opName, tabId, false, Date.now() - started, asMsg(e));
+    recordOp(server, opName, tabId, false, Date.now() - started, asMsg(e));
     throw e;
   } finally {
     scheduleActiveClear();
@@ -878,21 +969,27 @@ async function executeOp(op) {
 
 async function executeOpInner(op) {
   if (!op || typeof op !== "object") throw new Error("malformed op frame");
+  // The hub tags every op with the server that sent it; the grant gate below
+  // checks ONLY that server's set, so project A's tick can never drive a tab
+  // on project B's behalf.
+  const server = typeof op.server === "string" ? op.server : "";
+  if (!server) throw new Error("op is missing a hub server tag");
   const args = op.args && typeof op.args === "object" ? op.args : {};
   const run = OP_HANDLERS[op.op];
   if (!run) throw new Error("unknown op: " + JSON.stringify(op.op));
   const tab = op.tab;
   if (op.op === "navigate" && args.newTab === true && typeof tab !== "number") {
-    return run(0, args, null); // acts on no existing tab
+    return run(0, args, null, server); // acts on no existing tab
   }
   if (typeof tab !== "number" || !Number.isInteger(tab) || tab <= 0) {
     throw new Error("op is missing a numeric tab id");
   }
   // The one ungranted exception: a driven click may close the orphan tab it
-  // opened. No other action runs on an ungranted tab, and no debugger watch
-  // is armed for one.
-  const orphanClose = op.op === "tab" && args.action === "close" && orphanTabs.has(tab);
-  const granted = grantedIds.has(tab);
+  // opened — the same server's click, not another project's. No other action
+  // runs on an ungranted tab, and no debugger watch is armed for one.
+  const orphan = orphanTabs.get(tab);
+  const orphanClose = op.op === "tab" && args.action === "close" && !!orphan && orphan.server === server;
+  const granted = hasGrant(server, tab);
   if (!granted && !orphanClose) {
     throw new Error("tab " + tab + " " + NOT_GRANTED_MSG);
   }
@@ -911,8 +1008,8 @@ async function executeOpInner(op) {
   // opened the dialog is itself still awaiting its input dispatch and holds
   // the lock until the dialog is answered — this op is the only one that can
   // answer it, so queueing it behind that lock deadlocks the tab.
-  if (op.op === "dialog") return run(tab, args, tabInfo);
-  return withTabLock(tab, () => run(tab, args, tabInfo));
+  if (op.op === "dialog") return run(tab, args, tabInfo, server);
+  return withTabLock(tab, () => run(tab, args, tabInfo, server));
 }
 
 function withTabLock(tabId, fn) {
@@ -1047,11 +1144,12 @@ function dropWatch(tabId) {
   deleteCaptureRing(tabId);
 }
 
-// Release every watch whose tab left the granted set (side-panel tick on the
-// K_GRANTED storage write). Re-granting re-arms naturally via ensureWatch.
+// Release every watch whose tab left every server's granted set (a side-panel
+// tick or a Revoke). Re-granting re-arms naturally via ensureWatch; a tab still
+// held by another project keeps its capture session.
 function pruneWatches() {
   for (const tabId of [...watchedTabs]) {
-    if (!grantedIds.has(tabId)) dropWatch(tabId);
+    if (!anyGrant(tabId)) dropWatch(tabId);
   }
 }
 
@@ -1220,7 +1318,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     // Dialogs are tracked on EVERY granted tab, watched or per-op attached:
     // the gate in executeOp must see one opened by a session that has ended.
     if (name === "Page.javascriptDialogOpening") {
-      if (!grantedIds.has(tabId)) return;
+      if (!anyGrant(tabId)) return;
       const p = params || {};
       dialogTabs.set(tabId, {
         type: String(p.type || "dialog"),
@@ -1234,7 +1332,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       dialogTabs.delete(tabId);
       return;
     }
-    if (!watchedTabs.has(tabId) || !grantedIds.has(tabId)) return;
+    if (!watchedTabs.has(tabId) || !anyGrant(tabId)) return;
     captureEvent(tabId, name, params || {});
   } catch (e) { /* capture errors never throw */ }
 });
@@ -2004,23 +2102,32 @@ function viewportCenterExpression() {
 // Op implementations. Each receives (tabId, args, tabInfo) and returns the
 // result `data` object, or throws an Error whose message becomes `error`.
 // ---------------------------------------------------------------------------
-// grantTab marks a tab the extension itself created as agent-controlled: the
-// same bookkeeping as a side-panel tick, persisted so the grant survives a
-// service-worker restart, with a hello scheduled so the server's status
-// shows the tab. The storage.onChanged listener below re-derives grantedIds
-// from the written value; this context receives that event too, so the set
-// stays identical.
-function grantTab(tabId) {
-  grantedIds.add(tabId);
-  chrome.storage.local.set(
-    { [K_GRANTED]: grantedList() },
-    () => { void chrome.runtime.lastError; }
-  );
-  broadcastGrants();
-  scheduleHello(); // granted flags changed -> tell the server
+// Snapshots are namespaced per hub server: a ref from project A must never
+// resolve inside project B's tab.
+function snapKey(server, tabId) {
+  return String(server || "") + ":" + tabId;
 }
 
-async function opNavigate(tab, args, tabInfo) {
+function dropSnapshotsForTab(tabId) {
+  const suffix = ":" + tabId;
+  for (const key of [...snapshots.keys()]) {
+    if (key.endsWith(suffix)) snapshots.delete(key);
+  }
+}
+
+// grantTabFor marks a tab the extension itself created as agent-controlled for
+// the ONE server that asked for it: the same bookkeeping as a side-panel tick,
+// persisted so the grant survives a service-worker restart, with a hello
+// scheduled so that project's status shows the tab.
+function grantTabFor(server, tabId) {
+  if (!server || typeof tabId !== "number" || tabId <= 0) return;
+  grantsFor(server).add(tabId);
+  saveGrants();
+  broadcastGrants();
+  scheduleHello(server); // granted flags changed -> tell that server
+}
+
+async function opNavigate(tab, args, tabInfo, server) {
   const url = requireString(args.url, "navigate requires args.url");
   let parsed;
   try { parsed = new URL(url); } catch (e) { throw new Error("invalid url: " + url); }
@@ -2032,8 +2139,8 @@ async function opNavigate(tab, args, tabInfo) {
       throw new Error("specify tab or newTab, not both");
     }
     const created = await tabsCreate({ url: url });
-    grantTab(created.id); // the tab ogcode opened is ogcode's to drive
-    snapshots.delete(created.id);
+    grantTabFor(server, created.id); // the tab THIS project opened is its to drive
+    snapshots.delete(snapKey(server, created.id));
     await ensureWatch(created.id); // capture starts with the created tab's first load
     await waitForTabLoaded(created.id, LOAD_TIMEOUT_MS, ""); // a fresh tab: any complete document is the new one
     const fin = await tabsGet(created.id);
@@ -2042,15 +2149,16 @@ async function opNavigate(tab, args, tabInfo) {
   const beforeUrl = (tabInfo && tabInfo.url) || "";
   await ensureWatch(tab); // armed before the navigation so this load is captured
   await tabsUpdate(tab, { url: url });
-  snapshots.delete(tab);
+  snapshots.delete(snapKey(server, tab));
   await waitForTabLoaded(tab, LOAD_TIMEOUT_MS, beforeUrl);
   const fin = await tabsGet(tab);
   return { tabId: tab, url: (fin && fin.url) || url, title: (fin && fin.title) || "" };
 }
 
 // Tab lifecycle: close | reload | back | forward. The grant gate in executeOp
-// applies, except that an orphan a driven click opened may be closed.
-async function opTab(tab, args) {
+// applies, except that an orphan a driven click opened may be closed — and only
+// by the server whose click opened it.
+async function opTab(tab, args, tabInfo, server) {
   const action = typeof args.action === "string" ? args.action : String(args.action);
   if (action !== "close" && action !== "reload" && action !== "back" && action !== "forward") {
     throw new Error("unsupported tab action: " + action +
@@ -2059,20 +2167,20 @@ async function opTab(tab, args) {
   if (action === "close") {
     await tabsRemove(tab);
     orphanTabs.delete(tab);
-    snapshots.delete(tab);
+    snapshots.delete(snapKey(server, tab));
     return { tabId: tab, action: "close", closed: true };
   }
   if (action === "reload") {
     await tabsReload(tab);
-    snapshots.delete(tab); // the document about to load invalidates the ref map
+    snapshots.delete(snapKey(server, tab)); // the document about to load invalidates the ref map
     return { tabId: tab, action: "reload", reloaded: true };
   }
   await tabsHistory(tab, action);
-  snapshots.delete(tab);
+  snapshots.delete(snapKey(server, tab));
   return { tabId: tab, action: action, moved: true };
 }
 
-async function opSnapshot(tab, args) {
+async function opSnapshot(tab, args, tabInfo, server) {
   const a = args || {};
   const query = typeof a.query === "string" ? a.query : "";
   const limit = Number.isInteger(a.limit) && a.limit > 0 ? a.limit : 0;
@@ -2135,7 +2243,7 @@ async function opSnapshot(tab, args) {
         });
       }
     }
-    snapshots.set(tab, { refToSel: refToSel, refMeta: refMeta, url: parsed.url || "", at: Date.now() });
+    snapshots.set(snapKey(server, tab), { refToSel: refToSel, refMeta: refMeta, url: parsed.url || "", at: Date.now() });
     if (parsed && typeof parsed === "object" && parsed.viewport && typeof parsed.viewport === "object") {
       if (typeof parsed.viewport.dpr !== "number" || !isFinite(parsed.viewport.dpr)) {
         parsed.viewport.dpr = emu ? emu.dpr : 1;
@@ -2168,17 +2276,16 @@ async function opContent(tab, args) {
 }
 
 // args {ref} | {selector} -> selector string, plus `meta` for refs (the
-// snapshot's stored tag/text for that ref; null for direct selectors) so ops
-// can drift-gate against what the snapshot saw. Throws STALE_MSG when a ref
-// cannot be resolved to an element.
-function resolveSelector(tabId, args) {
-  const direct = typeof args.selector === "string" && args.selector ? args.selector : null;
+// snapshot's tag/text, used by the aim drift gate). Snapshots are per hub
+// server, so another project's ref can never resolve here.
+function resolveSelector(tabId, args, server) {
+  const direct = args && typeof args.selector === "string" && args.selector ? args.selector : "";
   if (direct) return { selector: direct, fromRef: false, meta: null };
   const ref = args.ref;
   if (typeof ref !== "number" && !(typeof ref === "string" && /^\d+$/.test(ref))) {
     throw new Error("op args must include ref or selector");
   }
-  const snap = snapshots.get(tabId);
+  const snap = snapshots.get(snapKey(server, tabId));
   if (!snap || !snap.refToSel) throw new Error(STALE_MSG);
   const num = typeof ref === "string" ? Number(ref) : ref;
   const sel = snap.refToSel.get(num);
@@ -2189,9 +2296,9 @@ function resolveSelector(tabId, args) {
 
 // When the op used a ref from a snapshot, refuse if the page has navigated
 // since (the ref map may point somewhere else now).
-async function assertSnapshotFresh(tabId, fromRef) {
+async function assertSnapshotFresh(tabId, fromRef, server) {
   if (!fromRef) return;
-  const snap = snapshots.get(tabId);
+  const snap = snapshots.get(snapKey(server, tabId));
   if (!snap || !snap.url) throw new Error(STALE_MSG);
   const t = await tabsGet(tabId);
   if (t && t.url && t.url !== snap.url) throw new Error(STALE_MSG);
@@ -2250,10 +2357,10 @@ function parseClickOptions(args) {
   return { button: rawButton, clicks: clicks, modifiers: mods.mask };
 }
 
-async function opClick(tab, args) {
+async function opClick(tab, args, tabInfo, server) {
   const pointer = parseClickOptions(args || {});
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const aim = await aimPoint(tab, r, true); // click is the only op that reads the signature
     const preUrl = aim.url || "";
@@ -2270,12 +2377,13 @@ async function opClick(tab, args) {
     const afterTabs = await tabIdSet();
     const opened = [];
     if (beforeTabs && afterTabs) {
-      for (const id of afterTabs) if (!beforeTabs.has(id) && !grantedIds.has(id)) opened.push(id);
+      const grantedNow = grantedUnion();
+      for (const id of afterTabs) if (!beforeTabs.has(id) && !grantedNow.has(id)) opened.push(id);
     }
     opened.sort((a, b) => a - b);
     // Remember the orphan so the click's own tab may close it, but do NOT
     // grant it: only the user widens the allowlist (side panel tick).
-    for (const id of opened) orphanTabs.set(id, tab);
+    for (const id of opened) orphanTabs.set(id, { opener: tab, server: server });
     return {
       tabId: tab,
       x: aim.x,
@@ -2294,9 +2402,9 @@ async function opClick(tab, args) {
 // Measure-only aim: the same resolution, drift gate, scroll-into-view and
 // hit-test as click, but no input is dispatched. The CTA path measures with
 // this and only clicks when it means to.
-async function opRect(tab, args) {
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+async function opRect(tab, args, tabInfo, server) {
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const aim = await aimPoint(tab, r);
     return {
@@ -2314,9 +2422,9 @@ async function opRect(tab, args) {
 
 // Hover: the rect path's resolution/aim (drift gate, scroll only when needed,
 // hit test) with one mouseMoved and no click, no signature read.
-async function opHover(tab, args) {
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+async function opHover(tab, args, tabInfo, server) {
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const aim = await aimPoint(tab, r);
     await dbgSend(tab, "Input.dispatchMouseEvent", {
@@ -2332,12 +2440,12 @@ const DRAG_STEPS_DEFAULT = 12;
 
 // Drag: press on one element, interpolate `steps` moves, release on the other.
 // Both sides resolve and drift-gate independently of each other.
-async function opDrag(tab, args) {
+async function opDrag(tab, args, tabInfo, server) {
   const a = args || {};
-  const from = resolveSelector(tab, { ref: a.fromRef, selector: a.fromSelector });
-  const to = resolveSelector(tab, { ref: a.toRef, selector: a.toSelector });
-  await assertSnapshotFresh(tab, from.fromRef);
-  await assertSnapshotFresh(tab, to.fromRef);
+  const from = resolveSelector(tab, { ref: a.fromRef, selector: a.fromSelector }, server);
+  const to = resolveSelector(tab, { ref: a.toRef, selector: a.toSelector }, server);
+  await assertSnapshotFresh(tab, from.fromRef, server);
+  await assertSnapshotFresh(tab, to.fromRef, server);
   let steps = Number.isInteger(a.steps) ? a.steps : DRAG_STEPS_DEFAULT;
   steps = Math.min(DRAG_STEPS_MAX, Math.max(DRAG_STEPS_MIN, steps));
   return withDebugger(tab, async () => {
@@ -2375,10 +2483,10 @@ function parseSelectArgs(args) {
   return { kind: kind, value: a[kind] };
 }
 
-async function opSelect(tab, args) {
+async function opSelect(tab, args, tabInfo, server) {
   const pick = parseSelectArgs(args);
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const v = await evalIn(tab, selectExpression(r.selector, pick));
     if (!v || v.found !== true) {
@@ -2410,13 +2518,13 @@ function uploadBasename(p) {
   return parts[parts.length - 1] || String(p);
 }
 
-async function opUpload(tab, args) {
+async function opUpload(tab, args, tabInfo, server) {
   const files = args && Array.isArray(args.files) ? args.files : null;
   if (!files || files.length < 1 || files.length > 10 || !files.every(validUploadPath)) {
     throw new Error("files must be 1..10 absolute paths");
   }
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const probe = await evalIn(tab, uploadProbeExpression(r.selector));
     if (!probe || probe.found !== true) throw new Error(resolveMiss(r));
@@ -2511,11 +2619,11 @@ async function opDialog(tab, args) {
   });
 }
 
-async function opType(tab, args) {
+async function opType(tab, args, tabInfo, server) {
   const text = args.text === null || args.text === undefined ? "" : String(args.text);
   const submit = args.submit === true;
-  const r = resolveSelector(tab, args);
-  await assertSnapshotFresh(tab, r.fromRef);
+  const r = resolveSelector(tab, args, server);
+  await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     // Refuse a non-text target BEFORE the focus click: aiming at a button,
     // checkbox or select and typing into it used to click it and report
@@ -2765,18 +2873,20 @@ function waitForTabLoaded(tabId, ms, beforeUrl) {
 }
 
 // ---------------------------------------------------------------------------
-// hello: capability handshake + tab inventory. Sent on open and whenever tabs
-// change (debounced).
+// hello: capability handshake + tab inventory, ONE per connected hub server.
+// The body is the v1 hello (the hub forwards it verbatim to that project), but
+// the tab inventory and the `granted` flags are that server's alone.
 // ---------------------------------------------------------------------------
-async function listTabs() {
+async function listTabsFor(serverId) {
+  const allowed = grantsFor(serverId);
   const raw = await tabsQuery({});
   return raw
     .filter((t) => typeof t.id === "number")
     .map((t) => {
-      const granted = grantedIds.has(t.id);
-      // Privacy: a tab the user has not granted is announced by id + granted
-      // only. Its url/title never leave the browser, so an accidental pairing
-      // does not hand the server the user's whole tab inventory.
+      const granted = allowed.has(t.id);
+      // Privacy: a tab this server may not drive is announced by id + granted
+      // only. Its url/title never leave the browser, and another project's
+      // inventory is never put in this project's hello.
       const tab = { id: t.id, granted: granted };
       if (granted) {
         tab.url = t.url || "";
@@ -2786,55 +2896,59 @@ async function listTabs() {
     });
 }
 
-async function sendHelloNow() {
+async function sendHelloFor(serverId) {
+  if (!wantConnected || !serverId) return;
+  const info = servers.get(serverId);
+  if (!info || info.status !== "connected") return;
+  const sock = ws;
+  if (!sock || sock.readyState !== 1) return;
   try {
-    const tabs = await listTabs();
-    tabsCache.clear();
-    for (const t of tabs) tabsCache.set(t.id, { url: t.url || "", title: t.title || "" });
-    // version is the EXTENSION's version (what browser_status reports);
-    // protocol is the wire revision, and ops is the capability list dispatch
-    // will actually accept.
+    const tabs = await listTabsFor(serverId);
+    // The socket can be replaced while the tab query runs: a hello for a dead
+    // socket must not mark the server greeted on the live one.
+    if (ws !== sock || !servers.has(serverId)) return;
+    greeted.add(serverId);
     sendJson({
       type: "hello",
+      server: serverId,
       version: EXT_VERSION,
-      protocol: PROTOCOL_VERSION,
+      protocol: PROTOCOL_VERSION, // the project leg is still v1
       ops: Object.keys(OP_HANDLERS),
       tabs: tabs,
     });
   } catch (e) {
-    console.warn("[ogcode] hello failed:", asMsg(e));
+    console.warn("[ogcode] hello failed for " + serverId + ":", asMsg(e));
   }
 }
 
-function scheduleHello() {
+// One debounce for every pending hello: a tab change moves every connected
+// server's inventory, a grant change moves that one server's.
+function scheduleHello(serverId) {
   if (!wantConnected || !(ws && ws.readyState === 1)) return;
+  helloPending.add(serverId ? String(serverId) : "*");
   if (helloTimer) return;
   helloTimer = setTimeout(() => {
     helloTimer = null;
-    void sendHelloNow();
+    const all = helloPending.has("*");
+    const ids = all ? [...servers.keys()] : [...helloPending];
+    helloPending.clear();
+    for (const id of ids) void sendHelloFor(id);
   }, HELLO_DEBOUNCE_MS);
 }
 
 // ---------------------------------------------------------------------------
 // chrome.tabs + chrome.storage event wiring
 // ---------------------------------------------------------------------------
-chrome.tabs.onCreated.addListener((tab) => {
-  if (tab && typeof tab.id === "number") tabsCache.set(tab.id, { url: tab.url || "", title: tab.title || "" });
+chrome.tabs.onCreated.addListener(() => {
   scheduleHello();
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  const c = tabsCache.get(tabId);
-  if (c) {
-    if (changeInfo.url) c.url = changeInfo.url;
-    if (changeInfo.title) c.title = changeInfo.title;
-  }
   if (changeInfo && (changeInfo.url || changeInfo.title || changeInfo.status)) scheduleHello();
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  tabsCache.delete(tabId);
-  snapshots.delete(tabId);
+  dropSnapshotsForTab(tabId);
   tabLocks.delete(tabId); // nothing queues behind a gone tab's lock tail
   orphanTabs.delete(tabId); // the memory dies with the tab
   if (watchedTabs.has(tabId)) dropWatch(tabId);
@@ -2842,34 +2956,32 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dialogTabs.delete(tabId);
   if (activeTabId === tabId) activeTabId = 0;
   // A grant for a dead tab id is meaningless — and Chrome reuses ids: evict it
-  // from the persisted allowlist, or a fresh tab could inherit it.
-  if (grantedIds.has(tabId)) {
-    grantedIds.delete(tabId);
-    chrome.storage.local.set(
-      { [K_GRANTED]: grantedList() },
-      () => { void chrome.runtime.lastError; }
-    );
+  // from EVERY server's set, or a fresh tab could inherit it.
+  let changed = false;
+  for (const set of grants.values()) if (set.delete(tabId)) changed = true;
+  if (changed) {
+    saveGrants();
     broadcastGrants();
   }
   scheduleHello();
 });
 
 // Prerender/instant swaps replace a tab id. The grant belongs to the tab, not
-// the id: move it (if the removed id had one), drop the old id's state, and
-// reschedule hello so the server sees the new id.
+// the id: move it in every set that had it, drop the old id's state, and
+// reschedule hello so each server sees the new id.
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
   if (typeof addedTabId !== "number" || typeof removedTabId !== "number") return;
-  if (grantedIds.has(removedTabId)) {
-    grantedIds.delete(removedTabId);
-    grantedIds.add(addedTabId);
-    chrome.storage.local.set(
-      { [K_GRANTED]: grantedList() },
-      () => { void chrome.runtime.lastError; }
-    );
+  let changed = false;
+  for (const set of grants.values()) {
+    if (!set.delete(removedTabId)) continue;
+    set.add(addedTabId);
+    changed = true;
+  }
+  if (changed) {
+    saveGrants();
     broadcastGrants();
   }
-  tabsCache.delete(removedTabId);
-  snapshots.delete(removedTabId);
+  dropSnapshotsForTab(removedTabId);
   tabLocks.delete(removedTabId);
   orphanTabs.delete(removedTabId);
   attachAttempts.delete(removedTabId);
@@ -2884,52 +2996,39 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes[K_GRANTED]) {
-    grantedIds = toIdSet(changes[K_GRANTED].newValue);
-    pruneWatches(); // a tab that left the grant set: detach its capture watch
+  if (changes[K_GRANTS]) {
+    grants = parseGrants(changes[K_GRANTS].newValue);
+    pruneWatches(); // a tab that left every grant set: detach its capture watch
     broadcastGrants();
-    scheduleHello(); // granted flags changed -> tell the server
+    scheduleHello(); // granted flags changed -> tell every server
   }
   if (changes[K_CAPTURE]) {
     // Settings written outside the panel message path still apply immediately.
     applyCaptureSettings(changes[K_CAPTURE].newValue);
     broadcast({ type: "capture", settings: captureSettings });
   }
-  if (changes[K_ORIGIN] || changes[K_TOKEN]) {
-    // pairing settings changed (Connect pressed): if connected, drop the
-    // socket so the reconnect picks the new settings up.
-    const sock = ws;
-    if (sock && (sock.readyState === 0 || sock.readyState === 1) && wantConnected) {
-      try { sock.close(); } catch (e) { /* fine */ }
-    }
-  }
-  if (changes[K_CONNECTED]) {
-    const on = changes[K_CONNECTED].newValue === true;
-    if (on) connect();
-    else if (!wantConnected) { /* already down */ }
-    else disconnect();
+  if (changes[K_HUB] && changes[K_HUB].newValue !== undefined) {
+    // A different hub (Re-pair, a moved hub, a rotated key): drop the socket so
+    // the reconnect dials the stored one.
+    const next = validHub(changes[K_HUB].newValue);
+    if (!next) { hubConfig = null; return; }
+    const moved = !hubConfig || hubConfig.origin !== next.origin || hubConfig.key !== next.key;
+    hubConfig = next;
+    if (moved) redialHub();
   }
 });
 
-// ---------------------------------------------------------------------------
-// Messages from the side panel
-// ---------------------------------------------------------------------------
-// Re-pair: drop the stored pair (grants are untouched) and ask the ogcode app
-// for a fresh token. This is the user's recovery path when the server rotated
-// its token, or when the app was started after the last automatic attempt.
-function repairPairing() {
-  pairFallbacks = [];
-  connectFailures = 0;
-  lastRepairAt = 0;
-  nativePairPromise = null;
-  nativePairRetryAt = 0;
-  const epoch = ++connectEpoch; // an attempt begun against the old pair must not win the race
+// Replace the live socket after a hub config change. Handlers are detached so
+// this close cannot arm a second reconnect behind the new socket.
+function redialHub() {
   const sock = ws;
   ws = null;
   stopHeartbeat();
+  greeted.clear();
+  helloPending.clear();
+  servers.clear();
+  broadcastServers();
   if (sock) {
-    // Deliberate replacement, not a drop: detach the handlers so this close
-    // cannot arm a second reconnect behind the pair we are about to start.
     sock.onopen = null;
     sock.onclose = null;
     sock.onmessage = null;
@@ -2937,18 +3036,59 @@ function repairPairing() {
     try { sock.close(); } catch (e) { /* already gone */ }
   }
   syncConnectAlarm();
-  chrome.storage.local.set({
-    [K_ORIGIN]: "",
-    [K_TOKEN]: "",
-    [K_PAIR_MODE]: "",
-  }, () => {
-    void chrome.runtime.lastError;
-    if (connectEpoch !== epoch) return; // a Disconnect after Re-pair wins
-    connect(); // empty credentials -> autoPairThenConnect asks the host
-  });
+  connect();
 }
-// The one state snapshot the side panel renders after load, a Revoke all, or
-// a capture-settings change. `ops` is newest-first, as the panel logs it.
+
+// ---------------------------------------------------------------------------
+// Messages from the side panel
+// ---------------------------------------------------------------------------
+// Re-pair: drop the stored hub (grants belong to project ids, so they survive)
+// and ask the ogcode app for the current port + key. The user's recovery path
+// after `ogcode hub rotate-key`, or a hub that moved.
+function repairHub() {
+  nativeHubPromise = null;
+  nativeHubRetryAt = 0;
+  connectFailures = 0;
+  lastRepairAt = 0;
+  const epoch = ++connectEpoch; // a host reply begun against the old hub must not win
+  const sock = ws;
+  ws = null;
+  hubConfig = null;
+  greeted.clear();
+  helloPending.clear();
+  servers.clear();
+  stopHeartbeat();
+  broadcastServers();
+  if (sock) {
+    // Deliberate replacement, not a drop: detach the handlers so this close
+    // cannot arm a second reconnect behind the hub we are about to fetch.
+    sock.onopen = null;
+    sock.onclose = null;
+    sock.onmessage = null;
+    sock.onerror = null;
+    try { sock.close(); } catch (e) { /* already gone */ }
+  }
+  syncConnectAlarm();
+  try {
+    chrome.storage.local.set({ [K_HUB]: null }, () => {
+      void chrome.runtime.lastError;
+      if (connectEpoch !== epoch) return; // a later Re-pair wins
+      connect(); // no hub -> loadHubConfig asks the host
+    });
+  } catch (e) {
+    if (connectEpoch === epoch) connect();
+  }
+}
+
+function hubPortOf(hub) {
+  if (!hub) return 0;
+  const m = /:(\d+)(?:[/?#]|$)/.exec(String(hub.origin || ""));
+  return m ? Number(m[1]) : 0;
+}
+
+// The one state snapshot the side panel renders after load, a Re-pair, a grant
+// change or a capture-settings change. `ops` is newest-first, as the panel
+// logs it.
 async function panelState() {
   const cs = await getCaptureSettings();
   return {
@@ -2956,8 +3096,12 @@ async function panelState() {
     state: status.state,
     detail: status.detail,
     version: EXT_VERSION,
-    protocol: PROTOCOL_VERSION,
-    granted: grantedList(),
+    protocol: HUB_PROTOCOL_VERSION,
+    hub: hubConfig ? { origin: hubConfig.origin, port: hubPortOf(hubConfig), mode: hubConfig.mode || "" } : null,
+    hubPort: hubPort,
+    hubVersion: hubVersion,
+    servers: serverList(),
+    grants: grantsObject(),
     capture: { enabled: cs.enabled, max: cs.max, network: cs.network, console: cs.console },
     activeTabId: activeTabId,
     ops: recentOps.slice().reverse(),
@@ -2976,16 +3120,31 @@ function applyCaptureSettings(raw) {
   return captureSettings;
 }
 
-async function revokeAllGrants() {
-  grantedIds = new Set();
-  for (const tabId of [...watchedTabs]) dropWatch(tabId);
-  dialogTabs.clear();
-  try {
-    chrome.storage.local.set({ [K_GRANTED]: [] }, () => { void chrome.runtime.lastError; });
-  } catch (e) { /* storage unavailable: the memory set is still empty */ }
+// `server` scopes the clear to one project's card; omitted = every server.
+async function revokeAllGrants(server) {
+  if (server) grants.delete(String(server));
+  else grants = new Map();
+  const live = grantedUnion();
+  for (const tabId of [...watchedTabs]) if (!live.has(tabId)) dropWatch(tabId);
+  for (const tabId of [...dialogTabs.keys()]) if (!live.has(tabId)) dialogTabs.delete(tabId);
+  saveGrants();
   broadcastGrants();
-  scheduleHello();
+  scheduleHello(server || undefined);
   return panelState();
+}
+
+// A panel tick names a (server, tab) pair, so the write lands in that project's
+// set only. The union still feeds the badge and the watches.
+function setGrant(server, tabId, allow) {
+  const sid = String(server || "");
+  const id = Number(tabId);
+  if (!sid || !Number.isInteger(id) || id <= 0) return false;
+  if (allow) grantsFor(sid).add(id);
+  else grantsFor(sid).delete(id);
+  saveGrants();
+  broadcastGrants();
+  scheduleHello(sid);
+  return true;
 }
 
 async function captureFromPanel(raw) {
@@ -3001,20 +3160,9 @@ async function captureFromPanel(raw) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   try {
     if (!msg || typeof msg !== "object") return false;
-    if (msg.type === "connect") {
-      pairFallbacks = []; // a manual Connect supersedes any advertised-server rotation
-      connect();
-      sendResponse({ type: "status", state: status.state, detail: status.detail, version: EXT_VERSION });
-      return true;
-    }
     if (msg.type === "repair") {
-      repairPairing();
+      repairHub();
       sendResponse({ type: "status", state: "connecting", detail: "via the ogcode app", version: EXT_VERSION });
-      return true;
-    }
-    if (msg.type === "disconnect") {
-      disconnect();
-      sendResponse({ type: "status", state: status.state, detail: status.detail, version: EXT_VERSION });
       return true;
     }
     if (msg.type === "get-status") {
@@ -3023,6 +3171,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg.type === "panel-state") {
       panelState().then(sendResponse, () => sendResponse({ type: "panel-state", state: status.state }));
+      return true;
+    }
+    if (msg.type === "grant") {
+      setGrant(msg.server, msg.tab, msg.allow === true);
+      panelState().then(sendResponse, () => sendResponse({ type: "panel-state", state: status.state }));
+      return true;
+    }
+    if (msg.type === "revoke-server") {
+      revokeAllGrants(msg.server).then(sendResponse, () => sendResponse({ type: "panel-state", state: status.state }));
       return true;
     }
     if (msg.type === "revoke-all") {
@@ -3040,7 +3197,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 // ---------------------------------------------------------------------------
-// Startup: seed the allowlist, offer click-to-open side panel, self-heal.
+// Startup: storage v2 migration, side panel, self-heal.
 // ---------------------------------------------------------------------------
 // The action-click fallback that opens the side panel. Idempotent, so it runs
 // on EVERY worker start, not just after an install — a reset worker must not
@@ -3061,11 +3218,22 @@ function enablePanelFallback() {
 let grantsCleared = false;
 populateGrantsOnBoot();
 async function populateGrantsOnBoot() {
+  let rows;
   try {
-    const rows = await storageGet([K_GRANTED]);
-    grantedIds = grantsCleared ? new Set() : toIdSet(rows[K_GRANTED]);
+    rows = await storageGet([K_GRANTS].concat(V1_KEYS).concat([K_CAPTURE]));
   } catch (e) {
-    grantedIds = new Set();
+    rows = {};
+  }
+  // Storage v2: a v1 install paired ONE project with an origin + token and a
+  // flat tab list. A flat grant names no project, so it cannot be mapped onto a
+  // hub server: the v1 keys are removed and the grants are dropped once (the
+  // user re-ticks). PROTOCOL.md records the migration.
+  const legacy = V1_KEYS.some((k) => rows[k] !== undefined);
+  grants = grantsCleared ? new Map() : parseGrants(rows[K_GRANTS]);
+  if (legacy) {
+    grants = new Map();
+    await storageRemove(V1_KEYS);
+    saveGrants();
   }
   await hydrateRecentOps();
   updateBadge();
@@ -3082,15 +3250,16 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   grantsCleared = true; // a boot-time seed that lands after this is void
-  grantedIds = new Set();
-  try {
-    chrome.storage.local.set({ [K_GRANTED]: [] }, () => { void chrome.runtime.lastError; });
-  } catch (e) { /* storage unavailable: the next grant write still lands */ }
-  tabsCache.clear();
+  grants = new Map();
+  saveGrants();
   snapshots.clear();
   tabLocks.clear();
+  orphanTabs.clear();
   watchedTabs.clear();
   netRings.clear();
   consoleRings.clear();
+  servers.clear();
+  greeted.clear();
+  broadcastServers();
   void selfHealConnect();
 });

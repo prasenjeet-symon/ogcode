@@ -80,16 +80,23 @@ function deepEqual(a, b) {
 }
 
 // --- one isolated world per scenario ----------------------------------------
-// storage: initial chrome.storage.local rows (grantedTabs:[TAB] grants the tab
-// executeOp acts on); TAB is the tab id every test drives.
+// storage: initial chrome.storage.local rows (a stored hub keeps boot off the
+// native host; grants:{srvA:[TAB]} grants the tab to server srvA); TAB is the
+// tab id every test drives.
 const TAB = 7;
 function makeWorld(storage, tabInfo, img, opts) {
   opts = opts || {};
   const world = {
-    storage: Object.assign({ grantedTabs: [TAB] }, storage || {}),
+    storage: Object.assign({
+      hub: { origin: "http://127.0.0.1:7800", key: "k", mode: "native" },
+      grants: { srvA: [TAB] },
+    }, storage || {}),
     storageSession: Object.assign({}, (opts && opts.session) || {}), // chrome.storage.session rows
     actionBadge: { texts: [], colors: [] },
     storageSetCalls: [],
+    storageRemoved: [],
+    frames: [],          // frames the fake hub socket received (hub v2 tests)
+    nativeCalls: [],
     debuggerCalls: [],
     evalSeen: [],   // head of each Runtime.evaluate expression, in call order
     evalScript: [], // FIFO of canned Runtime.evaluate answers
@@ -130,6 +137,17 @@ function makeWorld(storage, tabInfo, img, opts) {
       onStartup: { addListener(fn) { world.startupHandlers.push(fn); } },
       onMessage: { addListener(fn) { world.messageHandler = fn; } },
       sendMessage(msg) { world.statusMessages.push(msg); },
+      connectNative(name) {
+        world.nativeCalls.push(name);
+        const port = {
+          posted: [],
+          onMessage: { addListener() {} },
+          onDisconnect: { addListener() {} },
+          postMessage(msg) { port.posted.push(msg); },
+          disconnect() {},
+        };
+        return port; // never answers: every pipeline scenario seeds a hub
+      },
     },
     action: {
       setBadgeText(o) { world.actionBadge.texts.push(o && o.text); },
@@ -157,6 +175,11 @@ function makeWorld(storage, tabInfo, img, opts) {
         set(obj, cb) {
           world.storageSetCalls.push(Object.assign({}, obj));
           Object.assign(world.storage, obj);
+          if (cb) cb();
+        },
+        remove(keys, cb) {
+          world.storageRemoved.push([].concat(keys));
+          for (const k of [].concat(keys)) delete world.storage[k];
           if (cb) cb();
         },
       },
@@ -270,7 +293,13 @@ function makeWorld(storage, tabInfo, img, opts) {
 
   const sandbox = {
     chrome: chrome,
-    WebSocket: function () { this.readyState = 0; },
+    WebSocket: function (url) {
+      this.url = url;
+      this.readyState = 0; // CONNECTING; the tests never open this stub
+      this.sent = [];
+      this.close = function () {};
+    },
+    __frames: world.frames,
     URL: URL,
     console: {
       log() {},
@@ -343,7 +372,7 @@ async function settle() {
 // Drive ops through the real dispatcher: executeOp (grant gate -> tab exists
 // -> per-tab lock -> handler), exactly what the server's ws ops reach.
 async function runOp(world, op, args) {
-  return world.context.executeOp({ op: op, tab: TAB, id: 1, args: args || {} });
+  return world.context.executeOp({ op: op, tab: TAB, id: 1, server: "srvA", args: args || {} });
 }
 
 // A rejected op -> { ok, message }; a resolved one -> { ok: false } plus data.
@@ -972,7 +1001,7 @@ async function main() {
   {
     const w = makeWorld();
     await settle();
-    const r = await caught(w.context.executeOp({ op: "navigate", tab: TAB, id: 9, args: { url: "http://b/", newTab: true } }));
+    const r = await caught(w.context.executeOp({ op: "navigate", tab: TAB, id: 9, server: "srvA", args: { url: "http://b/", newTab: true } }));
     check("navigate with both a tab and newTab rejects with 'specify tab or newTab, not both'",
       !r.ok && r.message.indexOf("specify tab or newTab, not both") !== -1, r.message);
     check("the refused navigate updated no tab and granted nothing",
@@ -980,10 +1009,10 @@ async function main() {
 
     const w2 = makeWorld();
     await settle();
-    const r2 = await caught(w2.context.executeOp({ op: "navigate", id: 9, args: { url: "http://b/", newTab: true } }));
+    const r2 = await caught(w2.context.executeOp({ op: "navigate", id: 9, server: "srvA", args: { url: "http://b/", newTab: true } }));
     check("navigate with newTab alone still creates the tab and grants it",
       r2.ok && r2.data && r2.data.tabId === TAB
-      && w2.storageSetCalls.some((c) => deepEqual(c, { grantedTabs: [TAB] })), [r2.ok, w2.storageSetCalls]);
+      && w2.storageSetCalls.some((c) => deepEqual(c, { grants: { srvA: [TAB] } })), [r2.ok, w2.storageSetCalls]);
     await settle();
   }
 
@@ -1096,9 +1125,9 @@ async function main() {
     await settle(); // boot seeded grantedIds = {TAB}
     for (const fn of w.startupHandlers) fn();
     await settle();
-    check("onStartup cleared the persisted grant list",
-      deepEqual(w.storage.grantedTabs, [])
-      && w.storageSetCalls.some((c) => deepEqual(c, { grantedTabs: [] })), [w.storage.grantedTabs, w.storageSetCalls]);
+    check("onStartup cleared the persisted grants",
+      deepEqual(w.storage.grants, {})
+      && w.storageSetCalls.some((c) => deepEqual(c, { grants: {} })), [w.storage.grants, w.storageSetCalls]);
     const r = await caught(runOp(w, "click", { ref: 1 }));
     check("after onStartup the previously granted tab is refused at the gate",
       !r.ok && r.message.indexOf("not granted for takeover") !== -1, r.message);
@@ -1107,16 +1136,16 @@ async function main() {
   {
     const w = makeWorld();
     await settle();
-    w.context.grantTab(9);
+    w.context.grantTabFor("srvA", 9);
     await settle();
     check("sanity: a second grant persists alongside the seeded one",
-      deepEqual(w.storage.grantedTabs, [TAB, 9]), w.storage.grantedTabs);
+      deepEqual(w.storage.grants, { srvA: [TAB, 9] }), w.storage.grants);
     for (const fn of w.tabsRemoved) fn(9);
     await settle();
     check("tabs.onRemoved evicts the removed tab's grant (memory + persisted)",
-      deepEqual(w.storage.grantedTabs, [TAB])
-      && w.storageSetCalls.some((c) => deepEqual(c, { grantedTabs: [TAB] })), w.storage.grantedTabs);
-    const r = await caught(w.context.executeOp({ op: "snapshot", tab: 9, id: 9, args: {} }));
+      deepEqual(w.storage.grants, { srvA: [TAB] })
+      && w.storageSetCalls.some((c) => deepEqual(c, { grants: { srvA: [TAB] } })), w.storage.grants);
+    const r = await caught(w.context.executeOp({ op: "snapshot", tab: 9, id: 9, server: "srvA", args: {} }));
     check("the removed tab id can no longer be driven (grant gate)",
       !r.ok && r.message.indexOf("9 is not granted for takeover") !== -1, r.message);
   }
@@ -1671,7 +1700,7 @@ async function main() {
       !noHistory.ok && noHistory.message.indexOf("Cannot go back in history.") !== -1,
       noHistory.message);
 
-    const w4 = makeWorld({ grantedTabs: [] });
+    const w4 = makeWorld({ grants: {} });
     await settle();
     const ungranted = await caught(runOp(w4, "tab", { action: "reload" }));
     check("tab op: an ungranted tab is refused by the normal grant gate",
@@ -1688,13 +1717,13 @@ async function main() {
     w.extraTabs.push({ id: 12, url: "http://new/", title: "New", status: "complete" });
     w.tabsReplaced[0](12, TAB);
     await settle();
-    const saved = w.storageSetCalls.filter((c) => c.grantedTabs).pop();
+    const saved = w.storageSetCalls.filter((c) => c.grants).pop();
     check("onReplaced: the grant moves to the added id and is persisted",
-      deepEqual(saved && saved.grantedTabs, [12]), w.storageSetCalls);
-    const moved = await caught(w.context.executeOp({ op: "tab", tab: 12, id: 1, args: { action: "reload" } }));
+      deepEqual(saved && saved.grants, { srvA: [12] }), w.storageSetCalls);
+    const moved = await caught(w.context.executeOp({ op: "tab", tab: 12, id: 1, server: "srvA", args: { action: "reload" } }));
     check("onReplaced: ops on the added id pass the gate",
       moved.ok && moved.data.reloaded === true, moved.data || moved.message);
-    const gone = await caught(w.context.executeOp({ op: "tab", tab: TAB, id: 1, args: { action: "reload" } }));
+    const gone = await caught(w.context.executeOp({ op: "tab", tab: TAB, id: 1, server: "srvA", args: { action: "reload" } }));
     check("onReplaced: the removed id no longer holds the grant",
       !gone.ok && gone.message.indexOf("is not granted for takeover") !== -1, gone.message);
   }
@@ -1718,12 +1747,12 @@ async function main() {
     check("click: a page-opened tab is reported in openedTabs and marks changed",
       r.ok && deepEqual(r.data.openedTabs, [9]) && r.data.changed === true, r.data);
     check("click: the opened tab is NOT granted (a page cannot widen the allowlist)",
-      w.storage.grantedTabs.indexOf(9) === -1, w.storage.grantedTabs);
-    const close = await caught(w.context.executeOp({ op: "tab", tab: 9, id: 1, args: { action: "close" } }));
+      (w.storage.grants.srvA || []).indexOf(9) === -1, w.storage.grants);
+    const close = await caught(w.context.executeOp({ op: "tab", tab: 9, id: 1, server: "srvA", args: { action: "close" } }));
     check("tab close: the click's own orphan closes despite being ungranted",
       close.ok && close.data.closed === true && deepEqual(w.tabsRemoveCalls, [9]),
       close.data || close.message);
-    const other = await caught(w.context.executeOp({ op: "tab", tab: 10, id: 1, args: { action: "close" } }));
+    const other = await caught(w.context.executeOp({ op: "tab", tab: 10, id: 1, server: "srvA", args: { action: "close" } }));
     check("tab close: an unrelated ungranted tab is still refused",
       !other.ok && other.message.indexOf("is not granted for takeover") !== -1, other.message);
 
@@ -2373,9 +2402,10 @@ async function main() {
       w.actionBadge.texts.indexOf("1") !== -1 && w.actionBadge.colors.indexOf("#ff5e1f") !== -1,
       w.actionBadge);
     const state = await panelMessage(w, { type: "panel-state" });
-    check("panel-state replies the full shape",
-      state && state.type === "panel-state" && state.protocol === 1 && state.version === MANIFEST_VERSION
-      && deepEqual(state.granted, [TAB]) && state.activeTabId === 0 && Array.isArray(state.ops)
+    check("panel-state replies the hub shape",
+      state && state.type === "panel-state" && state.protocol === 2 && state.version === MANIFEST_VERSION
+      && deepEqual(state.grants, { srvA: [TAB] }) && Array.isArray(state.servers)
+      && state.servers.length === 0 && state.activeTabId === 0 && Array.isArray(state.ops)
       && deepEqual(state.capture, { enabled: true, max: 300, network: true, console: true }), state);
 
     w.evalScript.push({ value: aimOk() });
@@ -2405,7 +2435,7 @@ async function main() {
     check("the in-use tab clears ~1.5s after the last op settles",
       cleared && cleared.tabId === 0 && inWorld(w, "activeTabId") === 0, [cleared, inWorld(w, "activeTabId")]);
 
-    for (let i = 0; i < 55; i++) w.context.recordOp("x", TAB, true, 1);
+    for (let i = 0; i < 55; i++) w.context.recordOp("srvA", "x", TAB, true, 1);
     check("the op-log ring keeps the last 50 entries in memory and in the session",
       inWorld(w, "recentOps.length") === 50 && w.storageSession.opLog.length === 50,
       [inWorld(w, "recentOps.length"), w.storageSession.opLog.length]);
@@ -2413,9 +2443,9 @@ async function main() {
     const revoked = await panelMessage(w, { type: "revoke-all" });
     const grantMsg = w.statusMessages.filter((m) => m.type === "grants").pop();
     check("revoke-all clears grants, storage, the badge and replies panel-state",
-      revoked && deepEqual(revoked.granted, []) && deepEqual(w.storage.grantedTabs, [])
+      revoked && deepEqual(revoked.grants, {}) && deepEqual(w.storage.grants, {})
       && w.actionBadge.texts[w.actionBadge.texts.length - 1] === ""
-      && grantMsg && deepEqual(grantMsg.granted, []), { revoked: revoked && revoked.granted, storage: w.storage.grantedTabs });
+      && grantMsg && deepEqual(grantMsg.grants, {}), { revoked: revoked && revoked.grants, storage: w.storage.grants });
 
     const cap = await panelMessage(w, { type: "capture", settings: { enabled: true, max: 5, network: false } });
     const capMsg = w.statusMessages.filter((m) => m.type === "capture").pop();
@@ -2488,6 +2518,128 @@ async function main() {
     check("a selected <option> reports selected:true and an unselected one omits it",
       optItems.length === 2 && optItems[1].selected === true && optItems[0].selected === undefined,
       optItems);
+  }
+
+  // --------------------------------------------------------------- 38 ---
+  // Per-server grants (hub v2): a tab granted to srvA is refused for srvB —
+  // and the result frame carries srvB's tag with the op id echoed unchanged.
+  {
+    const w = makeWorld({ grants: { srvA: [TAB] } });
+    await settle();
+    const g = inWorld(w, "grantsObject()");
+    check("grants persist per server id", deepEqual(g, { srvA: [TAB] }), g);
+
+    w.evalScript.push({ value: JSON.stringify(SNAPSHOT) });
+    const a = await caught(w.context.executeOp({ op: "snapshot", tab: TAB, id: "srvA/op_1", server: "srvA", args: {} }));
+    check("a tab granted to srvA passes srvA's gate", a.ok && a.data && a.data.url === SNAPSHOT.url, a.data || a.message);
+
+    const b = await caught(w.context.executeOp({ op: "snapshot", tab: TAB, id: "srvB/op_2", server: "srvB", args: {} }));
+    check("the same tab is refused for srvB with the per-server sentence",
+      !b.ok && b.message === "tab " + TAB + " is not granted for takeover", b.message);
+
+    w.frames.length = 0;
+    vm.runInContext(
+      "ws = { readyState: 1, send: function (d) { __frames.push(String(d)); }, close: function () {} }",
+      w.context);
+    w.context.onWsMessage({ data: JSON.stringify({
+      type: "op", server: "srvB", id: "srvB/op_2", op: "snapshot", tab: TAB, args: {},
+    }) });
+    await settle();
+    const frame = w.frames.map((s) => JSON.parse(s)).find((f) => f && f.type === "result");
+    check("the refused result carries srvB's tag and the echoed op id",
+      frame && frame.server === "srvB" && frame.id === "srvB/op_2" && frame.ok === false
+      && frame.error === "tab " + TAB + " is not granted for takeover", frame);
+    vm.runInContext("ws = null", w.context);
+
+    // The badge and the watch pruning use the UNION: a tab shared by two
+    // projects is one tab, and it stays watched while either holds it.
+    const wu = makeWorld({ grants: { srvA: [TAB], srvB: [TAB] } });
+    await settle();
+    check("the badge counts a tab shared by two projects once",
+      wu.actionBadge.texts[wu.actionBadge.texts.length - 1] === "1", wu.actionBadge.texts);
+    check("a tab stays granted while any project holds it",
+      inWorld(wu, "anyGrant(7)") === true && inWorld(wu, "anyGrant(9)") === false);
+
+    // Revoking one project leaves every other project's ticks alone.
+    const wr = makeWorld({ grants: { srvA: [TAB], srvB: [9] } });
+    await settle();
+    const rev = await panelMessage(wr, { type: "revoke-server", server: "srvA" });
+    check("revoke-server clears that project's set only",
+      rev && deepEqual(rev.grants, { srvB: [9] }) && deepEqual(wr.storage.grants, { srvB: [9] }),
+      { reply: rev && rev.grants, stored: wr.storage.grants });
+  }
+
+  // --------------------------------------------------------------- 39 ---
+  // hub_state (hub v2): the servers map drives the panel, and every connected
+  // server is greeted with its OWN inventory — never another project's.
+  {
+    const w = makeWorld({ grants: { srvA: [TAB], srvB: [9] } });
+    w.tab = { id: TAB, url: "https://a.test/", title: "A tab", status: "complete" };
+    w.extraTabs.push({ id: 9, url: "https://b.test/", title: "B tab", status: "complete" });
+    await settle();
+    w.frames.length = 0;
+    vm.runInContext(
+      "ws = { readyState: 1, send: function (d) { __frames.push(String(d)); }, close: function () {} }",
+      w.context);
+    w.context.onWsMessage({ data: JSON.stringify({
+      type: "hub_state", protocol: 2, version: "9.9.9", port: 7800,
+      servers: [
+        { server: "srvA", project: "alpha", dir: "/w/alpha", port: 9595, status: "connected", version: "2.0.0", tabs: [] },
+        { server: "srvB", project: "beta", dir: "/w/beta", port: 9596, status: "stopped", version: "", tabs: [] },
+        { server: "srvC", project: "gamma", dir: "/w/gamma", port: 9597, status: "connected", version: "", tabs: [] },
+      ],
+    }) });
+    await settle();
+
+    check("hub_state populates the servers map",
+      inWorld(w, "servers.size") === 3 && inWorld(w, "servers.get('srvB').project") === "beta",
+      inWorld(w, "serverList()"));
+    check("a stopped server keeps its card (grants survive)",
+      inWorld(w, "servers.get('srvB').status") === "stopped", inWorld(w, "serverList()"));
+
+    const serversMsg = w.statusMessages.filter((m) => m.type === "servers").pop();
+    check("hub_state is broadcast to the panel",
+      serversMsg && Array.isArray(serversMsg.servers) && serversMsg.servers.length === 3, serversMsg);
+
+    const frames = w.frames.map((s) => JSON.parse(s));
+    const hellos = frames.filter((f) => f.type === "hello");
+    check("only connected servers are greeted, one hello each",
+      hellos.length === 2 && hellos.every((f) => f.server !== "srvB"), hellos.map((f) => f.server));
+    const ha = hellos.find((f) => f.server === "srvA");
+    const hc = hellos.find((f) => f.server === "srvC");
+    check("each hello keeps the v1 project body plus the server tag",
+      ha && ha.protocol === 1 && ha.version === MANIFEST_VERSION && ha.server === "srvA"
+      && Array.isArray(ha.ops) && ha.ops.indexOf("snapshot") !== -1, ha);
+    check("srvA's hello carries srvA's grant with its url/title, and srvB's tab withheld",
+      ha && deepEqual(ha.tabs, [
+        { id: TAB, granted: true, url: "https://a.test/", title: "A tab" },
+        { id: 9, granted: false },
+      ]), ha && ha.tabs);
+    check("srvC's hello has no granted tab and no url/title leak",
+      hc && hc.tabs.every((t) => t.granted === false && t.url === undefined && t.title === undefined),
+      hc && hc.tabs);
+
+    const ps = await panelMessage(w, { type: "panel-state" });
+    check("panel-state reports protocol 2, the hub port and the server list",
+      ps.protocol === 2 && ps.hubPort === 7800 && ps.servers.length === 3,
+      { protocol: ps.protocol, port: ps.hubPort, n: ps.servers && ps.servers.length });
+    vm.runInContext("ws = null", w.context);
+  }
+
+  // --------------------------------------------------------------- 40 ---
+  // The hub's heartbeat on the outer socket: ping in, pong out.
+  {
+    const w = makeWorld();
+    await settle();
+    w.frames.length = 0;
+    vm.runInContext(
+      "ws = { readyState: 1, send: function (d) { __frames.push(String(d)); }, close: function () {} }",
+      w.context);
+    w.context.onWsMessage({ data: JSON.stringify({ type: "ping" }) });
+    await settle();
+    check("the hub's ping is answered with a pong",
+      deepEqual(w.frames.map((s) => JSON.parse(s)), [{ type: "pong" }]), w.frames);
+    vm.runInContext("ws = null", w.context);
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed"

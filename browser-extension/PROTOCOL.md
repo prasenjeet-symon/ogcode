@@ -1,19 +1,125 @@
-# ogweb — Wire Protocol (v1)
+# ogweb — Wire Protocol (v2)
 
-Contract between the ogcode server (Go mirror) and this extension
-(`background.js`). **Both sides MUST implement exactly these shapes.** Every
-message is a single JSON object sent as a UTF-8 **text frame** on the
-WebSocket. Binary frames are ignored.
+Contract between the local **ogcode hub**, this extension (`background.js`) and
+the project servers behind it. **Both sides MUST implement exactly these
+shapes.** Every message is a single JSON object sent as a UTF-8 **text frame**
+on a WebSocket. Binary frames are ignored.
 
-- Transport: WebSocket.
-- URL: `ws://127.0.0.1:<port>/api/browser/bridge?token=<hex token>`.
-  Token and server origin are entered by the user in the side panel and stored
-  in `chrome.storage.local` (keys: `serverOrigin` e.g. `"http://localhost:7801"`,
-  `pairToken`). The ws URL = serverOrigin with scheme `http -> ws` /
-  `https -> wss`, host kept as-is, path `/api/browser/bridge`, query
-  `token=<pairToken>`.
+Two legs, one changed:
 
-## Extension -> server
+| leg | protocol | who talks | in v2 |
+|---|---|---|---|
+| extension ↔ hub | **2** | one socket for the whole machine | new |
+| hub ↔ project | **1** | one socket per `ogcode serve` | **unchanged** |
+
+The hub multiplexes: it speaks v1 to every project and v2 to the one extension.
+A project server never sees the hub protocol, another project's frames, or
+another project's tab grants.
+
+## Extension ↔ hub (v2)
+
+Transport: `ws://127.0.0.1:<port>/api/hub?key=<hex key>` (`wss://` when the hub
+origin is https). The port and key arrive from the native host once
+(`{type:"hub"}`, below) and are stored in `chrome.storage.local` under `hub` =
+`{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}`. One socket, one
+credential, for every project on the machine. The hub accepts only loopback
+peers, the right key, and a `chrome-extension://*` origin.
+
+### Hub → extension — `hub_state`
+
+Sent immediately on connect and on every change (project link up/down, hello,
+server set):
+
+```json
+{"type":"hub_state","protocol":2,"version":"1.5.0","port":7800,
+ "servers":[{"server":"a1b2c3d4e5f6","project":"alpha","dir":"/work/alpha",
+             "port":9595,"status":"connected","version":"2.0.0",
+             "tabs":[{"id":7,"granted":true,"url":"…","title":"…"}]}]}
+```
+
+`status` is `connected` or `stopped`; a stopped project keeps its card and its
+grants survive. `tabs` is the last hello that project received. The extension
+holds this as `servers = Map<serverId, …>` and renders one panel card per entry.
+
+A project frame (hello, op) is forwarded **verbatim plus** `"server":"<id>"`.
+`{"type":"pong"}` answers the extension's ping; the hub also pings every 15 s. A
+project op received while no extension socket is open is answered by the hub
+itself: `{"type":"result","id":"<original id>","ok":false,"error":"browser
+extension is not connected to the ogcode hub — open Chrome with ogweb"}`.
+
+### Extension → hub — `hello`, one per connected server
+
+```json
+{"type":"hello","server":"a1b2c3d4e5f6","version":"2.0.0","protocol":1,
+ "ops":["navigate","snapshot","click"],
+ "tabs":[{"id":7,"granted":true,"url":"…","title":"…"},{"id":9,"granted":false}]}
+```
+
+Sent only for a server `hub_state` reports as `connected`, as soon as that
+server is named on the socket. `protocol` stays **1**: the hub strips `server`
+and forwards this body verbatim to that project, which still speaks v1. The
+extension re-sends a server's hello whenever the tab inventory changes or that
+server's grants change (debounced ~300 ms).
+
+The inventory is that server's alone: a tab granted to another project is
+announced with `id` + `granted:false` only, never its url/title, and another
+project's tab id never appears on this tag.
+
+### Extension → hub — `result`
+
+Exactly once per op id, tagged with the server that sent the op:
+
+```json
+{"type":"result","server":"a1b2c3d4e5f6","id":"a1b2c3d4/op_123","ok":true,"data":{…}}
+{"type":"result","server":"a1b2c3d4e5f6","id":"a1b2c3d4/op_124","ok":false,"error":"…"}
+```
+
+`id` is the hub-rewritten `<serverShort>/<project op id>` string. The extension
+treats it as opaque and echoes it unchanged; the hub verifies `server` against
+the link that owns the prefix, strips the tag and restores the original project
+id. A mismatch is dropped by the hub.
+
+### ping / pong (outer socket only)
+
+`{"type":"ping"}` every 15 s while connected; `{"type":"pong"}` answers the
+hub's ping. Two missed pongs close the socket, so a dead link (sleep, wedged
+hub) reaches the normal backoff/`chrome.alarms` reconnect path instead of
+looking connected forever. Neither ever reaches a project.
+
+## Storage v2 — hub + per-server grants
+
+| key | shape | meaning |
+|---|---|---|
+| `hub` | `{origin, key, mode:"native"}` | the one hub this extension dials |
+| `grants` | `{"<serverId>":[tabIds…]}` | tabs the user allow-listed, per project |
+| `captureSettings` | `{enabled,max,network,console}` | global passive-capture settings |
+
+The grant gate checks the set of the op's `server` only: a tab ticked for
+project A is refused for project B (`tab <id> is not granted for takeover`).
+Chrome's debugger session, capture ring, dialog tracking and tab lock stay
+tab-global (one per tab), the badge counts distinct granted tabs across
+projects, and a tab stays watched while any project holds it. Snapshots are
+namespaced `<server>:<tabId>`, so a ref from A cannot resolve in B. `navigate`
+with `newTab:true` grants the tab it creates for the asking server only. `tab`
+with `action:"close"` may still close an ungranted orphan, but only when the
+click that opened it came from that same server.
+
+**Migration from v1.** v1 stored one paired project (`serverOrigin`,
+`pairToken`, `pairMode`) and a flat `grantedTabs` list. A flat grant names no
+project, so it cannot be mapped onto a hub server: on the first boot after the
+upgrade the v1 keys are removed, `grants` starts empty, and the user re-ticks
+the tabs per project. Manual/direct pairing (origin + token in the panel) is
+gone — this extension is hub-only. Old extensions keep working against
+unchanged project servers, and the native host still answers `{type:"pair"}`
+for them.
+
+## hub ↔ project: v1 (unchanged)
+
+The hub is a client to each project's existing bridge: it reads
+`GET /api/browser/pair`, dials
+`ws://127.0.0.1:<port>/api/browser/bridge?token=…`, forwards the per-server
+hello verbatim (minus `server`), routes results back by op id, keeps its own
+15 s ping per project, and reconnects on a ~2 s sweep. Nothing below changed.
 
 ### hello — on connect, and whenever tabs change
 
@@ -46,7 +152,7 @@ closes a socket that misses two consecutive replies, so a dead link (sleep,
 network loss, wedged server) reaches the normal reconnect path instead of
 looking connected forever.
 
-## Server -> extension — one operation
+### Server → extension — one operation
 
 ```json
 {"id":"op_<random>","op":"<name>","tab":<tabId>,"args":{...}}
@@ -63,7 +169,7 @@ The extension replies **exactly once per op id**:
 {"type":"result","id":"<same id>","ok":false,"error":"<human readable>"}
 ```
 
-## Ops
+### Ops (project leg)
 
 | op | args | result `data` | notes |
 |---|---|---|---|
@@ -92,7 +198,7 @@ The extension replies **exactly once per op id**:
 string naming the tab and the remedy (close DevTools / detach the other
 client).
 
-## Watch capture — network + console
+### Watch capture — network + console
 
 Capture is controlled by `chrome.storage.local` key `captureSettings`:
 `{"enabled":true,"max":300,"network":true,"console":true}`. Every read and
@@ -137,96 +243,104 @@ being driven — that persistent session is what feeds `network` and
 `console`. DevTools open on the tab still prevents (re)attach and keeps the
 existing remedy error.
 
-## Side panel ↔ background
+## Side panel ↔ background (v2)
 
 `background.js` owns the messages and state; `sidepanel.*` renders. Panel →
 background (`chrome.runtime.sendMessage`):
 
 - `{type:"panel-state"}` → `{type:"panel-state", state, detail, version,
-  protocol, granted:[ids], capture:{enabled,max,network,console},
+  protocol:2, hub:{origin,port,mode}|null, hubPort, hubVersion,
+  servers:[{server,project,dir,port,status,version,tabs}],
+  grants:{"<serverId>":[ids]}, capture:{enabled,max,network,console},
   activeTabId, ops:[entries]}` where `ops` is the last 50 settled
-  `{at, op, tabId, ok, ms, error?}` entries.
-- `{type:"revoke-all"}` → clears grants, storage, watches and the badge,
-  re-announces hello, and replies the same panel-state shape.
+  `{at, op, tabId, server, project?, ok, ms, error?}` entries, newest first.
+- `{type:"grant", server, tab, allow}` → the checkbox: the write lands in that
+  server's grant set only (persisted, badge + watches recomputed, that server's
+  hello rescheduled), then the panel-state reply.
+- `{type:"revoke-server", server}` → clears that project's grants (and the
+  watches no server still holds), then the panel-state reply.
+- `{type:"revoke-all"}` → the same across every server.
 - `{type:"capture", settings:{enabled,max,network,console}}` → sanitizes,
-  persists and applies the settings (disabling drops the watches), then
-  replies panel-state.
-- `connect`, `repair`, `disconnect` and `get-status` are unchanged.
+  persists and applies the global settings (disabling drops the watches), then
+  the panel-state reply.
+- `{type:"repair"}` → clears the stored `hub` and asks the native host again
+  (grants survive); replies a status.
+- `{type:"get-status"}` → `{type:"status", state, detail, version}`.
 
 Background → panel broadcasts, each best-effort (`sendMessage` in try/catch,
-ignored when no panel is open): `{type:"state", state, detail}` (the
-existing path), `{type:"grants", granted:[ids]}` after any grant change,
-`{type:"active", tabId}` when an op starts and `{type:"active", tabId:0}`
-about 1.5 s after it settles, `{type:"oplog", entry}` per settled op, and
-`{type:"capture", settings}` after a settings change.
+ignored when no panel is open): `{type:"state", state, detail}`,
+`{type:"servers", servers}`, `{type:"grants", grants}`, `{type:"active",
+tabId}` when an op starts and `{type:"active", tabId:0}` about 1.5 s after it
+settles, `{type:"oplog", entry}` per settled op, and `{type:"capture",
+settings}` after a settings change.
 
-The toolbar badge shows the granted count
-(`chrome.action.setBadgeText({text: granted.size ? String(granted.size) : ""})`,
-background `#ff5e1f`) on boot and on every grant change, guarded by
-`chrome.action && chrome.action.setBadgeText`.
+The toolbar badge shows the number of DISTINCT granted tabs across projects
+(`chrome.action.setBadgeText({text: n ? String(n) : ""})`, background
+`#ff5e1f`), on boot and on every grant change.
 
-Panel UI: the tabs card has a search input (case-insensitive, filters
-title/url) and a `Revoke all` button (disabled with no grants); rows are
-grouped per Chrome window under `Window N · K tabs` and updated in place
-from tab events (150 ms debounce) rather than rebuilt; the row driving the
-active tab wears `.in-use` and a `driving` label. The capture card exposes
-`enabled`, `max`, `network` and `console`, each change sending
-`{type:"capture"}`. The op log card (`<details>`) lists newest first: time ·
-op · tab · ok/fail · ms, with the error text. The panel loads `panel-state`
-and subscribes to `state`, `grants`, `active`, `oplog` and `capture`
-(plus the existing `chrome.storage.onChanged` watch for grants).
+Panel UI: the hub card shows `hub <port> · N projects` (or "hub unavailable")
+with a `Re-pair` button; one expandable `<details>` card per project from
+`hub_state` shows the project name, directory, `connected`/`stopped` state and
+the extension version last announced, and expands to that project's tab list
+with its own checkboxes and its own `Revoke all`. The capture card is global.
+The op log card (`<details>`) lists newest first: time · op · project · tab ·
+ok/fail · ms, with the error text. There is no scan button and no
+origin/token form.
 
 ## Security rule
 
-**The extension refuses ANY op on a tab whose id is not in the user's per-tab
-granted allowlist**, with error text `tab <id> is not granted for takeover`.
-Two exceptions exist. `navigate` with `newTab: true` carrying no tab id acts
-on no existing tab, and the tab it creates is granted at creation — the side
-panel shows it ticked, and unticking locks it again. And `tab` with
-`action: "close"` may close an ungranted tab that a driven tab opened: that
-tab is the extension's own orphan, never auto-granted, and closing it drops
-the opener -> opened memory.
+**The extension refuses ANY op on a tab whose id is not in the grant set of the
+server that sent the op**, with error text `tab <id> is not granted for
+takeover`. Project A's tick can never authorize project B's op, and A's tab
+inventory is never put in B's hello.
+
+Two exceptions exist. `navigate` with `newTab: true` carrying no tab id acts on
+no existing tab, and the tab it creates is granted at creation to the asking
+server only. And `tab` with `action: "close"` may close an ungranted tab that a
+click from that same server opened: that tab is the extension's own orphan,
+never auto-granted, and closing it drops the opener -> opened memory.
 
 The extension also re-verifies the tab still exists before acting. It never
 follows op instructions that would exfiltrate page data anywhere except back
-over the paired WebSocket.
+over the hub socket.
 
-`chrome.tabs.onReplaced` migrates the grant from the removed id to the added
-one (if the removed id had one), persists it, drops the removed id's
-snapshot/caches/watch state, and reschedules hello.
+`chrome.tabs.onRemoved` evicts the dead id from every server's grant set (Chrome
+reuses ids), deletes its snapshot keys and drops its watch. `chrome.tabs.onReplaced`
+migrates a grant from the removed id to the added one in every set that had it,
+drops the removed id's state, and reschedules hello.
 
-## Native messaging pair leg (extension <-> com.ogcode)
+## Native messaging hub leg (extension ↔ com.ogcode)
 
-A separate leg from the WebSocket protocol above: this pairs the extension
-with the locally installed ogcode app and carries no page data. Chrome
-launches the native messaging host when the extension calls
+A separate leg from the WebSocket protocol above: it hands the extension the
+local hub's coordinates and carries no page data. Chrome launches the native
+messaging host when the extension calls
 `chrome.runtime.connectNative("com.ogcode")`; each direction is a UTF-8 JSON
 message framed per Chrome native messaging — a 4-byte little-endian unsigned
 length prefix, then that many bytes.
 
-The extension asks at most once per service-worker life, and only while no
-`serverOrigin`/`pairToken` is stored. Request:
+The extension asks when no `hub` is stored, or when the stored hub has refused
+a series of handshakes (throttled), and on `Re-pair`. One attempt is memoised
+while it is in flight; a failed attempt is cooled down for 5 s. Request:
 
 ```json
-{"type":"pair"}
+{"type":"hub"}
 ```
 
-Reply — success (non-empty `servers` = at least one reachable local ogcode
-server; the extension takes `servers[0]`):
+Reply — success (the host has ensured the hub is running; `port` + `key` are
+the live values from `~/.ogcode/hub.json`):
 
 ```json
-{"ok":true,"version":"0.51.0","servers":[{"origin":"http://127.0.0.1:7801","url":"ws://127.0.0.1:7801/api/browser/bridge?token=<token>","token":"<token>","port":7801,"project":"/abs/project/dir"}]}
+{"ok":true,"port":7800,"key":"<64 hex chars>","version":"1.5.0"}
 ```
 
-Reply — failure (also sent for a request without the `type` field):
+Reply — failure:
 
 ```json
 {"ok":false,"error":"<human readable>"}
 ```
 
-On success the extension stores `serverOrigin` (the entry's `url` with the
-scheme swapped `ws -> http` / `wss -> https` and any path + query dropped)
-and `pairToken` (the entry's `token`), sets `bgConnected: true`, disconnects
-from the port, and the WebSocket leg above takes over. An empty `servers`
-array, an `ok:false` reply, or 5s of silence sends the extension back to the
-manual paste flow. The host keeps running until the port closes.
+On success the extension stores `hub = {origin:"http://127.0.0.1:<port>",
+key:"<key>", mode:"native"}`, disconnects from the port, and dials
+`/api/hub?key=<key>` with the retry/backoff described above. An `ok:false`
+reply, a reply without a usable port + key, 8 s of silence, or a host that is
+not installed leaves the extension on "no ogcode app" until the next attempt.

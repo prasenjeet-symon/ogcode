@@ -170,6 +170,11 @@ type Server struct {
 	resources       *resource.Sampler
 	resourcesCancel context.CancelFunc
 
+	// activityCache memoizes the heatmap series for a short while; the card
+	// mounts on the home page and again in every new session. Zero value
+	// ready; see activity_routes.go.
+	activityCache activityCache
+
 	// docindexMu protects docindexRunning.
 	docindexMu      sync.Mutex
 	docindexRunning bool

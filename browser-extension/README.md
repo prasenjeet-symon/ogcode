@@ -1,9 +1,9 @@
 # ogweb
 
-A Chrome MV3 companion extension for ogcode: it connects to a locally running
-ogcode server over a WebSocket bridge and lets the server-side **agent view and
-drive your real Chrome tabs** — the logged-in session, your actual browser.
-Access is strictly opt-in per tab.
+A Chrome MV3 companion extension for ogcode: it connects once to the local
+**ogcode hub** and lets the agent of every project server on your machine
+**view and drive your real Chrome tabs** — the logged-in session, your actual
+browser. Access is strictly opt-in per tab, per project.
 
 **Load it:**
 
@@ -13,37 +13,39 @@ Access is strictly opt-in per tab.
 4. Open the panel: click the extension's toolbar icon (or Chrome's puzzle-piece
    menu — click the pin first to keep it visible).
 
-**Pair it:**
+**Connect it:**
 
-1. In ogcode, print the pair URL — it looks like
-   `ws://localhost:7801/api/browser/bridge?token=<hex>`
-2. In the side panel, paste that whole URL into **Server origin** (the token
-   fills itself), or paste the origin (`http://localhost:7801`; `ws://` works
-   too) into **Server origin** and the hex `<token>` into **Pair token**
-3. Press **Connect**. The status line turns green when the bridge is up; it
-   reconnects automatically with backoff if the server restarts.
-4. In **Open tabs**, tick **allow** on every tab you want ogcode to control.
-   (A tab ogcode itself opens — a navigate with `newTab` — is granted
-   automatically and shows up ticked here; untick it to lock the agent out.)
-   Tabs are grouped per Chrome window (`Window N · K tabs`), a search box
-   filters by title or URL, the tab currently being driven is marked
-   `driving`, and **Revoke all** clears every grant at once. The toolbar badge
-   shows how many tabs are granted.
+1. Start ogcode in a project (`ogcode serve`, or any tool command). It brings
+   up the hub on `127.0.0.1:7800` if it is not already running.
+2. Open the side panel. The extension asks the ogcode native messaging host
+   (`com.ogcode`) for the hub's port and key — no token to paste, no scan.
+   The hook reads `~/.ogcode/hub.json` and spawns `ogcode hub` if needed, so
+   opening the panel is enough. The hub line reads `hub 7800 · N projects`.
+3. Each running project appears as its own card (name, directory,
+   `connected`/`stopped`) straight from the hub. Expand a card and tick
+   **allow** on every tab that project may control. A tab ogcode itself opens
+   (a navigate with `newTab`) is granted to that project automatically and
+   shows up ticked there; untick it to lock that agent out. The tab currently
+   being driven is marked `driving`, and each card's **Revoke all** clears
+   only that project's grants. The toolbar badge counts distinct granted tabs
+   across projects.
 
-### Automatic pairing (native messaging host)
+One socket, one key, every project: the hub multiplexes the unchanged
+per-project bridges, so project servers need no change and the panel never
+lists dozens of tokens.
 
-If nothing is paired yet, the extension first tries to pair itself with a
-locally running ogcode app — no pasting: it asks the ogcode native messaging
-host (`com.ogcode`) once for the local pair token, stores the origin and
-token it got back exactly like a manual paste, and connects. This needs the
-host registered, which happens automatically when the ogcode server boots
-(or manually with `ogcode native-host install`). Pasted credentials always
-win: with an origin and token already stored, the native host is never
-contacted. When the host is missing, silent for 5s, or reports no running
-ogcode server, the extension falls back to the manual paste steps above,
-says so on its status line, and does not retry — the single attempt is
-in-memory only (no extra storage key), so a service worker restart tries
-again exactly once.
+### The native host request (`{type:"hub"}`)
+
+The extension asks the ogcode native messaging host once, when no hub is
+stored or after the stored hub has refused a series of handshakes (throttled
+to one attempt per minute). The host answers `{ok:true, port, key, version}`
+and the extension stores `hub = {origin, key, mode:"native"}`, then dials
+`ws://<origin host>/api/hub?key=<key>`. This needs the host registered, which
+happens automatically when the ogcode app boots (or manually with
+`ogcode native-host install`). An attempt is memoised while in flight and
+cooled down for 5 s after a failure, so a reconnect storm cannot spawn the
+host repeatedly. `Re-pair` in the panel clears the stored hub (grants survive)
+and asks the host again — the recovery path after `ogcode hub rotate-key`.
 
 **Granting a tab** is what makes any op on it possible. Untick it at any time
 and the agent is immediately locked out — the allowlist is re-checked on every
@@ -154,29 +156,33 @@ banner appears once per debugger attach, not once per extension.
   `browser_console` also take `clear:true` to empty their ring. Rings survive
   service-worker suspension (persisted in session storage) and are dropped
   with the tab.
-- **The panel shows what is happening.** Granted tabs are grouped per window
-  with a search filter, a `driving` marker on the active tab and a **Revoke
-  all** button; an op log lists recent ops with ok/fail and timing, and the
-  toolbar badge counts granted tabs.
+- **The panel shows what is happening.** One card per project with its own
+  tab allowlist, a `driving` marker on the active tab and a **Revoke all** for
+  that project; an op log lists recent ops with the asking project, ok/fail
+  and timing, and the toolbar badge counts distinct granted tabs.
 
 ### Security model
 
-- **Per-tab allowlist.** Every op carries the target tab id; ops on ungranted
-  tabs are refused (`tab <id> is not granted for takeover`) before anything
-  else happens. New tabs are ungranted by default — except a tab ogcode
-  itself opened for the agent (navigate with `newTab`), which is granted at
-  creation and listed in the panel so you can untick it like any other.
-  The one op that needs no granted tab is that same navigate-newTab: it acts
-  on no existing tab. A tab a click opens is likewise never auto-granted — it
-  is reported in `openedTabs`, and `browser_tab` may close it (the
-  extension's own orphan) without that widening the allowlist.
-- **Local pairing.** The WebSocket only ever dials the origin you entered,
-  with the pair token in the query — no other endpoint, no telemetry, no
-  external requests of any kind (vanilla JS, no npm, no build step).
+- **Per-tab, per-project allowlist.** Every op names the project that sent it;
+  ops on a tab that project was not granted are refused (`tab <id> is not
+  granted for takeover`) before anything else happens. Project A's tick never
+  authorizes project B, and A's tab inventory never appears in B's hello. New
+  tabs are ungranted by default — except a tab a project opened for itself
+  (navigate with `newTab`), which is granted at creation to that project and
+  listed in its card so you can untick it like any other. The one op that
+  needs no granted tab is that same navigate-newTab: it acts on no existing
+  tab. A tab a click opens is likewise never auto-granted — it is reported in
+  `openedTabs`, and `browser_tab` may close it (that project's own orphan)
+  without that widening the allowlist.
+- **One local hub.** The WebSocket only ever dials `127.0.0.1:<hub port>` with
+  the machine key from `~/.ogcode/hub.json` — no other endpoint, no telemetry,
+  no external requests of any kind (vanilla JS, no npm, no build step). The hub
+  itself is loopback-only and accepts the extension origin only.
 - **Data flows one way.** Page data (snapshot, content, screenshots, the
   network/console capture the agent can read with `browser_network` and
-  `browser_console`) returns over the same paired WebSocket only. Ops cannot
-  make the extension send anything anywhere else.
+  `browser_console`) returns over the same hub socket only; the hub hands it
+  to the project that asked. Ops cannot make the extension send anything
+  anywhere else.
 - **Existence re-check.** If a granted tab was closed, the op fails instead of
   acting on a recycled tab id.
 - **You can watch it.** The debugger banner, the panel's status line, and the
@@ -186,12 +192,14 @@ banner appears once per debugger attach, not once per extension.
 
 | key | value |
 |---|---|
-| `serverOrigin` | server origin string, e.g. `http://localhost:7801` |
-| `pairToken` | hex pair token |
-| `grantedTabs` | array of granted tab ids (cleared on browser start — tab ids renumber) |
-| `bgConnected` | `true` after Connect (lets the worker self-reconnect) |
-| `pairMode` | `"native"` (credentials from the ogcode app; may be refreshed when they stop working) or `"manual"` (pasted — never overwritten) |
-| `captureSettings` | `{enabled, max, network, console}` — capture switches and ring size (`max` clamped 20..300, bools default true), owned by the panel's capture card |
+| `hub` | `{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}` — the one local hub this extension dials |
+| `grants` | `{"<serverId>":[tabIds…]}` — tabs allow-listed per project (cleared on browser start — tab ids renumber) |
+| `captureSettings` | `{enabled, max, network, console}` — capture switches and ring size (`max` clamped 20..300, bools default true), global to the extension, owned by the panel's capture card |
+
+The v1 keys (`serverOrigin`, `pairToken`, `pairMode`, `grantedTabs`,
+`bgConnected`) are removed on the first boot after the 2.0 upgrade. A v1 flat
+grant names no project, so it cannot be mapped onto a hub server: those grants
+are dropped once and you re-tick the tabs in each project's card.
 
 `chrome.storage.session` holds `captureRing:<tabId>` → `{net:[], console:[]}` so
 network/console rings survive service-worker suspension; the key is deleted
@@ -217,22 +225,23 @@ when the tab closes or is replaced.
   other op.
 - **"unsupported button/clicks/key/modifier: ..."** — the pointer, key or
   combo name is outside the documented set; use the names listed above.
-- **Connection loops** — check the origin (no trailing path), and that the
-  ogcode server is running on that port; the status line shows the retry
-  countdown. If the server rotated its token, press **Re-pair**: it keeps the
-  tab grants, clears the pair, and asks the ogcode app for a fresh token. A
-  native-paired connection also refreshes itself after repeated handshake
-  failures (throttled), and rotates to another running ogcode server when the
-  app advertised more than one — a pasted token is never rewritten.
+- **"Hub unreachable"** — the status line shows the retry countdown. Start
+  ogcode (it brings the hub up), then let the extension reconnect; after
+  repeated dead handshakes it also asks the ogcode app for the current port
+  and key by itself. After `ogcode hub rotate-key`, press **Re-pair**: it keeps
+  the project grants, clears the stored hub, and asks the app again.
+- **No project cards** — the hub only lists projects whose servers are
+  registered: run `ogcode serve` (or any ogcode tool command) in the project
+  directories you want listed.
 
 ### Files
 
 | file | role |
 |---|---|
 | `manifest.json` | MV3 manifest (debugger, tabs, sidePanel, storage, nativeMessaging, alarms) |
-| `background.js` | service worker: WebSocket bridge, allowlist gate, and every op (`navigate`, `snapshot`, `content`, `tab`, `click`, `rect`, `hover`, `drag`, `type`, `key`, `select`, `upload`, `evaluate`, `wait`, `dialog`, `scroll`, `screenshot`, `network`, `console`) |
-| `sidepanel.html/.js/.css` | pairing UI (accepts the ws(s) pair URL), Re-pair, status line, per-tab allowlist with search/grouping/Revoke all, capture card, op log |
+| `background.js` | service worker: the one hub socket, per-project server state, the per-server grant gate, and every op (`navigate`, `snapshot`, `content`, `tab`, `click`, `rect`, `hover`, `drag`, `type`, `key`, `select`, `upload`, `evaluate`, `wait`, `dialog`, `scroll`, `screenshot`, `network`, `console`) |
+| `sidepanel.html/.js/.css` | hub status + Re-pair, one expandable card per project with its own tab allowlist and Revoke all, the global capture card and the project-tagged op log |
 | `PROTOCOL.md` | the wire contract (the Go mirror implements the same shapes) |
-| `native_pair.test.js` | self-contained harness for the auto-pair + hello handshake — `node native_pair.test.js` |
+| `native_pair.test.js` | self-contained harness for the `{type:"hub"}` handshake, single socket, migration, per-server hello + result tagging — `node native_pair.test.js` |
 | `pipeline.test.js` | snapshot-pipeline pin harness — `node pipeline.test.js` |
-| `sidepanel.test.js` | pairing-input pin harness — `node sidepanel.test.js` |
+| `sidepanel.test.js` | panel pin harness (hub line, project cards, per-server ticks, op log) — `node sidepanel.test.js` |

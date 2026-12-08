@@ -1,8 +1,9 @@
 // Package nativehost implements the Chrome Native Messaging host the companion
 // browser extension pairs through: Chrome launches `ogcode native-host` with
-// the port's stdin/stdout bound, and everything the extension needs to find
-// this machine's running ogcode servers — an origin, a websocket URL and a
-// pair token per server — is one "pair" request away.
+// the port's stdin/stdout bound, and everything the extension needs to reach
+// this machine's browser takeover is a request away — one "hub" request for
+// the machine-level hub endpoint and its permanent key, and the older "pair"
+// request for a single server's origin, websocket URL and pair token.
 //
 // The wire protocol is the one Chrome defines for native messaging: every
 // message, request and reply alike, is a 4-byte length followed by that many
@@ -17,6 +18,7 @@
 package nativehost
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -30,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prasenjeet-symon/ogcode/internal/hub"
 	"github.com/prasenjeet-symon/ogcode/internal/portmap"
 	"github.com/prasenjeet-symon/ogcode/internal/version"
 )
@@ -73,6 +76,18 @@ type pairReplyBody struct {
 	OK      bool        `json:"ok"`
 	Version string      `json:"version"`
 	Servers []pairEntry `json:"servers"`
+}
+
+// hubReplyBody is the discovery reply for a hub request: the one machine-level
+// endpoint the extension dials, whatever projects are running. The key is the
+// hub's permanent credential, served from ~/.ogcode/hub-key and never rotated
+// unless the user asks.
+type hubReplyBody struct {
+	OK      bool   `json:"ok"`
+	Port    int    `json:"port,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Version string `json:"version"`
+	Error   string `json:"error,omitempty"`
 }
 
 // prober turns a recorded port into the pairing material the server on that
@@ -170,6 +185,11 @@ func pairFromBody(body []byte) (token, url string, ok bool) {
 // instead of the real machine's registry file.
 var registryFor = portmap.All
 
+// ensureHubFor starts the hub when it is not already answering and returns the
+// endpoint the extension must dial. A package var so tests inject the hub
+// instead of spawning one from the test binary.
+var ensureHubFor = hub.Ensure
+
 // runWith is Run's injection seam: probe supplies the pairing material for a
 // recorded port. The loop reads until Chrome closes stdin — the port
 // disconnect is how the host process is told to end — and answers exactly one
@@ -215,10 +235,25 @@ func dispatch(body []byte, probe prober) any {
 	switch typ {
 	case "pair":
 		return buildPairReply(probe)
+	case "hub":
+		return buildHubReply(context.Background())
 	default:
 		slog.Warn("native host: unknown request type", "type", typ)
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown request type %q", typ)}
 	}
+}
+
+// buildHubReply answers a hub request: make sure the machine-level hub is
+// running, then hand the extension its port and permanent key. The pair path
+// stays for old extensions and remote servers; this is the one path where a
+// credential comes from the app rather than from the user.
+func buildHubReply(ctx context.Context) any {
+	info, err := ensureHubFor(ctx)
+	if err != nil {
+		slog.Warn("native host: hub unavailable", "err", err)
+		return hubReplyBody{OK: false, Version: version.Version, Error: err.Error()}
+	}
+	return hubReplyBody{OK: true, Port: info.Port, Key: info.Key, Version: version.Version}
 }
 
 // buildPairReply answers a pair request with every local server the port
