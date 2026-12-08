@@ -13,7 +13,7 @@ then `make extension-zip` and upload the zip it prints.
 | Category | Developer Tools |
 | Language | English |
 | Icon | 128x128 (store icon), generated from `docs/media/logo.png` into `icons/` |
-| Screenshots | 1280x800 (or 640x400), 1 to 5. Suggested set: (1) the side panel with hub status and one project card per running project, (2) an ogcode session running a browser op on a granted tab, (3) the same page showing the yellow debugger banner with a caption: "Chrome always shows you when a tab is debugged". |
+| Screenshots | 1280x800 (or 640x400), 1 to 5. Shipped set: `cws-listing/ogweb-hero-1280x800.png` (hub status and one card per project) and `cws-listing/ogweb-projects-1280x800.png` (an expanded card: tabs ticked, `driving` marker). Both are rendered from the real panel by `sh .ogcode/scripts/cws-shots/shoot.sh`; re-run it after any panel change instead of hand-cropping a screenshot. |
 
 Detailed description (listing body):
 
@@ -35,6 +35,22 @@ Detailed description (listing body):
 >
 > Requires ogcode running locally. Start it once (it brings the hub up), open the
 > panel from the toolbar icon, and grant the tabs to share in each project's card.
+
+## What's new in 2.0.0
+
+> One hub for every project on your machine. ogcode now runs a local hub on
+> 127.0.0.1:7800 and this extension connects to it once, so each running project
+> shows up as its own card with its own tab allowlist. No pair token to paste:
+> the extension asks the ogcode app for the hub's port and key, and Re-pair reads
+> them again after `ogcode hub rotate-key`.
+>
+> - Grants are per project. Ticking a tab on one card never authorizes another
+>   project, and Revoke all clears only that project's ticks.
+> - The toolbar badge counts the tabs you have shared, across projects.
+> - Tab grants reset once on this update; tick the tabs again in their cards.
+>
+> Requires ogcode with the hub (the current release). Update ogcode before this
+> extension: the previous direct pairing is gone.
 
 ## Single purpose
 
@@ -101,22 +117,45 @@ Privacy policy URL: https://ogcode.in/docs/privacy/
 
 ## Pre-upload checklist
 
+0. Ship the server first when the extension needs it. 2.0.0 is hub-only: the
+   native host must answer `{"type":"hub"}` and `ogcode hub` must exist. Cut the
+   ogcode release (HOWTO "Cut a release"), confirm `ogcode hub status` prints a port
+   on the released binary, then update the extension. An installed 2.0.0 against an
+   older app says "hub unavailable" and cannot drive anything.
 1. Bump `version` in `browser-extension/manifest.json` (the store rejects a repeated
-   version).
-2. Verify the removed `<all_urls>` on a live install once: chrome://extensions,
-   reload the unpacked extension, let it find the hub, grant a tab in a project card,
-   run navigate + snapshot + click + screenshot, and confirm all pass and that no op
-   needs host access. If anything does, re-add the narrowest host permission that
-   covers it, never `<all_urls>`.
+   version). Leave `manifest_version`, `permissions` and `minimum_chrome_version`
+   alone in an update unless the change is intentional: a new `chrome.*` API or
+   permission adds review time.
+2. Run the three vm harnesses: `cd browser-extension && node pipeline.test.js &&
+   node native_pair.test.js && node sidepanel.test.js` (HOWTO "Verify a
+   browser-extension change").
 3. `make extension-zip` and check the printed listing shows the manifest at the zip
-   root.
-4. Account: one-time $5 developer registration at the Chrome Web Store dashboard
+   root and carries no `*.test.js` file.
+4. Rewrite `## What's new in X.Y.Z` above with the dashboard text, and re-run
+   `sh .ogcode/scripts/cws-shots/shoot.sh` plus `cd cws-listing && python3
+   make_promos.py` when the panel changed.
+5. Live install check (unchanged): chrome://extensions, reload the unpacked
+   extension, let it find the hub, grant a tab in a project card, run navigate +
+   snapshot + click + screenshot, and confirm no op needs host access. If one does,
+   re-add the narrowest host permission that covers it, never `<all_urls>`.
+6. Account: one-time $5 developer registration at the Chrome Web Store dashboard
    (unlisted or public both work; a fresh publisher account is reviewed before its
    first item goes live).
-5. Fill in the listing fields above, the single purpose, the four justification
+7. Fill in the listing fields above, the single purpose, the four justification
    texts, the data-use answers (Website content: collected, not shared, not off
-   device except to the user's own server), and the privacy policy URL.
-6. Upload the zip. `chrome.debugger` extensions draw extra scrutiny and may take
+   device except to the user's own server), the privacy policy URL and the What's
+   new text.
+8. Upload the zip. `chrome.debugger` extensions draw extra scrutiny and may take
    longer than the usual review; if the review stalls, reply to the review email with
    the demo video and the review notes text.
-7. After approval, publish; every later update reuses this file plus a version bump.
+9. After approval, publish; every later update reuses this file plus a version bump.
+
+## Rollback
+
+A published version cannot be withdrawn without unpublishing the item, and
+unpublishing does not remove it from browsers that installed it. Recover by
+shipping the next patch version (`X.Y.Z+1`, or `X.Y.Z.1` if the bump is small) built
+from the previous tag on a clean worktree: `git checkout <prev-tag> -- browser-extension`,
+bump `version` in `manifest.json` to `X.Y.Z+1`, then `make extension-zip` and upload
+that. Say in the listing's What's new that the update only restores the earlier
+behaviour.

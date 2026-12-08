@@ -101,6 +101,20 @@ def draw_row(d, x, y, w, h, title, sub, checked=True):
     d.text((tx, cyb + h * 0.26), sub, font=light_font(h * 0.17), fill=MUTED)
 
 
+def paste_panel(img, x, y, width):
+    """Paste the real side-panel screenshot with rounded corners; False if absent."""
+    try:
+        src = Image.open("ogweb-panel.png").convert("RGB")
+    except OSError:
+        return False
+    h = int(src.height * width / src.width)
+    src = src.resize((width, h), Image.LANCZOS)
+    mask = Image.new("L", src.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, h - 1], radius=18, fill=255)
+    img.paste(src, (x, y), mask)
+    return True
+
+
 def panel_mock(w_scale=1.0):
     """Return a function painting the side-panel mock of size (pw, ph) onto d at (x, y)."""
     def paint(d, x, y):
@@ -187,8 +201,12 @@ def marquee_tile():
     d.text((90, 412), "cookies included — and only on tabs you explicitly allow,", font=f_sub, fill=MUTED)
     d.text((90, 448), "checked again on every operation.", font=f_sub, fill=MUTED)
 
-    # chips bottom-left? keep clean; draw connector dots to panel
-    pw, ph = panel_mock()(d, 880, 100)
+    # The real panel when shoot.sh has rendered one, else the drawn mock.
+    if paste_panel(img, 880, 100, 420):
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([880, 100, 1300, 450], radius=18, outline=PANEL_LINE, width=2)
+    else:
+        panel_mock()(d, 880, 100)
 
     return img
 
