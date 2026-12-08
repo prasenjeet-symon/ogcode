@@ -48,22 +48,26 @@ func Embedded() ([]Skill, []error) {
 // AGENT.md explaining what AGENT.md is for.
 const ogcodeKnowledgeSkill = `---
 name: ogcode-knowledge
-description: Ogcode's own knowledge base — how ogcode works and where everything lives. Load it to configure ogcode (ogcode.json providers, MCP servers, skills, AGENT.md, MEMORY.md), to author a skill, to find ogcode's runtime state (.ogcode/ session database, ~/.ogcode/ config.db, ports.json), to inspect the tool-call audit log at .ogcode/tool_calls.csv — its columns, statuses, and how to query it with query_sheet — or to give a tour of the web UI: the sidebar and ⌘K session search, the chat composer's model / effort / approval-mode controls and expandable tool cards, the Agents, Preview and Source pages, and what every Settings tab edits.
+description: Ogcode's own knowledge base — how ogcode works and where everything lives. Load it to configure ogcode (ogcode.json providers, MCP servers, skills, AGENTS.md/AGENT.md, MEMORY.md), to author a skill, to find ogcode's runtime state (.ogcode/ session database, ~/.ogcode/ config.db, ports.json), to inspect the tool-call audit log at .ogcode/tool_calls.csv — its columns, statuses, and how to query it with query_sheet — or to give a tour of the web UI: the sidebar and ⌘K session search, the chat composer's model / effort / approval-mode controls and expandable tool cards, the Agents, Preview and Source pages, and what every Settings tab edits.
 ---
 
 # Ogcode knowledge
 
-This is ogcode's own knowledge base. Five things to know about, in the order
-the sections cover them: the files used to configure ogcode, the runtime state
-it writes for itself in .ogcode/ and ~/.ogcode/, the tool-call audit CSV it
-appends to, the web UI it serves — pages, Settings tabs, and the controls for
-permissions, models and agents — and the server underneath that UI.
+This is ogcode's own knowledge base: the files used to configure ogcode
+(ogcode.json, MCP servers, skills, AGENTS.md, MEMORY.md), the runtime state it
+writes in .ogcode/ and ~/.ogcode/, the tool-call audit CSV it appends to, the
+web UI it serves — pages, Settings tabs, and the controls for permissions,
+models and agents — and the server underneath that UI.
 
 ## ogcode.json — connection and skill settings
 
-Project config lives in ` + "`ogcode.json`" + ` at the repo root; global config lives in
-` + "`~/.config/ogcode/config.json`" + `. Both have the same shape, and project values
-win field by field.
+Project config is ` + "`ogcode.json`" + `, found by walking up from the working
+directory and stopping at the repo root — the nearest file wins, so a nested
+one shadows the root. Global config is ` + "`~/.config/ogcode/config.json`" + `.
+The blocks merge differently: providers and ` + "`previewDomain`" + ` win field by
+field; ` + "`skills.paths`" + ` and ` + "`skills.urls`" + ` are unioned;
+` + "`skills.permissions`" + ` and ` + "`skills.env`" + ` merge key by key, project
+last; each ` + "`mcp`" + ` server is replaced wholesale by name.
 
 ` + "```json" + `
 {
@@ -88,12 +92,20 @@ win field by field.
       "url": "https://mcp.example.com/github",
       "headers": { "Authorization": "Bearer ghp_token" }
     }
-  }
+  },
+  "previewDomain": ""
 }
 ` + "```" + `
 
+` + "`previewDomain`" + ` sets the host suffix preview links use (see the server
+section). Extra keys under ` + "`providers`" + ` define custom OpenAI-compatible
+endpoints, and a provider entry may carry ` + "`type`" + `, ` + "`model`" + `,
+` + "`label`" + `, and ` + "`disabled`" + `; the built-in lanes also include
+` + "`opencode-go`" + ` and ` + "`opencode-zen`" + ` beside the four in the example.
+
 A real environment variable always beats the config file, so a key in the
-environment is not overridden by one in ogcode.json.
+environment is not overridden by one in ogcode.json. An exported empty string
+counts as set.
 
 ## MCP — external tools over the Model Context Protocol
 
@@ -107,29 +119,42 @@ the agent alongside ogcode's built-in tools. It goes in the same ` + "`ogcode.js
   environment.
 - **Remote HTTP**: set ` + "`url`" + ` and, optionally, ` + "`headers`" + `. The endpoint is
   a streamable-http server. Set ` + "`transport`" + ` to ` + "`\"sse\"`" + ` explicitly for an
-  older SSE endpoint.
+  older SSE endpoint (` + "`http`" + ` and ` + "`https`" + ` also mean streamable-http).
+  A URL server with no headers gets OAuth attached automatically; the optional
+  ` + "`auth`" + ` block sets ` + "`clientId`" + `, ` + "`clientSecret`" + `,
+  ` + "`scopes`" + `, and ` + "`skipOAuth`" + `, and tokens persist in
+  ` + "`~/.ogcode/mcp-tokens/`" + `.
+- Both shapes accept ` + "`disabled: true`" + ` to declare a server without
+  connecting it.
 
 ` + "`transport`" + ` is optional and auto-detected: stdio when ` + "`command`" + ` is set,
-otherwise streamable-http. At startup ogcode connects to every declared server
-in parallel. Each server's tools are registered under the id
-` + "`mcp_<server>_<tool>`" + ` and surfaced to the coding agent through the ` + "`mcp_*`" + `
-glob, so no code change is needed to use them. The ` + "`mcp_`" + ` prefix is what
-makes the id match the glob; without it the tool connects but never reaches the
-agent. Server and tool names are sanitised into the character set providers
-accept for a function name (a-z, A-Z, 0-9, ` + "`_`" + `, ` + "`-`" + `), so a
-server or tool whose own name contains anything else still yields a usable id.
+otherwise streamable-http. Once the HTTP listener is up ogcode connects to
+every enabled server in parallel. Each tool is registered under the id
+` + "`mcp_<server>_<tool>`" + `; the ` + "`mcp_`" + ` prefix is what lets the id match
+the build agent's ` + "`mcp_*`" + ` allowlist. That glob authorizes a call, but a
+concrete MCP tool reaches the build agent only after the plan matcher or
+` + "`skill_mcp_tool_matcher`" + ` puts it on the toolset for the turn; other agents
+get the expanded list. Server and tool names are sanitised into the character
+set providers accept for a function name (a-z, A-Z, 0-9, ` + "`_`" + `,
+` + "`-`" + `), truncated to 64 with a hash suffix, so a name containing anything
+else still yields a usable id.
+
 A server that fails to connect is skipped with a warning; the rest still load.
 
 Merging is **per-name override**, not a union: if a project re-states a server
 the global config already named, the project definition replaces the global one
 wholesale (re-stating a server implies intent to own its full definition). A
-project name the global config did not have is simply added.
+project name the global config did not have is simply added. Disabling a
+global-only server from Settings pins its definition into the project file with
+` + "`disabled: true`" + `, so re-enabling can restore it.
 
 ### Pitfalls
 
-- **Servers connect at startup, not mid-session.** Editing ` + "`ogcode.json`" + ` or
-  ` + "`~/.config/ogcode/config.json`" + ` has no effect on the running session — fully
-  restart ogcode for a new or changed server to connect.
+- **A server's definition is read at startup.** Adding or editing one in
+  ` + "`ogcode.json`" + ` or ` + "`~/.config/ogcode/config.json`" + ` has no effect on the
+  running session — restart ogcode. The Settings → MCP Servers page is the
+  exception: toggling an already-declared server applies live, writing the
+  ` + "`disabled`" + ` flag to the project ` + "`ogcode.json`" + `.
 - **Don't bridge a remote server through ` + "`npx mcp-remote`" + `.** A Claude
   Desktop config often wraps a remote HTTP server as
   ` + "`\"command\": \"npx\", \"args\": [\"-y\", \"mcp-remote\", \"<url>\"]`" + `. Copied
@@ -144,12 +169,14 @@ project name the global config did not have is simply added.
   (let ogcode auto-detect) or pointing ` + "`url`" + ` at the ` + "`/mcp`" + ` base path
   rather than ` + "`/mcp/stream`" + `.
 
-## AGENT.md — how the agent should work
+## AGENTS.md / AGENT.md — how the agent should work
 
-AGENT.md holds behavioural rules: build and test commands, formatting policy,
-conventions to follow, things not to touch. ogcode reads every AGENT.md from the
-filesystem root down to the working directory, so a rule in a subdirectory
-layers on top of the repo-wide one.
+These files hold behavioural rules: build and test commands, formatting policy,
+conventions to follow, things not to touch. ogcode reads every AGENTS.md and
+AGENT.md from the filesystem root down to the working directory; in a directory
+AGENTS.md comes first and AGENT.md second, and a closer file layers on top.
+Only their paths go into the prompt — open one with ` + "`file_map`" + ` and
+` + "`read`" + ` instead of expecting its text in context.
 
 Write rules the agent cannot infer from the code. Cut the paragraph arguing for
 a rule — the prompt is re-sent on every step of every turn.
@@ -158,19 +185,26 @@ a rule — the prompt is re-sent on every step of every turn.
 
 MEMORY.md holds facts, not instructions: the hard-won kind — gotchas with their
 fix, invariants and the file or test that pins them, canonical values, decisions
-and why. It is loaded into every session, so keep it small: no dates, no session
-narratives, no measurements. If it tells the agent how to act, it belongs in
-AGENT.md; if it is a procedure, HOWTO.md; if it records what happened,
-HISTORY.md.
+and why. Like the instruction files it is pointed at, not inlined — only its
+path is in the prompt, so open it before acting and keep it small: no dates, no
+session narratives, no measurements. If it tells the agent how to act, it
+belongs in AGENTS.md/AGENT.md; if it is a procedure, HOWTO.md; if it records
+what happened, HISTORY.md.
 
 ## Skills — instructions loaded on demand
 
 A skill is a directory holding a SKILL.md. ogcode looks in, from lowest
 precedence to highest:
 
+- the built-in skills shipped in the binary, and skills fetched from
+  ` + "`skills.urls`" + `
 - ` + "`~/.config/ogcode/skills/`" + `, ` + "`~/.ogcode/skills/`" + `, ` + "`~/.agents/skills/`" + `, ` + "`~/.claude/skills/`" + `
 - any directory listed in ` + "`skills.paths`" + `
 - ` + "`.agents/skills/`" + ` and ` + "`.claude/skills/`" + `, in the project and each parent up to the repo root
+
+Later registrations win a name clash, so within one directory
+` + "`.claude/skills`" + ` beats ` + "`.agents/skills`" + `, and a project skill
+replaces a built-in of the same name.
 
 ` + "```markdown" + `
 ---
@@ -182,13 +216,15 @@ description: Draft release notes, bump the version, and tag the release.
 1. ...
 ` + "```" + `
 
-The frontmatter name must be lowercase alphanumeric with single hyphens, and
-must match the directory name. The description is what the agent sees in its
-prompt — it decides from that alone whether to load the skill, so describe when
-to use it, not just what it is.
+The frontmatter name must be lowercase alphanumeric with single hyphens (at
+most 64 characters) and must match the directory name. The description is what
+the capability matcher sees when deciding whether the skill fits the work, so
+describe when to use it, not just what it is. The agent loads a skill by name;
+a bare ` + "`skill`" + ` call is refused.
 
 A skill whose instructions need a credential declares it with a ` + "`requires`" + ` list
-of environment variable names, either as a comma list or a YAML sequence:
+of environment variable names — a comma list, a flow sequence ` + "`[A, B]`" + `,
+or a block list:
 
 ` + "```markdown" + `
 ---
@@ -205,9 +241,21 @@ in the environment ogcode was started from (a real environment variable always
 wins). Tell the user which of the two to use; do not retry the load until the
 variable is set.
 
+` + "`skills.permissions`" + ` maps a name glob to ` + "`allow`" + `, ` + "`deny`" + `, or
+` + "`ask`" + `. An unmatched name is allowed, the most specific glob wins, and
+` + "`deny`" + ` hides the skill from the list while ` + "`ask`" + ` requires approval
+at load. Toggling a skill in Settings rewrites the project ` + "`ogcode.json`" + `
+and applies on the next turn.
+
+` + "`skills.urls`" + ` names JSON indexes shaped
+` + "`{\"version\": ..., \"skills\": [{\"name\", \"description\", \"files\": [\"SKILL.md\", ...]}]}`" + `.
+Remote skills are fetched once per process and cached by version under
+` + "`~/.ogcode/cache/skills/`" + `; an unreachable index falls back to the cached
+copy, and a remote body carries a publisher caveat when it loads.
+
 Files shipped beside SKILL.md (scripts, references) are listed to the agent when
-the skill loads, and relative paths in the body resolve against the skill's own
-directory.
+the skill loads (up to ten), and relative paths in the body resolve against the
+skill's own directory.
 
 ## The tool-call audit — .ogcode/tool_calls.csv
 
@@ -230,10 +278,11 @@ at,session,agent,tool,target,status,duration_ms,model,provider,error
 - ` + "`model` and `provider`" + ` are what the call's turn ran on. ` + "`error`" + ` carries
   the failure text for an errored call; it is empty otherwise.
 - ` + "`target`" + ` is the full path of the file the call aimed at, when the
-  tool names one in its arguments — ` + "`path`" + ` for ` + "`read`" + `, ` + "`write`" + `,
-  ` + "`edit`" + ` and their kin, ` + "`file`" + ` for ` + "`query_sheet`" + `, or the first
-  entry of ` + "`read`" + `'s ` + "`files`" + ` list. Calls that name no file — ` + "`bash`" + `,
-  ` + "`glob`" + `, a skill, most MCP tools — leave it empty.
+  tool names one in its arguments — the ` + "`path`" + ` key on any tool that takes
+  one (` + "`read`" + `, ` + "`write`" + `, ` + "`edit`" + `, ` + "`file_map`" + `, …), the
+  ` + "`file`" + ` key (` + "`query_sheet`" + `), or the first entry of ` + "`read`" + `'s
+  ` + "`files`" + ` list. Calls that name no file — ` + "`bash`" + `, ` + "`glob`" + `, a
+  skill, most MCP tools — leave it empty.
 
 Query the file with the ` + "`query_sheet`" + ` tool — the CSV loads as ` + "`Sheet1`" + `:
 
@@ -244,8 +293,10 @@ FROM Sheet1 GROUP BY tool, status ORDER BY n DESC
 
 Any spreadsheet application opens the same file (it is valid, quoted CSV).
 Tally it when the user asks how often a tool ran, how long calls took, what
-failed, or who ran what. The rows only go back as far as the file exists;
-there is no separate history.
+failed, or who ran what. The file is written 0600, never rotated, and there is
+no separate history, so its rows go back only as far as the file does; every
+append re-reads it to check the header, so a very large file costs time per
+call.
 
 ` + "`OGCODE_TOOL_AUDIT=off`" + ` (also ` + "`0`/`false`/`no`" + `) turns the log off. It is
 best-effort: if the file cannot be written (unwritable directory, full disk),
@@ -254,19 +305,28 @@ the problem is warned about once and tool execution is never affected.
 ## .ogcode/ and ~/.ogcode/ — runtime state, not configuration
 
 ` + "`.ogcode/`" + ` (per project) and ` + "`~/.ogcode/`" + ` (per machine) hold what ogcode
-writes at runtime. Never hand-edit the databases, and never put skills or
-configuration in these directories.
+writes at runtime. Never hand-edit the databases. Configuration is not here: it
+lives in ` + "`ogcode.json`" + ` and ` + "`~/.config/ogcode/`" + ` (though
+` + "`~/.ogcode/skills/`" + ` is read as a machine-wide skill root).
 
-In ` + "`.ogcode/`" + `: the session database ` + "`ogcode.db`" + ` (the transcript — ` + "`message`" + `
-rows with metadata, content in ` + "`part.data`" + `), per-session memory files under
-` + "`.ogcode/memory/sessions/`" + `, the tool-call audit CSV above, the server lock,
-notes, plan archives, and git worktrees.
+In ` + "`.ogcode/`" + `: the session database ` + "`ogcode.db`" + ` (the transcript —
+` + "`message`" + ` rows with metadata, content in ` + "`part.data`" + ` — plus the
+document index, timers, and memory/search tables), per-turn memory under
+` + "`.ogcode/memory/`" + ` and per-session memory under
+` + "`.ogcode/memory/sessions/`" + `, the tool-call audit CSV above, the server lock
+(` + "`server.lock`" + `), notes (` + "`notes/`" + `), git worktrees
+(` + "`worktrees/`" + `), and the browser pair token. Old plan archives under
+` + "`archives/`" + ` are no longer written.
 
-In ` + "`~/.ogcode/`" + `: ` + "`config.db`" + ` (machine-wide permission grants, the default
-mode, and model preference rows), ` + "`ports.json`" + ` (the port a project's server
-keeps across restarts), ` + "`ogx-app-secret`" + ` (0600, never paste it),
-` + "`mcp-tokens/`" + ` (OAuth tokens for remote MCP servers), and
-` + "`catalog-upstream.json`" + ` (the last synced model catalogue).
+In ` + "`~/.ogcode/`" + `: ` + "`config.db`" + ` (machine-wide — permission grants
+and the default mode, model preference rows, provider credentials the Models
+page writes, search settings, and the usage ledger), ` + "`ports.json`" + ` (the
+port a project's server keeps across restarts, also the hub's project
+registry), ` + "`mcp-tokens/`" + ` (OAuth tokens for remote MCP servers),
+` + "`catalog-upstream.json`" + ` (the last synced model catalogue), the hub files
+(` + "`hub.json`" + `, ` + "`hub-key`" + `, ` + "`hub.lock`" + `), ` + "`logs/`" + `,
+` + "`repos/`" + `, ` + "`worker-id`" + ` / ` + "`worker-cred`" + `, install markers, and
+` + "`cache/skills`" + `.
 
 ## The web UI — where everything lives
 
@@ -278,13 +338,15 @@ separate dashboard to launch.
 
 - The left sidebar has ` + "`New session`" + ` at the top and a ` + "`Search sessions`" + ` field.
   Each session row carries a status dot while its task is running or failed, and
-  pin, rename, and delete actions. The bottom of the rail links ` + "`Notes`" + `,
-  ` + "`Source`" + `, ` + "`Agents`" + `, and ` + "`Settings`" + `, with a connection dot beside them.
+  pin, rename, and delete actions. The rail's workspace links are ` + "`Notes`" + `
+  (flag), ` + "`Source`" + `, ` + "`Device`" + ` (flag), ` + "`Agents`" + `, and
+  ` + "`Artifacts`" + ` (the preview page); the footer holds ` + "`Settings`" + `,
+  the workspace path, and a connection dot.
 - ` + "`⌘K`" + ` opens the session palette from anywhere: full-text search over this
   project's past sessions — titles, memory files, and past turns — ranked by
   relevance. It searches ogcode's own memory, not the project's source.
 - While the agent runs, its stop control is the composer's send button, which
-  turns into a stop glyph.
+  becomes a pause glyph; with guidance text queued it stays a send arrow.
 
 ### The chat page
 
@@ -292,17 +354,21 @@ separate dashboard to launch.
   menu that attaches images, and the command approval mode: **Ask** (approve
   every command, write, and edit — the default), **Auto** (safe commands run,
   risky ones ask), **Yolo** (everything runs, no guardrails). A grant a
-  permission prompt was given is remembered and never expires, and a mode
-  change in the composer also sets the machine-wide default.
-- Permission prompts and questions render in the stream and block the turn
-  until answered — a teammate agent's prompt is mirrored into your composer
-  too, so answer it where you see it.
+  permission prompt was given is remembered and never expires. A mode change in
+  the composer also sets the machine-wide default that new sessions start in
+  (the last toggle wins).
+- A permission prompt sits at the top of the composer and blocks the turn until
+  answered; ` + "`ask_user`" + ` questions render in the stream. A teammate's
+  permission prompt is mirrored into your composer and its question as a
+  dialog, so answer it where you see it.
 - Every real tool call renders as an expandable card: click the header to open
-  its input and output, and running tools auto-open. A few agent-housekeeping
-  rows (` + "`codebase_map`" + `, ` + "`file_map`" + `, ` + "`compact_context`" + `, ` + "`update_intent`" + `) render as plain,
-  non-expanding rows on purpose — none of them hands back a result to read.
-- The token pill near the composer shows the turn's token spend; the intent
-  pill shows the plan the agent stated for this turn.
+  its input and output. Cards start collapsed, running ones included. A few
+  agent-housekeeping rows (` + "`codebase_map`" + `, ` + "`file_map`" + `,
+  ` + "`compact_context`" + `, ` + "`update_intent`" + `, ` + "`deep_search`" + `) render as
+  plain, non-expanding rows on purpose.
+- The token pill shows the session's cumulative token spend, teammates and
+  utility work included; the intent pill shows the plan the agent stated for
+  this turn.
 
 ### Other pages
 
@@ -312,12 +378,14 @@ separate dashboard to launch.
   idle, and finished states.
 - ` + "`/preview`" + ` — tiles for the loopback services the agent announced (a dev
   server, a built site), one per port, each opening the service through this
-  server at a ` + "`<port>.preview.<host>`" + ` hostname.
+  server at ` + "`<port>.preview.localhost:<server-port>`" + ` (the suffix is
+  ` + "`OGCODE_PREVIEW_DOMAIN`" + ` / ` + "`previewDomain`" + ` when set).
 - ` + "`/docindex`" + ` — the source page: project documents (PDF, DOCX, spreadsheets)
   with per-page topic labels the indexer wrote, plus manual index runs and
   scoping.
-- ` + "`/notes`" + ` and ` + "`/device`" + ` exist only behind feature flags; when a flag is off the
-  page 404s.
+- ` + "`/notes`" + ` and ` + "`/device`" + ` exist only behind the PostHog flags
+  ` + "`notes-feature`" + ` and ` + "`device-panel`" + `; when off the client route
+  falls through to the 404 page and the API endpoints return 404.
 
 ### Settings (/settings)
 
@@ -327,30 +395,40 @@ separate dashboard to launch.
   Model catalogue card for the shared upstream model list with a
   ` + "`Sync now`" + ` button.
 - **Models**: one tab per provider — ` + "`anthropic`" + `, ` + "`openai`" + `, ` + "`openrouter`" + `,
-  ` + "`ollama`" + `, a read-only ` + "`OGX`" + ` tab, and one tab per custom vendor endpoint.
-  Every model row's metadata is editable: context window, max output tokens,
-  input / output price, and cache read / write price. A user-entered context
-  window is authoritative over anything fetched, and a price greater than zero
-  overrides the provider's figure; zero keeps old behaviour. API keys and base
-  URLs are not edited here — they live in ` + "`ogcode.json`" + `.
-- **Search**: picks the search backend the web tools use; the save replaces
-  the whole struct, and a validate button tests the credentials first.
+  ` + "`ollama`" + `, ` + "`opencode-go`" + `, ` + "`opencode-zen`" + `, a read-only
+  ` + "`OGX`" + ` tab, and one tab per custom vendor endpoint. Each provider
+  card holds its API key and base URL, written to ` + "`~/.ogcode/config.db`" + `,
+  not ` + "`ogcode.json`" + `. Every model row's metadata is editable: context
+  window, max output tokens, input / output price, and cache read / write
+  price. A user-entered context window is authoritative over anything fetched,
+  and a price greater than zero overrides the provider's figure; zero keeps old
+  behaviour.
+- **Voice**: spoken turn completion, with text-to-speech settings.
+- **Search**: picks the search backend and its key for the web tools; saving
+  replaces the whole config, and a provider or key change is applied live.
 - **Usage**: token spend and billing.
 - **Skills**: every discovered skill with its description — built-in and
   project skills alike. Skills are files, so adding one means writing a
   SKILL.md, not using this page.
-- **MCP Servers**: which declared servers connected and which tools they
-  expose. Configuration is edited in ` + "`ogcode.json`" + `; this page reports state.
+- **MCP Servers**: which declared servers connected and how many tools each
+  exposes, with a live enable/disable toggle that writes the ` + "`disabled`" + `
+  flag to the project ` + "`ogcode.json`" + `. Adding or editing a definition is
+  still done in that file.
 - **About**: version, build, and links.
 
 ## The server behind the UI
 
-One ogcode server serves one project directory. A bare ` + "`ogcode`" + ` re-uses the
-port recorded in ` + "`~/.ogcode/ports.json`" + `, so a project keeps its address across
-restarts; there is a server per directory, and an advisory file lock keeps two
-from running on the same one — a free port does not mean the old process is
-dead until it has actually exited. ` + "`GET /api/config`" + ` answering 200 is the
-health probe.
+One ogcode server serves one project directory; a bare ` + "`ogcode`" + ` runs
+` + "`serve`" + `. It re-uses the port recorded in ` + "`~/.ogcode/ports.json`" + `, so
+a project keeps its address across restarts; an advisory file lock on
+` + "`.ogcode/server.lock`" + ` keeps two from running on the same directory — a
+free port does not mean the old process is dead until it has actually exited.
+` + "`GET /api/config`" + ` answering 200 confirms the HTTP server is up (the hub
+probes ` + "`/api/hub/health`" + `, the worker a raw TCP dial).
+
+A machine-wide hub daemon (state in ` + "`~/.ogcode/hub.json`" + `) sits beside
+the per-project servers: it multiplexes the browser bridge for every project
+behind one loopback port and one key, and does not replace them.
 
 Anything placed in the workspace's ` + "`public/`" + ` directory is served by the same
 server at ` + "`/public/<file>`" + ` — a built site, a report, a chart, a download. Files
@@ -507,10 +585,11 @@ Snapshot first, act by ref, re-snapshot after anything changes:
 6. ` + "`browser_network`" + ` reads the requests a driven tab made: url filters
    the list and ` + "`requestId`" + ` fetches one captured response body.
    ` + "`browser_console`" + ` reads the page's console output, uncaught exceptions
-   and browser log entries. Both capture only while the tab is watched —
-   capture starts with the first browser op on the tab, so run snapshot
-   first when you need the load's requests. The side panel's capture card can
-   turn network/console capture off (and sets the ring size); both tools then
+   and browser log entries. Capture is OFF by default (a persistent debugger
+   is the clearest automation signal a page can see); when the side panel's
+   capture card is on, the first browser op on the tab arms the watch, so run
+   snapshot first when you need the load's requests. With capture off both
+   tools
    refuse with ` + "`capture is off — enable it in the side panel`" + `, so ask the
    user to enable it there instead of retrying. ` + "`clear: true`" + ` empties a ring
    before a fresh interaction.
