@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ogcode — paper direction (static mockup)</title>
+<style>
+@font-face { font-family: "Geist"; src: url("../../web/public/fonts/geist-var.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("../../web/public/fonts/geist-mono-var.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+/* ── Tokens ─────────────────────────────────────────────────────────────
+   Paper (light): warm, matte, low-contrast surfaces; ink is a warm near-black.
+   Ink (dark): the same paper, at night — warm charcoal, never blue-black.
+   Text ratios are chosen to clear WCAG AA on the surface they sit on. */
+:root {
+  --serif: "Iowan Old Style", "Charter", "New York", "Palatino Linotype", Georgia, serif;
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+
+  --page:   #f5f0e6;   /* the page you read on */
+  --desk:   #ece5d6;   /* the binder / sidebar, one step darker */
+  --sheet:  #fbf8f1;   /* a sheet laid ON the page: user note, composer */
+  --hover:  #e6dece;
+  --rule:   #d8cfbb;   /* hairlines */
+  --rule-2: #c3b89d;   /* firmer rules, control edges */
+  --ink:    #2a251e;   /* 13.9:1 on page */
+  --ink-2:  #5b5446;   /*  6.5:1 */
+  --ink-3:  #6f6757;   /*  4.9:1 — the floor for small text */
+  --stamp:  #c2461a;   /* the brand orange, as ink on paper: fills, lines, dots */
+  --stamp-ink: #a63a12;/* the same, dark enough to be text (5.6:1) */
+  --stamp-soft: rgba(194,70,26,.09);
+  --code:   #efe7d6;
+  --add: #55702f; --del: #a8402a;
+  --shadow-sheet: 0 1px 1px rgba(70,50,15,.06), 0 8px 18px -10px rgba(70,50,15,.22);
+  --grain-op: .55; --grain-blend: multiply;
+}
+[data-theme="dark"] {
+  --page:   #1c1915;
+  --desk:   #15130f;
+  --sheet:  #26221c;
+  --hover:  #2d2820;
+  --rule:   #38332a;
+  --rule-2: #4a4437;
+  --ink:    #ece4d3;
+  --ink-2:  #b0a794;
+  --ink-3:  #968d7a;
+  --stamp:  #ef7a45;
+  --stamp-ink: #f08a5a;
+  --stamp-soft: rgba(239,122,69,.12);
+  --code:   #14120e;
+  --add: #9bb86a; --del: #e58a72;
+  --shadow-sheet: 0 1px 1px rgba(0,0,0,.35), 0 10px 22px -12px rgba(0,0,0,.6);
+  --grain-op: .22; --grain-blend: screen;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: var(--sans); font-size: 13px; line-height: 1.5; color: var(--ink);
+  background: var(--page); -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+/* Paper grain: an inline SVG noise, a few percent strong. No network, no image file. */
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50;
+  opacity: var(--grain-op); mix-blend-mode: var(--grain-blend);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .28  0 0 0 0 .18  0 0 0 .09 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+.app { display: grid; grid-template-columns: 248px 1fr; grid-template-rows: minmax(0, 1fr); height: 100vh; }
+
+/* ── Sidebar: the binder ───────────────────────────────────────────── */
+.side {
+  background: var(--desk); border-right: 1px solid var(--rule);
+  display: flex; flex-direction: column; padding: 14px 12px 12px;
+}
+.brand { display: flex; align-items: center; gap: 9px; padding: 2px 4px 14px; }
+.mark {
+  width: 22px; height: 22px; border-radius: 4px; background: var(--stamp);
+  display: grid; place-items: center; color: #fbf3ea; font: 600 13px/1 var(--serif);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.12);
+}
+.brand b { font: 600 15px/1 var(--serif); letter-spacing: -.01em; }
+.brand i { margin-left: auto; font: 11px var(--sans); color: var(--ink-3); font-style: normal; }
+.search {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; margin-bottom: 14px;
+  border: 1px solid var(--rule-2); border-radius: 4px; color: var(--ink-3); font-size: 12.5px;
+}
+.search kbd { margin-left: auto; font: 500 10.5px var(--mono); color: var(--ink-3); }
+.group { font: 600 10.5px var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); padding: 0 6px 6px; }
+.sessions { list-style: none; margin-bottom: 14px; }
+.sessions li {
+  position: relative; display: flex; gap: 8px; align-items: baseline; justify-content: space-between;
+  padding: 6px 8px 6px 14px; border-radius: 4px; color: var(--ink-2); font-size: 13px;
+}
+.sessions li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions li time { font: italic 11.5px var(--serif); color: var(--ink-3); flex: none; }
+.sessions li.on { background: var(--hover); color: var(--ink); }
+.sessions li.on::before { /* a bookmark ribbon */
+  content: ""; position: absolute; left: 4px; top: 7px; width: 3px; height: 15px; background: var(--stamp); border-radius: 1px;
+}
+.spacer { flex: 1; }
+.nav { border-top: 1px solid var(--rule); padding-top: 10px; display: grid; gap: 1px; }
+.nav a { display: flex; gap: 9px; align-items: center; padding: 5px 8px; border-radius: 4px; color: var(--ink-2); font-size: 12.5px; }
+.nav svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; }
+.path { margin-top: 10px; padding: 8px 8px 0; border-top: 1px solid var(--rule); font: 11px var(--mono); color: var(--ink-3); display: flex; gap: 7px; align-items: center; }
+.path i { width: 6px; height: 6px; border-radius: 50%; background: #6f8f3f; display: inline-block; }
+
+/* ── Main ──────────────────────────────────────────────────────────── */
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.top {
+  height: 46px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 26px; border-bottom: 1px solid var(--rule);
+}
+.top h1 { font: 600 15px/1 var(--serif); letter-spacing: -.005em; }
+.top .meta { font: italic 12px var(--serif); color: var(--ink-3); }
+
+.col { width: 100%; max-width: 46rem; margin: 0 auto; padding: 0 28px; }
+.scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+
+/* View switching (this is a static mock) */
+[data-view="chat"] .v-home, [data-view="home"] .v-chat { display: none !important; }
+
+/* ── Chat ──────────────────────────────────────────────────────────── */
+.chat { padding: 20px 28px 8px; display: flex; flex-direction: column; gap: 18px; }
+.slip { align-self: flex-end; max-width: 72%; }
+.slip p {
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 11px 15px;
+  font: 15.5px/1.55 var(--serif); box-shadow: var(--shadow-sheet);
+}
+.slip time { display: block; text-align: right; margin-top: 7px; font: italic 11.5px var(--serif); color: var(--ink-3); }
+
+.thought { font: italic 14px var(--serif); color: var(--ink-3); display: flex; gap: 8px; margin-bottom: -10px; }
+.thought b { font-style: normal; color: var(--stamp-ink); font-weight: 400; }
+
+/* Tool calls as footnotes: numbered, ruled, quiet */
+.notes { border-top: 3px double var(--rule-2); padding-top: 2px; }
+.notes .cap { font: italic 12px var(--serif); color: var(--ink-3); padding: 6px 0 3px; }
+.n {
+  display: grid; grid-template-columns: 1.5rem 3.4rem 1fr auto; gap: 8px; align-items: baseline;
+  padding: 4px 0; border-bottom: 1px dotted var(--rule-2); font: 12px/1.4 var(--mono);
+}
+.n:last-child { border-bottom: 0; }
+.n .no { font: italic 12.5px var(--serif); color: var(--ink-3); text-align: right; }
+.n .tool { color: var(--ink); font-weight: 500; }
+.n .tgt { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n .res { color: var(--ink-3); font-size: 11.5px; }
+.n .res .a { color: var(--add); } .n .res .d { color: var(--del); }
+
+/* Assistant prose: the part you actually read */
+.prose { font: 16px/1.65 var(--serif); color: var(--ink); }
+.prose h2 { font: 600 21px/1.25 var(--serif); letter-spacing: -.012em; margin: 4px 0 10px; }
+.prose h3 { font: italic 600 16.5px/1.4 var(--serif); margin: 22px 0 6px; color: var(--ink); }
+.prose p { margin-bottom: 10px; }
+.prose code {
+  font: 13px var(--mono); background: var(--code); padding: 1px 5px 2px; border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+}
+.prose ul, .prose ol { list-style: none; margin: 4px 0 10px; }
+.prose li { position: relative; padding-left: 1.5rem; margin-bottom: 4px; }
+.prose ul li::before { content: "–"; position: absolute; left: .2rem; color: var(--stamp); }
+.prose ol { counter-reset: c; }
+.prose ol li { counter-increment: c; }
+.prose ol li::before { content: counter(c) "."; position: absolute; left: 0; width: 1.2rem; text-align: right; font-style: italic; color: var(--ink-3); }
+figure { margin: 14px 0 12px; }
+figcaption { font: italic 12.5px var(--serif); color: var(--ink-3); margin-bottom: 5px; }
+pre {
+  background: var(--code); border: 1px solid var(--rule); border-left: 2px solid var(--stamp); border-radius: 2px;
+  padding: 11px 14px; font: 12.5px/1.65 var(--mono); color: var(--ink); overflow: hidden;
+}
+.k { color: var(--stamp-ink); } .s { color: #5f6f2f; } .t { color: #3f5d78; } .c { color: var(--ink-3); font-style: italic; }
+[data-theme="dark"] .s { color: #a9bf78; } [data-theme="dark"] .t { color: #8fb1cf; }
+
+/* Composer: card stock with a hairline, not a glowing bubble */
+.dock { flex: none; padding: 0 28px 16px; }
+.composer {
+  background: var(--sheet); border: 1px solid var(--rule-2); border-radius: 6px; box-shadow: var(--shadow-sheet);
+}
+.composer .in { padding: 14px 16px 6px; font: italic 15.5px/1.5 var(--serif); color: var(--ink-3); min-height: 44px; }
+.composer .bar { display: flex; align-items: center; gap: 14px; padding: 6px 12px 10px 16px; }
+.modes { display: flex; gap: 14px; font-size: 12.5px; color: var(--ink-3); }
+.modes span { padding: 3px 0 4px; border-bottom: 1.5px solid transparent; }
+.modes .on { color: var(--ink); border-bottom-color: var(--stamp); font-weight: 500; }
+.bar .sp { flex: 1; }
+.model { font-size: 12px; color: var(--ink-2); display: flex; gap: 7px; align-items: center; }
+.model i { width: 6px; height: 6px; border-radius: 50%; background: var(--stamp); display: inline-block; }
+.send {
+  width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--rule-2); color: var(--ink-3);
+  display: grid; place-items: center;
+}
+.send svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+.hint { text-align: center; margin-top: 9px; font: italic 11.5px var(--serif); color: var(--ink-3); }
+.hint kbd { font: 500 10.5px var(--mono); font-style: normal; border: 1px solid var(--rule-2); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; margin: 0 2px; }
+
+/* ── Home ──────────────────────────────────────────────────────────── */
+.home { flex: 1; display: flex; flex-direction: column; justify-content: center; padding-bottom: 40px; }
+.eyebrow { text-align: center; font: 600 10.5px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+.home h2 { text-align: center; font: 500 54px/1.05 var(--serif); letter-spacing: -.025em; margin: 12px 0 8px; }
+.home .where { text-align: center; font: 12px var(--mono); color: var(--ink-3); }
+.home .where b { font-weight: 400; color: var(--ink-2); }
+.divider { display: flex; align-items: center; gap: 14px; margin: 38px 0 6px; color: var(--ink-3); font: italic 13px var(--serif); }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
+.ledger { margin-bottom: 30px; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: baseline; padding: 11px 10px; border-bottom: 1px solid var(--rule); border-radius: 2px; }
+.row.hov { background: var(--hover); border-bottom-color: transparent; }
+.row .t { font: 16px/1.35 var(--serif); color: var(--ink); }
+.row .d { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 31rem; }
+.row time { font: italic 12px var(--serif); color: var(--ink-3); }
+.home .dock { padding: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="mark">o</span><b>ogcode</b><i>v0.60</i></div>
+    <div class="search"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search sessions<kbd>⌘K</kbd></div>
+    <div class="group">Today</div>
+    <ul class="sessions">
+      <li class="on"><span>Fix login redirect after OAuth</span><time>now</time></li>
+      <li><span>Retry with backoff in the webhook sender</span><time>2h</time></li>
+      <li><span>Why is the Docker build slow?</span><time>5h</time></li>
+    </ul>
+    <div class="group">Earlier</div>
+    <ul class="sessions">
+      <li><span>Migrate settings to TOML</span><time>Tue</time></li>
+      <li><span>Review the billing PR</span><time>Mon</time></li>
+    </ul>
+    <div class="spacer"></div>
+    <nav class="nav">
+      <a><svg viewBox="0 0 24 24"><path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/></svg>Source</a>
+      <a><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.3"/><path d="M3.5 19c.4-3 2.6-5 5.5-5s5.1 2 5.5 5M15.5 14.3c2.4-.2 4.4 1.3 5 4"/></svg>Agents</a>
+      <a><svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z"/><path d="M14 4v4h4"/></svg>Artifacts</a>
+    </nav>
+    <div class="path"><i></i>~/work/proj</div>
+  </aside>
+
+  <main>
+    <!-- ───────── Chat view ───────── -->
+    <div class="v-chat" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="top"><h1>Fix login redirect after OAuth</h1><span class="meta">main · 3 files changed</span></div>
+      <div class="scroll"><div class="col chat">
+        <div class="slip"><p>After Google sign-in, users land on the dashboard instead of the page they started from. Fix it and add a test?</p><time>9 minutes ago</time></div>
+
+        <div class="thought"><b>§</b> Thought for 4 seconds</div>
+
+        <div class="notes">
+          <div class="cap">Five steps</div>
+          <div class="n"><span class="no">1</span><span class="tool">grep</span><span class="tgt">redirect · src/auth</span><span class="res">3 lines</span></div>
+          <div class="n"><span class="no">2</span><span class="tool">read</span><span class="tgt">src/auth/callback.ts</span><span class="res">5 lines</span></div>
+          <div class="n"><span class="no">3</span><span class="tool">edit</span><span class="tgt">src/auth/callback.ts</span><span class="res"><span class="a">+1</span> <span class="d">−1</span></span></div>
+          <div class="n"><span class="no">4</span><span class="tool">edit</span><span class="tgt">src/auth/login.ts</span><span class="res"><span class="a">+1</span> <span class="d">−1</span></span></div>
+          <div class="n"><span class="no">5</span><span class="tool">bash</span><span class="tgt">npm test -- auth</span><span class="res">2 passed</span></div>
+        </div>
+
+        <div class="prose">
+          <h2>Users now return to the page they started from.</h2>
+          <p>The login handler read <code>next</code> but never stored it, so after the OAuth round-trip the callback fell back to a hard-coded <code>/dashboard</code>.</p>
+          <h3>What changed</h3>
+          <ul>
+            <li><code>login.ts</code> saves the requested page in the session as <code>returnTo</code>.</li>
+            <li><code>callback.ts</code> redirects there when it is a same-site path, otherwise to <code>/dashboard</code>. Two tests cover both.</li>
+          </ul>
+          <figure>
+            <figcaption>src/auth/callback.ts</figcaption>
+<pre><span class="k">export function</span> safeNext(url<span class="k">?:</span> <span class="t">string</span>) {
+  <span class="k">if</span> (!url || !url.startsWith(<span class="s">'/'</span>) || url.startsWith(<span class="s">'//'</span>)) <span class="k">return</span> <span class="t">undefined</span>
+  <span class="k">return</span> url
+}</pre>
+          </figure>
+        </div>
+      </div></div>
+      <div class="col dock">
+        <div class="composer">
+          <div class="in">Ask anything, paste an error, or describe a task</div>
+          <div class="bar">
+            <div class="modes"><span class="on">Ask</span><span>Auto</span><span>Yolo</span></div>
+            <div class="sp"></div>
+            <div class="model"><i></i>Claude Sonnet 5 · High</div>
+            <div class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></div>
+          </div>
+        </div>
+        <div class="hint"><kbd>↵</kbd> to send · <kbd>⇧ ↵</kbd> for a new line</div>
+      </div>
+    </div>
+
+    <!-- ───────── Home view ───────── -->
+    <div class="v-home" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="top"><span class="meta">&nbsp;</span><span class="meta">v0.60.0</span></div>
+      <div class="home"><div class="col">
+        <div class="eyebrow">Workspace</div>
+        <h2>proj</h2>
+        <div class="where"><b>~/work/proj</b> · on main</div>
+
+        <div class="divider">Pick up where you left off</div>
+        <div class="ledger">
+          <div class="row hov"><div><div class="t">Fix login redirect after OAuth</div><div class="d">Saved the return URL in the session; added two tests</div></div><time>now</time></div>
+          <div class="row"><div><div class="t">Retry with backoff in the webhook sender</div><div class="d">Waiting on a decision: cap at 5 attempts or 8?</div></div><time>2 hours ago</time></div>
+          <div class="row"><div><div class="t">Why is the Docker build slow?</div><div class="d">Found the cache-busting COPY; not yet changed</div></div><time>5 hours ago</time></div>
+        </div>
+
+        <div class="dock">
+          <div class="composer">
+            <div class="in">What are we working on?</div>
+            <div class="bar">
+              <div class="modes"><span class="on">Ask</span><span>Auto</span><span>Yolo</span></div>
+              <div class="sp"></div>
+              <div class="model"><i></i>Claude Sonnet 5 · High</div>
+              <div class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+  </main>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.body.dataset.theme = q.get('t') === 'dark' ? 'dark' : 'light';
+  document.body.dataset.view = q.get('v') === 'home' ? 'home' : 'chat';
+</script>
+</body>
+</html>

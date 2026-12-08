@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ogcode — workbench direction (static mockup, sample data)</title>
+<style>
+@font-face { font-family: "Geist"; src: url("../../web/public/fonts/geist-var.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("../../web/public/fonts/geist-mono-var.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+/* One layout, two skins. Everything that differs between themes is a token. */
+:root {
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --serif: "Iowan Old Style", "Charter", "New York", Georgia, serif;
+  --prose: var(--sans);          /* Graphite reads in sans; Paper swaps this to serif */
+  --r-panel: 12px; --r-card: 8px; --r-ctl: 6px;
+}
+[data-theme="graphite"] {
+  --frame:  #161617;  /* window behind everything */
+  --panel:  #1d1d1f;  /* the main rounded panel */
+  --raised: #252527;  /* cards, composer, code header */
+  --well:   #171718;  /* code body: recessed */
+  --hover:  #2a2a2d;
+  --rule:   #2e2e31;  /* the one hairline */
+  --rule-2: #3b3b3f;
+  --ink:    #ececea;
+  --ink-2:  #a8a8a4;
+  --ink-3:  #8b8b88;
+  --accent: #ff5e1f;  --accent-ink: #ff7a45; --accent-soft: rgba(255,94,31,.13);
+  --add: #7fc08a; --del: #ef7b6b; --warn: #e8b04a;
+  --on-accent: #1a0d06;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset;
+}
+[data-theme="paper"] {
+  --prose: var(--serif);
+  --frame:  #e9e2d2;
+  --panel:  #f6f1e7;
+  --raised: #fbf8f1;
+  --well:   #efe7d6;
+  --hover:  #e7dfce;
+  --rule:   #dcd3bf;
+  --rule-2: #c7bca2;
+  --ink:    #2a251e;
+  --ink-2:  #5b5446;
+  --ink-3:  #6f6757;
+  --accent: #c2461a;  --accent-ink: #a63a12; --accent-soft: rgba(194,70,26,.09);
+  --add: #55702f; --del: #a8402a; --warn: #9a6a12;
+  --on-accent: #fbf3ea;
+  --shadow: 0 1px 1px rgba(70,50,15,.05), 0 8px 18px -12px rgba(70,50,15,.22);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font: 13px/1.5 var(--sans); color: var(--ink); background: var(--frame); -webkit-font-smoothing: antialiased; overflow: hidden; }
+.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+.win { display: grid; grid-template-columns: 252px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; }
+[data-view="chat"] .sb-settings, [data-view="settings"] .sb-chat { display: none !important; }
+[data-view="chat"] .p-settings, [data-view="settings"] .p-chat { display: none !important; }
+
+/* ── Sidebar (sits on the frame; no card) ───────────────────────────── */
+.sb { display: flex; flex-direction: column; padding: 12px 10px 10px; min-height: 0; }
+.sb-top { display: flex; align-items: center; gap: 6px; padding: 2px 4px 12px; color: var(--ink-3); }
+.sb-top .brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; font-size: 14px; letter-spacing: -.01em; }
+.mark { width: 20px; height: 20px; border-radius: 5px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font: 700 12px/1 var(--sans); }
+.sb-top .sp { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--accent); color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; font-weight: 500; font-size: 12.5px; margin: 0 4px 10px; align-self: flex-start; }
+.item { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 9px; border-radius: var(--r-ctl); color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.item .i { color: var(--ink-3); }
+.item.on { background: var(--hover); color: var(--ink); }
+.item.on .i { color: var(--ink); }
+.item .tag { margin-left: auto; font-size: 10.5px; font-weight: 500; padding: 0 6px; border-radius: 4px; line-height: 16px; }
+.tag.beta { color: #7aa7ff; background: rgba(122,167,255,.14); } .tag.new { color: var(--add); background: rgba(127,192,138,.14); }
+[data-theme="paper"] .tag.beta { color: #3f5d78; background: rgba(63,93,120,.10); } [data-theme="paper"] .tag.new { color: var(--add); background: rgba(85,112,47,.10); }
+.lbl { color: var(--ink-3); font-size: 12px; padding: 14px 9px 5px; }
+.sub { padding-left: 20px; }
+.sub .item { height: 28px; }
+.fill { flex: 1; }
+.sb-foot { border-top: 1px solid var(--rule); padding-top: 8px; display: grid; gap: 1px; }
+.who { display: flex; align-items: center; gap: 9px; padding: 10px 9px 2px; color: var(--ink-2); font-size: 12px; }
+.who .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); }
+.who span { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+.who .i { margin-left: auto; color: var(--ink-3); }
+.search { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; margin: 0 0 8px; border: 1px solid var(--rule-2); border-radius: var(--r-ctl); color: var(--ink-3); background: var(--panel); }
+.search kbd { margin-left: auto; font: 500 10.5px var(--mono); }
+
+/* ── Panel ──────────────────────────────────────────────────────────── */
+.panel { margin: 6px 6px 6px 0; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; min-height: 0; box-shadow: var(--shadow); }
+.p-chat { display: grid; grid-template-columns: minmax(0, 1fr) 272px; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.head { height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 20px; }
+.head h1 { font: 600 13.5px var(--sans); letter-spacing: -.005em; }
+[data-theme="paper"] .head h1 { font: 600 15px var(--serif); }
+.head .i { color: var(--ink-3); }
+.head .sp { flex: 1; }
+.ibtn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--r-ctl); color: var(--ink-3); }
+.ibtn.on { background: var(--hover); color: var(--ink); }
+.chip { display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 999px; color: var(--ink-3); font: 11.5px var(--mono); }
+
+.scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.col { width: 100%; max-width: 46rem; margin: 0 auto; padding: 0 28px; }
+.flow { display: flex; flex-direction: column; gap: 16px; padding-bottom: 14px; }
+
+.you { align-self: flex-end; max-width: 74%; background: var(--raised); border: 1px solid var(--rule); border-radius: 10px 10px 3px 10px; padding: 9px 13px; font: 14.5px/1.55 var(--prose); box-shadow: var(--shadow); }
+.steps { display: grid; gap: 1px; }
+.step { display: flex; align-items: center; gap: 9px; height: 26px; padding: 0 8px; border-radius: var(--r-ctl); font: 12px var(--mono); color: var(--ink-2); }
+.step .i { width: 13px; height: 13px; color: var(--add); }
+.step b { font-weight: 500; color: var(--ink); } .step em { margin-left: auto; font-style: normal; color: var(--ink-3); font-size: 11.5px; }
+.step em .a { color: var(--add); } .step em .d { color: var(--del); }
+.prose { font: 14.5px/1.68 var(--prose); }
+[data-theme="paper"] .prose { font-size: 16px; line-height: 1.65; }
+.prose h2 { font: 600 16px/1.35 var(--sans); letter-spacing: -.01em; margin: 2px 0 6px; }
+[data-theme="paper"] .prose h2 { font: 600 20px/1.25 var(--serif); }
+.prose p { margin-bottom: 8px; }
+.prose ul { list-style: none; margin: 2px 0 8px; }
+.prose li { position: relative; padding-left: 16px; margin-bottom: 3px; }
+.prose li::before { content: ""; position: absolute; left: 3px; top: .72em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
+.prose code { font: 12.5px var(--mono); background: var(--raised); border: 1px solid var(--rule); padding: 0 5px 1px; border-radius: 4px; }
+
+/* Code block: a header bar with the file name and actions, a recessed body */
+.code { border: 1px solid var(--rule); border-radius: var(--r-card); overflow: hidden; margin: 8px 0 10px; background: var(--well); }
+.code .bar { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 12px; background: var(--raised); border-bottom: 1px solid var(--rule); color: var(--ink-2); font: 12px var(--sans); }
+.code .bar .sp { flex: 1; } .code .bar .i { width: 14px; height: 14px; color: var(--ink-3); }
+.code pre { padding: 10px 14px; font: 12.5px/1.65 var(--mono); color: var(--ink); }
+.k { color: var(--accent-ink); } .s { color: #8fbf7a; } .t { color: #7aa7ff; }
+[data-theme="paper"] .s { color: #5f6f2f; } [data-theme="paper"] .t { color: #3f5d78; }
+
+/* Notice above the composer (an interruption, with its way out) */
+.notice { display: flex; gap: 11px; align-items: flex-start; padding: 11px 13px; margin-bottom: 8px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+.notice .i { color: var(--warn); width: 16px; height: 16px; margin-top: 2px; }
+.notice b { display: block; font-weight: 600; font-size: 13px; }
+.notice span { color: var(--ink-2); font-size: 12.5px; }
+.notice .btn { margin-left: auto; align-self: center; }
+.btn { height: 26px; padding: 0 11px; display: inline-flex; align-items: center; border: 1px solid var(--rule-2); border-radius: var(--r-ctl); color: var(--ink); font-size: 12.5px; font-weight: 500; background: transparent; }
+
+.composer { border: 1px solid var(--rule-2); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); }
+.composer .in { padding: 12px 14px 4px; min-height: 42px; color: var(--ink-3); font: 14px var(--prose); }
+[data-theme="paper"] .composer .in { font-style: italic; font-size: 15px; }
+.tools { display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; color: var(--ink-2); font-size: 12.5px; }
+.tools .sp { flex: 1; }
+.tools .b { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--r-ctl); }
+.tools .b.sq { width: 28px; justify-content: center; padding: 0; border: 1px solid var(--rule-2); }
+.tools .b .i { color: var(--ink-3); width: 14px; height: 14px; }
+.send { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; margin-left: 4px; }
+.send .i { stroke-width: 2.2; }
+.status { display: flex; align-items: center; gap: 16px; padding: 9px 4px 11px; color: var(--ink-3); font-size: 12px; }
+.status span { display: inline-flex; gap: 6px; align-items: center; }
+.status .i { width: 13px; height: 13px; }
+.meter { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.meter i { width: 56px; height: 4px; border-radius: 2px; background: var(--rule-2); display: block; overflow: hidden; }
+.meter i::before { content: ""; display: block; width: 39%; height: 100%; background: var(--accent); }
+
+/* Inspector */
+.insp { border-left: 1px solid var(--rule); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+.card { border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--raised); padding: 11px 12px; margin-bottom: 8px; }
+.card .meta { display: flex; align-items: center; gap: 7px; color: var(--ink-3); font: 11.5px var(--mono); margin-bottom: 7px; }
+.card .meta .i { color: var(--accent-ink); }
+.card p { font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.h { font-size: 13px; color: var(--ink); padding: 14px 4px 6px; display: flex; align-items: center; }
+.h .i { margin-left: auto; color: var(--ink-3); }
+.row { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 4px; font-size: 13px; color: var(--ink); }
+.row .tile { width: 24px; height: 24px; border-radius: 6px; background: var(--raised); border: 1px solid var(--rule); display: grid; place-items: center; color: var(--ink-3); }
+.row .tile .i { width: 13px; height: 13px; }
+.row .a { color: var(--add); font-family: var(--mono); font-size: 12.5px; } .row .d { color: var(--del); font-family: var(--mono); font-size: 12.5px; }
+
+/* ── Settings ───────────────────────────────────────────────────────── */
+.sb-settings { overflow: hidden; }
+.p-settings { overflow: hidden; }
+.set { height: 100%; overflow: hidden; }
+.set .col { max-width: 44rem; padding-top: 34px; }
+.hero { display: flex; align-items: center; gap: 16px; margin-bottom: 4px; }
+.glyph { width: 52px; height: 52px; border-radius: 12px; background: var(--raised); border: 1px solid var(--rule-2); display: grid; place-items: center; font: 600 24px var(--sans); color: var(--accent-ink); }
+[data-theme="paper"] .glyph { font-family: var(--serif); }
+.hero h1 { font: 600 20px/1.2 var(--sans); letter-spacing: -.015em; }
+[data-theme="paper"] .hero h1 { font: 500 26px/1.15 var(--serif); }
+.hero .sub2 { color: var(--ink-3); font: 12px var(--mono); margin-top: 3px; display: flex; gap: 10px; align-items: center; }
+.ok { display: inline-flex; gap: 6px; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font: 500 11.5px var(--sans); color: var(--add); background: rgba(127,192,138,.12); }
+[data-theme="paper"] .ok { background: rgba(85,112,47,.10); }
+.ok::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sec { color: var(--ink-3); font-size: 12.5px; padding: 22px 2px 7px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+.stat { padding: 16px 8px 14px; text-align: center; }
+.stat + .stat { border-left: 1px solid var(--rule); }
+.stat b { display: block; font: 500 22px/1.15 var(--mono); letter-spacing: -.02em; }
+.stat span { display: block; margin-top: 4px; color: var(--ink-3); font-size: 12px; }
+.list { border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+.li { display: flex; align-items: center; gap: 16px; padding: 11px 14px; }
+.li + .li { border-top: 1px solid var(--rule); }
+.li .lt { flex: 1; min-width: 0; } .li .lt b { display: block; font-weight: 500; font-size: 13px; } .li .lt span { color: var(--ink-3); font-size: 12.5px; }
+.li .val { font: 12px var(--mono); color: var(--ink-2); text-align: right; max-width: 54%; word-break: break-all; }
+.seg { display: inline-flex; padding: 2px; border: 1px solid var(--rule-2); border-radius: 8px; gap: 2px; }
+.seg span { padding: 3px 11px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); }
+.seg .on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+.sw { display: flex; gap: 8px; }
+.sw i { width: 18px; height: 18px; border-radius: 50%; display: block; }
+.sw i.on { box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--ink); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></symbol>
+<symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8M18 11v1a3 3 0 0 1-3 3H9"/></symbol>
+<symbol id="monitor" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+<symbol id="clip" viewBox="0 0 24 24"><path d="m20 11-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17a2 2 0 0 1-3-3l7-7"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+<symbol id="wrap" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10a3 3 0 0 1 0 6H9M11 15l-3 3 3 3"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/></symbol>
+<symbol id="agents" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.4-3 2.6-5 5.5-5s5.1 2 5.5 5"/><circle cx="17" cy="9" r="2.3"/></symbol>
+<symbol id="warn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13M12 16.5v.01"/></symbol>
+<symbol id="panelr" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></symbol>
+<symbol id="diff" viewBox="0 0 24 24"><path d="M12 5v8M8 9h8M8 18h8"/></symbol>
+<symbol id="commit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/></symbol>
+<symbol id="cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+<symbol id="plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4"/></symbol>
+<symbol id="tool" viewBox="0 0 24 24"><path d="m14 6 4 4-9 9H5v-4z"/></symbol>
+<symbol id="bars" viewBox="0 0 24 24"><path d="M5 20v-8M12 20V4M19 20v-5"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+<symbol id="sliders2" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <!-- ═════════ Sidebar: chat ═════════ -->
+  <aside class="sb sb-chat">
+    <div class="sb-top"><span class="brand"><span class="mark">o</span>ogcode</span><span class="sp"></span><svg class="i"><use href="#sidebar"/></svg></div>
+    <div class="search"><svg class="i"><use href="#search"/></svg>Search sessions<kbd>⌘K</kbd></div>
+    <div class="item"><svg class="i"><use href="#plus"/></svg>New session</div>
+    <div class="item"><svg class="i"><use href="#bell"/></svg>Needs attention<span class="tag new">2</span></div>
+    <div class="lbl">Workspace</div>
+    <div class="item"><svg class="i"><use href="#folder"/></svg>proj</div>
+    <div class="sub">
+      <div class="item on">Fix login redirect after OAuth</div>
+      <div class="item">Retry with backoff in the webhook…</div>
+      <div class="item">Why is the Docker build slow?</div>
+    </div>
+    <div class="lbl">Earlier</div>
+    <div class="item">Migrate settings to TOML</div>
+    <div class="item">Review the billing PR</div>
+    <div class="fill"></div>
+    <div class="sb-foot">
+      <div class="item"><svg class="i"><use href="#book"/></svg>Source</div>
+      <div class="item"><svg class="i"><use href="#agents"/></svg>Agents</div>
+      <div class="item"><svg class="i"><use href="#file"/></svg>Artifacts</div>
+      <div class="item"><svg class="i"><use href="#sliders"/></svg>Settings</div>
+    </div>
+    <div class="who"><i class="dot"></i><span>~/work/proj</span><svg class="i"><use href="#info"/></svg></div>
+  </aside>
+
+  <!-- ═════════ Sidebar: settings (grouped, like the reference) ═════════ -->
+  <aside class="sb sb-settings">
+    <div class="sb-top"><span class="brand"><svg class="i"><use href="#back"/></svg>Back to app</span></div>
+    <div class="search"><svg class="i"><use href="#search"/></svg>Search settings…</div>
+    <div class="lbl" style="padding-top:8px">Workspace</div>
+    <div class="item on"><svg class="i"><use href="#sliders"/></svg>General</div>
+    <div class="item"><svg class="i"><use href="#cpu"/></svg>Models</div>
+    <div class="item"><svg class="i"><use href="#mic"/></svg>Voice<span class="tag new">New</span></div>
+    <div class="lbl">Tools</div>
+    <div class="item"><svg class="i"><use href="#globe"/></svg>Search</div>
+    <div class="item"><svg class="i"><use href="#tool"/></svg>Skills</div>
+    <div class="item"><svg class="i"><use href="#plug"/></svg>MCP servers<span class="tag beta">Beta</span></div>
+    <div class="lbl">Account</div>
+    <div class="item"><svg class="i"><use href="#bars"/></svg>Usage</div>
+    <div class="item"><svg class="i"><use href="#info"/></svg>About</div>
+  </aside>
+
+  <!-- ═════════ Panel: chat ═════════ -->
+  <section class="panel p-chat">
+    <div class="main">
+      <div class="head"><svg class="i"><use href="#folder"/></svg><h1>Fix login redirect after OAuth</h1><svg class="i"><use href="#dots"/></svg><span class="sp"></span><span class="chip">39 MB</span><span class="ibtn on"><svg class="i"><use href="#panelr"/></svg></span></div>
+      <div class="scroll"><div class="col flow">
+        <div class="you">After Google sign-in, users land on the dashboard instead of the page they started from. Fix it and add a test?</div>
+        <div class="steps">
+          <div class="step"><svg class="i"><use href="#check"/></svg><b>grep</b> redirect · src/auth<em>3 lines</em></div>
+          <div class="step"><svg class="i"><use href="#check"/></svg><b>read</b> src/auth/callback.ts<em>5 lines</em></div>
+          <div class="step"><svg class="i"><use href="#check"/></svg><b>edit</b> src/auth/callback.ts<em><span class="a">+1</span> <span class="d">−1</span></em></div>
+          <div class="step"><svg class="i"><use href="#check"/></svg><b>edit</b> src/auth/login.ts<em><span class="a">+1</span> <span class="d">−1</span></em></div>
+          <div class="step"><svg class="i"><use href="#check"/></svg><b>bash</b> npm test -- auth<em>2 passed</em></div>
+        </div>
+        <div class="prose">
+          <h2>Users now return to the page they started from</h2>
+          <p>The login handler read <code>next</code> but never stored it, so after the OAuth round-trip the callback fell back to a hard-coded <code>/dashboard</code>. It now keeps the target in the session and redirects there when it is a same-site path.</p>
+          <div class="code">
+            <div class="bar"><svg class="i"><use href="#file"/></svg>src/auth/callback.ts<span class="sp"></span><svg class="i"><use href="#wrap"/></svg><svg class="i"><use href="#copy"/></svg></div>
+<pre><span class="k">export function</span> safeNext(url<span class="k">?:</span> <span class="t">string</span>) {
+  <span class="k">if</span> (!url || !url.startsWith(<span class="s">'/'</span>) || url.startsWith(<span class="s">'//'</span>)) <span class="k">return</span> <span class="t">undefined</span>
+  <span class="k">return</span> url
+}</pre>
+          </div>
+        </div>
+      </div></div>
+      <div class="col" style="flex:none">
+        <div class="notice"><svg class="i"><use href="#warn"/></svg><div><b>Paused: rate limit</b><span>The provider asked us to wait. This turn resumes at 18:00, or you can resume now.</span></div><span class="btn">Resume now</span></div>
+        <div class="composer">
+          <div class="in">Ask anything, paste an error, or describe a task</div>
+          <div class="tools">
+            <span class="b sq"><svg class="i"><use href="#plus"/></svg></span>
+            <span class="b"><svg class="i"><use href="#clip"/></svg></span>
+            <span class="b"><svg class="i"><use href="#bell"/></svg>Ask<svg class="i"><use href="#chev"/></svg></span>
+            <span class="sp"></span>
+            <span class="b">Claude Sonnet 5 · High<svg class="i"><use href="#chev"/></svg></span>
+            <span class="b sq" style="border:0"><svg class="i"><use href="#mic"/></svg></span>
+            <span class="send"><svg class="i"><use href="#up"/></svg></span>
+          </div>
+        </div>
+        <div class="status"><span><svg class="i"><use href="#folder"/></svg>proj</span><span><svg class="i"><use href="#monitor"/></svg>Local</span><span><svg class="i"><use href="#branch"/></svg>main</span><span class="meter">Context 39%<i></i></span></div>
+      </div>
+    </div>
+
+    <aside class="insp">
+      <div class="card">
+        <div class="meta"><svg class="i"><use href="#note"/></svg>Updated 2 min ago</div>
+        <p>Saved the return URL in the session so Google sign-in lands back where the user started; added two tests. <b style="color:var(--ink);font-weight:500">Open:</b> the magic-link flow has the same bug.</p>
+      </div>
+      <div class="h">Changes</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#diff"/></svg></span><span class="a">+3</span><span class="d">−2</span><span style="color:var(--ink-3);font-size:12px;margin-left:auto">3 files</span></div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#monitor"/></svg></span>Local</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#branch"/></svg></span>main</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#commit"/></svg></span>Commit or push</div>
+      <div class="h">Files</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#file"/></svg></span>callback.ts</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#file"/></svg></span>login.ts</div>
+      <div class="row"><span class="tile"><svg class="i"><use href="#file"/></svg></span>callback.test.ts</div>
+      <div class="h">Source<svg class="i"><use href="#plus"/></svg></div>
+    </aside>
+  </section>
+
+  <!-- ═════════ Panel: settings ═════════ -->
+  <section class="panel p-settings"><div class="set"><div class="col">
+    <div class="hero">
+      <div class="glyph">p</div>
+      <div><h1>proj</h1><div class="sub2">~/work/proj <span class="ok">Connected</span></div></div>
+    </div>
+
+    <div class="sec">This month</div>
+    <div class="stats">
+      <div class="stat"><b>42</b><span>Sessions</span></div>
+      <div class="stat"><b>3.1M</b><span>Tokens</span></div>
+      <div class="stat"><b>64%</b><span>Cache hits</span></div>
+      <div class="stat"><b>12</b><span>Active days</span></div>
+    </div>
+
+    <div class="sec">Appearance</div>
+    <div class="list">
+      <div class="li"><div class="lt"><b>Theme</b><span>Follows your system, or pin one. Saved for the whole machine.</span></div><span class="seg"><span class="on">Graphite</span><span>Paper</span><span>System</span></span></div>
+      <div class="li"><div class="lt"><b>Accent</b><span>One colour drives the whole palette.</span></div><span class="sw"><i class="on" style="background:var(--accent)"></i><i style="background:#5e6ad2"></i><i style="background:#2f9e74"></i><i style="background:#c2377b"></i><i style="background:#8a8a8f"></i></span></div>
+    </div>
+
+    <div class="sec">Workspace</div>
+    <div class="list">
+      <div class="li"><div class="lt"><b>Directory</b><span>Sessions, themes and indexes are scoped to this folder.</span></div><span class="val">/Users/prasenjeet/Downloads/work/proj</span></div>
+      <div class="li"><div class="lt"><b>Git branch</b></div><span class="val">main</span></div>
+      <div class="li"><div class="lt"><b>Server</b><span>This window's link to the ogcode process.</span></div><span class="ok">Connected</span></div>
+    </div>
+  </div></div></section>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.body.dataset.theme = q.get('t') === 'paper' ? 'paper' : 'graphite';
+  document.body.dataset.view = q.get('v') === 'settings' ? 'settings' : 'chat';
+  // keep the theme control honest: highlight the skin that is actually active
+  document.querySelectorAll('.seg span').forEach(el => el.classList.toggle('on', el.textContent.trim().toLowerCase() === document.body.dataset.theme));
+</script>
+</body>
+</html>
