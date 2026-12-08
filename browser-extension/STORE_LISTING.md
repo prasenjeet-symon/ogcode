@@ -78,6 +78,11 @@ messaging host (`com.ogcode`, registered with the ogcode app) to receive the loc
 hub's loopback port and key, without copy-paste. The exchange happens only with
 that one host on the user's own machine and carries no page data.
 
+**alarms**: A one-minute repeating alarm revives the hub connection after Chrome suspends
+an idle service worker, so the extension reconnects on its own instead of waiting for
+the user to reopen the side panel. The alarm carries no data and runs no work when the
+socket is already up.
+
 **sidePanel**: The hub status, one card per project and the tab allowlist live in a side
 panel, which is the extension's only user interface.
 
@@ -141,7 +146,7 @@ Privacy policy URL: https://ogcode.in/docs/privacy/
 6. Account: one-time $5 developer registration at the Chrome Web Store dashboard
    (unlisted or public both work; a fresh publisher account is reviewed before its
    first item goes live).
-7. Fill in the listing fields above, the single purpose, the four justification
+7. Fill in the listing fields above, the single purpose, the permission justification
    texts, the data-use answers (Website content: collected, not shared, not off
    device except to the user's own server), the privacy policy URL and the What's
    new text.
