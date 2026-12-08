@@ -64,6 +64,47 @@ func SetThemeMode(database *db.DB, mode string) error {
 	return nil
 }
 
+// GetCompactTurns reports whether the transcript folds each turn's tool calls
+// into one activity line. It shares the machine-wide ui_prefs row with the theme
+// mode, so it applies to the whole install and defaults to on.
+func GetCompactTurns(database *db.DB) (bool, error) {
+	if database == nil {
+		return true, nil
+	}
+	var on int
+	err := database.QueryRow(`SELECT compact_turns FROM ui_prefs WHERE id = 1`).Scan(&on)
+	if err == sql.ErrNoRows {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get compact turns: %w", err)
+	}
+	return on != 0, nil
+}
+
+// SetCompactTurns upserts the singleton UI-preferences row, leaving the theme
+// mode (a different column) untouched.
+func SetCompactTurns(database *db.DB, on bool) error {
+	if database == nil {
+		return nil
+	}
+	value := 0
+	if on {
+		value = 1
+	}
+	_, err := database.Exec(`
+		INSERT INTO ui_prefs (id, compact_turns, time_updated)
+		VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			compact_turns = excluded.compact_turns,
+			time_updated  = excluded.time_updated
+	`, value, Now())
+	if err != nil {
+		return fmt.Errorf("set compact turns: %w", err)
+	}
+	return nil
+}
+
 // BackgroundModelPref holds the machine-wide model override for behind-the-scenes
 // LLM calls (title generation, turn memory summary, context compaction, command
 // risk assessment, intent tool matching, auto-indexing, deep search, memory

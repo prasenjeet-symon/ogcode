@@ -192,6 +192,7 @@ function ThemeGroup(props: { hide: Hide }) {
   const [error, setError] = createSignal('');
   const [draft, setDraft] = createSignal<string | null>(null);
   const [modeError, setModeError] = createSignal('');
+  const [compactError, setCompactError] = createSignal('');
 
   const selectMode = async (m: ThemeMode) => {
     if (themeCtx.mode() === m) return;
@@ -200,6 +201,15 @@ function ThemeGroup(props: { hide: Hide }) {
       await themeCtx.setMode(m);
     } catch {
       setModeError('Could not save the theme.');
+    }
+  };
+
+  const saveCompact = async (on: boolean) => {
+    setCompactError('');
+    try {
+      await themeCtx.setCompactTurns(on);
+    } catch {
+      setCompactError('Could not save the setting.');
     }
   };
 
@@ -290,6 +300,21 @@ function ThemeGroup(props: { hide: Hide }) {
       </Row>
 
       <Row
+        label="Compact turns"
+        helper="Collapse a turn's tool calls into one activity line. The plan, the answer, and the files it changed stay."
+        hidden={props.hide('Compact turns', 'compact turn transcript tool calls activity line collapse')}
+      >
+        <Switch
+          checked={themeCtx.compactTurns()}
+          onChange={saveCompact}
+          label="Compact turns"
+        />
+        <Show when={compactError()}>
+          <p class="mt-2 text-meta" style={{ color: 'var(--danger)' }}>{compactError()}</p>
+        </Show>
+      </Row>
+
+      <Row
         label="Accent colour"
         helper="Pick a colour, type a hex value, or start from a preset."
         stacked
@@ -341,7 +366,7 @@ function ThemeGroup(props: { hide: Hide }) {
                   title={p.label}
                   aria-label={`Use ${p.label}`}
                   aria-pressed={active()}
-                  class="w-6 h-6 rounded-full shrink-0 flex items-center justify-center transition-transform hover:scale-110"
+                  class="theme-swatch w-6 h-6 rounded-full shrink-0 flex items-center justify-center transition-transform hover:scale-110"
                   style={{
                     // The active swatch paints the derived accent (slightly
                     // clamped from the preset) so the checkmark's label colour,

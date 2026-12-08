@@ -1,6 +1,8 @@
 import { Show, For, batch, createEffect, createMemo, on, createSignal, onMount, onCleanup } from 'solid-js';
 import { useSession } from '../context/session';
+import { useTheme } from '../context/theme';
 import MessageItem, { summarizeInput } from './message-item';
+import CompactTurn from './compact-turn';
 import { createChatScroll } from '../lib/chat-scroll';
 import { SavedScroll } from '../lib/scroll-memory';
 import JumpToLatest from './jump-to-latest';
@@ -42,6 +44,8 @@ interface Row {
   key: string;
   msg: any;
   user: boolean;
+  /** Compact mode only: every message of the turn, the user's first. */
+  turn?: any[];
 }
 
 interface Rows {
@@ -89,6 +93,8 @@ const sameAnchor = (a: Anchor | null, b: Anchor | null) =>
  */
 export default function MessageList() {
   const session = useSession();
+  const theme = useTheme();
+  const compact = () => theme.compactTurns();
   const [unreadCount, setUnreadCount] = createSignal(0);
   // The newest message the reader has seen. Unread is what is newer than it,
   // so history paged in above never counts as news.
@@ -128,18 +134,44 @@ export default function MessageList() {
 
   const rows = createMemo<Rows>(() => {
     const msgs = visibleMessages();
-    const list = new Array<Row>(msgs.length);
+    const list: Row[] = [];
     const byKey = new Map<string, Row>();
     const index = new Map<string, number>();
-    for (let i = 0; i < msgs.length; i++) {
-      const msg = msgs[i];
-      const row = { key: msg.info.id, msg, user: msg.info.role === 'user' };
-      list[i] = row;
-      byKey.set(row.key, row);
-      index.set(row.key, i);
+    if (!compact()) {
+      for (let i = 0; i < msgs.length; i++) {
+        const msg = msgs[i];
+        const row = { key: msg.info.id, msg, user: msg.info.role === 'user' };
+        list.push(row);
+        byKey.set(row.key, row);
+        index.set(row.key, i);
+      }
+      return { list, byKey, index };
+    }
+    // Compact mode: one row per turn, keyed by the turn's first message so a
+    // streaming reply keeps the row (and the reading position) it already had.
+    for (const msg of msgs) {
+      const isUser = msg.info.role === 'user';
+      const tail = list[list.length - 1];
+      if (isUser || !tail) {
+        const row: Row = { key: msg.info.id, msg, user: isUser, turn: [msg] };
+        list.push(row);
+        byKey.set(row.key, row);
+        index.set(row.key, list.length - 1);
+      } else {
+        tail.turn!.push(msg);
+      }
     }
     return { list, byKey, index };
   });
+
+  // A compact row is far taller than the user bubble it starts with, so its
+  // unmeasured estimate comes from the other-rows average, not the user one.
+  const rowEstimateUser = (row: Row) => !!row.user && !row.turn;
+
+  const tailKey = () => {
+    const { list } = rows();
+    return list.length ? list[list.length - 1].key : '';
+  };
 
   const newestId = () => {
     const { list } = rows();
@@ -276,7 +308,7 @@ export default function MessageList() {
       gaps[i] = gap;
       tops[i] = acc;
       const h = heights.get(list[i].key);
-      acc += gap + (h === undefined ? estimate(list[i].user) : h);
+      acc += gap + (h === undefined ? estimate(rowEstimateUser(list[i])) : h);
     }
     return { gaps, tops, total: acc };
   });
@@ -476,7 +508,7 @@ export default function MessageList() {
       const row = byKey.get(key);
       if (!row) continue;
       const h = entry.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
-      if (record(key, row.user, h)) changed = true;
+      if (record(key, rowEstimateUser(row), h)) changed = true;
     }
     holdReader();
     if (changed) scheduleCommit();
@@ -494,17 +526,25 @@ export default function MessageList() {
     if (!saved.anchorId || !scrollEl) return false;
     const sess = session.activeSession();
     if (!sess) return false;
-    if (!rows().byKey.has(saved.anchorId) && !session.hasOlder()) return false;
+    // A compact row folds a whole turn into one key, so an anchor saved for a
+    // message that is now folded resolves to its turn's row instead of paging
+    // the whole history looking for a row that can never appear.
+    let anchorId = saved.anchorId;
+    if (!rows().byKey.has(anchorId) && compact()) {
+      const carrier = rows().list.find((r) => r.turn?.some((m: any) => m.info.id === anchorId));
+      if (carrier) anchorId = carrier.key;
+    }
+    if (!rows().byKey.has(anchorId) && !session.hasOlder()) return false;
     const sessionId = sess.id;
     lastTop = scrollEl.scrollTop;
-    setReader({ key: saved.anchorId, offset: saved.anchorOffset });
+    setReader({ key: anchorId, offset: saved.anchorOffset });
     const place = () => {
       if (session.activeSession()?.id !== sessionId || !scrollEl) return;
       holdReader();
       setScrollTop(scrollEl.scrollTop);
     };
     const ensure = (): Promise<void> => {
-      if (rows().byKey.has(saved.anchorId)) return Promise.resolve();
+      if (rows().byKey.has(anchorId)) return Promise.resolve();
       if (!session.hasOlder() || session.loadingOlder()) return Promise.resolve();
       return session.loadOlder().then(ensure);
     };
@@ -762,6 +802,9 @@ export default function MessageList() {
               // leaving the window is what unmounts it — so it keeps showing
               // the last version it had rather than read a missing one.
               let last: any;
+              // The whole turn in compact mode, so the row can render its plan,
+              // its one activity line and its files as a single block.
+              const row = () => rows().byKey.get(key);
               const msg = () => {
                 const m = rows().byKey.get(key)?.msg;
                 if (m) last = m;
@@ -789,7 +832,15 @@ export default function MessageList() {
                   data-fresh={fresh ? '' : undefined}
                   style={{ 'margin-top': `${gap()}px` }}
                 >
-                  <MessageItem msg={msg()} />
+                  <Show
+                    when={!!row()?.turn}
+                    fallback={<MessageItem msg={msg()} />}
+                  >
+                    <CompactTurn
+                      turn={row()!.turn!}
+                      live={row()!.key === tailKey() && (session.loading() || session.hasRunningTools())}
+                    />
+                  </Show>
                 </div>
               );
             }}
@@ -800,7 +851,7 @@ export default function MessageList() {
           {/* Working indicator — a swept label rather than a spinner or avatar,
               so it sits in the flow of the transcript at the exact spot the
               answer will appear, and says what the agent is doing right now. */}
-          <Show when={session.loading() || session.hasRunningTools()}>
+          <Show when={!compact() && (session.loading() || session.hasRunningTools())}>
             <div class="flex items-center gap-2 h-7 min-w-0 animate-fade-in" aria-live="polite">
               <div class="thinking-dots shrink-0">
                 <span></span>

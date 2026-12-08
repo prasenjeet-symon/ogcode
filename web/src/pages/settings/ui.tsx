@@ -533,7 +533,7 @@ export function CopyButton(props: { text: string; label?: string }) {
       type="button"
       onClick={copy}
       title="Copy to clipboard"
-      class="inline-flex items-center gap-1 h-6 px-1 rounded-[3px] text-micro font-medium
+      class="copy-btn inline-flex items-center gap-1 h-6 px-1 rounded-[3px] text-micro font-medium
              text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] transition-colors"
     >
       <Show

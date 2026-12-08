@@ -115,6 +115,16 @@ type MessageInfo struct {
 	// long the model took to start answering. Set on assistant messages only,
 	// and nil on any written before the field existed.
 	Delivery *Delivery `json:"delivery,omitempty"`
+	// Skills are the skills the skill tool loaded during this turn, in the
+	// order it first loaded each. Cumulative across the turn's steps and
+	// stamped on every assistant message of the turn, so the transcript footer
+	// can say what the turn used without walking its parts. Empty on any
+	// written before the field existed.
+	Skills []string `json:"skills,omitempty"`
+	// MCPServers are the MCP servers whose tools this turn called, in
+	// first-use order. The server is the unit the footer shows: one server may
+	// contribute dozens of tools, and naming every call would drown the reading.
+	MCPServers []string `json:"mcpServers,omitempty"`
 	// DisplayOnly marks a message that belongs in the transcript but must never
 	// be sent to a model. Mid-loop guidance is the case it exists for: the text
 	// is already folded into the running turn's user message, so persisting it

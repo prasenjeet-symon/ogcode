@@ -8,6 +8,7 @@ import {
   deleteTheme,
   getAppearance,
   setAppearance,
+  setCompactTurns as setCompactTurnsAPI,
 } from '../api/client';
 import { useServer } from './server';
 
@@ -21,6 +22,9 @@ interface ThemeContextValue {
   /** The mode actually rendered, with 'system' resolved against the OS. */
   resolvedMode: () => 'light' | 'dark';
   setMode: (mode: ThemeMode) => Promise<void>;
+  /** Whether the transcript folds each turn's tool calls into one line. */
+  compactTurns: () => boolean;
+  setCompactTurns: (on: boolean) => Promise<void>;
 }
 
 const ThemeContext = createContext<ThemeContextValue>();
@@ -110,6 +114,7 @@ export const ThemeProvider: ParentComponent = (props) => {
   const server = useServer();
   const [theme, setTheme] = createSignal<Theme | null>(null);
   const [mode, setModeSignal] = createSignal<ThemeMode>('system');
+  const [compactTurnsSignal, setCompactTurnsSignal] = createSignal(true);
   // Bumped when the OS colour preference changes, so `resolvedMode` recomputes.
   const [systemTick, setSystemTick] = createSignal(0);
 
@@ -124,6 +129,7 @@ export const ThemeProvider: ParentComponent = (props) => {
     getAppearance()
       .then((a) => {
         setModeSignal(a.mode);
+        setCompactTurnsSignal(a.compactTurns === true);
         persistMode(a.mode);
         applyModeCSS(a.mode);
       })
@@ -207,6 +213,20 @@ export const ThemeProvider: ParentComponent = (props) => {
     }
   };
 
+  // The compact-turn switch shares the appearance endpoint, so it saves and
+  // reverts the same way the mode does — the last click wins over a slow call.
+  const setCompact = async (on: boolean) => {
+    const prev = compactTurnsSignal();
+    setCompactTurnsSignal(on);
+    try {
+      const a = await setCompactTurnsAPI(on);
+      setCompactTurnsSignal(a.compactTurns === true);
+    } catch (e) {
+      setCompactTurnsSignal(prev);
+      throw e;
+    }
+  };
+
   const value: ThemeContextValue = {
     theme,
     primaryColor,
@@ -215,6 +235,8 @@ export const ThemeProvider: ParentComponent = (props) => {
     mode,
     resolvedMode,
     setMode,
+    compactTurns: compactTurnsSignal,
+    setCompactTurns: setCompact,
   };
 
   return (

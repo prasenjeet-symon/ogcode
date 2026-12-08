@@ -97,7 +97,7 @@ const DEFAULT_TOOL_STATE: ToolState = {
   error: 'Malformed tool part: missing state',
 };
 
-function ToolPartDisplay(props: { data: ToolPartData }) {
+export function ToolPartDisplay(props: { data: ToolPartData }) {
   // Defensively normalize the incoming data so downstream code never touches
   // an undefined `state`. Malformed proxies can send parts whose `data` field
   // parses to an object with no `state` property.
@@ -507,9 +507,9 @@ type PaneSegment =
 // calls collapse into one pane segment, every other part renders on its own.
 // "Consecutive" means adjacent in the parts list — a note between two spawns
 // splits the panes, which reads as one pane per fan-out beat.
-function teammateSegments(msg: MessageWithParts): PaneSegment[] {
+function teammateSegments(parts: Part[]): PaneSegment[] {
   const out: PaneSegment[] = [];
-  for (const part of msg.parts) {
+  for (const part of parts) {
     if (part.type === 'tool' && parsePartData<ToolPartData>(part.data)?.tool === 'teammate') {
       const last = out[out.length - 1];
       if (last && last.kind === 'teammates') last.parts.push(part);
@@ -543,7 +543,7 @@ function samePaneSegment(a: PaneSegment, b: PaneSegment): boolean {
 // a generic tool row had — so nothing new is fetched. Like the housekeeping
 // tool rows (codebase_map, file_map, …), a line is a flat record with nothing
 // to open: not clickable, not focusable, no disclosure panel.
-function TeammatePane(props: { parts: Part[] }) {
+export function TeammatePane(props: { parts: Part[] }) {
   const [nowTick, setNowTick] = createSignal(Date.now());
 
   // Re-read every second while any line is running so its elapsed read ticks
@@ -912,7 +912,7 @@ function ReceiptMessage(props: { msg: MessageWithParts }) {
   );
 }
 
-function UserMessage(props: { msg: MessageWithParts }) {
+export function UserMessage(props: { msg: MessageWithParts }) {
   return (
     <Show when={!isBareReceipt(props.msg.info.displayOnly, props.msg.parts)} fallback={<ReceiptMessage msg={props.msg} />}>
       <UserBubble msg={props.msg} />
@@ -1105,24 +1105,23 @@ function UserBubble(props: { msg: MessageWithParts }) {
   );
 }
 
-function AssistantMessage(props: { msg: MessageWithParts }) {
-  const timestamp = () => formatTime(props.msg.info.createdAt);
-  const [copied, setCopied] = createSignal(false);
+export function AssistantMessage(props: { msg: MessageWithParts; compact?: boolean; final?: boolean }) {
 
-  // The visible figure is the model's latency alone. Everything that explains a
-  // slow one — ogcode's prompt building and compaction, a stream that had to be
-  // reopened, whether the model thought before it wrote — lives in the tooltip,
-  // because those are questions asked after the fact.
-  const ttftTitle = () => {
-    const d = props.msg.info.delivery;
-    if (!d?.ttftMs) return '';
-    const parts = [`Model answered in ${formatLatency(d.ttftMs)}`];
-    if (d.firstTokenKind && d.firstTokenKind !== 'text') parts.push(`starting with ${d.firstTokenKind}`);
-    if (d.queuedMs) parts.push(`${formatLatency(d.queuedMs)} spent before the request left`);
-    if (d.attempts && d.attempts > 1) parts.push(`${d.attempts} connection attempts`);
-    return parts.join(' · ');
-  };
-  let copyTimer: ReturnType<typeof setTimeout>;
+  // A compact turn keeps only what the reader asked for: the answer's own text
+  // on the turn's final message, the questions the agent blocked on, teammate
+  // panes and images. Tool calls and reasoning fold into the activity line.
+  const visibleParts = createMemo(() => {
+    if (!props.compact) return props.msg.parts;
+    return props.msg.parts.filter((part) => {
+      if (part.type === 'reasoning') return false;
+      if (part.type === 'tool') {
+        const data = parsePartData<ToolPartData>(part.data);
+        return data?.tool === 'ask_user' || data?.tool === 'teammate';
+      }
+      if (part.type === 'text') return !!props.final;
+      return true;
+    });
+  });
 
   // A turn with no finish reason and no error is still being written. When its
   // trailing part is text we mark the container so a caret rides the end of the
@@ -1135,13 +1134,6 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
     return parts.length > 0 && parts[parts.length - 1].type === 'text';
   };
 
-  // Most assistant turns in a long run are a single tool call with no prose.
-  // Reserving the hover action bar under those added ~28px of dead space per
-  // turn — the main reason a run of tool calls looked so airy — and offered a
-  // Copy button with nothing to copy.
-  const hasText = () => props.msg.parts.some(
-    (p) => p.type === 'text' && (parsePartData<TextPartData>(p.data).text || '').trim().length > 0
-  );
 
   // The segment list re-runs on every fresh message object — once per streamed
   // token batch, since the transcript's merge replaces the whole message —
@@ -1152,7 +1144,7 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
   // re-renders only the segment whose parts actually changed and TeammatePane
   // does not re-read every tool part on each tick.
   const segments = createMemo<PaneSegment[]>((prev) => {
-    const fresh = teammateSegments(props.msg);
+    const fresh = teammateSegments(visibleParts());
     if (!prev) return fresh;
     const out: PaneSegment[] = [];
     let reused = 0;
@@ -1167,19 +1159,6 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
     }
     return reused === prev.length && reused === out.length ? prev : out;
   });
-
-  const handleCopy = () => {
-    const text = props.msg.parts
-      .filter((p) => p.type === 'text')
-      .map((p) => parsePartData<TextPartData>(p.data).text || '')
-      .join('\n\n');
-    if (!text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {});
-  };
 
   return (
     // The assistant answer runs the full width of the reading column with no
@@ -1238,59 +1217,136 @@ function AssistantMessage(props: { msg: MessageWithParts }) {
           </div>
         </Show>
 
-        {/* Footer. The latency reading stays visible — it is the answer to a
-            question the reader has already asked by the time the turn lands —
-            while the buttons beside it still fade in on hover. */}
-        <Show when={props.msg.info.finish && hasText()}>
-          <div class="mt-1 flex items-center gap-0.5 -ml-1.5 h-7">
-            {/* Time to first token: how long the model took to start answering,
-                measured from when the request left for the provider. Rendered
-                only once the turn has finished, so the figure never ticks.
-                Leads the row so it never sits behind the hover-only copy
-                button's reserved width. The row's -ml-1.5 aligns the copy
-                button's glyph, which carries the icon-btn's own inline padding;
-                the reading is bare text, so it compensates with a matching
-                ml-1.5 to sit on the message's text edge like every paragraph. */}
-            <Show when={props.msg.info.delivery?.ttftMs}>
-              {(ttft) => (
-                <span
-                  class="text-micro text-[color:var(--text-tertiary)] tabular-nums ml-1.5"
-                  title={ttftTitle()}
-                >
-                  {formatLatency(ttft())} to first token
-                </span>
-              )}
-            </Show>
-            <div class="flex items-center gap-0.5
-                        opacity-0 group-hover:opacity-100 focus-within:opacity-100
-                        pointer-coarse:opacity-100 transition-opacity duration-200">
-            <button
-              type="button"
-              onClick={handleCopy}
-              class="icon-btn"
-              classList={{ 'text-emerald-400': copied() }}
-              title={copied() ? 'Copied' : 'Copy response'}
-              aria-label="Copy response"
-            >
-              <Show
-                when={copied()}
-                fallback={
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                  </svg>
-                }
-              >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              </Show>
-            </button>
-            <span class="text-micro text-[color:var(--text-muted)] tabular-nums ml-1">{timestamp()}</span>
-            </div>
-          </div>
+        <Show when={!props.compact}>
+          <TurnFooter msg={props.msg} />
         </Show>
       </div>
     </div>
+  );
+}
+
+// The turn's closing row: the latency reading, the skills and MCP servers the
+// turn reached for, the copy action and the time it landed. Shared by the
+// ordinary assistant message and by the compact turn, where it must stay at the
+// very bottom — below the changed-files footer.
+export function TurnFooter(props: { msg: MessageWithParts }) {
+  const timestamp = () => formatTime(props.msg.info.createdAt);
+  const [copied, setCopied] = createSignal(false);
+  let copyTimer: ReturnType<typeof setTimeout>;
+
+  // The visible figure is the model's latency alone. Everything that explains a
+  // slow one — ogcode's prompt building and compaction, a stream that had to be
+  // reopened, whether the model thought before it wrote — lives in the tooltip,
+  // because those are questions asked after the fact.
+  const ttftTitle = () => {
+    const d = props.msg.info.delivery;
+    if (!d?.ttftMs) return '';
+    const parts = [`Model answered in ${formatLatency(d.ttftMs)}`];
+    if (d.firstTokenKind && d.firstTokenKind !== 'text') parts.push(`starting with ${d.firstTokenKind}`);
+    if (d.queuedMs) parts.push(`${formatLatency(d.queuedMs)} spent before the request left`);
+    if (d.attempts && d.attempts > 1) parts.push(`${d.attempts} connection attempts`);
+    return parts.join(' · ');
+  };
+  // What the turn actually reached for — the skills it loaded and the MCP
+  // servers it called — named the way the agent names them. Empty on a turn
+  // that used neither and on messages written before the fields existed.
+  const skillsUsed = () => props.msg.info.skills ?? [];
+  const mcpServersUsed = () => props.msg.info.mcpServers ?? [];
+  const skillTitle = () => `Skills loaded: ${skillsUsed().join(', ')}`;
+  const mcpTitle = () => `MCP servers called: ${mcpServersUsed().join(', ')}`;
+
+  // Most assistant turns in a long run are a single tool call with no prose.
+  // Reserving the hover action bar under those added ~28px of dead space per
+  // turn — the main reason a run of tool calls looked so airy — and offered a
+  // Copy button with nothing to copy.
+  const hasText = () => props.msg.parts.some(
+    (p) => p.type === 'text' && (parsePartData<TextPartData>(p.data).text || '').trim().length > 0
+  );
+
+  const handleCopy = () => {
+    const text = props.msg.parts
+      .filter((p) => p.type === 'text')
+      .map((p) => parsePartData<TextPartData>(p.data).text || '')
+      .join('\n\n');
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => setCopied(false), 2000);
+    }).catch(() => {});
+  };
+
+  return (
+    <Show when={props.msg.info.finish && hasText()}>
+      <div class="mt-1 flex flex-wrap items-center gap-x-0.5 gap-y-1 -ml-1.5 min-h-7">
+        {/* Time to first token: how long the model took to start answering,
+            measured from when the request left for the provider. Rendered
+            only once the turn has finished, so the figure never ticks.
+            Leads the row so it never sits behind the hover-only copy
+            button's reserved width. The row's -ml-1.5 aligns the copy
+            button's glyph, which carries the icon-btn's own inline padding;
+            the reading is bare text, so it compensates with a matching
+            ml-1.5 to sit on the message's text edge like every paragraph. */}
+        <Show when={props.msg.info.delivery?.ttftMs}>
+          {(ttft) => (
+            <span
+              class="text-micro text-[color:var(--text-tertiary)] tabular-nums ml-1.5"
+              title={ttftTitle()}
+            >
+              {formatLatency(ttft())} to first token
+            </span>
+          )}
+        </Show>
+        <Show when={skillsUsed().length > 0 || mcpServersUsed().length > 0}>
+          <span class="turn-usage ml-2">
+            <Show when={skillsUsed().length > 0}>
+              <span class="tu-chip tu-skills" title={skillTitle()}>
+                <svg class="tu-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z" />
+                </svg>
+                <span class="tu-kind">{skillsUsed().length === 1 ? 'skill' : 'skills'}</span>
+                <span class="tu-names">{skillsUsed().join(', ')}</span>
+              </span>
+            </Show>
+            <Show when={mcpServersUsed().length > 0}>
+              <span class="tu-chip tu-mcp" title={mcpTitle()}>
+                <svg class="tu-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z" />
+                </svg>
+                <span class="tu-kind">MCP</span>
+                <span class="tu-names">{mcpServersUsed().join(', ')}</span>
+              </span>
+            </Show>
+          </span>
+        </Show>
+        <div class="flex items-center gap-0.5
+                    opacity-0 group-hover:opacity-100 focus-within:opacity-100
+                    pointer-coarse:opacity-100 transition-opacity duration-200">
+          <button
+            type="button"
+            onClick={handleCopy}
+            class="icon-btn"
+            classList={{ 'text-emerald-400': copied() }}
+            title={copied() ? 'Copied' : 'Copy response'}
+            aria-label="Copy response"
+          >
+            <Show
+              when={copied()}
+              fallback={
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                </svg>
+              }
+            >
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            </Show>
+          </button>
+          <span class="text-micro text-[color:var(--text-muted)] tabular-nums ml-1">{timestamp()}</span>
+        </div>
+      </div>
+    </Show>
   );
 }
 

@@ -356,6 +356,20 @@ html, body, #root {
   height: 100%;
 }
 
+/* The app shell is a fixed-height flex row: the sidebar plus the page column
+   always equal the viewport, so the document itself must never scroll
+   sideways. If a layout pass leaves the content momentarily wider than the
+   window (a window dragged between displays of different widths keeps the old
+   layout viewport for a frame), a scrollable document let the page be panned
+   right — which pushed the 260px sidebar out of view and left a ~40px strip of
+   clipped session rows with no way back. `clip` (not `hidden`) refuses the
+   sideways scroll without creating a scroll container, so `overflow-y` stays
+   `visible` and the fixed-position drawers, dialogs and popovers are
+   unaffected. */
+#root {
+  overflow-x: clip;
+}
+
 /* ============================================================
    Fluid responsive typography
    The root font-size scales smoothly with the viewport via clamp(),
@@ -1756,6 +1770,52 @@ body:has(.modal-backdrop) {
   }
 }
 
+/* Opt-in banner ----------------------------------------------------------
+   A fixed shrink-to-fit box is only as wide as the space between its anchor
+   and the viewport edge, so `left: 50%` halved the available width: on a
+   phone the copy squeezed into a ~10-character column and the banner grew
+   taller than the header it covered. Below sm it is a full-width bar under
+   the header (safe-area aware), and it sits UNDER the app's own overlays
+   (drawer 59/60, dialogs 50) instead of floating over their controls. */
+.notif-banner {
+  left: 0.5rem;
+  right: 0.5rem;
+  top: calc(3.25rem + env(safe-area-inset-top, 0px));
+  z-index: 40;
+}
+@media (min-width: 640px) {
+  .notif-banner {
+    left: 50%;
+    right: auto;
+    top: 1rem;
+    z-index: 150;
+    transform: translateX(-50%);
+    max-width: min(92vw, 46rem);
+  }
+}
+/* A drawer or a dialog owns the screen: the permission ask can wait for it
+   to close rather than hover over its controls. */
+@media (max-width: 639px) {
+  body.drawer-open .notif-banner,
+  body:has(.modal-backdrop) .notif-banner {
+    display: none;
+  }
+}
+
+/* Small controls below the coarse-pointer touch floor ---------------------
+   At the fluid root size (~14.5px) a 1.5rem square measures ~22px, under the
+   24px minimum. Touch pointers grow the hit box without changing the glyph. */
+@media (pointer: coarse) {
+  .theme-swatch {
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+  .copy-btn {
+    min-height: 2rem;
+    padding-inline: 0.375rem;
+  }
+}
+
 /* Composer ---------------------------------------------------------------
    The bottom sheet of the chat: lifts above the keyboard on iOS via
    --kb-inset (visualViewport listener) and above the home indicator via
@@ -2409,6 +2469,9 @@ body:has(.modal-backdrop) {
 @media (hover: none) {
   .hover-reveal {
     opacity: 1 !important;
+    /* Row-remove buttons are 22px squares; a thumb needs more. */
+    min-width: 1.75rem;
+    min-height: 1.75rem;
   }
 }
 
@@ -3056,4 +3119,246 @@ body:has(.modal-backdrop) {
 @media (prefers-reduced-motion: reduce) {
   .tp-led.run { animation: none; }
   .tp-rail i { animation: none; opacity: 0; }
+}
+
+/* Per-turn skill & MCP usage — the resources a finished turn reached for,
+   rendered as one pill per kind so the two never blur into a single list. The
+   colours are the app's existing vocabulary for the pair (--match-skill / 
+   --match-mcp, the same dots the intent pill's matcher counts draw), each
+   carrying its group icon and label. A long list clips inside its own pill. */
+.turn-usage {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 640px) {
+  .turn-usage { max-width: 26rem; flex-wrap: nowrap; }
+}
+.tu-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 18px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tu-color) 38%, transparent);
+  background: color-mix(in srgb, var(--tu-color) 13%, transparent);
+  font-size: var(--text-micro);
+  line-height: 1;
+  white-space: nowrap;
+}
+.tu-chip.tu-skills { --tu-color: var(--match-skill); }
+.tu-chip.tu-mcp { --tu-color: var(--match-mcp); }
+.tu-chip .tu-ico { width: 12px; height: 12px; flex: none; color: var(--tu-color); }
+.tu-chip .tu-kind { color: var(--tu-color); font-weight: 500; flex: none; }
+.tu-chip .tu-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+/* ---- Compact turns (Spine) ----
+   One transcript row per turn when Settings → General → Appearance → Compact
+   turns is on. The plan reads as a spine of dots; tool calls and reasoning fold
+   into the single activity line at the top. Everything here is token-driven so
+   light mode follows without an override. */
+.ct-turn { min-width: 0; }
+.ct-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.ct-activity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ct-check {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--success);
+}
+.ct-pulse {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.ct-verb { color: var(--text-tertiary); flex: none; }
+.ct-name {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+.ct-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.ct-clock {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.ct-steps {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ct-step {
+  position: relative;
+  padding: 4px 0 4px 22px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--text-tertiary);
+}
+.ct-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 18px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--border-subtle);
+}
+.ct-node {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 13px;
+  height: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+.ct-glyph { width: 13px; height: 13px; }
+.ct-step.is-done .ct-node { color: var(--success); }
+.ct-step.is-done .ct-label { color: var(--text-secondary); }
+.ct-step.is-active .ct-node { color: var(--accent-ink); }
+.ct-step.is-active .ct-label { color: var(--text-primary); font-weight: 500; }
+.ct-step.is-active .ct-dot { animation: pulse 1.55s ease-in-out infinite; }
+.ct-step.is-dropped .ct-label,
+.ct-step.is-superseded .ct-label {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--text-muted);
+}
+.ct-files {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ct-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  min-width: 0;
+}
+.ct-file-chip:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
+}
+.ct-file-chip:focus-visible,
+.ct-file-toggle:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+.ct-ico { width: 12px; height: 12px; flex: none; color: var(--text-muted); }
+.ct-fname {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-adds { color: var(--success); }
+.ct-dels { color: var(--danger); }
+.ct-chev {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--text-muted);
+  transition: transform .18s ease;
+}
+.ct-chev.is-open { transform: rotate(180deg); }
+.ct-file-note {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.ct-filelist {
+  margin-top: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.ct-file-row + .ct-file-row { border-top: 1px solid var(--border-subtle); }
+.ct-file-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ct-file-toggle:hover { background: var(--bg-elevated); }
+.ct-dot-add {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--success);
+  flex: none;
+}
+.ct-fpath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.ct-file-diff { padding: 0 10px 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .ct-pulse, .ct-step.is-active .ct-dot { animation: none; }
 }

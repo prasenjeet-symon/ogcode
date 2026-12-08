@@ -40,9 +40,9 @@ function ChatContent() {
         }
       >
       <main class="page-enter flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
-        {/* Header. On phones the ambient pills (resource sparkline, token
-            breakdown) collapse into what fits; everything keeps the same
-            order so muscle memory transfers. */}
+        {/* Header. On phones the ambient resource sparkline is dropped and
+            the remaining pills keep their compact labels; everything keeps
+            the same order so muscle memory transfers. */}
         <header class="h-11 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-2 sm:px-3.5 gap-2 backdrop-blur-md overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) color-mix(in srgb, var(--bg-surface) 82%, transparent)', 'z-index': 100, [ 'padding-top']: 'env(safe-area-inset-top)' }}>
           <DrawerToggle drawer="sessions" label="Open sessions" />
           <div class="flex items-baseline gap-2.5 min-w-0 flex-1">
@@ -67,7 +67,12 @@ function ChatContent() {
             <IntentPill />
             <ContextMeter />
             <TokenPill />
-            <ResourcePill />
+            {/* The server's CPU/RAM sparkline is ambient; on a phone the header
+                is too narrow for it and the session title would collapse to
+                nothing. sm+ keeps all six controls. */}
+            <div class="hidden sm:flex">
+              <ResourcePill />
+            </div>
           </div>
         </header>
 

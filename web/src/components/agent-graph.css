@@ -358,6 +358,12 @@
   color: var(--text-primary, var(--color-text));
 }
 
+@media (pointer: coarse) {
+  .ag-chip {
+    padding-block: 8px;
+  }
+}
+
 .ag-chip-dot {
   flex-shrink: 0;
   width: 7px;

@@ -122,6 +122,10 @@ func (t SkillTool) Execute(ctx context.Context, args json.RawMessage, tctx Conte
 			"name":   s.Name,
 			"source": string(s.Source),
 			"dir":    s.Dir,
+			// loaded marks a body that actually reached the agent. The loop
+			// reads it to record the turn's used skills; a denied or missing-env
+			// refusal returns without it.
+			"loaded": true,
 		},
 		Output: renderSkill(s),
 	}, nil

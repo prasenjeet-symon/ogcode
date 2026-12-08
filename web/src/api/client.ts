@@ -204,6 +204,10 @@ export interface MessageInfo {
   interrupted?: Interruption;
   /** How far this turn got on its way to the model. Assistant messages only. */
   delivery?: Delivery;
+  /** Skills the skill tool loaded during this turn, in first-use order. */
+  skills?: string[];
+  /** MCP servers whose tools this turn called, in first-use order. */
+  mcpServers?: string[];
   /**
    * Set on a message that belongs in the transcript but is never sent to a
    * model. Mid-loop guidance is recorded this way: the text already reached the
@@ -1167,21 +1171,33 @@ export function deleteTheme(directory: string): Promise<void> {
   return fetchAPI(`/theme/${encodeURIComponent(directory)}`, { method: 'DELETE' });
 }
 
-// Appearance API — the machine-wide light/dark choice.
+// Appearance API — the machine-wide look: the light/dark choice and the
+// compact-turn transcript switch.
 export type ThemeMode = 'dark' | 'light' | 'system';
 
 export interface Appearance {
   mode: ThemeMode;
+  /** Fold each turn's tool calls into one activity line. Default off. */
+  compactTurns: boolean;
 }
 
 export function getAppearance(): Promise<Appearance> {
   return fetchAPI('/appearance');
 }
 
+// Both setters send a partial update: the server keeps whichever field the
+// request leaves out, so saving one preference never resets the other.
 export function setAppearance(mode: ThemeMode): Promise<Appearance> {
   return fetchAPI('/appearance', {
     method: 'POST',
     body: JSON.stringify({ mode }),
+  });
+}
+
+export function setCompactTurns(compactTurns: boolean): Promise<Appearance> {
+  return fetchAPI('/appearance', {
+    method: 'POST',
+    body: JSON.stringify({ compactTurns }),
   });
 }
 

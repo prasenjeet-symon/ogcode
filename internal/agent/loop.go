@@ -1375,6 +1375,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// mechanical. Assigned at the loop tail, from the step's outcome.
 	nextStepMechanical := false
 
+	// What this turn has actually used so far — skills loaded and MCP servers
+	// called — stamped on every assistant message it writes. One RunLoop is one
+	// user turn, so this is the turn's accumulation, not a step's.
+	turnUse := newTurnUsage()
+
 	for step := 1; step <= hardMax; step++ {
 		if step == maxSteps && hardMax > maxSteps {
 			slog.Warn("agent loop exhausted its step budget; auto-extending so the turn resumes",
@@ -1558,6 +1563,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// even after the session moves to another.
 			Model:    modelID,
 			Provider: providerID,
+			// Cumulative for the turn: a message created after a skill load or
+			// an MCP call carries it, which is how the turn's final answer can
+			// report work done several steps earlier.
+			Skills:     turnUse.skillsUsed(),
+			MCPServers: turnUse.mcpServersUsed(),
 		}
 		if err := lr.Store.CreateMessage(assistantMsg); err != nil {
 			return fmt.Errorf("create assistant message: %w", err)
@@ -2873,7 +2883,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// model calling something it was never given, and compact_context is
 			// added per step for agents that accumulate read context. Passing the
 			// static agent here would reject every compaction as a disallowed tool.
-			toolResults, aborted := lr.executeReadyToolCalls(ctx, sessionID, assistantID, readyCalls, effectiveAgent, turnTools, intentFind, workDir, modelSupportsImages, modelID, providerID, effort, pressure, stepCheck, gate, descent)
+			toolResults, aborted := lr.executeReadyToolCalls(ctx, sessionID, assistantID, readyCalls, effectiveAgent, turnTools, intentFind, turnUse, workDir, modelSupportsImages, modelID, providerID, effort, pressure, stepCheck, gate, descent)
 			if aborted {
 				exitReason = "aborted"
 				return ctx.Err()
@@ -4548,7 +4558,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 // executeReadyToolCalls runs every ready call and returns each one's result
 // keyed by call ID, so the caller can act on what a tool actually did rather
 // than on the fact that it was invoked.
-func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID session.SessionID, assistantID session.MessageID, readyCalls []pendingToolCall, agent Agent, turnTools *turnToolset, intentFind *intentFinder, workDir string, modelSupportsImages bool, modelID, providerID, effort string, pressure *readPressure, stepCheck *stepReminder, gate *intentGate, descent *descentGate) (results map[string]tool.Result, loopAborted bool) {
+func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID session.SessionID, assistantID session.MessageID, readyCalls []pendingToolCall, agent Agent, turnTools *turnToolset, intentFind *intentFinder, turnUse *turnUsage, workDir string, modelSupportsImages bool, modelID, providerID, effort string, pressure *readPressure, stepCheck *stepReminder, gate *intentGate, descent *descentGate) (results map[string]tool.Result, loopAborted bool) {
 	if len(readyCalls) > 1 {
 		slog.Info("executing tool calls in parallel", "session", sessionID, "count", len(readyCalls), "tools", toolNames(readyCalls))
 	}
@@ -4673,6 +4683,10 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 			continue
 		}
 		pressure.observe(execInfos[i].tc.Name, &execInfos[i].result)
+		// Record what the turn used. This runs after the parallel execution
+		// and before the results are stored, on the one goroutine that sees
+		// every call, so the tracker needs no lock.
+		turnUse.observe(execInfos[i].tc.Name, execInfos[i].result, lr.Tools)
 		// The step-count check rides any successful result, mutating tools
 		// included: a repetitive edit loop is exactly the case it exists for.
 		stepCheck.observe(execInfos[i].tc.Name, &execInfos[i].result)
