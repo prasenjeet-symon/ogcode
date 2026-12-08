@@ -253,19 +253,21 @@ function sessionRemove(key) {
   } catch (e) { /* in-memory copy is enough */ }
 }
 
-// Passive-capture settings: booleans default true, max is clamped 20..300.
-// Sanitized on every read and write so a bad stored row can never disable an
-// op or unbound a ring.
+// Passive-capture settings: OFF by default — a debugger that stays attached
+// between ops with Network/Runtime/Log armed is the loudest automation signal
+// there is, so capture is opt-in from the side panel. Booleans default false,
+// max is clamped 20..300. Sanitized on every read and write so a bad stored
+// row can never disable an op or unbound a ring.
 function sanitizeCaptureSettings(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   const bool = (v, d) => (typeof v === "boolean" ? v : d);
   const n = Number(r.max);
   const max = Number.isFinite(n) ? Math.min(300, Math.max(20, Math.round(n))) : 300;
   return {
-    enabled: bool(r.enabled, true),
+    enabled: bool(r.enabled, false),
     max: max,
-    network: bool(r.network, true),
-    console: bool(r.console, true),
+    network: bool(r.network, false),
+    console: bool(r.console, false),
   };
 }
 
@@ -1353,7 +1355,9 @@ async function evalIn(tabId, expression) {
     expression: expression,
     returnByValue: true,
     awaitPromise: true,
-    userGesture: true,
+    // No userGesture: a page can read navigator.userActivation, and an
+    // evaluation that silently claims a gesture is a detectable oddity.
+    userGesture: false,
   });
   if (res && res.exceptionDetails) {
     const d = res.exceptionDetails;
@@ -1394,22 +1398,168 @@ function parseModifiers(raw) {
   return { list: list, mask: mask };
 }
 
+// ---------------------------------------------------------------------------
+// Human-shaped input
+//
+// Every event here is scripted, and raw CDP input is perfectly synthetic: the
+// pointer teleports to an element centre with no approach path, the button is
+// pressed and released in the same tick, and a whole string lands in the field
+// in one Input.insertText call. That pattern — not the transport — is what
+// behavioural bot scoring looks for, so each interaction is given the shape a
+// hand and a keyboard leave behind: an approach path from the pointer's last
+// position, a dwell before the press, a held button, per-character key events
+// at an uneven cadence with pauses between words, and wheel scrolling in
+// several ticks.
+//
+// HUMAN_SCALE is for the vm harnesses: they set globalThis.__ogwebHuman =
+// {scale: 0} to keep the event SEQUENCE without the waits.
+// ---------------------------------------------------------------------------
+const HUMAN = {
+  pathMinSteps: 3,
+  pathMaxSteps: 9,
+  stepMinMs: 4,
+  stepMaxMs: 16,
+  dwellMinMs: 40,
+  dwellMaxMs: 130,
+  holdMinMs: 40,
+  holdMaxMs: 110,
+  clickJitterPx: 2,
+  keyMinMs: 35,
+  keyMaxMs: 140,
+  wordMinMs: 120,
+  wordMaxMs: 320,
+  hesitationChance: 0.05,
+  hesitationMinMs: 150,
+  hesitationMaxMs: 400,
+  preOpMinMs: 30,
+  preOpMaxMs: 110,
+};
+
+const HUMAN_OVERRIDE = typeof globalThis !== "undefined" ? globalThis.__ogwebHuman : null;
+const HUMAN_SCALE = HUMAN_OVERRIDE && typeof HUMAN_OVERRIDE.scale === "number" && HUMAN_OVERRIDE.scale >= 0
+  ? HUMAN_OVERRIDE.scale
+  : 1;
+
+function humanRange(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+// Scaled wait: zero under the test override, randomized in real use.
+function humanMs(min, max) {
+  const ms = Math.round(humanRange(min, max) * HUMAN_SCALE);
+  return ms > 0 ? sleep(ms) : Promise.resolve();
+}
+
+// The pointer's last known position per tab, so an approach starts where the
+// cursor actually is instead of materializing on the target.
+const pointerAt = new Map();
+
+function humanStart(tabId, to) {
+  const last = pointerAt.get(tabId);
+  if (last) return last;
+  const dx = to.x >= 260 ? -humanRange(120, 320) : humanRange(120, 320);
+  return {
+    x: Math.max(1, Math.round(to.x + dx)),
+    y: Math.max(1, Math.round(to.y + humanRange(-180, 180))),
+  };
+}
+
+// Move the cursor along a lightly curved, jittered path that ends exactly on
+// the point aim tested. A straight run of evenly spaced moves is as synthetic
+// as a teleport, and a page sees every intermediate point.
+async function humanMove(tabId, to) {
+  const from = humanStart(tabId, to);
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist < 2) {
+    await dbgSend(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseMoved", x: to.x, y: to.y, buttons: 0, pointerType: "mouse",
+    });
+    pointerAt.set(tabId, { x: to.x, y: to.y });
+    return;
+  }
+  const steps = Math.max(HUMAN.pathMinSteps,
+    Math.min(HUMAN.pathMaxSteps, Math.round(dist / 90)));
+  const bendX = humanRange(-1, 1) * Math.min(90, Math.abs(dx) * 0.3 + 24);
+  const bendY = humanRange(-1, 1) * Math.min(90, Math.abs(dy) * 0.3 + 24);
+  const cx = from.x + dx / 2 + bendX;
+  const cy = from.y + dy / 2 + bendY;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const mt = 1 - t;
+    let x = mt * mt * from.x + 2 * mt * t * cx + t * t * to.x;
+    let y = mt * mt * from.y + 2 * mt * t * cy + t * t * to.y;
+    if (i < steps) { // the final point stays exact: the press lands where aim hit-tested
+      x += humanRange(-1.2, 1.2);
+      y += humanRange(-1.2, 1.2);
+    }
+    await dbgSend(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseMoved", x: Math.max(1, Math.round(x)), y: Math.max(1, Math.round(y)),
+      buttons: 0, pointerType: "mouse",
+    });
+    await humanMs(HUMAN.stepMinMs, HUMAN.stepMaxMs);
+  }
+  pointerAt.set(tabId, { x: to.x, y: to.y });
+}
+
+// Inside a measured element a hand lands near, not exactly on, the centre.
+function humanClickPoint(x, y, rect) {
+  const r = rect && typeof rect === "object" ? rect : null;
+  if (!r || !(r.w >= 8) || !(r.h >= 8)) return { x: x, y: y };
+  const rx = Math.min(HUMAN.clickJitterPx, Math.max(0, Math.floor((r.w - 4) / 2)));
+  const ry = Math.min(HUMAN.clickJitterPx, Math.max(0, Math.floor((r.h - 4) / 2)));
+  const px = x + Math.round(humanRange(-rx, rx));
+  const py = y + Math.round(humanRange(-ry, ry));
+  return {
+    x: Math.min(Math.max(px, r.x + 1), r.x + r.w - 1),
+    y: Math.min(Math.max(py, r.y + 1), r.y + r.h - 1),
+  };
+}
+
 async function mouseClick(tabId, x, y, opts) {
   const o = opts || {};
   const button = o.button || "left";
   const clicks = o.clicks === 2 ? 2 : 1;
   const modifiers = typeof o.modifiers === "number" ? o.modifiers : 0;
   const bits = BUTTON_BITS[button] || 1;
+  const at = humanClickPoint(x, y, o.rect);
   const press = async (clickCount) => {
     await dbgSend(tabId, "Input.dispatchMouseEvent", {
-      type: "mousePressed", x: x, y: y, button: button, buttons: bits, clickCount: clickCount, modifiers: modifiers,
+      type: "mousePressed", x: at.x, y: at.y, button: button, buttons: bits,
+      clickCount: clickCount, modifiers: modifiers, pointerType: "mouse",
     });
+    await humanMs(HUMAN.holdMinMs, HUMAN.holdMaxMs);
     await dbgSend(tabId, "Input.dispatchMouseEvent", {
-      type: "mouseReleased", x: x, y: y, button: button, buttons: 0, clickCount: clickCount, modifiers: modifiers,
+      type: "mouseReleased", x: at.x, y: at.y, button: button, buttons: 0,
+      clickCount: clickCount, modifiers: modifiers, pointerType: "mouse",
     });
   };
+  await humanMs(HUMAN.preOpMinMs, HUMAN.preOpMaxMs);
+  await humanMove(tabId, at);
+  await humanMs(HUMAN.dwellMinMs, HUMAN.dwellMaxMs);
+  // A modified click is a modifier actually held down while the pointer goes
+  // down, not a bitmask on an otherwise bare press.
+  let held = 0;
+  const heldNames = [];
+  for (const name of ["alt", "ctrl", "meta", "shift"]) {
+    if (!(modifiers & MOD_BITS[name])) continue;
+    held |= MOD_BITS[name];
+    heldNames.push(name);
+    await modifierKeyEvent(tabId, name, "rawKeyDown", held);
+    await humanMs(10, 35);
+  }
   await press(1);
-  if (clicks === 2) await press(2);
+  if (clicks === 2) {
+    await humanMs(60, 120);
+    await press(2);
+  }
+  for (const name of heldNames.slice().reverse()) {
+    held &= ~MOD_BITS[name];
+    await humanMs(10, 30);
+    await modifierKeyEvent(tabId, name, "keyUp", held);
+  }
+  return at;
 }
 
 const KEY_DEFS = {
@@ -1498,7 +1648,20 @@ async function pressKey(tabId, named, extraModifiers) {
     nativeVirtualKeyCode: def.vk,
   };
   if (wantsText) down.text = def.text;
+  await humanMs(HUMAN.preOpMinMs, HUMAN.preOpMaxMs);
+  // Chrome emits a keydown for every held modifier before the key and its
+  // keyup after, in reverse order; a page that tracks modifier state expects
+  // both, and a shortcut that never pressed Ctrl reads as synthetic.
+  let held = 0;
+  const modsDown = [];
+  for (const name of parsed.modifiers) {
+    held |= MOD_BITS[name];
+    modsDown.push(name);
+    await modifierKeyEvent(tabId, name, "rawKeyDown", held);
+    await humanMs(8, 30);
+  }
   await dbgSend(tabId, "Input.dispatchKeyEvent", down);
+  await humanMs(HUMAN.holdMinMs, HUMAN.holdMaxMs);
   await dbgSend(tabId, "Input.dispatchKeyEvent", {
     type: "keyUp",
     key: def.key,
@@ -1507,7 +1670,125 @@ async function pressKey(tabId, named, extraModifiers) {
     windowsVirtualKeyCode: def.vk,
     nativeVirtualKeyCode: def.vk,
   });
+  for (const name of modsDown.slice().reverse()) {
+    held &= ~MOD_BITS[name];
+    await humanMs(8, 25);
+    await modifierKeyEvent(tabId, name, "keyUp", held);
+  }
   return { key: def.key, modifiers: parsed.modifiers };
+}
+
+const MODIFIER_KEYS = {
+  alt:   { key: "Alt",     code: "AltLeft",     vk: 18 },
+  ctrl:  { key: "Control", code: "ControlLeft", vk: 17 },
+  meta:  { key: "Meta",    code: "MetaLeft",    vk: 91 },
+  shift: { key: "Shift",   code: "ShiftLeft",   vk: 16 },
+};
+
+function modifierKeyEvent(tabId, name, type, mask) {
+  const m = MODIFIER_KEYS[name];
+  return dbgSend(tabId, "Input.dispatchKeyEvent", {
+    type: type,
+    key: m.key,
+    code: m.code,
+    modifiers: mask,
+    windowsVirtualKeyCode: m.vk,
+    nativeVirtualKeyCode: m.vk,
+  });
+}
+
+// One character -> the key event a keyboard would send for it. null means the
+// character has no simple key mapping (non-Latin input), which falls back to
+// Input.insertText for that character only.
+const CHAR_KEYS = {
+  "`": ["Backquote", 192], "~": ["Backquote", 192, true],
+  "-": ["Minus", 189], "_": ["Minus", 189, true],
+  "=": ["Equal", 187], "+": ["Equal", 187, true],
+  "[": ["BracketLeft", 219], "{": ["BracketLeft", 219, true],
+  "]": ["BracketRight", 221], "}": ["BracketRight", 221, true],
+  "\\": ["Backslash", 220], "|": ["Backslash", 220, true],
+  ";": ["Semicolon", 186], ":": ["Semicolon", 186, true],
+  "'": ["Quote", 222], "\"": ["Quote", 222, true],
+  ",": ["Comma", 188], "<": ["Comma", 188, true],
+  ".": ["Period", 190], ">": ["Period", 190, true],
+  "/": ["Slash", 191], "?": ["Slash", 191, true],
+  " ": ["Space", 32],
+  "!": ["Digit1", 49, true], "@": ["Digit2", 50, true], "#": ["Digit3", 51, true],
+  "$": ["Digit4", 52, true], "%": ["Digit5", 53, true], "^": ["Digit6", 54, true],
+  "&": ["Digit7", 55, true], "*": ["Digit8", 56, true], "(": ["Digit9", 57, true],
+  ")": ["Digit0", 48, true],
+};
+
+function charKeyFor(ch) {
+  if (/^[a-z]$/.test(ch)) {
+    return { key: ch, code: "Key" + ch.toUpperCase(), vk: ch.toUpperCase().charCodeAt(0), text: ch, shift: false };
+  }
+  if (/^[A-Z]$/.test(ch)) {
+    return { key: ch, code: "Key" + ch, vk: ch.charCodeAt(0), text: ch, shift: true };
+  }
+  if (/^[0-9]$/.test(ch)) {
+    return { key: ch, code: "Digit" + ch, vk: ch.charCodeAt(0), text: ch, shift: false };
+  }
+  const m = CHAR_KEYS[ch];
+  if (!m) return null;
+  return { key: ch, code: m[0], vk: m[1], text: ch, shift: m[2] === true };
+}
+
+// Type one character at a time: a whole string inserted in one call fires no
+// keydown, and input handlers that track keystrokes see the difference.
+async function typeText(tabId, text) {
+  if (!text) return;
+  const chars = Array.from(text);
+  // A long string must not outrun the server's 30s op budget: cadence shrinks
+  // as the text grows (a human typing 500 characters would take minutes).
+  const perChar = (HUMAN.keyMinMs + HUMAN.keyMaxMs) / 2 + 25;
+  const pace = chars.length * perChar > 12000 ? 12000 / (chars.length * perChar) : 1;
+  await humanMs(HUMAN.preOpMinMs, HUMAN.preOpMaxMs);
+  let shiftHeld = false;
+  const setShift = async (want) => {
+    if (want === shiftHeld) return;
+    shiftHeld = want;
+    await modifierKeyEvent(tabId, "shift", want ? "rawKeyDown" : "keyUp", want ? MOD_BITS.shift : 0);
+    await humanMs(8, 30);
+  };
+  const tap = async (key, code, vk, ch) => {
+    const mask = shiftHeld ? MOD_BITS.shift : 0;
+    const down = {
+      type: "keyDown", key: key, code: code, modifiers: mask,
+      windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+    };
+    if (ch !== undefined) down.text = ch;
+    await dbgSend(tabId, "Input.dispatchKeyEvent", down);
+    await humanMs(10, 40);
+    await dbgSend(tabId, "Input.dispatchKeyEvent", {
+      type: "keyUp", key: key, code: code, modifiers: mask,
+      windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+    });
+  };
+  for (const ch of chars) {
+    if (ch === "\n" || ch === "\r") {
+      await setShift(false);
+      await tap("Enter", "Enter", 13, "\r");
+    } else if (ch === "\t") {
+      await setShift(false);
+      await tap("Tab", "Tab", 9, undefined);
+    } else {
+      const k = charKeyFor(ch);
+      if (!k) {
+        await setShift(false);
+        await dbgSend(tabId, "Input.insertText", { text: ch });
+      } else {
+        await setShift(k.shift);
+        await tap(k.key, k.code, k.vk, k.text);
+      }
+    }
+    await humanMs(HUMAN.keyMinMs * pace, HUMAN.keyMaxMs * pace);
+    if (ch === " ") await humanMs(HUMAN.wordMinMs * pace, HUMAN.wordMaxMs * pace);
+    else if (pace === 1 && Math.random() < HUMAN.hesitationChance) {
+      await humanMs(HUMAN.hesitationMinMs, HUMAN.hesitationMaxMs);
+    }
+  }
+  await setShift(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -2109,6 +2390,7 @@ function snapKey(server, tabId) {
 }
 
 function dropSnapshotsForTab(tabId) {
+  pointerAt.delete(tabId); // the tab is gone: forget where its cursor was
   const suffix = ":" + tabId;
   for (const key of [...snapshots.keys()]) {
     if (key.endsWith(suffix)) snapshots.delete(key);
@@ -2367,7 +2649,7 @@ async function opClick(tab, args, tabInfo, server) {
     const preTitle = aim.title || "";
     const preSig = typeof aim.sig === "string" ? aim.sig : "";
     const beforeTabs = await tabIdSet();
-    await mouseClick(tab, aim.x, aim.y, pointer);
+    const point = await mouseClick(tab, aim.x, aim.y, Object.assign({}, pointer, { rect: aim.rect }));
     // A click often updates state instead of navigating, so settle first and
     // compare the content signature as well as the URL/title.
     await sleep(CLICK_SETTLE_MS);
@@ -2386,8 +2668,8 @@ async function opClick(tab, args, tabInfo, server) {
     for (const id of opened) orphanTabs.set(id, { opener: tab, server: server });
     return {
       tabId: tab,
-      x: aim.x,
-      y: aim.y,
+      x: point.x,
+      y: point.y,
       button: pointer.button,
       clicks: pointer.clicks,
       url: (post && post.url) || preUrl,
@@ -2421,15 +2703,14 @@ async function opRect(tab, args, tabInfo, server) {
 }
 
 // Hover: the rect path's resolution/aim (drift gate, scroll only when needed,
-// hit test) with one mouseMoved and no click, no signature read.
+// hit test) with an approach move and no click, no signature read.
 async function opHover(tab, args, tabInfo, server) {
   const r = resolveSelector(tab, args, server);
   await assertSnapshotFresh(tab, r.fromRef, server);
   return withDebugger(tab, async () => {
     const aim = await aimPoint(tab, r);
-    await dbgSend(tab, "Input.dispatchMouseEvent", {
-      type: "mouseMoved", x: aim.x, y: aim.y, buttons: 0,
-    });
+    await humanMove(tab, { x: aim.x, y: aim.y });
+    await humanMs(HUMAN.dwellMinMs, HUMAN.dwellMaxMs);
     return { tabId: tab, x: aim.x, y: aim.y, tag: aim.tag || "", text: aim.text || "" };
   });
 }
@@ -2451,19 +2732,23 @@ async function opDrag(tab, args, tabInfo, server) {
   return withDebugger(tab, async () => {
     const p1 = await aimPoint(tab, from);
     const p2 = await aimPoint(tab, to);
-    await dbgSend(tab, "Input.dispatchMouseEvent", { type: "mouseMoved", x: p1.x, y: p1.y, buttons: 0 });
+    await humanMove(tab, { x: p1.x, y: p1.y }); // approach the handle like a hand would
+    await humanMs(HUMAN.dwellMinMs, HUMAN.dwellMaxMs);
     await dbgSend(tab, "Input.dispatchMouseEvent", {
       type: "mousePressed", x: p1.x, y: p1.y, button: "left", buttons: 1, clickCount: 1,
     });
+    await humanMs(HUMAN.holdMinMs, HUMAN.holdMaxMs);
     for (let i = 1; i <= steps; i++) {
       const t = i / (steps + 1);
       const x = Math.round(p1.x + (p2.x - p1.x) * t);
       const y = Math.round(p1.y + (p2.y - p1.y) * t);
       await dbgSend(tab, "Input.dispatchMouseEvent", { type: "mouseMoved", x: x, y: y, buttons: 1 });
+      await humanMs(8, 24);
     }
     await dbgSend(tab, "Input.dispatchMouseEvent", {
       type: "mouseReleased", x: p2.x, y: p2.y, button: "left", buttons: 0, clickCount: 1,
     });
+    pointerAt.set(tab, { x: p2.x, y: p2.y });
     return { tabId: tab, from: { x: p1.x, y: p1.y }, to: { x: p2.x, y: p2.y }, steps: steps };
   });
 }
@@ -2531,7 +2816,7 @@ async function opUpload(tab, args, tabInfo, server) {
     if (probe.isFile !== true) throw new Error("element is not a file input: " + r.selector);
     const objExpr = "(() => {" + Q_SOURCE + "return q(" + JSON.stringify(r.selector) + "); })()";
     const res = await dbgSend(tab, "Runtime.evaluate", {
-      expression: objExpr, returnByValue: false, userGesture: true,
+      expression: objExpr, returnByValue: false,
     });
     const objectId = res && res.result && res.result.objectId;
     if (!objectId) throw new Error("could not resolve the file input: " + r.selector);
@@ -2647,7 +2932,7 @@ async function opType(tab, args, tabInfo, server) {
       }
       throw new Error(resolveMiss(r));
     }
-    if (text) await dbgSend(tab, "Input.insertText", { text: text });
+    await typeText(tab, text);
     const rb = await evalIn(tab, readBackExpression(r.selector));
     const value = rb && typeof rb.value === "string" ? rb.value : "";
     if (submit) await pressKey(tab, "Enter");
@@ -2672,13 +2957,19 @@ async function opScroll(tab, args) {
     const center = await evalIn(tab, viewportCenterExpression());
     const x = (center && center.x) || 300;
     const y = (center && center.y) || 300;
-    await dbgSend(tab, "Input.dispatchMouseEvent", {
-      type: "mouseWheel",
-      x: x,
-      y: y,
-      deltaX: 0,
-      deltaY: direction === "up" ? -amount : amount,
-    });
+    // A hand scrolls in several wheel ticks, never one large jump.
+    const total = direction === "up" ? -amount : amount;
+    const ticks = Math.max(2, Math.min(6, Math.round(amount / 120)));
+    await humanMs(HUMAN.preOpMinMs, HUMAN.preOpMaxMs);
+    let sent = 0;
+    for (let i = 0; i < ticks; i++) {
+      const delta = i === ticks - 1 ? total - sent : Math.round((total / ticks) * humanRange(0.8, 1.2));
+      sent += delta;
+      await dbgSend(tab, "Input.dispatchMouseEvent", {
+        type: "mouseWheel", x: x, y: y, deltaX: 0, deltaY: delta,
+      });
+      await humanMs(18, 55);
+    }
     return { tabId: tab, direction: direction, amount: amount };
   });
 }

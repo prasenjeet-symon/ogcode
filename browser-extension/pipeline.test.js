@@ -300,6 +300,9 @@ function makeWorld(storage, tabInfo, img, opts) {
       this.close = function () {};
     },
     __frames: world.frames,
+    // Humanized input keeps its event SEQUENCE in the harness; scale 0 drops
+    // every randomized wait so the tests stay fast and deterministic.
+    __ogwebHuman: opts.human || { scale: 0 },
     URL: URL,
     console: {
       log() {},
@@ -415,6 +418,13 @@ function keyEvents(world) {
   return world.debuggerCalls.filter((c) => c.method === "Input.dispatchKeyEvent");
 }
 
+// The main key of a press: the modifier keydown/keyup events around it name a
+// modifier and are asserted separately.
+function mainKeyEvents(world) {
+  return keyEvents(world).filter(
+    (c) => ["Control", "Shift", "Alt", "Meta"].indexOf(c.params.key) === -1);
+}
+
 function lastEval(world) {
   const calls = world.debuggerCalls.filter((c) => c.method === "Runtime.evaluate");
   return calls.length ? calls[calls.length - 1].params : null;
@@ -480,11 +490,13 @@ async function main() {
         { tabId: d && d.tabId, x: d && d.x, y: d && d.y, url: d && d.url, title: d && d.title, changed: d && d.changed },
         { tabId: TAB, x: 120, y: 200, url: "http://b/", title: "B", changed: true }
       ), d);
-    check("click success dispatched mousePressed then mouseReleased",
-      deepEqual(
-        mousePresses(w).map((c) => c.params.type),
-        ["mousePressed", "mouseReleased"]
-      ), mousePresses(w).map((c) => c.params.type));
+    const clickSeq = mousePresses(w);
+    const presses = clickSeq.filter((c) => c.params.type !== "mouseMoved");
+    check("click success approaches the target, then presses and releases on it",
+      clickSeq.filter((c) => c.params.type === "mouseMoved").length >= 2
+      && deepEqual(presses.map((c) => c.params.type), ["mousePressed", "mouseReleased"])
+      && presses.every((c) => c.params.x === 120 && c.params.y === 200),
+      clickSeq.map((c) => [c.params.type, c.params.x, c.params.y]));
     await settle();
   }
 
@@ -576,15 +588,57 @@ async function main() {
       r.ok && d && d.value === "typed text", d);
     check("type dispatched the focus click (pressed + released)",
       deepEqual(
-        mousePresses(w).map((c) => c.params.type),
+        mousePresses(w).filter((c) => c.params.type !== "mouseMoved").map((c) => c.params.type),
         ["mousePressed", "mouseReleased"]
       ), mousePresses(w).map((c) => c.params.type));
-    check("type sent Input.insertText with the text",
-      w.debuggerCalls.some((c) => c.method === "Input.insertText" && c.params.text === "typed text"),
-      w.debuggerCalls.filter((c) => c.method === "Input.insertText"));
+    const typedKeys = keyEvents(w);
+    check("type sent one keydown/keyup pair per character, no bulk insertText",
+      typedKeys.length === 20
+      && typedKeys.every((c, i) => (i % 2 === 0 ? c.params.type === "keyDown" : c.params.type === "keyUp"))
+      && typedKeys[0].params.text === "t" && typedKeys[1].params.text === undefined
+      && w.debuggerCalls.every((c) => c.method !== "Input.insertText"),
+      typedKeys.map((c) => [c.params.type, c.params.text]));
     check("submit:false sent no Enter key event",
-      w.debuggerCalls.every((c) => c.method !== "Input.dispatchKeyEvent"),
-      w.debuggerCalls.map((c) => c.method));
+      typedKeys.every((c) => c.params.key !== "Enter"),
+      typedKeys.map((c) => c.params.key));
+    await settle();
+  }
+
+  // ---------------------------------------------------------------- 5b --
+  // Humanized keystrokes: uppercase and shifted symbols hold Shift around
+  // the character the way a keyboard does, and a scroll arrives in several
+  // wheel ticks whose deltas sum to the requested amount.
+  {
+    const w = makeWorld({ captureSettings: { enabled: false } });
+    await settle();
+    await seedSnapshot(w);
+    w.evalScript.push({ value: { found: true, typeable: true } });
+    w.evalScript.push({ value: aimOk() });
+    w.evalScript.push({ value: { found: true, typeable: true, cleared: true } });
+    w.evalScript.push({ value: { value: "Hi!" } });
+    const typed = await caught(runOp(w, "type", { ref: 1, text: "Hi!" }));
+    const keys = keyEvents(w);
+    const hKey = keys.filter((c) => c.params.key === "H" && c.params.type === "keyDown")[0];
+    const bang = keys.filter((c) => c.params.key === "!" && c.params.type === "keyDown")[0];
+    const shiftDowns = keys.filter((c) => c.params.key === "Shift" && c.params.type === "rawKeyDown");
+    check("uppercase and shifted symbols are typed with Shift held",
+      typed.ok && hKey && hKey.params.modifiers === 8 && hKey.params.code === "KeyH"
+      && bang && bang.params.modifiers === 8 && bang.params.code === "Digit1"
+      && shiftDowns.length >= 1, keys.map((c) => [c.params.type, c.params.key, c.params.modifiers]));
+    check("typing leaves Shift released at the end",
+      keys[keys.length - 1].params.key === "Shift" && keys[keys.length - 1].params.type === "keyUp",
+      keys[keys.length - 1] && keys[keys.length - 1].params);
+
+    const ws = makeWorld({ captureSettings: { enabled: false } });
+    await settle();
+    ws.evalScript.push({ value: { x: 300, y: 400 } });
+    const scrolled = await caught(runOp(ws, "scroll", { direction: "down", amount: 600 }));
+    const wheels = ws.debuggerCalls.filter((c) => c.method === "Input.dispatchMouseEvent"
+      && c.params.type === "mouseWheel");
+    check("scroll is dispatched as several wheel ticks summing to the amount",
+      scrolled.ok && wheels.length === 5
+      && wheels.reduce((n, c) => n + c.params.deltaY, 0) === 600,
+      wheels.map((c) => c.params.deltaY));
     await settle();
   }
 
@@ -1102,7 +1156,8 @@ async function main() {
   // old code took the our-leftover branch on ANY such error and tracked the
   // tab; now it must not, and the op must refuse with the real remedy.
   {
-    const w = makeWorld({}, {}, undefined, { attachError: "Another debugger is already attached to this tab" });
+    const w = makeWorld({ captureSettings: { enabled: true, network: true, console: true } },
+      {}, undefined, { attachError: "Another debugger is already attached to this tab" });
     await settle();
     w.evalScript.push({ value: JSON.stringify(SNAPSHOT) });
     const r = await caught(runOp(w, "snapshot", {}));
@@ -1775,7 +1830,7 @@ async function main() {
     w.evalScript.push({ value: aimOk() });
     w.evalScript.push({ value: { url: "http://a/", title: "A" } });
     const r = await caught(runOp(w, "click", { ref: 1, button: "right" }));
-    const presses = mousePresses(w);
+    const presses = mousePresses(w).filter((c) => c.params.type !== "mouseMoved");
     check("click button:right -> right button, buttons mask 2 then 0 on release",
       r.ok && presses.length === 2 && presses[0].params.button === "right"
       && presses[0].params.buttons === 2 && presses[1].params.buttons === 0,
@@ -1790,7 +1845,8 @@ async function main() {
     w2.evalScript.push({ value: { url: "http://a/", title: "A" } });
     const dbl = await caught(runOp(w2, "click", { ref: 1, clicks: 2 }));
     check("click clicks:2 -> press/release at clickCount 1 then again at 2",
-      dbl.ok && deepEqual(mousePresses(w2).map((c) => [c.params.type, c.params.clickCount]),
+      dbl.ok && deepEqual(mousePresses(w2).filter((c) => c.params.type !== "mouseMoved")
+        .map((c) => [c.params.type, c.params.clickCount]),
         [["mousePressed", 1], ["mouseReleased", 1], ["mousePressed", 2], ["mouseReleased", 2]]),
       mousePresses(w2).map((c) => [c.params.type, c.params.clickCount]));
 
@@ -1801,7 +1857,8 @@ async function main() {
     w3.evalScript.push({ value: { url: "http://a/", title: "A" } });
     const mods = await caught(runOp(w3, "click", { ref: 1, modifiers: ["ctrl", "shift"] }));
     check("click modifiers -> Alt1/Ctrl2/Meta4/Shift8 bitmask on press and release",
-      mods.ok && mousePresses(w3).every((c) => c.params.modifiers === 10),
+      mods.ok && mousePresses(w3).filter((c) => c.params.type !== "mouseMoved")
+        .every((c) => c.params.modifiers === 10),
       mousePresses(w3).map((c) => c.params.modifiers));
 
     const w4 = makeWorld();
@@ -1811,7 +1868,8 @@ async function main() {
     w4.evalScript.push({ value: { url: "http://a/", title: "A" } });
     const alias = await caught(runOp(w4, "click", { ref: 1, modifiers: ["cmd", "option"] }));
     check("click modifier aliases cmd/option -> meta(4) | alt(1) = 5",
-      alias.ok && mousePresses(w4).every((c) => c.params.modifiers === 5),
+      alias.ok && mousePresses(w4).filter((c) => c.params.type !== "mouseMoved")
+        .every((c) => c.params.modifiers === 5),
       mousePresses(w4).map((c) => c.params.modifiers));
 
     const badButton = await caught(runOp(w4, "click", { ref: 1, button: "back" }));
@@ -1834,9 +1892,10 @@ async function main() {
     w.evalScript.push({ value: aimOk() });
     const r = await caught(runOp(w, "hover", { ref: 1 }));
     const moves = mousePresses(w);
-    check("hover dispatches exactly one mouseMoved and no press/release",
-      r.ok && moves.length === 1 && moves[0].params.type === "mouseMoved",
-      moves.map((c) => c.params.type));
+    check("hover moves the pointer to the target and never presses",
+      r.ok && moves.length >= 2 && moves.every((c) => c.params.type === "mouseMoved")
+      && moves[moves.length - 1].params.x === 120 && moves[moves.length - 1].params.y === 200,
+      moves.map((c) => [c.params.type, c.params.x, c.params.y]));
     check("hover replies {tabId,x,y,tag,text}",
       r.ok && deepEqual({ tabId: r.data.tabId, x: r.data.x, y: r.data.y, tag: r.data.tag, text: r.data.text },
         { tabId: TAB, x: 120, y: 200, tag: "button", text: "Go" }), r.data);
@@ -1873,13 +1932,15 @@ async function main() {
     w.evalScript.push(aimTo);
     const r = await caught(runOp(w, "drag", { fromSelector: "#a", toSelector: "#b" }));
     const calls = mousePresses(w);
-    check("drag: default 12 interpolated moves between the two aims",
-      r.ok && calls.filter((c) => c.params.type === "mouseMoved").length === 13
-      && calls.filter((c) => c.params.type === "mouseMoved" && c.params.buttons === 1).length === 12,
+    const pressAt = calls.findIndex((c) => c.params.type === "mousePressed");
+    check("drag: default 12 held moves between the two aims after an approach",
+      r.ok && pressAt >= 1
+      && calls.filter((c) => c.params.type === "mouseMoved" && c.params.buttons === 1).length === 12
+      && calls.filter((c) => c.params.type === "mouseMoved" && c.params.buttons === 0).length >= 2,
       calls.map((c) => [c.params.type, c.params.buttons]));
     check("drag: mousePressed carries buttons:1 at the from point, release at to",
-      r.ok && calls[1].params.type === "mousePressed" && calls[1].params.buttons === 1
-      && calls[1].params.x === 10 && calls[1].params.y === 20
+      r.ok && calls[pressAt].params.type === "mousePressed" && calls[pressAt].params.buttons === 1
+      && calls[pressAt].params.x === 10 && calls[pressAt].params.y === 20
       && calls[calls.length - 1].params.type === "mouseReleased"
       && calls[calls.length - 1].params.x === 110 && calls[calls.length - 1].params.y === 220,
       calls.map((c) => c.params));
@@ -1929,13 +1990,20 @@ async function main() {
     const w = makeWorld();
     await settle();
     const combo = await caught(runOp(w, "key", { key: "Ctrl+Shift+T" }));
-    const ev = keyEvents(w);
+    const ev = mainKeyEvents(w);
     check("key combo Ctrl+Shift+T -> key T/code KeyT with modifiers 10 on down and up",
       combo.ok && ev.length === 2 && ev[0].params.key === "T" && ev[0].params.code === "KeyT"
       && ev[0].params.modifiers === 10 && ev[1].params.modifiers === 10,
       ev.map((c) => c.params));
     check("key combo: a Ctrl-held shortcut sends no text and is a rawKeyDown",
       ev[0].params.type === "rawKeyDown" && ev[0].params.text === undefined, ev[0].params);
+    const modEv = keyEvents(w);
+    check("key combo: Control and Shift are pressed before the key and released after it",
+      modEv.length === 6 && modEv[0].params.key === "Control" && modEv[0].params.type === "rawKeyDown"
+      && modEv[1].params.key === "Shift" && modEv[1].params.modifiers === 10
+      && modEv[4].params.key === "Shift" && modEv[4].params.type === "keyUp"
+      && modEv[5].params.key === "Control" && modEv[5].params.modifiers === 0,
+      modEv.map((c) => [c.params.type, c.params.key, c.params.modifiers]));
     check("key reply is {tabId, key, modifiers:['ctrl','shift']}",
       combo.ok && deepEqual({ tabId: combo.data.tabId, key: combo.data.key, modifiers: combo.data.modifiers },
         { tabId: TAB, key: "T", modifiers: ["ctrl", "shift"] }), combo.data);
@@ -1943,37 +2011,37 @@ async function main() {
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "Cmd+A" });
     check("key combo Cmd+A -> meta bit 4, reply modifier 'meta'",
-      keyEvents(w)[0].params.modifiers === 4
-      && deepEqual(keyEvents(w)[0].params.key, "A"), keyEvents(w)[0].params);
+      mainKeyEvents(w)[0].params.modifiers === 4
+      && deepEqual(mainKeyEvents(w)[0].params.key, "A"), mainKeyEvents(w)[0].params);
 
     w.debuggerCalls.length = 0;
     const plain = await caught(runOp(w, "key", { key: "x" }));
-    const px = keyEvents(w);
+    const px = mainKeyEvents(w);
     check("a single printable char -> keyDown with text, Key<U> code and uppercase vk",
       plain.ok && px[0].params.type === "keyDown" && px[0].params.text === "x"
       && px[0].params.code === "KeyX" && px[0].params.windowsVirtualKeyCode === 88, px[0].params);
 
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "5" });
-    check("a digit -> code Digit<n>", keyEvents(w)[0].params.code === "Digit5"
-      && keyEvents(w)[0].params.windowsVirtualKeyCode === 53, keyEvents(w)[0].params);
+    check("a digit -> code Digit<n>", mainKeyEvents(w)[0].params.code === "Digit5"
+      && mainKeyEvents(w)[0].params.windowsVirtualKeyCode === 53, mainKeyEvents(w)[0].params);
 
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "?" });
     check("a punctuation char keeps an empty code and its own vk",
-      keyEvents(w)[0].params.code === "" && keyEvents(w)[0].params.windowsVirtualKeyCode === 63,
-      keyEvents(w)[0].params);
+      mainKeyEvents(w)[0].params.code === "" && mainKeyEvents(w)[0].params.windowsVirtualKeyCode === 63,
+      mainKeyEvents(w)[0].params);
 
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "Tab", modifiers: ["shift"] });
     check("args.modifiers applies to a named key on both events",
-      keyEvents(w).length === 2 && keyEvents(w).every((c) => c.params.modifiers === 8),
-      keyEvents(w).map((c) => c.params.modifiers));
+      mainKeyEvents(w).length === 2 && mainKeyEvents(w).every((c) => c.params.modifiers === 8),
+      mainKeyEvents(w).map((c) => c.params.modifiers));
 
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "F12" });
     check("named F12 is in the key table (vk 123)",
-      keyEvents(w)[0].params.windowsVirtualKeyCode === 123, keyEvents(w)[0].params);
+      mainKeyEvents(w)[0].params.windowsVirtualKeyCode === 123, mainKeyEvents(w)[0].params);
     check("the key table covers PageDown/Insert/Space/Delete/Home/End and both horizontal arrows",
       ["PageDown", "Insert", "Space", "Delete", "Home", "End", "ArrowLeft", "ArrowRight"]
         .every((k) => Object.prototype.hasOwnProperty.call(inWorld(w, "KEY_DEFS"), k)),
@@ -1982,14 +2050,14 @@ async function main() {
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "Ctrl+Enter" });
     check("Ctrl+Enter is a rawKeyDown with no text",
-      keyEvents(w)[0].params.type === "rawKeyDown" && keyEvents(w)[0].params.text === undefined,
-      keyEvents(w)[0].params);
+      mainKeyEvents(w)[0].params.type === "rawKeyDown" && mainKeyEvents(w)[0].params.text === undefined,
+      mainKeyEvents(w)[0].params);
 
     w.debuggerCalls.length = 0;
     await runOp(w, "key", { key: "Shift+Enter" });
     check("Shift+Enter still inserts the Enter text",
-      keyEvents(w)[0].params.type === "keyDown" && keyEvents(w)[0].params.text === "\r",
-      keyEvents(w)[0].params);
+      mainKeyEvents(w)[0].params.type === "keyDown" && mainKeyEvents(w)[0].params.text === "\r",
+      mainKeyEvents(w)[0].params);
 
     const unknown = await caught(runOp(w, "key", { key: "F13" }));
     check("an unknown key name is refused with the combo sentence",
@@ -2010,7 +2078,7 @@ async function main() {
     ws.evalScript.push({ value: { found: true, typeable: true, cleared: true } });
     ws.evalScript.push({ value: { value: "hi" } });
     const typed = await caught(runOp(ws, "type", { ref: 1, text: "hi", submit: true }));
-    const enter = keyEvents(ws)[0];
+    const enter = keyEvents(ws).filter((c) => c.params.key === "Enter" && c.params.type === "keyDown").pop();
     check("type's submit path still presses Enter with its text",
       typed.ok && enter && enter.params.key === "Enter" && enter.params.text === "\r", enter && enter.params);
   }
@@ -2280,12 +2348,12 @@ async function main() {
     const w = makeWorld();
     await settle();
     const dflt = w.context.sanitizeCaptureSettings(undefined);
-    check("capture defaults are {enabled:true,max:300,network:true,console:true}",
-      deepEqual(dflt, { enabled: true, max: 300, network: true, console: true }), dflt);
-    check("capture max clamps to 20..300 and non-bools default true",
+    check("capture defaults are {enabled:false,max:300,network:false,console:false}",
+      deepEqual(dflt, { enabled: false, max: 300, network: false, console: false }), dflt);
+    check("capture max clamps to 20..300 and non-bools stay off",
       w.context.sanitizeCaptureSettings({ max: 5, enabled: "no", network: 0 }).max === 20
       && w.context.sanitizeCaptureSettings({ max: 9999 }).max === 300
-      && w.context.sanitizeCaptureSettings({ enabled: "no" }).enabled === true,
+      && w.context.sanitizeCaptureSettings({ enabled: "no" }).enabled === false,
       w.context.sanitizeCaptureSettings({ max: 5, enabled: "no", network: 0 }));
 
     const wa = makeWorld({ captureSettings: { enabled: false } });
@@ -2299,7 +2367,7 @@ async function main() {
       && wa.debuggerCalls.every((c) => c.method !== "Network.enable" && c.method !== "Runtime.enable"),
       wa.debuggerCalls.map((c) => c.method));
 
-    const wn = makeWorld({ captureSettings: { network: false, console: true } });
+    const wn = makeWorld({ captureSettings: { enabled: true, network: false, console: true } });
     await settle();
     wn.evalScript.push({ value: aimOk() });
     await runOp(wn, "hover", { selector: "#btn" });
@@ -2309,7 +2377,7 @@ async function main() {
       && wn.debuggerCalls.every((c) => c.method !== "Network.enable"),
       wn.debuggerCalls.map((c) => c.method));
 
-    const wc = makeWorld();
+    const wc = makeWorld({ captureSettings: { enabled: true, network: true, console: true } });
     await settle();
     wc.context.captureEvent(TAB, "Network.requestWillBeSent", {
       requestId: "r1", request: { method: "GET", url: "http://x/a" }, type: "XHR", timestamp: 1,
@@ -2356,12 +2424,13 @@ async function main() {
       wd.storageSession["captureRing:7"] && wd.storageSession["captureRing:7"].console.length === 1,
       wd.storageSession["captureRing:7"]);
 
-    const wh = makeWorld({}, null, null, { session: { "captureRing:7": { net: [{ id: "saved", url: "http://saved/", method: "GET" }], console: [] } } });
+    const wh = makeWorld({ captureSettings: { enabled: true, network: true, console: true } },
+      null, null, { session: { "captureRing:7": { net: [{ id: "saved", url: "http://saved/", method: "GET" }], console: [] } } });
     await settle();
     const hydrated = await caught(runOp(wh, "network", {}));
     // Real Network.requestWillBeSent carries the URL at request.url; the old
     // fixture passed a top-level url that CDP never sends, which hid the bug.
-    const wurl = makeWorld();
+    const wurl = makeWorld({ captureSettings: { enabled: true, network: true, console: true } });
     await settle();
     wurl.context.captureEvent(TAB, "Network.requestWillBeSent", {
       requestId: "r-url", request: { method: "GET", url: "http://x/a?q=1" }, type: "XHR", timestamp: 6,
@@ -2406,7 +2475,7 @@ async function main() {
       state && state.type === "panel-state" && state.protocol === 2 && state.version === MANIFEST_VERSION
       && deepEqual(state.grants, { srvA: [TAB] }) && Array.isArray(state.servers)
       && state.servers.length === 0 && state.activeTabId === 0 && Array.isArray(state.ops)
-      && deepEqual(state.capture, { enabled: true, max: 300, network: true, console: true }), state);
+      && deepEqual(state.capture, { enabled: false, max: 300, network: false, console: false }), state);
 
     w.evalScript.push({ value: aimOk() });
     const hover = await caught(runOp(w, "hover", { selector: "#btn" }));
@@ -2450,11 +2519,11 @@ async function main() {
     const cap = await panelMessage(w, { type: "capture", settings: { enabled: true, max: 5, network: false } });
     const capMsg = w.statusMessages.filter((m) => m.type === "capture").pop();
     check("the capture message sanitizes, persists and replies the new settings",
-      cap && deepEqual(cap.capture, { enabled: true, max: 20, network: false, console: true })
-      && deepEqual(w.storage.captureSettings, { enabled: true, max: 20, network: false, console: true })
+      cap && deepEqual(cap.capture, { enabled: true, max: 20, network: false, console: false })
+      && deepEqual(w.storage.captureSettings, { enabled: true, max: 20, network: false, console: false })
       && capMsg && capMsg.settings.max === 20, { cap: cap && cap.capture, stored: w.storage.captureSettings });
 
-    const wd = makeWorld();
+    const wd = makeWorld({ captureSettings: { enabled: true, network: true, console: true } });
     await settle();
     wd.evalScript.push({ value: aimOk() });
     await runOp(wd, "hover", { selector: "#btn" });
@@ -2640,6 +2709,29 @@ async function main() {
     check("the hub's ping is answered with a pong",
       deepEqual(w.frames.map((s) => JSON.parse(s)), [{ type: "pong" }]), w.frames);
     vm.runInContext("ws = null", w.context);
+  }
+
+  // --------------------------------------------------------------- 41 ---
+  // Humanized timing at full scale: the approach path and the button hold are
+  // real waits, not just extra events. One click only, so the suite stays fast.
+  {
+    const w = makeWorld({ captureSettings: { enabled: false } }, null, null, { human: { scale: 1 } });
+    await settle();
+    await seedSnapshot(w);
+    w.evalScript.push({ value: aimOk() });
+    w.evalScript.push({ value: { url: "http://a/", title: "A" } });
+    const times = [];
+    w.onInput = (p) => times.push({ type: p.type, at: Date.now() });
+    const r = await caught(runOp(w, "click", { ref: 1 }));
+    const moves = times.filter((t) => t.type === "mouseMoved");
+    const press = times.filter((t) => t.type === "mousePressed")[0];
+    const release = times.filter((t) => t.type === "mouseReleased")[0];
+    check("at scale 1 the approach and the button hold take real time",
+      r.ok && moves.length >= 3 && press && release
+      && release.at - press.at >= 20
+      && moves[moves.length - 1].at - moves[0].at >= 5,
+      times.map((t) => [t.type, t.at]));
+    await settle();
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed"

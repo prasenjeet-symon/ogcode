@@ -56,13 +56,14 @@ operation, not once at connect.
 Browser ops attach Chrome's remote debugger to the tab (`chrome.debugger`),
 which always shows Chrome's own banner:
 *"ogweb started debugging this browser"*. That is expected
-and unavoidable — Chrome shows it to any tool with debugger access. The first
-op on a tab also arms a persistent debugger session (see the wire protocol's
-"Watch capture") that feeds network and console capture for the takeover
-tools, so the banner stays up while that tab is being driven. Clicking
-**Cancel** dismisses the debugger and the in-flight op fails with a
-"debugger detached" error; the next op re-attaches (and re-arms capture). The
-banner appears once per debugger attach, not once per extension.
+and unavoidable — Chrome shows it to any tool with debugger access. Without
+capture the debugger is attached only for the duration of an op, so the banner
+flashes rather than staying up. Turning capture on in the side panel arms a
+persistent session (see the wire protocol's "Watch capture") that feeds
+network and console capture, and the banner then stays up while that tab is
+driven. Clicking **Cancel** dismisses the debugger and the in-flight op fails
+with a "debugger detached" error; the next op re-attaches. The banner appears
+once per debugger attach, not once per extension.
 
 ### Click, type and snapshot (v1.3.0; measured snapshots, pointers and forms v1.4.0)
 
@@ -149,13 +150,24 @@ banner appears once per debugger attach, not once per extension.
 - **Scripting escape hatch.** `evaluate` runs a JavaScript expression in the
   page (returned by value, promises awaited, optional timeout) for what the
   structured ops cannot reach.
-- **Capture is controllable.** The side panel's capture card turns network
-  and console capture on or off and sets the ring size (20..300); with
-  capture off the tools refuse with `capture is off — enable it in the side
-  panel`, and no debugger banner stays up between ops. `browser_network` and
+- **Capture is opt-in.** A debugger that stays attached between ops (with
+  Network/Runtime/Log armed) is the clearest automation signal a page can
+  observe, so capture starts OFF. The side panel's capture card turns network
+  and console capture on or off and sets the ring size (20..300); while it is
+  off the tools refuse with `capture is off — enable it in the side panel`,
+  and no debugger banner stays up between ops. `browser_network` and
   `browser_console` also take `clear:true` to empty their ring. Rings survive
   service-worker suspension (persisted in session storage) and are dropped
   with the tab.
+- **Input looks like a hand and a keyboard.** Pointer ops approach the target
+  along a jittered curved path from the cursor's last position, dwell before
+  pressing, hold the button, and land a couple of pixels off the exact centre
+  when the element is big enough; a double-click is two real clicks. Typing
+  dispatches one keydown/keyup pair per character at an uneven cadence with
+  Shift held for uppercase and symbols and short pauses between words, never
+  one bulk `Input.insertText`; scrolling arrives as several wheel ticks. This
+  is the shape behavioural bot scoring looks for — the transport itself never
+  touches the page.
 - **The panel shows what is happening.** One card per project with its own
   tab allowlist, a `driving` marker on the active tab and a **Revoke all** for
   that project; an op log lists recent ops with the asking project, ok/fail
@@ -194,7 +206,7 @@ banner appears once per debugger attach, not once per extension.
 |---|---|
 | `hub` | `{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}` — the one local hub this extension dials |
 | `grants` | `{"<serverId>":[tabIds…]}` — tabs allow-listed per project (cleared on browser start — tab ids renumber) |
-| `captureSettings` | `{enabled, max, network, console}` — capture switches and ring size (`max` clamped 20..300, bools default true), global to the extension, owned by the panel's capture card |
+| `captureSettings` | `{enabled, max, network, console}` — capture switches and ring size (`max` clamped 20..300, bools default **false**: capture is opt-in), global to the extension, owned by the panel's capture card |
 
 The v1 keys (`serverOrigin`, `pairToken`, `pairMode`, `grantedTabs`,
 `bgConnected`) are removed on the first boot after the 2.0 upgrade. A v1 flat

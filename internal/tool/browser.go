@@ -990,7 +990,7 @@ type BrowserNetworkTool struct{ Disp BrowserDispatcher }
 func (BrowserNetworkTool) ID() string { return "browser_network" }
 
 func (BrowserNetworkTool) Description() string {
-	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. clear:true empties the ring instead of listing it. The side panel's capture card can turn capture off; it is then refused with capture is off — enable it in the side panel. Use it to debug the API calls, redirects and failed requests a page makes."
+	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. clear:true empties the ring instead of listing it. While capture is off it is refused with capture is off — enable it in the side panel. Use it to debug the API calls, redirects and failed requests a page makes."
 }
 
 func (BrowserNetworkTool) Parameters() json.RawMessage {
@@ -1030,7 +1030,7 @@ type BrowserConsoleTool struct{ Disp BrowserDispatcher }
 func (BrowserConsoleTool) ID() string { return "browser_console" }
 
 func (BrowserConsoleTool) Description() string {
-	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture starts with the first browser op on the tab. clear:true empties the ring instead of listing it. The side panel's capture card can turn capture off; it is then refused with capture is off — enable it in the side panel. Use it to see the JavaScript errors a page hits while you drive it."
+	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab. clear:true empties the ring instead of listing it. While capture is off it is refused with capture is off — enable it in the side panel. Use it to see the JavaScript errors a page hits while you drive it."
 }
 
 func (BrowserConsoleTool) Parameters() json.RawMessage {

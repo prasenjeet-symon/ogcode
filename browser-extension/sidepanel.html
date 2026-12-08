@@ -43,23 +43,23 @@
   <section class="card" id="captureCard">
     <h2>Capture</h2>
     <label class="switch" for="capEnabled">
-      <input id="capEnabled" type="checkbox" checked>
+      <input id="capEnabled" type="checkbox">
       capture network + console output
     </label>
     <label for="capMax">entries kept per tab</label>
     <input id="capMax" type="number" min="20" max="300" step="1" value="300">
     <div class="switch-row">
       <label class="switch" for="capNetwork">
-        <input id="capNetwork" type="checkbox" checked> network
+        <input id="capNetwork" type="checkbox"> network
       </label>
       <label class="switch" for="capConsole">
-        <input id="capConsole" type="checkbox" checked> console
+        <input id="capConsole" type="checkbox"> console
       </label>
     </div>
     <p class="hint">Capture is passive and global to the extension: ogcode reads
-      what the page already logged. With capture off, the
-      <code>network</code>/<code>console</code> tools only see what an operation
-      collects itself.</p>
+      what the page already logged. It is off by default because it keeps a
+      debugger attached between operations — turn it on only while you need the
+      <code>network</code>/<code>console</code> tools.</p>
   </section>
 
   <details class="card" id="oplogCard">

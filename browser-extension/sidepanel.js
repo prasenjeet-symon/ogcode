@@ -15,7 +15,10 @@ const K_CAPTURE = "captureSettings";
 // it reports the v1 direct connection, stores no hub and knows no servers.
 const HUB_PROTOCOL = 2;
 
-const CAPTURE_DEFAULT = { enabled: true, max: 300, network: true, console: true };
+// Capture is OPT-IN: a debugger that stays attached between ops is the
+// clearest automation signal there is, so the extension never arms one unless
+// the user ticks the card.
+const CAPTURE_DEFAULT = { enabled: false, max: 300, network: false, console: false };
 const CAPTURE_MIN = 20;
 const CAPTURE_MAX = 300;
 
@@ -342,10 +345,10 @@ function normalizeCapture(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   const max = Number(o.max);
   return {
-    enabled: o.enabled !== false,
+    enabled: o.enabled === true,
     max: Number.isFinite(max) ? Math.min(CAPTURE_MAX, Math.max(CAPTURE_MIN, Math.round(max))) : CAPTURE_DEFAULT.max,
-    network: o.network !== false,
-    console: o.console !== false,
+    network: o.network === true,
+    console: o.console === true,
   };
 }
 
