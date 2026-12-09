@@ -1,3 +1,106 @@
+# Release Notes — v0.63.0
+
+## Major: A stable public URL for every project, through your own Cloudflare tunnel
+
+`ogcode tunnel` gives each local project one permanent
+`https://<project>.<domain>/` address that survives a restart or a port
+change. Rather than a fresh quick tunnel per boot, it runs one named Cloudflare
+tunnel per machine and domain: `install` fetches a SHA-256-verified
+`cloudflared` into `~/.ogcode/tunnel` (a system copy on `PATH` always wins),
+`login` signs in through the browser, `init --domain` creates the tunnel and
+routes DNS once, and `start`/`stop`/`status`/`url`/`list`/`sync`/`logs` manage
+the daemon. One generated config holds an ingress rule per allocated hostname,
+pointing at the port each project's server recorded. `access` prints the
+Cloudflare Access steps that put a login in front of those hostnames — do that
+before sharing one, since ogcode has shell and file tools. The domain and
+tunnel id are also read from `ogcode.json` (`tunnelDomain`/`tunnelId`) and the
+environment, and `serve --preview-domain` sets the preview suffix explicitly
+ahead of both.
+
+## Minor: One hub holds Chrome and Firefox at once
+
+The hub now keeps one extension socket per browser and maps each browser's raw
+tab ids onto one hub-wide namespace, so Chrome and Firefox can be paired at
+the same time and an op names both the browser and the tab; an id that belongs
+to no connected browser says so instead of acting on the wrong page. Firefox
+128+ runs the same extension as MV3 with `firefox-driver.js` replacing the CDP
+seams (`scripting.executeScript`, DOM input events, `webRequest`), `make
+extension-firefox` generates the manifest from the single source, and the
+native host allowlists the AMO id `ogweb@ogcode.in`. The reconnect alarm stays
+armed because Firefox suspends its event page even with the socket open.
+`FIREFOX.md` and `amo-listing/` carry the AMO submission kit.
+
+## Minor: The database write path stops racing itself
+
+Open keeps two handles over one file: a single writer connection that every
+write and transaction routes through, and a reader pool for everything else,
+with per-connection pragmas (WAL, `busy_timeout`, `foreign_keys`) and a
+jittered `SQLITE_BUSY` retry. Goose 091 adds the covering indexes the audit
+measured (ActiveDays 498 ms → 39 ms; the all-time usage summary 688 ms →
+360 ms and its project-scoped filter 33 ms → 2.2 ms), drops dead tables and
+runs the first `ANALYZE` either database has ever had; 092, a Go
+non-transactional migration, rebuilds `session` without its dead `project_id`
+column and drops `doc_page_index.keywords` and the config-only youcom key.
+Session, note and preference writes became atomic and column-scoped, so a
+stale whole-row update can no longer clobber a concurrent compaction or model
+change, a note finalize allocates its version and snapshot in one transaction,
+and timer delivery, board stale-marking and the memory-index board walk each
+stopped racing or scanning. `Session.ProjectID` is gone.
+
+## Minor: Built-in skills are files now
+
+The four built-ins — `ogcode-knowledge`, `update-ogcode`, `browser-takeover`
+and the new `mobile-emulator-control` — ship as `embedded/<name>/SKILL.md`
+instead of Go string literals, so they are mapped and read like any disk skill
+and a backtick in their prose needs no splicing.
+
+## Minor: An accent that themes the whole interface
+
+A single user-chosen accent now drives status colours, links, glows, tints and
+the dialog halo through `color-mix` on `--accent`, in both themes, instead of a
+hard-coded orange. The applied palette is mirrored to `localStorage` so the
+pre-paint script paints it before the bundle loads, and the server
+canonicalises and validates the hex, so a stored accent always round-trips
+through the colour input.
+
+## Minor: The Artifacts page — files and live previews, side by side
+
+The former Live previews page is now Artifacts with two tabs. **Files** lists
+everything the agent left in the workspace `public/` folder
+(`GET /api/public/files`), opening renderable assets in a tab and saving the
+rest — or anything, with `?download=1`. **Live previews** keeps the service
+grid. Each tab has its own search, `?tab=` and `?port=` deep links work, and a
+poll reconciles rows in place instead of remounting them under the cursor.
+
+## Minor: Shell-style history in the composer
+
+↑ walks back through the prompts this session already sent and ↓ walks forward,
+like a terminal — derived from the transcript, so it is per-session, survives
+reloads and forgets a deleted message. Browsing is gated to the caret's edge,
+and ↓ past the newest restores the draft. The model picker gets fixed
+placement that flips at the viewport edge and a bottom sheet on phones,
+compact turns refine their plan spine and changed-file chips, and touch
+layouts get 44px targets, safe-area insets, a keyboard-closeable drawer scrim
+and no iOS input zoom.
+
+## Minor: What landed after the turn, and what the browser learned
+
+The last assistant message of a turn now records which background continuity
+writes landed — the turn summary and the dated memory file — so the footer
+shows a slot only for a write still running or never armed. When the browser
+bridge is live the turn prompt points at `browser.md`: every project and
+global `~/.ogcode/browser.md` is discovered up-tree, closest last, and only a
+one-line pointer is injected. Transcript text and reasoning are flushed at most
+every 600 ms and skipped when unchanged.
+
+## Patch: Docs, blog and the rest
+
+The docs, blog and listing pages pick up the same touch and overflow pass —
+44px targets, safe-area padding, a scrollable download-tab strip and long-word
+wrapping. The indexer, its tool and its tests follow the dropped document
+keyword column, and `ogcode run`/`index` take the server's project lock so a
+one-shot command never writes under a live server.
+
 # Release Notes — v0.62.0
 
 ## Major: One hub pairs the browser once, for every project
