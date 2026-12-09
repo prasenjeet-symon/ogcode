@@ -228,7 +228,10 @@ export default function DevicePage() {
         <header class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
                 style={{ [ 'padding-top']: 'env(safe-area-inset-top)' }}>
           <DrawerToggle drawer="sessions" label="Open navigation" />
-          <div class="flex items-center gap-2.5 min-w-0">
+          {/* Title block hidden below sm: at 320 the four header controls plus
+              this block exceed the viewport, so the pickers squeeze it to
+              nothing. The device picker button carries the udid instead. */}
+          <div class="hidden sm:flex items-center gap-2.5 min-w-0">
             <div class="w-6 h-6 rounded-md bg-[color:var(--accent-soft)] flex items-center justify-center shrink-0">
               <svg class="w-3.5 h-3.5 text-[color:var(--accent-ink)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" />
@@ -262,7 +265,10 @@ export default function DevicePage() {
             </button>
             <Show when={picking()}>
               <div class="fixed inset-0 z-30" onClick={() => setPicking(false)} />
-              <div class="absolute left-0 top-9 z-40 w-64 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] shadow-[var(--shadow-lg)] overflow-hidden">
+              {/* Below sm the picker is pinned to the viewport like the player
+                  one: a w-64 anchored to a mid-header button runs off the
+                  right edge at 320. */}
+              <div class="fixed inset-x-2 top-14 z-40 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] shadow-[var(--shadow-lg)] overflow-hidden sm:absolute sm:inset-x-auto sm:left-0 sm:top-9 sm:w-64">
                 <p class="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[color:var(--text-muted)]">Attached devices</p>
                 <Show
                   when={(devices() ?? []).length > 0}

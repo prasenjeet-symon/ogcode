@@ -104,22 +104,28 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
 
   const triggerLabel = () => (effective() ? effortLabel(effective()) : 'Default');
 
+  // Place the menu as a viewport-fixed popover clamped to the viewport. On
+  // phones (<640px) the .model-dropdown CSS turns it into a bottom sheet
+  // and this math is skipped — !important wins over the inline styles.
+  const place = () => {
+    const r = triggerRef?.getBoundingClientRect();
+    if (!r) return;
+    const W = Math.min(288, window.innerWidth - 16), GAP = 6, M = 8; // menu width (w-72 capped to viewport), gap, margin
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = Math.min(r.left, vw - W - M);
+    if (left < M) left = M;
+    const below = vh - r.bottom - GAP - M;
+    const above = r.top - GAP - M;
+    const preferUp = (props.placement ?? 'top') === 'top';
+    const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
+    if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
+    else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
+  };
+
   const toggleOpen = () => {
     if (open()) { setOpen(false); return; }
     if (window.matchMedia('(max-width: 640px)').matches) { setOpen(true); return; }
-    const r = triggerRef?.getBoundingClientRect();
-    if (r) {
-      const W = 288, GAP = 6, M = 8; // menu width (w-72), gap, viewport margin
-      const vw = window.innerWidth, vh = window.innerHeight;
-      let left = Math.min(r.left, vw - W - M);
-      if (left < M) left = M;
-      const below = vh - r.bottom - GAP - M;
-      const above = r.top - GAP - M;
-      const preferUp = (props.placement ?? 'top') === 'top';
-      const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
-      if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
-      else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
-    }
+    place();
     setOpen(true);
   };
 
@@ -134,8 +140,21 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
       setOpen(false);
       triggerRef?.focus();
     };
+    // A resize, rotation, sidebar fold, or scroll under the trigger must
+    // not strand the open menu off-viewport — re-place it. (The phone
+    // bottom sheet is CSS-owned, so there is nothing to recompute.)
+    const onMove = () => {
+      if (window.matchMedia('(max-width: 640px)').matches) return;
+      place();
+    };
     window.addEventListener('keydown', onKey, true);
-    onCleanup(() => window.removeEventListener('keydown', onKey, true));
+    window.addEventListener('resize', onMove);
+    window.addEventListener('scroll', onMove, true);
+    onCleanup(() => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onMove);
+      window.removeEventListener('scroll', onMove, true);
+    });
   });
 
   const choose = (level: string) => {
@@ -167,7 +186,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
           title={levels().length > 0
             ? `Reasoning effort: ${triggerLabel()} — how hard the model thinks before it acts`
             : note()}
-          class="flex items-center gap-1.5 px-2 py-1 h-8 text-meta font-medium rounded-md transition-colors whitespace-nowrap
+          class="flex items-center gap-1.5 px-2 py-1 h-8 pointer-coarse:h-11 text-meta font-medium rounded-md transition-colors whitespace-nowrap
                  hover:bg-[color:var(--bg-hover)]"
           classList={{
             'text-zinc-300': levels().length > 0,
@@ -187,7 +206,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
             <div
               role="menu"
               aria-label="Reasoning effort"
-              class="model-dropdown fixed w-72 bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto"
+              class="model-dropdown fixed w-72 max-w-[calc(100vw-1rem)] bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
               style={{
                 left: `${pos()?.left ?? 0}px`,
                 ...(pos()?.top !== undefined ? { top: `${pos()!.top}px` } : { bottom: `${pos()?.bottom ?? 0}px` }),
@@ -214,7 +233,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
                       aria-checked={isSelected()}
                       aria-label={`${row.label}${row.level !== '' && row.level === defaultLevel() ? ' (default)' : ''}${row.hint ? ` — ${row.hint}` : ''}`}
                       onClick={() => choose(row.level)}
-                      class={`w-full text-left px-3 py-1.5 transition-colors flex items-center gap-2
+                      class={`w-full text-left px-3 py-1.5 pointer-coarse:py-2.5 transition-colors flex items-center gap-2
                               ${isSelected()
                                 ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]'
                                 : 'text-zinc-200 hover:bg-[color:var(--bg-hover)]'
@@ -229,7 +248,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
                       <span class="min-w-0 flex-1">
                         <span class="block text-ui leading-tight">{row.label}</span>
                         <Show when={row.hint}>
-                          <span class="block text-micro leading-tight text-zinc-500 truncate">{row.hint}</span>
+                          <span class="block text-micro leading-tight text-zinc-500">{row.hint}</span>
                         </Show>
                       </span>
                       <Show when={row.level !== '' && row.level === defaultLevel()}>

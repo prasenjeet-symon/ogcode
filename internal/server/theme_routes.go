@@ -43,6 +43,18 @@ func parseHex(s string) (r, g, b uint8, err error) {
 	return buf[0], buf[1], buf[2], nil
 }
 
+// normalizePrimaryColor canonicalises a user-chosen accent to lowercase
+// "#rrggbb" so every stored value round-trips through the client's native
+// colour input (which accepts only that exact shape) and equality never
+// depends on the caller's casing or digit count.
+func normalizePrimaryColor(s string) (string, error) {
+	r, g, b, err := parseHex(strings.TrimSpace(s))
+	if err != nil {
+		return "", err
+	}
+	return hexOf(r, g, b), nil
+}
+
 func rgbToHSL(r, g, b uint8) (h, s, l float64) {
 	rf := float64(r) / 255.0
 	gf := float64(g) / 255.0
@@ -242,12 +254,16 @@ func inkFor(h, s, l float64, mode string) string {
 
 // deriveTheme computes a full palette from a single hex primary color.
 func deriveTheme(primaryHex, directory string) Theme {
+	primaryHex = strings.TrimSpace(primaryHex)
 	r, g, b, err := parseHex(primaryHex)
 	if err != nil {
 		// Fallback to indigo
 		r, g, b = 99, 102, 241
-		primaryHex = "#6366f1"
 	}
+	// Canonicalise: the stored primary must be "#rrggbb" whatever shape the
+	// caller sent ("ff5e1f", "#abc", "#FF5E1F"), or the settings colour input
+	// \u2014 which only accepts that form \u2014 reads it back as black.
+	primaryHex = hexOf(r, g, b)
 
 	h, s, l := rgbToHSL(r, g, b)
 
@@ -354,6 +370,10 @@ func (s *Server) handleSetTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.PrimaryColor == "" {
 		http.Error(w, "primaryColor is required", http.StatusBadRequest)
+		return
+	}
+	if _, err := normalizePrimaryColor(input.PrimaryColor); err != nil {
+		http.Error(w, "primaryColor must be a hex colour like #6366f1", http.StatusBadRequest)
 		return
 	}
 	dir := input.Directory

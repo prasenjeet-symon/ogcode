@@ -47,6 +47,10 @@ const DEFAULT_THEME: Theme = {
 // pre-paint script in index.html can pick the right theme before the bundle
 // loads; the server is the source of truth and reconciles on every mount.
 const MODE_STORAGE_KEY = 'ogcode-theme-mode';
+// The localStorage mirror of the applied accent palette, so the pre-paint
+// script can stamp it before the bundle loads. Without it every reload
+// flashes the stylesheet's default orange until /api/theme resolves.
+const ACCENT_STORAGE_KEY = 'ogcode-accent-vars';
 
 function systemPrefersLight(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: light)').matches;
@@ -85,29 +89,48 @@ function applyModeCSS(mode: ThemeMode) {
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#f8f8fa' : '#09090b');
 }
 
+// Every custom property the accent owns, with its Theme field. One list so
+// apply, reset and the pre-paint mirror can never drift apart.
+const ACCENT_VARS = [
+  ['--accent', 'accent'],
+  ['--accent-hover', 'accentHover'],
+  ['--accent-soft', 'accentSoft'],
+  ['--on-primary', 'onPrimary'],
+  ['--glow', 'glow'],
+  ['--tint', 'tint'],
+  ['--accent-ink-dark', 'accentInk'],
+  ['--accent-ink-light', 'accentInkLight'],
+] as const;
+
+function mirrorAccentVars(vars: Record<string, string>) {
+  try {
+    localStorage.setItem(ACCENT_STORAGE_KEY, JSON.stringify(vars));
+  } catch {
+    /* private mode or storage disabled — first paint just uses the default */
+  }
+}
+
 function applyThemeCSS(t: Theme) {
   const root = document.documentElement;
-  root.style.setProperty('--accent', t.accent);
-  root.style.setProperty('--accent-hover', t.accentHover);
-  root.style.setProperty('--accent-soft', t.accentSoft);
-  root.style.setProperty('--on-primary', t.onPrimary);
-  root.style.setProperty('--glow', t.glow);
-  root.style.setProperty('--tint', t.tint);
-  root.style.setProperty('--accent-ink-dark', t.accentInk);
-  root.style.setProperty('--accent-ink-light', t.accentInkLight);
+  const vars: Record<string, string> = {};
+  for (const [name, field] of ACCENT_VARS) {
+    root.style.setProperty(name, t[field]);
+    vars[name] = t[field];
+  }
+  mirrorAccentVars(vars);
 }
 
 function resetCSS() {
   const root = document.documentElement;
-  root.style.removeProperty('--accent');
-  root.style.removeProperty('--accent-hover');
-  root.style.removeProperty('--accent-soft');
+  for (const [name] of ACCENT_VARS) root.style.removeProperty(name);
+  // --accent-ring is never set inline (the stylesheet owns it); removing is
+  // harmless and keeps a stray inline value from outliving a reset.
   root.style.removeProperty('--accent-ring');
-  root.style.removeProperty('--on-primary');
-  root.style.removeProperty('--glow');
-  root.style.removeProperty('--tint');
-  root.style.removeProperty('--accent-ink-dark');
-  root.style.removeProperty('--accent-ink-light');
+  try {
+    localStorage.removeItem(ACCENT_STORAGE_KEY);
+  } catch {
+    /* private mode or storage disabled */
+  }
 }
 
 export const ThemeProvider: ParentComponent = (props) => {

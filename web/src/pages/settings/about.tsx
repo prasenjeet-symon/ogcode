@@ -141,7 +141,7 @@ function CommunityCard(props: { entry: (typeof COMMUNITY)[number]; hidden: boole
             <Dynamic component={props.entry.Mark} />
           </span>
         </span>
-        <span class="flex min-w-0 items-baseline gap-1.5">
+        <span class="flex min-w-0 flex-wrap items-baseline gap-1.5">
           <span class="text-ui font-semibold text-[color:var(--text-primary)]">{props.entry.name}</span>
           <span class="text-micro text-[color:var(--text-muted)]">{props.entry.sub}</span>
         </span>

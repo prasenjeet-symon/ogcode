@@ -60,7 +60,7 @@ export default function FileDiff(props: {
     props.mode === 'create' ? 'new file' : props.mode === 'edit' ? 'edit' : 'overwrite';
 
   return (
-    <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
+    <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden min-w-0">
       <div class="flex items-center gap-2 px-3 h-7 border-b border-[color:var(--border-subtle)] text-micro">
         <span class="uppercase tracking-wide font-medium" style={{ color: 'var(--text-muted)' }}>
           {modeLabel()}

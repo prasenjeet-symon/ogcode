@@ -77,7 +77,6 @@ export async function fetchAPI<T>(path: string, opts?: RequestInit): Promise<T> 
 // Session API
 export interface Session {
   id: string;
-  projectId: string;
   directory: string;
   title: string;
   model?: string;
@@ -208,6 +207,14 @@ export interface MessageInfo {
   skills?: string[];
   /** MCP servers whose tools this turn called, in first-use order. */
   mcpServers?: string[];
+  /** Which turn-end continuity writes landed, stamped by each writer. */
+  continuity?: TurnContinuity;
+  /**
+   * Both landed halves as of a continuity re-publication (message.updated
+   * only; never persisted). Lets either writer's frame teach the client the
+   * other's landing when one frame is lost.
+   */
+  continuityLanded?: TurnContinuity;
   /**
    * Set on a message that belongs in the transcript but is never sent to a
    * model. Mid-loop guidance is recorded this way: the text already reached the
@@ -222,6 +229,16 @@ export interface MessageInfo {
   model?: string;
   /** The provider that served it. */
   provider?: string;
+}
+
+/**
+ * Per-turn continuity status: when the turn_summary row and the markdown
+ * memory file reached disk (unix millis, each absent until its writer
+ * landed). Rides on the turn's last assistant message only.
+ */
+export interface TurnContinuity {
+  summarizedAt?: number;
+  memoryAt?: number;
 }
 
 /**
@@ -1749,6 +1766,38 @@ export function publishPreviewPort(port: number, directory?: string): Promise<{ 
 // preview hostname stops being served (until the agent announces it again).
 export function unpublishPreviewPort(port: number): Promise<void> {
   return fetchAPI(`/preview/ports/${port}`, { method: 'DELETE' });
+}
+
+// Public API — the workspace's public/ folder, listed for the Artifacts page.
+// Every asset the agent left there, recursively: where to fetch it, how big,
+// and whether a tab can render it or the click must download instead.
+export interface PublicFile {
+  // Path relative to public/, slash-separated ('fonts/inter-var.woff2').
+  path: string;
+  // Base name, shown as the row's label.
+  name: string;
+  // Same-origin address the browser opens or downloads from.
+  url: string;
+  // Length in bytes.
+  size: number;
+  // Last-modified time (RFC 3339).
+  modTime: string;
+  // Extension-derived content type ('' when unknown).
+  contentType: string;
+  // True when a browser tab can render it (HTML, PDF, images, media, text);
+  // false means the click downloads — the page adds ?download=1, which the
+  // server answers with Content-Disposition: attachment.
+  renderable: boolean;
+}
+
+// getPublicFiles lists every file under this project's public/ folder.
+// Scoping to a directory keeps the list to the project in view, like the
+// preview services.
+export function getPublicFiles(directory?: string): Promise<{ files: PublicFile[] }> {
+  const params = new URLSearchParams();
+  if (directory) params.set('directory', directory);
+  const q = params.toString();
+  return fetchAPI(`/public/files${q ? `?${q}` : ''}`);
 }
 
 // Board API. The board is the tree of agents working in this directory: one row

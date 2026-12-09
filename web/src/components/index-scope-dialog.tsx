@@ -182,7 +182,7 @@ export default function IndexScopeDialog(props: {
       <button
         type="button"
         onClick={() => docIndex.deleteExclude(p.entry.id)}
-        class="hover-reveal w-6 h-6 rounded-md flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--danger)] hover:bg-[color:var(--danger)]/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition shrink-0"
+        class="hover-reveal w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--danger)] hover:bg-[color:var(--danger)]/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition shrink-0"
         title={p.entry.default ? `Remove ${p.entry.pattern} — it stays removed` : `Remove ${p.entry.pattern}`}
         aria-label={`Remove ${p.entry.pattern}`}
       >
@@ -228,7 +228,7 @@ export default function IndexScopeDialog(props: {
 
         {/* ============ .gitignore ============ */}
         <Show when={tab() === 'gitignore'}>
-          <div class="px-6 py-5 flex flex-col gap-5">
+          <div class="px-4 sm:px-6 py-5 flex flex-col gap-5">
             <Show when={!info.loading} fallback={
               <div class="rounded-xl border border-[color:var(--border-subtle)] overflow-hidden" aria-busy="true">
                 <div class="h-11 px-3 flex items-center gap-2.5 border-b border-[color:var(--border-subtle)]">
@@ -301,7 +301,7 @@ export default function IndexScopeDialog(props: {
                         <button
                           type="button"
                           onClick={() => copy(rule.pattern, `rule-${rule.line}`)}
-                          class="group w-full h-[22px] flex items-center gap-3 pl-2 pr-3 text-left hover:bg-[color:var(--bg-elevated)] transition-colors"
+                          class="group w-full h-[22px] pointer-coarse:h-8 flex items-center gap-3 pl-2 pr-3 text-left hover:bg-[color:var(--bg-elevated)] transition-colors"
                           title="Copy pattern"
                         >
                           <span class="w-7 shrink-0 text-right text-[0.625rem] font-mono tabular-nums text-[color:var(--text-muted)]">{rule.line}</span>
@@ -445,7 +445,7 @@ export default function IndexScopeDialog(props: {
 
         {/* ============ Extra patterns ============ */}
         <Show when={tab() === 'patterns'}>
-          <div class="px-6 py-5 flex flex-col gap-4">
+          <div class="px-4 sm:px-6 py-5 flex flex-col gap-4">
             <p class="text-meta text-[color:var(--text-tertiary)] leading-relaxed">
               For files git tracks but the index shouldn't carry — a committed fixture, a vendored bundle.
               Each pattern is matched against a <span class="text-[color:var(--text-secondary)]">single file or folder name</span>, anywhere
@@ -470,7 +470,7 @@ export default function IndexScopeDialog(props: {
                     aria-invalid={!!problem()}
                     spellcheck={false}
                     autocomplete="off"
-                    class="w-full h-8 px-3 rounded-lg text-meta font-mono bg-[color:var(--bg-base)] border text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none transition"
+                    class="w-full h-8 px-3 rounded-lg text-meta pointer-coarse:text-[16px] font-mono bg-[color:var(--bg-base)] border text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none transition"
                     classList={{
                       'border-[color:var(--border-subtle)] focus:border-[color:var(--border-strong)]': !problem(),
                       'border-[color:var(--warning)]/50': !!problem(),
@@ -480,7 +480,7 @@ export default function IndexScopeDialog(props: {
                 <button
                   type="submit"
                   disabled={!newPattern().trim() || !!problem() || adding()}
-                  class="h-8 px-3.5 rounded-lg text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
+                  class="h-8 pointer-coarse:h-10 px-3.5 rounded-lg text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
                 >
                   Add
                 </button>

@@ -253,11 +253,12 @@ export default function VoiceSettings() {
           description="The API key stays on this machine — the browser never sees it; the server proxies the audio back."
         >
           <Row
+            stackOnMobile
             label="Preset"
             helper="Fills in the server and model below. You can still edit either by hand."
             hidden={hide('Preset', 'ollama openai fill defaults')}
           >
-            <span class="flex gap-2 flex-wrap justify-end">
+            <span class="flex gap-2 flex-wrap justify-end max-sm:justify-start">
               <Chip active={presetOn('ollama')} onClick={() => applyPreset('ollama')} title="Use Ollama's TTS server">
                 Ollama
               </Chip>
@@ -267,6 +268,7 @@ export default function VoiceSettings() {
             </span>
           </Row>
           <Row
+            stackOnMobile
             label="Base URL"
             helper={
               <>
@@ -276,6 +278,7 @@ export default function VoiceSettings() {
             hidden={hide('Base URL', 'endpoint host server url ollama openai')}
           >
             <TextField
+              grow
               value={baseUrl()}
               onInput={(v) => { setBaseUrl(v); markDirty(); }}
               placeholder={PRESETS.ollama.baseUrl}
@@ -284,6 +287,7 @@ export default function VoiceSettings() {
             />
           </Row>
           <Row
+            stackOnMobile
             label="Model"
             helper={
               <>
@@ -293,6 +297,7 @@ export default function VoiceSettings() {
             hidden={hide('Model', 'tts model phonon voice model name')}
           >
             <TextField
+              grow
               value={model()}
               onInput={(v) => { setModel(v); markDirty(); }}
               placeholder={PRESETS.ollama.model}
@@ -301,11 +306,13 @@ export default function VoiceSettings() {
             />
           </Row>
           <Row
+            stackOnMobile
             label="Voice"
             helper="Voice name passed to the model — e.g. Easton."
             hidden={hide('Voice', 'voice name speaker easton alloy')}
           >
             <TextField
+              grow
               value={voice()}
               onInput={(v) => { setVoice(v); markDirty(); }}
               placeholder="Easton"
@@ -314,6 +321,7 @@ export default function VoiceSettings() {
             />
           </Row>
           <Row
+            stackOnMobile
             label={
               <span class="inline-flex items-center gap-2">
                 API key
@@ -332,6 +340,7 @@ export default function VoiceSettings() {
             hidden={hide('API key', 'credentials token secret bearer')}
           >
             <TextField
+              grow
               value={apiKey()}
               onInput={(v) => { setApiKey(v); markDirty(); }}
               placeholder={keyStored() ? 'leave blank to keep the saved key' : 'sk-… (optional)'}

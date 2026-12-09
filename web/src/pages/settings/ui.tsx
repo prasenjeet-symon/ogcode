@@ -87,7 +87,7 @@ export function Group(props: {
   return (
     <section data-section={props.id} data-label={props.title} class="pt-7 first:pt-1">
       <div class="flex items-end gap-2 px-4 pb-1.5">
-        <h2 class="flex items-center gap-1.5 text-micro font-medium uppercase tracking-[0.06em] text-[color:var(--text-muted)]">
+        <h2 class="flex items-center gap-1.5 text-micro font-medium uppercase tracking-[0.06em] text-[color:var(--text-muted)] min-w-0 [overflow-wrap:anywhere]">
           <Show when={props.icon}>
             <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
               <path stroke-linecap="round" stroke-linejoin="round" d={props.icon} />
@@ -131,6 +131,10 @@ export function Row(props: {
   icon?: string;
   /** Puts the control on its own line beneath the label, for wide controls. */
   stacked?: boolean;
+  /** Wide controls (a select, a radio group, a full-width field) sit under
+   *  the label below `sm` instead of crushing it into the remaining
+   *  sliver at phone widths. Desktop keeps the side-by-side row. */
+  stackOnMobile?: boolean;
   onClick?: () => void;
   /** The row opens something below it: the chevron turns to point down while
    *  open, the way a disclosure marker does. */
@@ -141,7 +145,8 @@ export function Row(props: {
   children?: JSX.Element;
 }) {
   const inner = `flex-1 min-w-0 flex items-start gap-3 py-2.5 pr-4
-                 border-b border-[color:var(--border-subtle)] group-last:border-b-0`;
+                 border-b border-[color:var(--border-subtle)] group-last:border-b-0
+                 ${props.stackOnMobile ? 'max-sm:flex-col max-sm:items-stretch' : ''}`;
 
   return (
     <div
@@ -176,10 +181,10 @@ export function Row(props: {
       </Show>
 
       <span class={inner}>
-        <span class="min-w-0 flex-1 self-center">
+        <span class={`min-w-0 flex-1 self-center [overflow-wrap:anywhere] ${props.stackOnMobile ? 'max-sm:self-stretch' : ''}`}>
           <span class="block text-ui text-[color:var(--text-primary)] leading-snug">{props.label}</span>
           <Show when={props.helper}>
-            <span class="block mt-1 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[38rem]">
+            <span class="block mt-1 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[38rem] [overflow-wrap:anywhere]">
               {props.helper}
             </span>
           </Show>
@@ -188,7 +193,7 @@ export function Row(props: {
           </Show>
         </span>
         <Show when={!props.stacked && props.children}>
-          <span class="shrink-0 self-center flex items-center gap-2.5 pl-4">{props.children}</span>
+          <span class={`shrink-0 self-center flex items-center gap-2.5 pl-4 ${props.stackOnMobile ? 'max-sm:self-stretch max-sm:pl-0' : ''}`}>{props.children}</span>
         </Show>
         <Show when={props.onClick}>
           <svg
@@ -225,7 +230,7 @@ export function Switch(props: {
       aria-label={props.label}
       disabled={props.disabled}
       onClick={() => props.onChange(!props.checked)}
-      class={`relative inline-flex h-[26px] w-[42px] shrink-0 items-center rounded-full
+      class={`relative inline-flex h-[26px] w-[42px] shrink-0 items-center rounded-full after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-2.5
               transition-colors disabled:opacity-50 disabled:cursor-not-allowed
         ${props.checked ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--bg-hover)]'}`}
     >
@@ -240,7 +245,7 @@ export function Switch(props: {
 
 /** Field chrome: square-cornered, one hairline, no fill beyond a half-step of
  *  elevation so it reads as a slot ruled into the page. */
-export const fieldClass = `h-8 px-3 rounded-lg bg-[color:var(--bg-elevated)]
+export const fieldClass = `h-8 pointer-coarse:h-11 pointer-coarse:text-base px-3 rounded-lg bg-[color:var(--bg-elevated)]
   border border-[color:var(--border-default)] text-ui text-[color:var(--text-primary)]
   placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--accent)]
   focus:ring-1 focus:ring-[color:var(--accent-ring)] transition-colors disabled:opacity-50`;
@@ -254,6 +259,8 @@ export function TextField(props: {
   password?: boolean;
   mono?: boolean;
   width?: string;
+  /** Stretch to fill the row (overrides width). */
+  grow?: boolean;
   disabled?: boolean;
   ariaLabel: string;
   ref?: (el: HTMLInputElement) => void;
@@ -270,7 +277,7 @@ export function TextField(props: {
       onInput={(e) => props.onInput(e.currentTarget.value)}
       onKeyDown={(e) => { if (e.key === 'Enter') props.onEnter?.(); }}
       onBlur={() => props.onBlur?.()}
-      class={`${fieldClass} ${props.width ?? 'w-full'} ${props.mono ? 'font-mono text-meta' : ''}`}
+      class={`${fieldClass} ${props.grow ? 'flex-1 min-w-0' : (props.width ?? 'w-full')} ${props.mono ? 'font-mono text-meta' : ''}`}
     />
   );
 }
@@ -282,9 +289,11 @@ export function Select(props: {
   disabled?: boolean;
   ariaLabel: string;
   width?: string;
+  /** Stretch to fill the row (pair with width="w-full …"). */
+  grow?: boolean;
 }) {
   return (
-    <span class="relative inline-flex">
+    <span class={`relative inline-flex min-w-0 max-w-full ${props.grow ? 'flex-1' : ''}`}>
       <select
         value={props.value}
         disabled={props.disabled}
@@ -334,7 +343,7 @@ export function Button(props: {
   children: JSX.Element;
 }) {
   const cls = () =>
-    `inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-lg text-meta font-medium
+    `inline-flex items-center justify-center gap-1.5 h-8 pointer-coarse:h-10 px-3.5 rounded-lg text-meta font-medium
      transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap
      ${VARIANTS[props.variant ?? 'filled']}`;
   return (
@@ -367,7 +376,7 @@ export function IconButton(props: {
       disabled={props.disabled}
       title={props.label}
       aria-label={props.label}
-      class={`w-6 h-6 shrink-0 rounded-[3px] flex items-center justify-center transition-colors
+      class={`w-6 h-6 relative shrink-0 rounded-[3px] flex items-center justify-center transition-colors after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5
               disabled:opacity-40 disabled:cursor-not-allowed
         ${props.danger
           ? 'text-[color:var(--text-muted)] hover:text-[color:var(--danger)]'
@@ -382,7 +391,7 @@ export function IconButton(props: {
 }
 
 export function LinkAction(props: { onClick?: () => void; href?: string; children: JSX.Element }) {
-  const cls = 'text-meta font-medium text-[color:var(--accent-ink)] hover:underline underline-offset-2 transition-colors';
+  const cls = 'inline-flex items-center text-meta font-medium text-[color:var(--accent-ink)] hover:underline underline-offset-2 transition-colors pointer-coarse:min-h-11';
   return (
     <Show
       when={!props.href}
@@ -468,7 +477,7 @@ export function Chip(props: {
       onClick={() => props.onClick?.()}
       title={props.title}
       aria-pressed={props.active}
-      class={`inline-flex shrink-0 items-center gap-1.5 h-7 px-3 rounded-full text-meta font-medium border transition-colors
+      class={`inline-flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-3 rounded-full text-meta font-medium border transition-colors
         ${props.active
           ? 'border-[color:var(--accent)] text-[color:var(--accent-ink)]'
           : 'border-[color:var(--border-default)] text-[color:var(--text-secondary)] hover:border-[color:var(--border-strong)] hover:text-[color:var(--text-primary)]'
@@ -533,7 +542,7 @@ export function CopyButton(props: { text: string; label?: string }) {
       type="button"
       onClick={copy}
       title="Copy to clipboard"
-      class="copy-btn inline-flex items-center gap-1 h-6 px-1 rounded-[3px] text-micro font-medium
+      class="copy-btn inline-flex items-center gap-1 h-6 pointer-coarse:h-10 px-1 rounded-[3px] text-micro font-medium
              text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] transition-colors"
     >
       <Show

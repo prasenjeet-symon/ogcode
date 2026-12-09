@@ -76,7 +76,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
         <button
           type="button"
           onClick={() => setExpanded(!expanded())}
-          class="mt-0.5 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] transition-colors"
+          class="mt-0.5 inline-block py-1 pointer-coarse:py-2 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] transition-colors"
         >
           {expanded() ? 'Show less' : 'Show more'}
         </button>
@@ -88,7 +88,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
 const fieldCls =
   'h-7 px-2 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-meta ' +
   'text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] focus:outline-none ' +
-  'focus:border-[color:var(--accent)] transition-colors disabled:opacity-50';
+  'focus:border-[color:var(--accent)] transition-colors disabled:opacity-50 pointer-coarse:text-[16px]';
 
 export default function BoardPostsPanel(props: {
   posts: BoardPost[];
@@ -180,7 +180,7 @@ export default function BoardPostsPanel(props: {
   }
 
   const chipCls = (on: boolean) =>
-    `shrink-0 h-5 px-1.5 rounded-md text-micro transition-colors ${
+    `shrink-0 inline-flex items-center h-5 pointer-coarse:h-7 px-1.5 rounded-md text-micro transition-colors ${
       on
         ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)] shadow-[inset_0_0_0_1px_var(--accent-ring)]'
         : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-hover)]'
@@ -191,12 +191,12 @@ export default function BoardPostsPanel(props: {
       aria-label="Board posts"
       class="shrink-0 border-t border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] flex flex-col"
     >
-      <div class="h-8 shrink-0 flex items-center gap-2 px-3 sm:px-4">
+      <div class="h-8 pointer-coarse:h-11 shrink-0 flex items-center gap-2 px-3 sm:px-4">
         <button
           type="button"
           onClick={toggle}
           aria-expanded={!collapsed()}
-          class="flex items-center gap-1.5 text-ui font-semibold text-[color:var(--text-primary)] hover:text-[color:var(--accent-ink)] transition-colors"
+          class="flex items-center gap-1.5 text-ui font-semibold text-[color:var(--text-primary)] hover:text-[color:var(--accent-ink)] transition-colors pointer-coarse:min-h-11"
         >
           <svg
             class="w-3 h-3 shrink-0 transition-transform"
@@ -286,7 +286,7 @@ export default function BoardPostsPanel(props: {
               <select
                 onChange={(e) => setTo(e.currentTarget.value)}
                 aria-label="Post to"
-                class={`${fieldCls} font-mono max-w-[11rem]`}
+                class={`${fieldCls} font-mono max-w-[9rem] sm:max-w-[11rem]`}
               >
                 <option value="" selected={recipient() === ''}>Everyone</option>
                 <For each={targets()}>
@@ -330,7 +330,7 @@ export default function BoardPostsPanel(props: {
             <button
               type="submit"
               disabled={sending() || problem() !== ''}
-              class="h-7 px-3 rounded-md text-meta font-medium bg-[color:var(--accent)] text-white hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              class="h-7 pointer-coarse:h-9 px-3 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
             >
               {sending() ? 'Sending…' : 'Send'}
             </button>

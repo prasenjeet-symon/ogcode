@@ -445,7 +445,7 @@ export default function SearchSettings() {
                       role="tab"
                       aria-selected={on() ? "true" : "false"}
                       onClick={() => changeProvider(tab.id)}
-                      class={`relative flex items-center gap-1.5 h-8 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
+                      class={`relative flex items-center gap-1.5 h-8 pointer-coarse:h-10 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
                               transition-colors duration-150
                         ${
                           on()
@@ -485,6 +485,7 @@ export default function SearchSettings() {
 
             <Show when={advanced()}>
               <Row
+                stackOnMobile
                 label="Pages to extract"
                 helper="How many ranked pages the native engine reads in full. Applies after ogcode restarts."
                 hidden={hide('Pages to extract', 'fetch top k results depth native')}
@@ -502,6 +503,7 @@ export default function SearchSettings() {
               </Row>
 
               <Row
+                stackOnMobile
                 label="Characters per page"
                 helper="How much of each page is handed to the agent. Applies after ogcode restarts."
                 hidden={hide('Characters per page', 'page chars length extract native')}
@@ -520,6 +522,7 @@ export default function SearchSettings() {
               </Row>
 
               <Row
+                stackOnMobile
                 label="Which engine leads"
                 helper={
                   isMac()
@@ -531,6 +534,7 @@ export default function SearchSettings() {
                 hidden={hide('Which engine leads', 'safari chrome edge browser http engine native')}
               >
                 <Select
+                  grow
                   value={browser()}
                   options={browsers()}
                   disabled={saving()}
@@ -596,7 +600,7 @@ export default function SearchSettings() {
               hidden={hide('Tavily API key', 'credentials token tvly search provider')}
             >
               <div class="flex items-center gap-2 flex-wrap">
-                <div class="flex-1 min-w-[14rem]">
+                <div class="flex-1 min-w-0 sm:min-w-[14rem]">
                   <TextField
                     password
                     mono
@@ -688,6 +692,7 @@ export default function SearchSettings() {
           </Row>
 
           <Row
+            stackOnMobile
             label="Search results stay for"
             helper="How long a search's ranked results are reused before the engine is asked again. Applies after ogcode restarts."
             hidden={hide('Search results stay for', 'cache ttl search results minutes hours expiry')}
@@ -708,6 +713,7 @@ export default function SearchSettings() {
           </Row>
 
           <Row
+            stackOnMobile
             label="Pages stay for"
             helper="How long a fetched page's text is reused instead of being fetched again. Applies after ogcode restarts."
             hidden={hide('Pages stay for', 'cache ttl pages fetch minutes hours expiry')}
@@ -728,6 +734,7 @@ export default function SearchSettings() {
           </Row>
 
           <Row
+            stackOnMobile
             label="Answers stay for"
             helper="How long a deep search's written answer is reused. Applies after ogcode restarts."
             hidden={hide('Answers stay for', 'cache ttl answers deep search minutes hours expiry')}

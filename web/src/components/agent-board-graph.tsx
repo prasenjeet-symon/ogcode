@@ -363,7 +363,10 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
       palCache = null;
       draw();
     });
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+    // 'style' too: an accent change lands as inline custom properties, which
+    // the data-theme/class filter alone would never see, leaving the canvas
+    // painting the previous accent until a mode flip.
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
     onCleanup(() => mo.disconnect());
 
     const cv = canvasEl;
@@ -850,10 +853,24 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
     if (pointers.size < 2) pinch = null;
     if (finished) {
       drag = null;
-      // A press that never moved is a click: a node opens its session.
+      // A press that never moved is a click: a node opens its session. On a
+      // touch tap there is no hover to preview the node first, so the first
+      // tap selects it (tooltip with Open/Stop) and a second tap on the same
+      // node opens it — the tap both aims and confirms.
       if (!finished.moved) {
         const hit = hitTest(e.clientX, e.clientY);
-        if (hit?.h.sessionId) props.onOpen(hit.h);
+        if (e.pointerType !== 'mouse' && hit?.h.sessionId) {
+          if (hovered() === hit.id) {
+            props.onOpen(hit.h);
+          } else {
+            boardPointer = { x: e.clientX, y: e.clientY };
+            setPointerIn(true);
+            setHovered(hit.id);
+            hoverAtHit(e.clientX, e.clientY);
+          }
+        } else if (hit?.h.sessionId) {
+          props.onOpen(hit.h);
+        }
       }
     }
     boardPointer = { x: e.clientX, y: e.clientY };
@@ -956,6 +973,7 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
         class="abg-host"
         onMouseEnter={() => setPointerIn(true)}
         onMouseLeave={onHoverLeave}
+        onPointerDown={(e) => { if (e.pointerType !== 'mouse') { boardPointer = { x: e.clientX, y: e.clientY }; setPointerIn(true); } }}
       >
         <canvas ref={canvasEl} class="abg-canvas" style={{ cursor: cursor() }} aria-hidden="true" />
         {/* Viewport controls: frame the work on screen, and zoom. */}

@@ -12,7 +12,7 @@ interface BreadcrumbProps {
 
 export default function Breadcrumb(props: BreadcrumbProps) {
   return (
-    <nav class="flex items-center gap-1 text-[12px] min-w-0">
+    <nav class="flex items-center gap-1 text-[12px] min-w-0 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <For each={props.items}>
         {(item, i) => (
           <>
@@ -23,14 +23,14 @@ export default function Breadcrumb(props: BreadcrumbProps) {
             </Show>
             <Show
               when={item.href}
-              fallback={<span class="text-zinc-400 truncate max-w-[200px]">{item.label}</span>}
+              fallback={<span class="text-zinc-400 truncate min-w-0 max-w-[7rem] sm:max-w-[200px]">{item.label}</span>}
             >
               {/* <A> rather than an <a> with a blanket preventDefault: the old
                   handler swallowed cmd/ctrl/middle-click too, so a breadcrumb
                   could never be opened in a new tab. */}
               <A
                 href={item.href!}
-                class="text-zinc-500 hover:text-zinc-200 transition truncate max-w-[200px]"
+                class="text-zinc-500 hover:text-zinc-200 transition truncate min-w-0 max-w-[7rem] sm:max-w-[200px] pointer-coarse:inline-flex pointer-coarse:h-8 pointer-coarse:items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)] rounded-sm"
               >
                 {item.label}
               </A>

@@ -191,7 +191,7 @@ export default function FileViewer(props: {
           <Show when={folder()}>
             <span class="hidden @xl:block min-w-0 truncate font-mono text-micro text-[color:var(--text-muted)]">{folder()}</span>
           </Show>
-          <span class="shrink-0 max-w-full truncate font-medium text-[color:var(--text-primary)]">{name()}</span>
+          <span class="min-w-0 max-w-full truncate font-medium text-[color:var(--text-primary)]">{name()}</span>
         </div>
 
         {/* Index status — opens what the index recorded */}
@@ -361,7 +361,7 @@ export default function FileViewer(props: {
         anchor={outlineBtn()}
         onClose={() => setOutlineOpen(false)}
         label="Outline"
-        class="w-[288px]"
+        class="w-[288px] max-w-[calc(100vw-1rem)]"
       >
         <div class="pop-label flex items-center justify-between">
           <span>Outline</span>
@@ -408,7 +408,7 @@ export default function FileViewer(props: {
         onClose={() => setDetailsOpen(false)}
         align="start"
         label={props.file.indexed ? 'Index entry' : 'Not indexed'}
-        class="w-[320px]"
+        class="w-[320px] max-w-[calc(100vw-1rem)]"
       >
         <Show when={props.file.indexed} fallback={
           <div class="p-3.5 flex flex-col gap-2">

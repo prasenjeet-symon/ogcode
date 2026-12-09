@@ -23,6 +23,7 @@ function assistant(opts: {
   ttftMs?: number;
   skills?: string[];
   mcpServers?: string[];
+  continuity?: { summarizedAt?: number; memoryAt?: number };
   ageMs?: number;
 }): MessageWithParts {
   const id = `msg-${++n}`;
@@ -36,6 +37,7 @@ function assistant(opts: {
       delivery: opts.ttftMs ? { ttftMs: opts.ttftMs } : undefined,
       skills: opts.skills,
       mcpServers: opts.mcpServers,
+      continuity: opts.continuity,
     },
     parts: [{
       id: `part-${n}`,
@@ -54,6 +56,7 @@ const both = assistant({
   ttftMs: 1_100,
   skills: ['ogcode-knowledge', 'browser-takeover'],
   mcpServers: ['github', 'linear'],
+  continuity: { summarizedAt: Date.now() - 4 * 60_000, memoryAt: Date.now() - 3.5 * 60_000 },
   ageMs: 4 * 60_000,
 });
 
@@ -71,8 +74,22 @@ const mcpOnly = assistant({
   ageMs: 26 * 60_000,
 });
 
+const continuityOnly = assistant({
+  text: 'No skill and no MCP server, but both background continuity writes landed — memory written and summary generated beside the latency figure.',
+  ttftMs: 980,
+  continuity: { summarizedAt: Date.now() - 20 * 60_000, memoryAt: Date.now() - 19 * 60_000 },
+  ageMs: 21 * 60_000,
+});
+
+const summaryOnly = assistant({
+  text: 'Only the summary landed so far — the memory writer is still synthesizing, so only its pill is missing.',
+  ttftMs: 1_050,
+  continuity: { summarizedAt: Date.now() - 30 * 60_000 },
+  ageMs: 31 * 60_000,
+});
+
 const neither = assistant({
-  text: 'A plain answer with no skill loaded and no MCP server called — the footer reads exactly as it did before this feature.',
+  text: 'A plain answer with no skill loaded, no MCP server called and no continuity stamp yet — the footer reads exactly as it did before these features.',
   ttftMs: 1_150,
   ageMs: 42 * 60_000,
 });
@@ -92,12 +109,14 @@ const noTtft = assistant({
   ageMs: 3 * 60_000,
 });
 
-const states = [both, skillsOnly, mcpOnly, neither, long, noTtft];
+const states = [both, skillsOnly, mcpOnly, continuityOnly, summaryOnly, neither, long, noTtft];
 
 const notes = [
   'skills + MCP servers',
   'skills only',
   'MCP only',
+  'continuity only — memory + summary landed',
+  'summary only — memory still writing',
   'neither — unchanged from before',
   'many of each — each pill clips; full list in the tooltip',
   'no latency figure',

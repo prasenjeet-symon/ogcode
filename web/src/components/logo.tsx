@@ -19,7 +19,7 @@ const SMALL = 'M54 32A22 22 0 0 0 32 10A22 22 0 0 0 10 32A22 22 0 0 0 32 54A13 1
 export default function Logo(props: { class?: string; small?: boolean }) {
   return (
     <svg
-      class={props.class}
+      class={`block h-full w-full ${props.class ?? ''}`}
       viewBox="0 0 64 64"
       fill="none"
       role="img"

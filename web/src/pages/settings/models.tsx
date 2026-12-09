@@ -324,7 +324,7 @@ export default function ModelsSettings() {
                   role="tab"
                   aria-selected={on() ? "true" : "false"}
                   onClick={() => setActive(slot.id)}
-                  class={`relative flex items-center gap-1.5 h-8 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
+                  class={`relative flex items-center gap-1.5 h-8 pointer-coarse:h-10 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
                           transition-colors duration-150
                     ${
                       on()
@@ -364,7 +364,7 @@ export default function ModelsSettings() {
               setCustomOpen(false);
               setCustomURLError('');
             }}
-            class={`relative flex items-center h-8 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
+            class={`relative flex items-center h-8 pointer-coarse:h-10 px-2.5 rounded-md text-ui whitespace-nowrap shrink-0
                     transition-colors duration-150
               ${
                 showAddVendor()
@@ -406,7 +406,7 @@ export default function ModelsSettings() {
           </div>
           <Show when={customOpen()}>
             <div class="mt-2 flex flex-wrap items-center gap-2">
-              <div class="flex-1 min-w-[16rem]">
+              <div class="flex-1 min-w-0 sm:min-w-[16rem]">
                 <TextField
                   mono
                   value={customURL()}
@@ -924,7 +924,7 @@ function OGXSection(props: {
               >
                 {initials()}
               </span>
-              <span class="text-meta text-[color:var(--text-secondary)] truncate max-w-[16rem]">
+              <span class="text-meta text-[color:var(--text-secondary)] truncate max-w-[10rem] sm:max-w-[16rem]">
                 {status()?.email || 'Connected'}
               </span>
             </span>
@@ -1808,7 +1808,7 @@ function ModelItem(props: {
   return (
     <>
     <div
-      class={`group/row flex items-center gap-3 h-9 px-2 -mx-2 rounded-md border-b border-[color:var(--border-subtle)] last:border-b-0
+      class={`group/row flex items-center gap-3 min-h-9 max-sm:flex-wrap max-sm:py-1.5 px-2 -mx-2 rounded-md border-b border-[color:var(--border-subtle)] last:border-b-0
               hover:bg-[color:var(--bg-hover)]/40 transition-colors`}
     >
       <button
@@ -1817,7 +1817,7 @@ function ModelItem(props: {
         aria-checked={props.model.enabled}
         aria-label={`${props.model.enabled ? 'Disable' : 'Enable'} ${props.model.name}`}
         onClick={props.onToggle}
-        class={`w-[15px] h-[15px] shrink-0 rounded-[3px] border flex items-center justify-center transition-colors
+        class={`w-[15px] h-[15px] relative shrink-0 rounded-[3px] border flex items-center justify-center transition-colors after:content-[''] after:absolute after:-inset-2 pointer-coarse:after:-inset-x-2.5 pointer-coarse:after:-inset-y-3
           ${props.model.enabled
             ? 'bg-[color:var(--accent)] border-[color:var(--accent)] text-[color:var(--on-primary)]'
             : 'bg-[color:var(--bg-elevated)] border-[color:var(--border-strong)] text-transparent hover:border-[color:var(--text-tertiary)]'
@@ -1828,7 +1828,7 @@ function ModelItem(props: {
         </svg>
       </button>
 
-      <div class="min-w-0 flex-1 flex items-center gap-1.5">
+      <div class="min-w-0 flex-1 flex items-center gap-1.5 max-sm:basis-full max-sm:order-1 max-sm:flex-wrap">
         <span class={`text-meta ${nameColor()} truncate`}>{props.model.name}</span>
         <Show when={props.model.default}>
           <Tag tone="accent">default</Tag>
@@ -1873,7 +1873,7 @@ function ModelItem(props: {
       </Show>
 
       <span
-        class={`shrink-0 w-[7rem] whitespace-nowrap text-micro font-mono tabular-nums text-right ${numColor()}`}
+        class={`shrink-0 max-sm:order-2 max-sm:ml-auto max-sm:w-auto w-[7rem] whitespace-nowrap text-micro font-mono tabular-nums text-right ${numColor()}`}
         title={props.included && !hasPrice() ? 'Covered by your plan' : 'Input / output price per 1M tokens'}
       >
         <Show when={hasPrice()} fallback={<span class="text-[color:var(--text-muted)]">{props.included || '—'}</span>}>
@@ -1881,7 +1881,7 @@ function ModelItem(props: {
         </Show>
       </span>
 
-      <span class="w-12 shrink-0 flex items-center justify-end gap-0.5">
+      <span class="w-12 shrink-0 flex items-center justify-end gap-0.5 max-sm:order-3">
         <span
           class={`transition-opacity ${editing() ? 'opacity-100' : 'opacity-40 group-hover/row:opacity-100 focus-within:opacity-100'}`}
         >
@@ -2025,7 +2025,7 @@ function MetaFields(props: {
           {(f) => <option value={f.value}>{f.label}</option>}
         </For>
       </select>
-      <label class="inline-flex items-center gap-1.5 h-8 text-meta text-[color:var(--text-secondary)] cursor-pointer">
+      <label class="inline-flex items-center gap-1.5 h-8 pointer-coarse:h-11 text-meta text-[color:var(--text-secondary)] cursor-pointer">
         <input
           type="checkbox"
           checked={props.form.images}
@@ -2111,7 +2111,7 @@ function AddModelRow(props: {
       }
     >
       <div class="mt-4 pt-4 border-t border-[color:var(--border-subtle)]">
-        <div class="flex items-center gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap max-sm:flex-col max-sm:items-stretch">
           <input
             ref={(el) => requestAnimationFrame(() => el.focus())}
             type="text"

@@ -93,14 +93,14 @@ export default function SubagentIndicator() {
   return (
     <Show when={activeTasks().length > 0}>
       <div
-        class="pointer-events-none absolute bottom-full right-3 z-[120] mb-1 flex flex-col items-end gap-1.5"
+        class="pointer-events-none absolute bottom-full right-3 z-[120] mb-1 flex flex-col items-end gap-1.5 max-w-[calc(100vw-1.5rem)]"
         aria-live="polite"
         aria-label={`${activeTasks().length} sub-agent${activeTasks().length === 1 ? '' : 's'} running`}
       >
         <For each={visibleTasks()}>
           {(task) => (
             <div
-              class="group pointer-events-auto flex items-center gap-1.5 h-7 pl-2 pr-2.5 rounded-full border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)]/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-[color:var(--text-primary)] cursor-default select-none max-w-[260px] transition-[transform,border-color] duration-150 hover:-translate-y-px hover:border-[color:var(--border-strong)] animate-fade-in-up"
+              class="group pointer-events-auto flex items-center gap-1.5 h-7 pl-2 pr-2.5 rounded-full border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)]/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-[color:var(--text-primary)] cursor-default select-none max-w-full sm:max-w-[260px] transition-[transform,border-color] duration-150 hover:-translate-y-px hover:border-[color:var(--border-strong)] animate-fade-in-up"
               title={`${task.title} — sub-agent running`}
             >
               {/* Bot head */}
@@ -116,11 +116,11 @@ export default function SubagentIndicator() {
                 {/* mouth */}
                 <path stroke-linecap="round" d="M9.5 14.5h5" />
               </svg>
-              <span class="truncate min-w-0 max-w-[190px]">{task.title}</span>
+              <span class="truncate min-w-0 flex-1 sm:flex-none sm:max-w-[190px]">{task.title}</span>
               <span class="w-2.5 h-2.5 shrink-0 rounded-full border-[1.5px] border-[color:var(--accent)] border-t-transparent animate-spin" />
               {/* Expanded on hover: workload + elapsed. Collapses to zero width
                   at rest so the pill keeps its compact title-only footprint. */}
-              <span class="shrink-0 max-w-0 opacity-0 overflow-hidden text-ellipsis whitespace-nowrap tabular-nums text-[10.5px] text-[color:var(--text-tertiary)] transition-all duration-150 group-hover:max-w-[130px] group-hover:ml-0.5 group-hover:opacity-100">
+              <span class="shrink-0 max-w-0 opacity-0 overflow-hidden text-ellipsis whitespace-nowrap tabular-nums text-[10.5px] text-[color:var(--text-tertiary)] transition-all duration-150 group-hover:max-w-[130px] group-hover:ml-0.5 group-hover:opacity-100 pointer-coarse:max-w-[130px] pointer-coarse:ml-0.5 pointer-coarse:opacity-100">
                 {[task.workload, formatElapsed(now() - task.startedAt)].filter(Boolean).join(' · ')}
               </span>
             </div>

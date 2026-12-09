@@ -98,14 +98,14 @@ function ServerRow(props: {
       }
       helper={
         <span classList={{ 'opacity-70': !enabled() }}>
-          <span class="block text-[color:var(--text-tertiary)]">
+          <span class="block text-[color:var(--text-tertiary)] [overflow-wrap:anywhere]">
             <span class="uppercase tracking-[0.04em] text-micro">{s().transport}</span>
             <Show when={s().target}>
               {' · '}
               <Mono>{s().target}</Mono>
             </Show>
           </span>
-          <span class="block mt-0.5">
+          <span class="block mt-0.5 [overflow-wrap:anywhere]">
             <StatusLine server={s()} />
           </span>
         </span>

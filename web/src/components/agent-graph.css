@@ -362,6 +362,21 @@
   .ag-chip {
     padding-block: 8px;
   }
+  /* The collapse toggle and stop pill live inside a 60px card at zoom 1;
+     on touch they were ~18px targets. Grow their boxes (glyphs unchanged). */
+  .ag-toggle {
+    min-width: 32px;
+    min-height: 32px;
+    align-items: center;
+    justify-content: center;
+  }
+  .ag-stop {
+    min-height: 32px;
+    padding: 6px 10px;
+  }
+  .ag-strip summary {
+    min-height: 36px;
+  }
 }
 
 .ag-chip-dot {

@@ -71,7 +71,7 @@ export default function UpdateNotification() {
   return (
     <Show when={!shouldHide()}>
       <section
-        class="update-toast fixed bottom-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)]"
+        class="update-toast fixed inset-x-2 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:left-auto z-50 sm:w-[22rem] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] max-h-[85dvh] overflow-y-auto rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)]"
         aria-label="Update available"
       >
         {/* Header */}
@@ -93,7 +93,7 @@ export default function UpdateNotification() {
           </div>
           <button
             onClick={handleDismiss}
-            class="-mr-1 -mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[color:var(--text-tertiary)] transition-colors hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)]"
+            class="-mr-1 -mt-1 flex h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 items-center justify-center rounded-md text-[color:var(--text-tertiary)] transition-colors hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
             title="Dismiss for 24 hours"
             aria-label="Dismiss for 24 hours"
           >
@@ -108,7 +108,7 @@ export default function UpdateNotification() {
           <div class="px-4 pb-3">
             <button
               onClick={() => setShowNotes((v) => !v)}
-              class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wide text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-secondary)]"
+              class="flex w-full min-h-6 pointer-coarse:min-h-11 items-center justify-between text-[11px] font-medium uppercase tracking-wide text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-secondary)]"
               aria-expanded={showNotes()}
             >
               What's new
@@ -170,7 +170,7 @@ export default function UpdateNotification() {
         <footer class="flex items-center justify-between border-t border-[color:var(--border-subtle)] px-4 py-2.5">
           <button
             onClick={handleDismissPermanent}
-            class="text-[11px] text-[color:var(--text-muted)] transition-colors hover:text-[color:var(--text-secondary)]"
+            class="text-[11px] pointer-coarse:py-2.5 text-[color:var(--text-muted)] transition-colors hover:text-[color:var(--text-secondary)]"
           >
             Don't show again
           </button>
@@ -178,7 +178,7 @@ export default function UpdateNotification() {
             href={versionInfo()?.releaseUrl}
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--accent-ink)] transition-colors hover:text-[color:var(--accent-hover)]"
+            class="inline-flex items-center gap-1 pointer-coarse:py-2.5 text-[11px] font-medium text-[color:var(--accent-ink)] transition-colors hover:text-[color:var(--accent-hover)]"
           >
             Release notes
             <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

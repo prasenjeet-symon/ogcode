@@ -13,6 +13,11 @@ import {
 import { formatElapsed, kindLabel, statusMeta, type TreeRow } from '../lib/board-tree';
 import './agent-graph.css';
 
+// Touch has no hover to reveal the stop pill, so on coarse pointers it is
+// shown outright (the collapse toggle gives way to it, as on hover).
+const coarsePointer =
+  typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+
 // The agent graph, drawn the way a real graph tool draws one: a deterministic
 // layered-tree layout. Every agent is a card node, every spawned_by edge a
 // bezier link coloured by where it leads, and each top-level family sits in a
@@ -230,15 +235,39 @@ export default function AgentGraph(props: AgentGraphProps) {
 
   const zoomBy = (factor: number) => zoomAround(factor);
 
-  // Background drag pans. Cards sit in foreignObjects inside the svg, so the
-  // closest('.ag-card') check is what keeps a card click from turning into a
-  // pan.
+  // Background drag pans; a second touch pointer pinches to zoom around the
+  // pinch midpoint (the board graph's gesture set — this surface had none,
+  // so a phone user could not zoom at all). Cards sit in foreignObjects
+  // inside the svg, so the closest('.ag-card') check is what keeps a card
+  // click from turning into a pan.
+  const touchPointers = new Map<number, { x: number; y: number }>();
+  let pinchStart: { distance: number; z: number } | null = null;
   const onBackgroundDown = (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest?.('.ag-card')) return;
     const start = { sx: e.clientX, sy: e.clientY, x: view().x, y: view().y };
     let moved = false;
     setPanning(true);
+    if (e.pointerType !== 'mouse') touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const onMove = (ev: PointerEvent) => {
+      if (e.pointerType !== 'mouse') touchPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (touchPointers.size >= 2) {
+        moved = true;
+        const [a, b] = [...touchPointers.values()];
+        const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const rect = hostEl.getBoundingClientRect();
+        if (!pinchStart) pinchStart = { distance, z: view().z };
+        const z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pinchStart.z * (distance / pinchStart.distance)));
+        const k = z / view().z;
+        if (k !== 1) {
+          setView((v) => {
+            const cx = mid.x - rect.left;
+            const cy = mid.y - rect.top;
+            return { z, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k };
+          });
+        }
+        return;
+      }
       if (!moved && Math.hypot(ev.clientX - start.sx, ev.clientY - start.sy) > 3) moved = true;
       setView((v) => ({
         ...v,
@@ -246,7 +275,9 @@ export default function AgentGraph(props: AgentGraphProps) {
         y: start.y + (ev.clientY - start.sy),
       }));
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      touchPointers.delete(ev.pointerId);
+      if (touchPointers.size < 2) pinchStart = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -296,7 +327,7 @@ export default function AgentGraph(props: AgentGraphProps) {
     };
     const hovered = () => hoveredHandle() === n.h.handle;
     const armed = () => props.stopArmed === n.h.handle;
-    const showStop = () => !!row() && stoppable(row()!.h) && (hovered() || armed());
+    const showStop = () => !!row() && stoppable(row()!.h) && (hovered() || armed() || coarsePointer);
     const hasChildren = () =>
       (props.counts.get(n.h.handle)?.total ?? 0) > 0 || props.collapsed.has(n.h.handle);
 
@@ -446,7 +477,7 @@ export default function AgentGraph(props: AgentGraphProps) {
             disabled={view().z <= ZOOM_MIN + 0.01}
             title="Zoom out"
             aria-label="Zoom out"
-            class="icon-btn h-5 w-5! min-w-5! rounded disabled:opacity-40"
+            class="icon-btn h-5 w-5! min-w-5! pointer-coarse:h-9! pointer-coarse:w-9! rounded disabled:opacity-40"
           >
             <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <path d="M5 12h14" />
@@ -457,7 +488,7 @@ export default function AgentGraph(props: AgentGraphProps) {
             onClick={fitView}
             title="Fit graph"
             aria-label="Fit graph"
-            class="tabular-nums text-micro w-9 text-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] transition-colors"
+            class="tabular-nums text-micro w-9 pointer-coarse:w-11 pointer-coarse:h-9 text-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] transition-colors"
           >
             {Math.round(view().z * 100)}%
           </button>
@@ -467,7 +498,7 @@ export default function AgentGraph(props: AgentGraphProps) {
             disabled={view().z >= ZOOM_MAX - 0.01}
             title="Zoom in"
             aria-label="Zoom in"
-            class="icon-btn h-5 w-5! min-w-5! rounded disabled:opacity-40"
+            class="icon-btn h-5 w-5! min-w-5! pointer-coarse:h-9! pointer-coarse:w-9! rounded disabled:opacity-40"
           >
             <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
@@ -476,8 +507,9 @@ export default function AgentGraph(props: AgentGraphProps) {
         </div>
 
         {/* The hint, bottom-left. */}
-        <div class="pointer-events-none absolute bottom-2.5 left-2.5 z-10 text-micro text-[color:var(--text-tertiary)]">
-          scroll to zoom · drag to pan · click a card to open
+        <div class="pointer-events-none absolute bottom-2.5 left-2.5 z-10 max-w-[calc(100%-7rem)] text-micro text-[color:var(--text-tertiary)]">
+          <span class="hidden sm:inline">scroll to zoom · drag to pan · click a card to open</span>
+          <span class="sm:hidden">drag to pan · pinch to zoom</span>
         </div>
 
         <svg class="absolute inset-0 h-full w-full touch-none select-none cursor-default" classList={{ 'cursor-grabbing': panning() }} onPointerDown={onBackgroundDown}>

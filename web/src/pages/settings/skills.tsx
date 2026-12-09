@@ -140,7 +140,7 @@ function SkillRow(props: {
       hidden={props.hidden}
       label={
         <span
-          class="font-mono text-meta"
+          class="font-mono text-meta [overflow-wrap:anywhere]"
           classList={{
             'text-[color:var(--text-primary)]': enabled(),
             'text-[color:var(--text-muted)]': !enabled(),

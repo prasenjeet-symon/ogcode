@@ -175,7 +175,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
     };
     return (
       <div
-        class="group relative h-7 pl-3 pr-1.5 flex items-center gap-2"
+        class="group relative h-7 pointer-coarse:h-9 pl-3 pr-1.5 flex items-center gap-2"
         classList={{ 'tree-row-selected': isSel(), 'hover:bg-[color:var(--bg-elevated)]': !isSel() }}
       >
         <button
@@ -202,7 +202,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
         <button
           type="button"
           onClick={() => (p.f.staged ? git.unstage(p.f.path) : git.stage(p.f.path))}
-          class="hover-reveal shrink-0 w-6 h-6 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] opacity-0 group-hover:opacity-100 focus:opacity-100"
+          class="hover-reveal shrink-0 w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] opacity-0 group-hover:opacity-100 focus:opacity-100"
           title={p.f.staged ? 'Unstage' : 'Stage'}
           aria-label={`${p.f.staged ? 'Unstage' : 'Stage'} ${p.f.path}`}
         >
@@ -313,7 +313,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
               }
             }}
             rows={2}
-            class="w-full text-meta rounded-md bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition resize-none px-2 py-1.5"
+            class="w-full text-meta pointer-coarse:text-[16px] rounded-md bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition resize-none px-2 py-1.5"
           />
           <Show when={git.error()}>
             <p class="text-micro text-[color:var(--danger)] px-0.5">{git.error()}</p>
@@ -322,7 +322,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
             type="button"
             onClick={() => git.commit()}
             disabled={!canCommit()}
-            class="h-7 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2"
+            class="h-7 pointer-coarse:h-9 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2"
           >
             <Show when={git.busy()} fallback={
               <>

@@ -79,7 +79,7 @@ func (s *Server) routes() http.Handler {
 		r.Post("/voice/speech", s.handleVoiceSpeech)
 
 		// Which navigation panels this project has folded. Stored in the
-		// project DB, unlike the machine-wide theme above.
+		// project DB, like the per-project theme above.
 		r.Get("/ui/nav", s.handleGetNavState)
 		r.Post("/ui/nav", s.handleSetNavState)
 
@@ -129,6 +129,9 @@ func (s *Server) routes() http.Handler {
 		r.Get("/preview/services", s.handlePreviewServices)
 		r.Post("/preview/ports", s.handlePublishPreviewPort)
 		r.Delete("/preview/ports/{port}", s.handleUnpublishPreviewPort)
+		// The workspace public/ listing behind the Artifacts page's Files
+		// category: every asset the agent left for the user to open or save.
+		r.Get("/public/files", s.handleListPublicFiles)
 
 		r.Get("/skills", s.handleListSkills)
 		r.Post("/skills/{name}", s.handleSetSkillEnabled)

@@ -838,7 +838,7 @@ export const SessionProvider: ParentComponent = (props) => {
     if (!session) {
       session = current?.id === id
         ? current
-        : { id, projectId: '', directory: server.directory(), title: 'Loading...', createdAt: Date.now(), updatedAt: Date.now() };
+        : { id, directory: server.directory(), title: 'Loading...', createdAt: Date.now(), updatedAt: Date.now() };
     }
     // Switching sessions: restore the destination's cached transcript and
     // reset per-session UI state BEFORE the active session flips, so the
@@ -1459,6 +1459,32 @@ export const SessionProvider: ParentComponent = (props) => {
     const last = server.lastEvent();
     if (!last) return;
 
+    // A finished turn's continuity writes landed (turn.remembered): each
+    // writer stamped its half on the turn's last assistant message and
+    // republished it as message.updated, which the refresh below picks up —
+    // except when that frame was lost, so re-read the newest page here too.
+    // The payload names which records landed; the stamps themselves arrive
+    // with the messages.
+    if (last.type === 'turn.remembered') {
+      const evtSessionId = last.properties?.sessionId;
+      if (evtSessionId && evtSessionId === sess.id) {
+        if (sseRefreshDebounce) clearTimeout(sseRefreshDebounce);
+        const targetSessionId = sess.id;
+        sseRefreshDebounce = setTimeout(async () => {
+          if (activeSession()?.id !== targetSessionId) return;
+          try {
+            const page = await fetchNewest(targetSessionId);
+            if (!page) return;
+            applyNewestPage(page);
+            lastSSEUpdate = Date.now();
+          } catch (e) {
+            console.error('turn.remembered refresh failed:', e);
+          }
+        }, 150);
+      }
+      return;
+    }
+
     // The next turn is waiting on the previous turn's summary, or has stopped
     // waiting. loop.done clears it too, in case the "done" frame was lost.
     if (last.type === 'loop.summary_wait') {
@@ -1577,6 +1603,37 @@ export const SessionProvider: ParentComponent = (props) => {
         }
       }
       return;
+    }
+
+    // A continuity re-publication carries continuityLanded (both landed
+    // halves) on the message itself. If the other writer's frame was lost,
+    // this is the only copy — merge it straight into the held message so
+    // the footer pills appear without waiting on the refetch below (which
+    // still runs: the stored stamps are the durable record).
+    if (last.type === 'message.updated') {
+      const p = last.properties as any;
+      const landed = p?.continuityLanded as { summarizedAt?: number; memoryAt?: number } | undefined;
+      const mid = p?.id as string | undefined;
+      if (landed && mid && (landed.memoryAt || landed.summarizedAt)) {
+        setMessagesRaw((prev) => {
+          const at = prev.findIndex((m) => m.info.id === mid);
+          if (at < 0) return prev;
+          const cur = prev[at];
+          const next = [...prev];
+          next[at] = {
+            ...cur,
+            info: {
+              ...cur.info,
+              continuity: {
+                summarizedAt: landed.summarizedAt ?? cur.info.continuity?.summarizedAt,
+                memoryAt: landed.memoryAt ?? cur.info.continuity?.memoryAt,
+              },
+              continuityLanded: landed,
+            },
+          };
+          return next;
+        });
+      }
     }
 
     if (last.type !== 'message.updated' && last.type !== 'message.part.updated' && last.type !== 'message.deleted') return;

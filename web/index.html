@@ -24,6 +24,18 @@
         root.style.colorScheme = mode;
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', light ? '#f8f8fa' : '#09090b');
+        // The saved accent, mirrored by the bundle whenever it applies one,
+        // so a custom accent paints on the first frame instead of flashing
+        // the stylesheet's default orange. Only the known custom properties
+        // are read back, and every value must look like a colour literal.
+        try {
+          var vars = JSON.parse(localStorage.getItem('ogcode-accent-vars') || '{}');
+          var colour = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9\s.,%]+\))$/;
+          ['--accent', '--accent-hover', '--accent-soft', '--on-primary', '--glow', '--tint', '--accent-ink-dark', '--accent-ink-light'].forEach(function (name) {
+            var v = vars[name];
+            if (typeof v === 'string' && colour.test(v)) root.style.setProperty(name, v);
+          });
+        } catch (e) { /* no mirrored accent — the stylesheet default stands */ }
       } catch (e) { /* leave the default dark theme in place */ }
     })();
   </script>

@@ -109,6 +109,10 @@
    and padding here would have to be cancelled with a negative margin, which
    lifts the box over the header where it swallows clicks meant for the tabs. */
 .ah-scroll {
+  /* min-width: 0 — this box is a flex child (.ah-body), and without it the
+     53-column grid's intrinsic width wins: the card itself overflowed its
+     container at narrow widths instead of the grid scrolling inside it. */
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -208,6 +212,25 @@
   line-height: 1.4;
   white-space: nowrap;
   box-shadow: var(--shadow-md);
+}
+
+/* Narrow screens: shrink the cells so more of the year is visible before
+   scrolling (compact card at 320 shows ~26 weeks instead of ~20). The
+   tooltip geometry derives from --ah-cell/--ah-step, so it tracks. */
+@media (max-width: 420px) {
+  .ah-card {
+    --ah-cell: 9px;
+    --ah-gap: 2px;
+    padding: 12px 12px 9px;
+  }
+  .ah-card.is-compact {
+    --ah-cell: 7px;
+    --ah-gap: 2px;
+    padding: 10px 11px 8px;
+  }
+  .ah-tab {
+    min-height: 2rem;
+  }
 }
 
 /* ── Legend ───────────────────────────────────────────────────────── */

@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
+import { useTheme } from '../context/theme';
 import type { IntentStep } from '../api/client';
 
 // The forward-looking plan the agent is working through, shown in the session
@@ -9,7 +10,8 @@ import type { IntentStep } from '../api/client';
 // the agent's current heading are visible before the turn is over. The agent
 // writes it with the update_intent tool, the server clears it at the start of
 // each turn and pushes intent.changed, so the pill always reflects this turn's
-// live plan.
+// live plan. With compact turns on, each turn's spine already carries the plan,
+// so the pill stays hidden — one plan, shown once.
 
 function PillIcon(props: { done: boolean }) {
   return (
@@ -75,6 +77,7 @@ const matchTitle = (names: string[] | undefined, n: number, kind: string) =>
 
 export default function IntentPill() {
   const session = useSession();
+  const theme = useTheme();
   const [open, setOpen] = createSignal(false);
   const [pos, setPos] = createSignal<{ top: number; right: number; phone: boolean } | null>(null);
   let triggerRef: HTMLButtonElement | undefined;
@@ -140,10 +143,16 @@ export default function IntentPill() {
     setOpen(false);
   });
 
+  // Turning compact mode on hides the pill; close an open popover with it
+  // rather than leave a panel floating over a trigger that no longer exists.
+  createEffect(() => {
+    if (theme.compactTurns()) setOpen(false);
+  });
+
   const countLabel = createMemo(() => `${doneCount()}/${total()}`);
 
   return (
-    <Show when={total() > 0}>
+    <Show when={!theme.compactTurns() && total() > 0}>
       <div class="relative shrink-0">
         <button
           ref={triggerRef}
@@ -153,7 +162,7 @@ export default function IntentPill() {
           aria-expanded={open()}
           aria-label={`Agent plan: ${heading()}`}
           title="The agent's current plan — click to see every step"
-          class="intent-pill"
+          class="intent-pill pointer-coarse:min-h-11"
           classList={{ 'is-done': allDone(), 'is-open': open() }}
         >
           <PillIcon done={allDone()} />
@@ -169,8 +178,9 @@ export default function IntentPill() {
             <div class="fixed inset-0 z-[210]" onClick={() => setOpen(false)} />
             <div
               role="dialog"
-              aria-label="Agent plan"
-              class="intent-pop fixed z-[211]"
+              aria-modal="true"
+              aria-labelledby="intent-pop-title"
+              class="intent-pop fixed z-[211] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain"
               classList={{ 'is-phone': pos()?.phone ?? false }}
               style={{
                 top: `${pos()?.top ?? 0}px`,
@@ -178,7 +188,7 @@ export default function IntentPill() {
               }}
             >
               <div class="pop-hd">
-                <span class="pop-t">Current plan</span>
+                <span class="pop-t" id="intent-pop-title">Current plan</span>
                 <span class="pop-c">{countLabel()}</span>
               </div>
               <For each={steps()}>

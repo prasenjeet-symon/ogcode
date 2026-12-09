@@ -321,7 +321,7 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
         type={isAgentNavTool() ? undefined : 'button'}
         aria-expanded={isAgentNavTool() ? undefined : expanded()}
         onClick={isAgentNavTool() ? undefined : () => setExpanded(!expanded())}
-        class={`flex items-center gap-2 w-full text-left text-meta h-7 px-2 rounded-md border
+        class={`flex items-center gap-2 w-full text-left text-meta h-7 pointer-coarse:h-10 px-2 rounded-md border
                transition-colors ${rowClass()}`}
       >
         {/* The chevron promises a disclosure. A housekeeping row has none, so
@@ -380,7 +380,8 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
           </Show>
         </div>
         <span
-          class={`shrink-0 font-medium ${status() === 'running' ? 'sweep-text' : 'text-[color:var(--text-secondary)]'}`}
+          class={`min-w-0 truncate font-medium ${status() === 'running' ? 'sweep-text' : 'text-[color:var(--text-secondary)]'}`}
+          title={title()}
         >
           {title()}
         </span>
@@ -717,7 +718,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
             type="button"
             onClick={(e) => { e.stopPropagation(); setWrap(!wrap()); }}
             title={wrap() ? 'Disable word wrap' : 'Enable word wrap'}
-            class={`h-6 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
+            class={`h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
               ${wrap()
                 ? 'text-[color:var(--accent-ink)] bg-[color:var(--accent-soft)] hover:bg-[color:var(--accent-soft)]'
                 : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
@@ -732,7 +733,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
             type="button"
             onClick={handleCopy}
             title="Copy"
-            class={`h-6 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
+            class={`h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
               ${copied()
                 ? 'text-emerald-300 bg-emerald-500/10'
                 : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
@@ -758,7 +759,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
               onClick={(e) => { e.stopPropagation(); setExpanded(!expanded()); }}
               title={expanded() ? 'Collapse block' : 'Expand block'}
               aria-label={expanded() ? 'Collapse block' : 'Expand block'}
-              class="h-6 px-1.5 rounded text-micro font-medium transition flex items-center gap-1 text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]"
+              class="h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1 text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d={expanded() ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6'} />
@@ -797,7 +798,7 @@ function ImagePartDisplay(props: { data: ImagePartData }) {
         <img
           src={src()}
           alt={name()}
-          class={`object-contain bg-black/20 ${expanded() ? 'max-h-[500px] w-auto' : 'h-24 w-auto max-w-full'}`}
+          class={`object-contain bg-black/20 ${expanded() ? 'max-h-[500px] w-auto max-w-full' : 'h-24 w-auto max-w-full'}`}
         />
       </button>
     </div>
@@ -821,7 +822,7 @@ function ReasoningPartDisplay(props: { data: ReasoningPartData }) {
         disabled={!hasText()}
         aria-expanded={hasText() ? expanded() : undefined}
         onClick={() => hasText() && setExpanded(!expanded())}
-        class="reasoning-toggle flex items-center gap-1.5 text-meta h-7 px-2 rounded-md transition-colors"
+        class="reasoning-toggle flex items-center gap-1.5 text-meta h-7 pointer-coarse:h-10 px-2 rounded-md transition-colors"
       >
         <Show when={hasText()}>
           <svg
@@ -1028,7 +1029,7 @@ function UserBubble(props: { msg: MessageWithParts }) {
           <button
             type="button"
             onClick={() => { setExpanded(!expanded()); requestAnimationFrame(checkOverflow); }}
-            class="text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] mt-1 mr-1 transition-colors"
+            class="text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] mt-1 mr-1 inline-flex items-center pointer-coarse:min-h-10 transition-colors"
           >
             {expanded() ? 'Show less' : 'Show more'}
           </button>
@@ -1187,7 +1188,7 @@ export function AssistantMessage(props: { msg: MessageWithParts; compact?: boole
         </div>
 
         <Show when={props.msg.info.error}>
-          <div class="mt-2 text-meta text-red-300 bg-red-950/30 border border-red-800/40 rounded-md px-3 py-2">
+          <div class="mt-2 text-meta text-red-300 bg-red-950/30 border border-red-800/40 rounded-md px-3 py-2 break-words">
             <span class="font-medium">Error:</span> {props.msg.info.error}
           </div>
         </Show>
@@ -1226,7 +1227,8 @@ export function AssistantMessage(props: { msg: MessageWithParts; compact?: boole
 }
 
 // The turn's closing row: the latency reading, the skills and MCP servers the
-// turn reached for, the copy action and the time it landed. Shared by the
+// turn reached for, the continuity pills (memory written, summary generated),
+// the copy action and the time it landed. Shared by the
 // ordinary assistant message and by the compact turn, where it must stay at the
 // very bottom — below the changed-files footer.
 export function TurnFooter(props: { msg: MessageWithParts }) {
@@ -1254,6 +1256,19 @@ export function TurnFooter(props: { msg: MessageWithParts }) {
   const mcpServersUsed = () => props.msg.info.mcpServers ?? [];
   const skillTitle = () => `Skills loaded: ${skillsUsed().join(', ')}`;
   const mcpTitle = () => `MCP servers called: ${mcpServersUsed().join(', ')}`;
+  // What the turn's background continuity writers left on disk, stamped by
+  // each writer as it landed (MessageInfo.continuity). Absent on turns
+  // written before the stamps existed and — per half — until that writer
+  // lands, so each pill appears the moment its record does and stays.
+  const continuity = () => props.msg.info.continuity;
+  // continuityLanded rides only on a writer's message.updated frame and
+  // carries both halves: whichever frame survives a burst drop teaches the
+  // footer both landings.
+  const landed = () => props.msg.info.continuityLanded;
+  const memoryStamp = () => continuity()?.memoryAt ?? landed()?.memoryAt ?? 0;
+  const summaryStamp = () => continuity()?.summarizedAt ?? landed()?.summarizedAt ?? 0;
+  const memoryTitle = () => `Turn memory written ${formatTime(memoryStamp())}`;
+  const summaryTitle = () => `Turn summary generated ${formatTime(summaryStamp())}`;
 
   // Most assistant turns in a long run are a single tool call with no prose.
   // Reserving the hover action bar under those added ~28px of dead space per
@@ -1297,7 +1312,7 @@ export function TurnFooter(props: { msg: MessageWithParts }) {
             </span>
           )}
         </Show>
-        <Show when={skillsUsed().length > 0 || mcpServersUsed().length > 0}>
+        <Show when={skillsUsed().length > 0 || mcpServersUsed().length > 0 || memoryStamp() > 0 || summaryStamp() > 0}>
           <span class="turn-usage ml-2">
             <Show when={skillsUsed().length > 0}>
               <span class="tu-chip tu-skills" title={skillTitle()}>
@@ -1315,6 +1330,24 @@ export function TurnFooter(props: { msg: MessageWithParts }) {
                 </svg>
                 <span class="tu-kind">MCP</span>
                 <span class="tu-names">{mcpServersUsed().join(', ')}</span>
+              </span>
+            </Show>
+            <Show when={memoryStamp() > 0}>
+              <span class="tu-chip tu-memory" title={memoryTitle()}>
+                <svg class="tu-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3-.512v14.25A8.987 8.987 0 0018 18a8.966 8.966 0 00-6-2.292m0-14.25v14.25" />
+                </svg>
+                <span class="tu-kind">memory</span>
+                <span class="tu-names">written</span>
+              </span>
+            </Show>
+            <Show when={summaryStamp() > 0}>
+              <span class="tu-chip tu-summary" title={summaryTitle()}>
+                <svg class="tu-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75v-.008zm0 2.25h.008v.008H6.75v-.008zm0 2.25h.008v.008H6.75v-.008z" />
+                </svg>
+                <span class="tu-kind">summary</span>
+                <span class="tu-names">generated</span>
               </span>
             </Show>
           </span>
@@ -1411,13 +1444,13 @@ function ResumeBanner(props: { interruption: Interruption }) {
         <div class="min-w-0 flex-1">
           <div class="font-medium">{INTERRUPT_LABEL[props.interruption.reason] || 'The turn was interrupted'}</div>
           <Show when={props.interruption.detail}>
-            <div class="mt-0.5 text-amber-200/70">{props.interruption.detail}</div>
+            <div class="mt-0.5 text-amber-200/70 break-words">{props.interruption.detail}</div>
           </Show>
           <Show when={props.interruption.resumable}>
             <div class="mt-2 flex items-center gap-2">
               <button
                 type="button"
-                class="px-2 py-1 rounded border border-amber-600/50 bg-amber-900/30 hover:bg-amber-900/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                class="px-2 py-1 pointer-coarse:min-h-10 pointer-coarse:px-3 inline-flex items-center rounded border border-amber-600/50 bg-amber-900/30 hover:bg-amber-900/50 disabled:opacity-50 disabled:cursor-not-allowed"
                 disabled={busy()}
                 onClick={onResume}
               >

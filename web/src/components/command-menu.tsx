@@ -87,8 +87,7 @@ export default function CommandMenu(props: {
 
       {/* Palette — slides down from top with spring bounce */}
       <div
-        class="fixed left-1/2 top-[18vh] z-[201] w-[min(560px,92vw)] -translate-x-1/2
-               rounded-[9px] border overflow-hidden animate-pop-in"
+        class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] z-[201] sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[18vh] sm:pb-0 sm:w-[min(560px,92vw)] sm:-translate-x-1/2 max-h-[92dvh] flex flex-col rounded-t-[9px] sm:rounded-[9px] border overflow-hidden animate-pop-in"
         style={{
           background: 'var(--bg-overlay)',
           'border-color': 'var(--border-default)',
@@ -109,14 +108,14 @@ export default function CommandMenu(props: {
             placeholder={props.placeholder || 'Type a command…'}
             autocomplete="off"
             spellcheck={false}
-            class="flex-1 bg-transparent outline-none text-[14px] placeholder:text-[color:var(--text-muted)]"
+            class="flex-1 min-w-0 bg-transparent outline-none text-[14px] pointer-coarse:text-base placeholder:text-[color:var(--text-muted)]"
             style={{ color: 'var(--text-primary)' }}
           />
-          <kbd class="text-[10px] px-1.5 py-0.5 rounded border font-mono" style={{ color: 'var(--text-muted)', 'border-color': 'var(--border-default)' }}>esc</kbd>
+          <kbd class="hidden sm:block text-[10px] px-1.5 py-0.5 rounded border font-mono shrink-0" style={{ color: 'var(--text-muted)', 'border-color': 'var(--border-default)' }}>esc</kbd>
         </div>
 
         {/* Results */}
-        <div class="max-h-[46vh] overflow-y-auto py-1.5">
+        <div class="min-h-0 overflow-y-auto py-1.5 sm:max-h-[46vh]">
           <For each={filtered()}>
             {(it, i) => (
               <button
@@ -124,7 +123,7 @@ export default function CommandMenu(props: {
                 disabled={it.disabled}
                 onMouseEnter={() => setActive(i())}
                 onClick={() => run(it)}
-                class="w-full flex items-center gap-2.5 px-3 mx-1 h-9 rounded-lg text-left transition-all var(--spring-sm) disabled:opacity-40 disabled:cursor-not-allowed"
+                class="w-full flex items-center gap-2.5 px-3 mx-1 min-h-9 pointer-coarse:min-h-11 rounded-lg text-left transition-all var(--spring-sm) disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   width: 'calc(100% - 8px)',
                   background: active() === i() && !it.disabled ? 'var(--bg-hover)' : 'transparent',
@@ -150,7 +149,7 @@ export default function CommandMenu(props: {
         </div>
 
         {/* Footer hint */}
-        <div class="flex items-center gap-3 px-3 h-8 border-t text-[10px]" style={{ 'border-color': 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+        <div class="flex items-center gap-3 px-3 min-h-8 py-1 border-t text-[10px] pointer-coarse:hidden" style={{ 'border-color': 'var(--border-subtle)', color: 'var(--text-muted)' }}>
           <span class="flex items-center gap-1"><kbd class="font-mono">↑↓</kbd> navigate</span>
           <span class="flex items-center gap-1"><kbd class="font-mono">↵</kbd> select</span>
           <span class="flex items-center gap-1"><kbd class="font-mono">esc</kbd> close</span>

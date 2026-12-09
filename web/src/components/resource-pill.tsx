@@ -76,13 +76,23 @@ export default function ResourcePill() {
     <Show when={latest()}>
       {(sample) => (
         <div
-          class="group relative flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible"
+          class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+          tabIndex={0}
+          role="button"
+          aria-haspopup="dialog"
+          aria-expanded={showBreakdown()}
+          aria-label="Server resource usage"
           onClick={() => { if (isCoarse()) setPinned((v) => !v); }}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
+          onFocus={() => setHovered(true)}
+          onBlur={() => { setHovered(false); setPinned(false); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPinned((v) => !v); }
+          }}
         >
           <svg
-            class="w-10 h-4 shrink-0 text-zinc-500"
+            class="w-10 h-4 shrink-0 text-zinc-500 hidden md:block"
             viewBox="0 0 100 24"
             preserveAspectRatio="none"
             aria-hidden="true"
@@ -105,7 +115,7 @@ export default function ResourcePill() {
           </span>
           {/* Hover/tap breakdown */}
           <div
-            class="absolute top-full right-0 mt-1.5 w-64 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition"
+            class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
             classList={{
               'opacity-0 pointer-events-none': !showBreakdown(),
               'opacity-100 pointer-events-auto': showBreakdown(),

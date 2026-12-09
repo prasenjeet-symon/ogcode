@@ -60,7 +60,7 @@ export default function GeneralSettings() {
           helper="Sessions, themes and indexes are scoped to this folder."
           hidden={hide('Directory', 'folder workspace path')}
         >
-          <Value>{shortPath(server.directory())}</Value>
+          <span class="min-w-0 max-w-[11rem] sm:max-w-none"><Value>{shortPath(server.directory())}</Value></span>
           <Show when={server.directory()}>
             <CopyButton text={server.directory()!} label="" />
           </Show>
@@ -114,7 +114,7 @@ export default function GeneralSettings() {
         <For each={SHORTCUTS}>
           {(s) => (
             <Row label={s.action} hidden={hide(s.action, s.keys.join(' '), 'shortcut keyboard')}>
-              <span class="flex items-center gap-1">
+              <span class="flex items-center gap-1 flex-wrap justify-end">
                 <For each={s.keys}>
                   {(k, i) => (
                     <>
@@ -193,6 +193,7 @@ function ThemeGroup(props: { hide: Hide }) {
   const [draft, setDraft] = createSignal<string | null>(null);
   const [modeError, setModeError] = createSignal('');
   const [compactError, setCompactError] = createSignal('');
+  const [savingCompact, setSavingCompact] = createSignal(false);
 
   const selectMode = async (m: ThemeMode) => {
     if (themeCtx.mode() === m) return;
@@ -206,14 +207,23 @@ function ThemeGroup(props: { hide: Hide }) {
 
   const saveCompact = async (on: boolean) => {
     setCompactError('');
+    setSavingCompact(true);
     try {
       await themeCtx.setCompactTurns(on);
     } catch {
       setCompactError('Could not save the setting.');
+    } finally {
+      setSavingCompact(false);
     }
   };
 
   const isValidHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s) || /^#[0-9a-fA-F]{3}$/.test(s);
+  // The stored form and the colour input's language: expand "#abc" to
+  // "#aabbcc" so the swatch and the hex field can never disagree.
+  const canonicalHex = (s: string) => {
+    const v = s.trim().toLowerCase();
+    return /^#[0-9a-f]{3}$/.test(v) ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}` : v;
+  };
   const current = () => draft() ?? themeCtx.primaryColor();
 
   // Every save takes a ticket, and only the newest may touch the UI when it
@@ -225,13 +235,18 @@ function ThemeGroup(props: { hide: Hide }) {
   let colorTimer: number | undefined;
   onCleanup(() => clearTimeout(colorTimer));
 
-  const apply = async (hex: string) => {
-    setDraft(hex);
+  const apply = async (raw: string) => {
+    const hex = canonicalHex(raw);
+    clearTimeout(colorTimer);
     setError('');
     if (!isValidHex(hex)) {
+      // Nothing was saved, so nothing may pose as the current colour: the
+      // fields fall back to the colour actually applied.
+      setDraft(null);
       setError('Use a six-digit hex colour, for example #ff5e1f.');
       return;
     }
+    setDraft(hex);
     setSaving(true);
     const seq = ++applySeq;
     try {
@@ -241,6 +256,27 @@ function ThemeGroup(props: { hide: Hide }) {
       setSaving(false);
     } catch {
       if (seq !== applySeq) return;
+      // The save failed; showing the unsaved value as current would lie.
+      setDraft(null);
+      setError('Could not save the theme.');
+      setSaving(false);
+    }
+  };
+
+  // A debounced picker save that never landed must not overwrite a choice
+  // made after it (a preset click inside the debounce window), so every
+  // non-picker save cancels the pending timer; apply() above does that, and
+  // the ticket check here drops a save a newer choice already superseded.
+  const applyPicked = async (hex: string) => {
+    const seq = ++applySeq;
+    try {
+      await themeCtx.setPrimaryColor(hex);
+      if (seq !== applySeq) return;
+      setDraft(null);
+      setSaving(false);
+    } catch {
+      if (seq !== applySeq) return;
+      setDraft(null);
       setError('Could not save the theme.');
       setSaving(false);
     }
@@ -250,7 +286,8 @@ function ThemeGroup(props: { hide: Hide }) {
     setDraft(hex);
     setError('');
     clearTimeout(colorTimer);
-    colorTimer = window.setTimeout(() => apply(hex), 150);
+    setSaving(true);
+    colorTimer = window.setTimeout(() => { void applyPicked(hex); }, 150);
   };
 
   return (
@@ -261,6 +298,7 @@ function ThemeGroup(props: { hide: Hide }) {
       description="Choose a light, dark, or system-following interface. One colour drives the whole palette."
     >
       <Row
+        stackOnMobile
         label="Theme"
         helper="Follows your operating system, or pin light or dark. Saved for the whole machine."
         hidden={props.hide('Theme', 'light dark mode system appearance colour scheme')}
@@ -301,12 +339,13 @@ function ThemeGroup(props: { hide: Hide }) {
 
       <Row
         label="Compact turns"
-        helper="Collapse a turn's tool calls into one activity line. The plan, the answer, and the files it changed stay."
+        helper="Collapse a turn's tool calls into one activity line. The plan, the answer, and the files it changed stay; the header plan pill hides, since the plan is already in each turn."
         hidden={props.hide('Compact turns', 'compact turn transcript tool calls activity line collapse')}
       >
         <Switch
           checked={themeCtx.compactTurns()}
           onChange={saveCompact}
+          disabled={savingCompact()}
           label="Compact turns"
         />
         <Show when={compactError()}>
@@ -316,12 +355,12 @@ function ThemeGroup(props: { hide: Hide }) {
 
       <Row
         label="Accent colour"
-        helper="Pick a colour, type a hex value, or start from a preset."
+        helper="Pick a colour, type a hex value, or start from a preset. Saved for this project only."
         stacked
         hidden={props.hide('Accent colour', 'theme primary color palette hex')}
       >
         <div class="flex items-center gap-2 flex-wrap">
-          <label class="relative w-8 h-8 shrink-0 rounded-[3px] overflow-hidden border border-[color:var(--border-default)] cursor-pointer">
+          <label class="relative w-8 h-8 shrink-0 rounded-[3px] overflow-hidden border border-[color:var(--border-default)] cursor-pointer" style={{ background: current() }}>
             <input
               type="color"
               value={current()}
@@ -333,7 +372,7 @@ function ThemeGroup(props: { hide: Hide }) {
           <input
             type="text"
             value={current()}
-            onChange={(e) => apply(e.currentTarget.value.trim())}
+            onChange={(e) => apply(e.currentTarget.value)}
             disabled={saving()}
             placeholder={DEFAULTS.primaryColor}
             aria-label="Accent colour hex"
@@ -362,7 +401,6 @@ function ThemeGroup(props: { hide: Hide }) {
                 <button
                   type="button"
                   onClick={() => apply(p.hex)}
-                  disabled={saving()}
                   title={p.label}
                   aria-label={`Use ${p.label}`}
                   aria-pressed={active()}
@@ -558,15 +596,17 @@ function ModelPrefRow(props: {
 
   return (
     <Row
+      stackOnMobile
       label={props.label}
       helper={props.helper}
       hidden={props.hide(...props.keywords, selectedLabel())}
     >
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 min-w-0 max-sm:w-full">
         <Show when={saving()}>
           <Spinner class="w-4 h-4 text-[color:var(--text-muted)]" />
         </Show>
         <Select
+          grow
           value={selectedKey()}
           options={options()}
           ariaLabel={props.ariaLabel}
@@ -685,15 +725,17 @@ function ProviderConcurrencyGroup(props: { hide: Hide }) {
   return (
     <Group id="provider" title="Provider requests" icon={ICONS.provider}>
       <Row
+        stackOnMobile
         label="Concurrent provider requests"
         helper={`The most LLM requests ogcode sends at once. Every session, teammate and the background index share this budget. Defaults to ${defaultValue()}.`}
         hidden={props.hide(...PROVIDER_KEYWORDS)}
       >
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 min-w-0 max-sm:w-full">
           <Show when={saving()}>
             <Spinner class="w-4 h-4 text-[color:var(--text-muted)]" />
           </Show>
           <TextField
+            grow
             value={value()}
             onInput={setValue}
             onEnter={save}
@@ -738,6 +780,7 @@ function HotkeyRows(props: { hide: Hide }) {
     <For each={session.modelSlots()}>
       {(modelId, index) => (
         <Row
+          stackOnMobile
           label={
             <span class="flex items-center gap-1.5">
               <Kbd>Alt</Kbd>
@@ -748,6 +791,7 @@ function HotkeyRows(props: { hide: Hide }) {
           hidden={props.hide(`Alt ${index() + 1}`, 'hotkey model slot switch', nameOf(modelId))}
         >
           <Select
+            grow
             value={modelId || ''}
             options={options()}
             ariaLabel={`Model for Alt+${index() + 1}`}

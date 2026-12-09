@@ -149,10 +149,15 @@ export default function MessageList() {
     }
     // Compact mode: one row per turn, keyed by the turn's first message so a
     // streaming reply keeps the row (and the reading position) it already had.
+    // A display-only user message (mid-turn guidance, a board receipt) was
+    // delivered INTO the running turn, never sent as a new prompt, so it
+    // folds into the turn it landed in instead of splitting it in two.
     for (const msg of msgs) {
       const isUser = msg.info.role === 'user';
       const tail = list[list.length - 1];
-      if (isUser || !tail) {
+      if (isUser && msg.info.displayOnly && tail?.turn) {
+        tail.turn.push(msg);
+      } else if (isUser || !tail) {
         const row: Row = { key: msg.info.id, msg, user: isUser, turn: [msg] };
         list.push(row);
         byKey.set(row.key, row);
@@ -256,6 +261,12 @@ export default function MessageList() {
   let userN = 0;
   let otherSum = 0;
   let otherN = 0;
+  // Which bucket each measured key was counted in. A row can change kind
+  // without changing its key — toggling compact mode turns a folded turn
+  // (keyed by its user message, "other" bucket) back into a plain user row
+  // ("user" bucket) — and record() must move the height between buckets
+  // rather than apply the delta twice and drift both sums on every toggle.
+  const heightKind = new Map<string, boolean>();
   const estimate = (user: boolean) => {
     if (user && userN) return userSum / userN;
     if (!user && otherN) return otherSum / otherN;
@@ -265,14 +276,21 @@ export default function MessageList() {
   // Record a row's measured height; reports whether the layout changed.
   const record = (key: string, user: boolean, h: number) => {
     const prev = heights.get(key);
-    if (prev !== undefined && Math.abs(prev - h) < 0.5) return false;
-    if (user) {
-      userSum += h - (prev ?? 0);
-      if (prev === undefined) userN++;
+    const prevKind = heightKind.get(key);
+    if (prev !== undefined && prevKind === user && Math.abs(prev - h) < 0.5) return false;
+    const bucket = (isUser: boolean, delta: number, countDelta: number) => {
+      if (isUser) { userSum += delta; userN += countDelta; }
+      else { otherSum += delta; otherN += countDelta; }
+    };
+    if (prev !== undefined && prevKind !== undefined && prevKind !== user) {
+      // The row migrated buckets: take its old height out of the old bucket in
+      // full, then count the new height in the new one.
+      bucket(prevKind, -prev, -1);
+      bucket(user, h, 1);
     } else {
-      otherSum += h - (prev ?? 0);
-      if (prev === undefined) otherN++;
+      bucket(user, h - (prev ?? 0), prev === undefined ? 1 : 0);
     }
+    heightKind.set(key, user);
     heights.set(key, h);
     return true;
   };
@@ -605,6 +623,7 @@ export default function MessageList() {
       const cached = id ? heightsBySession.get(id) : undefined;
       if (cached) {
         heights.clear();
+        heightKind.clear();
         for (const [k, v] of cached.heights) heights.set(k, v);
         userSum = cached.userSum;
         userN = cached.userN;
@@ -612,6 +631,7 @@ export default function MessageList() {
         otherN = cached.otherN;
       } else {
         heights.clear();
+        heightKind.clear();
         userSum = userN = otherSum = otherN = 0;
       }
       setHeightsVersion((v) => v + 1);
@@ -762,7 +782,7 @@ export default function MessageList() {
           el.addEventListener('scroll', onScrollEvt, { passive: true });
           el.addEventListener('wheel', onWheel, { passive: true });
         }}
-        class="chat-scroll flex-1 overflow-y-auto"
+        class="chat-scroll flex-1 min-w-0 overflow-y-auto"
       >
         {/* Spacing is rhythmic rather than uniform (see .chat-flow): a wide gap
             opens before each new user prompt, a medium one under it, and the
@@ -783,7 +803,7 @@ export default function MessageList() {
                 <Logo class="w-6 h-6 text-[color:var(--accent-ink)]" />
               </div>
               <p class="text-ui font-medium text-[color:var(--text-primary)] mb-1">Ready when you are</p>
-              <p class="text-meta text-[color:var(--text-tertiary)]">Describe a task, ask a question, or paste an error.</p>
+              <p class="text-meta text-[color:var(--text-tertiary)] break-words">Describe a task, ask a question, or paste an error.</p>
               <div class="w-full max-w-[640px] mt-8">
                 <ActivityHeatmap compact />
               </div>
@@ -901,7 +921,7 @@ export default function MessageList() {
                     </div>
                     <button
                       type="button"
-                      class="shrink-0 opacity-60 hover:opacity-100"
+                      class="shrink-0 opacity-60 hover:opacity-100 inline-flex items-center justify-center pointer-coarse:min-w-11 pointer-coarse:min-h-11"
                       aria-label="Dismiss"
                       onClick={() => session.dismissLoopError()}
                     >

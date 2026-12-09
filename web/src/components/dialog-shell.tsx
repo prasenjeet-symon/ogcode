@@ -150,7 +150,7 @@ export function DialogHeader(props: {
             <button
               type="button"
               onClick={close()}
-              class="icon-btn -mr-1.5 -mt-0.5 shrink-0"
+              class="icon-btn -mr-1.5 -mt-0.5 shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               title="Close (Esc)"
               aria-label="Close"
             >
@@ -170,7 +170,7 @@ export function DialogHeader(props: {
  *  own sections carry it. */
 export function DialogBody(props: { flush?: boolean; class?: string; children: JSX.Element }) {
   return (
-    <div class={`dlg-body ${props.flush ? 'dlg-body--flush' : ''} ${props.class ?? ''}`}>
+    <div class={`dlg-body overflow-x-auto ${props.flush ? 'dlg-body--flush' : ''} ${props.class ?? ''}`}>
       {props.children}
     </div>
   );
@@ -201,7 +201,7 @@ export function DialogFooter(props: {
 /** A title-bar tab strip, one option per DialogTab. */
 export function DialogTabs(props: { label: string; children: JSX.Element }) {
   return (
-    <div class="dlg-tabs" role="tablist" aria-label={props.label}>
+    <div class="dlg-tabs max-w-full overflow-x-auto whitespace-nowrap" role="tablist" aria-label={props.label}>
       {props.children}
     </div>
   );

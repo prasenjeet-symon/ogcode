@@ -49,15 +49,15 @@ export default function ModelSwitchPopup() {
   return (
     <Show when={popup()}>
       <Portal>
-        <div class="fixed inset-0 z-[300] flex items-start justify-center pointer-events-none">
+        <div class="fixed inset-0 z-[300] flex items-start justify-center px-2 pt-[env(safe-area-inset-top)] pointer-events-none">
           <div
-            class="mt-24 animate-switch-popup"
+            class="mt-24 animate-switch-popup min-w-0 max-w-full"
           >
             <div
               class="flex items-center gap-3 px-4 py-2.5 rounded-xl
                      backdrop-blur-xl border border-[color:var(--border-strong)]
                      shadow-[0_8px_32px_rgba(0,0,0,0.45),0_0_20px_var(--glow)]
-                     min-w-[220px]"
+                     min-w-0 sm:min-w-[220px] max-w-full"
               style={{ 'background-color': 'color-mix(in srgb, var(--bg-elevated) 88%, transparent)' }}
             >
               {/* Slot number badge */}
@@ -79,10 +79,10 @@ export default function ModelSwitchPopup() {
                 }`}
               />
               {/* Model name */}
-              <span class="text-[13.5px] font-medium text-[color:var(--text-primary)] truncate max-w-[280px]">
+              <span class="flex-1 min-w-0 text-[13.5px] font-medium text-[color:var(--text-primary)] truncate">
                 {modelInfo()?.name || popup()?.modelId || 'Unknown model'}
               </span>
-              <span class="text-[10.5px] text-[color:var(--text-tertiary)] uppercase tracking-wider font-mono shrink-0 ml-auto">
+              <span class="hidden min-[360px]:block text-[10.5px] text-[color:var(--text-tertiary)] uppercase tracking-wider font-mono shrink-0 ml-auto">
                 active
               </span>
             </div>

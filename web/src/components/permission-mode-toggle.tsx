@@ -12,7 +12,7 @@ export default function PermissionModeToggle() {
   const mode = () => session.permissionMode();
 
   const pill = (active: boolean) =>
-    `inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-meta font-medium transition-all ${
+    `inline-flex h-[26px] pointer-coarse:h-10 shrink-0 items-center gap-1.5 rounded-md px-2 text-meta font-medium transition-all ${
       active
         ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] shadow-sm'
         : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)]'
@@ -20,7 +20,7 @@ export default function PermissionModeToggle() {
 
   return (
     <div
-      class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-base)] p-[3px]"
+      class="inline-flex h-8 pointer-coarse:h-12 shrink-0 items-center gap-0.5 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-base)] p-[3px]"
       role="group"
       aria-label="Command approval mode"
     >

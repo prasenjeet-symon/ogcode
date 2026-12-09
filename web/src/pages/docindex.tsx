@@ -43,7 +43,9 @@ function findNode(nodes: TreeNode[], id: string): TreeNode | null {
   return null;
 }
 
-/** Whether the viewport is phone-width; reactive, unlike reading innerWidth once. */
+/** Whether the viewport is phone-width; reactive, unlike reading innerWidth once.
+ *  The panes stack below 768; at 768–1023 both panes show but the tree is
+ *  clamped so the viewer keeps at least half the width (see effectiveWidth). */
 function createNarrow() {
   const mq = window.matchMedia('(max-width: 767px)');
   const [narrow, setNarrow] = createSignal(mq.matches);
@@ -51,6 +53,16 @@ function createNarrow() {
   mq.addEventListener('change', onChange);
   onCleanup(() => mq.removeEventListener('change', onChange));
   return narrow;
+}
+
+/** Below lg (1024): the tablet band where both panes show side by side. */
+function createBelowLg() {
+  const mq = window.matchMedia('(max-width: 1023px)');
+  const [below, setBelow] = createSignal(mq.matches);
+  const onChange = () => setBelow(mq.matches);
+  mq.addEventListener('change', onChange);
+  onCleanup(() => mq.removeEventListener('change', onChange));
+  return below;
 }
 
 const Spinner = (props: { class?: string }) => (
@@ -64,6 +76,7 @@ export default function DocIndexPage() {
   const docIndex = useDocIndex();
   const git = createGitChanges(() => server.directory() || undefined);
   const narrow = createNarrow();
+  const belowLg = createBelowLg();
 
   const [showRunDialog, setShowRunDialog] = createSignal(false);
   const [isRebuild, setIsRebuild] = createSignal(false);
@@ -309,7 +322,9 @@ export default function DocIndexPage() {
   let dragStartW = 340;
 
   const onDragMove = (e: PointerEvent) => {
-    setTreeWidth(Math.min(MAX_TREE, Math.max(MIN_TREE, dragStartW + (e.clientX - dragStartX))));
+    const vw = window.innerWidth;
+    const cap = vw < 1024 ? Math.max(MIN_TREE, Math.floor(vw / 2)) : MAX_TREE;
+    setTreeWidth(Math.min(cap, Math.max(MIN_TREE, dragStartW + (e.clientX - dragStartX))));
   };
   const onDragEnd = () => {
     window.removeEventListener('pointermove', onDragMove);
@@ -355,6 +370,17 @@ export default function DocIndexPage() {
 
   const showLeft = () => !narrow() || mobilePane() === 'tree';
   const showRight = () => !narrow() || mobilePane() === 'file';
+
+  // The tree width in force: the saved/dragged width, clamped to the viewport
+  // so it can never take more than half of a tablet-width window (at 768 a
+  // saved 640px tree left the viewer a 120px sliver). On lg+ the saved width
+  // stands as-is; the drag handler writes the same clamp.
+  const effectiveWidth = () => {
+    const w = treeWidth();
+    if (narrow() || !belowLg()) return w;
+    const vw = window.innerWidth;
+    return Math.min(w, Math.max(MIN_TREE, Math.floor(vw / 2)));
+  };
 
   // ---- modal actions ----------------------------------------------------
 
@@ -531,7 +557,7 @@ export default function DocIndexPage() {
           onClose={() => setRunMenuOpen(false)}
           label="Index actions"
           role="menu"
-          class="w-[300px] p-1.5"
+          class="w-[300px] max-w-[calc(100vw-1rem)] p-1.5"
         >
           <button type="button" role="menuitem" data-pop-item class="pop-item" onClick={() => openRunDialog(false)}>
             <span class="mt-0.5 w-6 h-6 rounded-md shrink-0 flex items-center justify-center bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]">
@@ -579,7 +605,7 @@ export default function DocIndexPage() {
           <Show when={docIndex.loading() && docIndex.files().length === 0}>
             <div
               class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/40"
-              style={{ width: narrow() ? '100%' : `${treeWidth()}px` }}
+              style={{ width: narrow() ? '100%' : `${effectiveWidth()}px` }}
               aria-busy="true"
               aria-label="Scanning workspace"
             >
@@ -631,7 +657,7 @@ export default function DocIndexPage() {
             <Show when={showLeft()}>
               <div
                 class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/40 min-w-0"
-                style={{ width: narrow() ? '100%' : `${treeWidth()}px` }}
+                style={{ width: narrow() ? '100%' : `${effectiveWidth()}px` }}
               >
                 <Show when={!showChanges()} fallback={
                   <ChangesPanel
@@ -667,7 +693,7 @@ export default function DocIndexPage() {
                         aria-label="Filter files"
                         spellcheck={false}
                         autocomplete="off"
-                        class="peer h-7 w-full pl-7 pr-7 rounded-md text-meta bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
+                        class="peer h-7 w-full pl-7 pr-7 rounded-md text-meta pointer-coarse:text-[16px] bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
                       />
                       <Show when={search()} fallback={
                         <span class="hidden md:block absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none peer-focus:opacity-0 transition-opacity">
@@ -677,7 +703,7 @@ export default function DocIndexPage() {
                         <button
                           type="button"
                           onClick={() => { setSearch(''); filterInput?.focus(); }}
-                          class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)]"
+                          class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 pointer-coarse:w-7 pointer-coarse:h-7 rounded flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)]"
                           aria-label="Clear filter"
                         >
                           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">

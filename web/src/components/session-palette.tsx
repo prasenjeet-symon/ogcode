@@ -405,8 +405,7 @@ export default function SessionPalette() {
 
       {/* Palette — slides down from the top with the same spring bounce */}
       <div
-        class="fixed left-1/2 top-[18vh] z-[201] w-[min(620px,92vw)] -translate-x-1/2
-               rounded-[9px] border overflow-hidden animate-pop-in"
+        class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] z-[201] sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[18vh] sm:pb-0 sm:w-[min(620px,92vw)] sm:-translate-x-1/2 max-h-[92dvh] flex flex-col rounded-t-[9px] sm:rounded-[9px] border overflow-hidden animate-pop-in"
         style={{
           background: 'var(--bg-overlay)',
           'border-color': 'var(--border-default)',
@@ -433,16 +432,16 @@ export default function SessionPalette() {
             aria-label="Search sessions"
             autocomplete="off"
             spellcheck={false}
-            class="flex-1 bg-transparent outline-none text-[14px] placeholder:text-[color:var(--text-muted)]"
+            class="flex-1 min-w-0 bg-transparent outline-none text-[14px] pointer-coarse:text-base placeholder:text-[color:var(--text-muted)]"
             style={{ color: 'var(--text-primary)' }}
           />
-          <kbd class="text-[10px] px-1.5 py-0.5 rounded border font-mono" style={{ color: 'var(--text-muted)', 'border-color': 'var(--border-default)' }}>
+          <kbd class="hidden sm:block text-[10px] px-1.5 py-0.5 rounded border font-mono shrink-0" style={{ color: 'var(--text-muted)', 'border-color': 'var(--border-default)' }}>
             esc
           </kbd>
         </div>
 
         {/* Results */}
-        <div ref={listRef} class="max-h-[52vh] overflow-y-auto py-1.5" role="listbox" aria-label="Sessions">
+        <div ref={listRef} class="min-h-0 overflow-y-auto py-1.5 sm:max-h-[52vh]" role="listbox" aria-label="Sessions">
           <For each={rows()}>
             {(row, i) => {
               if (row.kind === 'heading') {
@@ -473,7 +472,7 @@ export default function SessionPalette() {
                     aria-selected={active() === i() ? "true" : "false"}
                     onMouseEnter={() => setActive(i())}
                     onClick={() => runRow(row)}
-                    class="w-full flex items-center gap-2.5 px-3 mx-1 h-9 rounded-lg text-left transition-all"
+                    class="w-full flex items-center gap-2.5 px-3 mx-1 min-h-9 pointer-coarse:min-h-11 rounded-lg text-left transition-all"
                     style={{
                       width: 'calc(100% - 8px)',
                       background: active() === i() ? 'var(--bg-hover)' : 'transparent',
@@ -484,7 +483,7 @@ export default function SessionPalette() {
                       <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
                     </svg>
                     <span class="flex-1 truncate text-[13px]">New session</span>
-                    <span class="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-muted)' }}>⌘⇧N</span>
+                    <span class="hidden sm:block text-[11px] font-mono shrink-0" style={{ color: 'var(--text-muted)' }}>⌘⇧N</span>
                   </button>
                 );
               }
@@ -500,7 +499,7 @@ export default function SessionPalette() {
                   aria-selected={active() === i() ? "true" : "false"}
                   onMouseEnter={() => setActive(i())}
                   onClick={() => runRow(row)}
-                  class="w-full flex flex-col gap-0.5 px-3 py-1.5 mx-1 rounded-lg text-left transition-all"
+                  class="w-full flex flex-col gap-0.5 px-3 py-1.5 pointer-coarse:py-2.5 mx-1 rounded-lg text-left transition-all"
                   style={{
                     width: 'calc(100% - 8px)',
                     background: active() === i() ? 'var(--bg-hover)' : 'transparent',
@@ -571,7 +570,7 @@ export default function SessionPalette() {
 
         {/* Footer hint */}
         <div
-          class="flex items-center gap-3 px-3 h-8 border-t text-[10px]"
+          class="flex items-center gap-3 px-3 min-h-8 py-1 border-t text-[10px] pointer-coarse:hidden"
           style={{ 'border-color': 'var(--border-subtle)', color: 'var(--text-muted)' }}
         >
           <span class="flex items-center gap-1"><kbd class="font-mono">↑↓</kbd> navigate</span>

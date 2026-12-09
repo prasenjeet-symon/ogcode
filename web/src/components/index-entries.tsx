@@ -32,7 +32,7 @@ export default function IndexEntries(props: {
                 when={labelsOf(entry).length > 0}
                 fallback={<span class="italic text-[color:var(--text-muted)]">(no labels)</span>}
               >
-                <span class="min-w-0 break-words">{labelsOf(entry).join(' · ')}</span>
+                <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{labelsOf(entry).join(' · ')}</span>
               </Show>
             </div>
           )}

@@ -538,7 +538,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
         (!document.documentElement?.dataset?.theme && window.matchMedia?.('(prefers-color-scheme: light)').matches);
       const htmlScheme = htmlIsLight ? 'light' : 'dark';
       const htmlFg = htmlIsLight ? '#1a1a1e' : '#ededef';
-      const htmlLink = htmlIsLight ? '#0b57d0' : '#ffb38a';
+      const htmlLink = htmlIsLight ? '#0b57d0' : (getComputedStyle(document.documentElement).getPropertyValue('--link').trim() || '#ffb38a');
       const htmlBorder = htmlIsLight ? '#d5d5da' : '#2a2a30';
       const htmlThBg = htmlIsLight ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.05)';
       const frameDoc = `<!DOCTYPE html><html style="color-scheme:${htmlScheme};"><head><meta charset="utf-8"><style>

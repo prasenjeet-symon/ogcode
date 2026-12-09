@@ -1,6 +1,7 @@
 package server
 
 import (
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,6 +36,16 @@ func (s *Server) servePublic(r chiRouter) {
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+		// ?download=1 forces a save instead of an inline render: the
+		// Artifacts page adds it for types a tab cannot render (archives,
+		// executables, fonts), whose sniffed type would otherwise be
+		// ignored by the browser and the file previewed as garbage — or,
+		// for a renderable type the user still wants saved, opened not
+		// downloaded. HEAD ignores the disposition like any header.
+		if r.URL.Query().Has("download") {
+			name := filepath.Base(r.URL.Path)
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		}
 		fileServer.ServeHTTP(w, r)
 	})
 	r.Get("/public", secured.ServeHTTP)

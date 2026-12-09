@@ -33,7 +33,7 @@ export default function DesktopNotificationBanner() {
   return (
     <Show when={visible()}>
       <div
-        class="notif-banner fixed flex items-center gap-2.5 pl-3 pr-2 py-2 rounded-[7px] border"
+        class="notif-banner fixed flex flex-wrap items-center gap-x-2.5 gap-y-2 pl-3 pr-2 py-2 rounded-[7px] border"
         style={{ background: 'var(--bg-overlay)', 'border-color': 'color-mix(in srgb, var(--accent) 30%, transparent)', 'box-shadow': 'var(--shadow-lg)' }}
       >
         <span class="w-5 h-5 rounded-md flex items-center justify-center shrink-0" style={{ background: 'var(--accent-soft)', color: 'var(--accent-ink)' }}>
@@ -49,7 +49,7 @@ export default function DesktopNotificationBanner() {
         <button
           type="button"
           onClick={() => desktop.requestPermission()}
-          class="px-2.5 py-1 rounded-md text-[12px] font-medium shrink-0 transition-colors bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)]"
+          class="px-2.5 py-1 pointer-coarse:px-3.5 pointer-coarse:py-2.5 rounded-md text-[12px] font-medium shrink-0 transition-colors bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
           title="Enable desktop notifications"
         >
           Enable
@@ -58,7 +58,7 @@ export default function DesktopNotificationBanner() {
         <button
           type="button"
           onClick={onDismiss}
-          class="w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-[color:var(--bg-hover)]"
+          class="w-6 h-6 pointer-coarse:h-11 pointer-coarse:w-11 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-[color:var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
           style={{ color: 'var(--text-muted)' }}
           title="Dismiss"
         >

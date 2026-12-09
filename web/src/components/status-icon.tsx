@@ -49,7 +49,7 @@ export default function StatusIcon(props: { status: string; size?: number; class
         <path
           d="M4.6 8.3 l2.1 2.1 l4.7 -4.8"
           fill="none"
-          stroke="#fff"
+          stroke="var(--on-primary)"
           stroke-width="1.6"
           stroke-linecap="round"
           stroke-linejoin="round"
@@ -61,7 +61,7 @@ export default function StatusIcon(props: { status: string; size?: number; class
         <circle cx="8" cy="8" r="7" fill={c()} />
         <path
           d="M5.6 5.6 l4.8 4.8 M10.4 5.6 l-4.8 4.8"
-          stroke="#fff"
+          stroke="var(--on-primary)"
           stroke-width="1.6"
           stroke-linecap="round"
         />

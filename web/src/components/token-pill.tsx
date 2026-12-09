@@ -205,10 +205,20 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
   return (
     <Show when={hasData()}>
       <div
-        class="group relative flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible"
+        class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+        tabIndex={0}
+        role="button"
+        aria-haspopup="dialog"
+        aria-expanded={showBreakdown()}
+        aria-label="Session token usage"
         onClick={() => { if (isCoarse()) setPinned((v) => !v); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onFocus={() => setHovered(true)}
+        onBlur={() => { setHovered(false); setPinned(false); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPinned((v) => !v); }
+        }}
       >
         <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-6a2 2 0 012-2h2a2 2 0 012 2v6m-6 0h6m-9 0h12M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
@@ -218,13 +228,16 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
         </span>
         <span class="text-micro text-zinc-500 hidden sm:inline">tokens</span>
         <Show when={billed() > 0}>
-          <span class="text-micro text-zinc-600" aria-hidden="true">·</span>
-          <span class="text-micro font-medium text-zinc-300 tabular-nums">{formatUSD(billed())}</span>
+          {/* The charge is the first thing dropped at phone widths: at 320
+              the header pills together would squeeze the title out. The
+              breakdown popover still carries the full cost breakdown. */}
+          <span class="text-micro text-zinc-600 hidden min-[400px]:inline" aria-hidden="true">·</span>
+          <span class="text-micro font-medium text-zinc-300 tabular-nums hidden min-[400px]:inline">{formatUSD(billed())}</span>
         </Show>
 
         {/* Hover/tap breakdown */}
         <div
-          class="absolute top-full right-0 mt-1.5 w-64 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
+          class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
           classList={{
             'opacity-0 pointer-events-none': !showBreakdown(),
             'opacity-100 pointer-events-auto': showBreakdown(),

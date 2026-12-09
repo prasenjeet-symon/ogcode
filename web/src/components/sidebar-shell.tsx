@@ -35,7 +35,7 @@ export default function SidebarShell(props: SidebarShellProps) {
   );
   onMount(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
-    const onChange = () => setDesktop(mq.matches);
+    const onChange = () => { setDesktop(mq.matches); if (mq.matches) closeDrawer(); };
     onChange();
     mq.addEventListener('change', onChange);
     onCleanup(() => mq.removeEventListener('change', onChange));
@@ -81,8 +81,9 @@ export default function SidebarShell(props: SidebarShellProps) {
             real viewport, sits under the drawer (z 59 < 60), and its tap
             closes the drawer. */}
         <Show when={isOpen()}>
-          <div
-            class="sidebar-drawer-scrim is-active"
+          <button
+            type="button"
+            class="sidebar-drawer-scrim is-active block w-full border-0 p-0"
             onClick={closeDrawer}
             aria-label="Close navigation"
           />
@@ -118,7 +119,7 @@ export function DrawerToggle(props: { drawer: 'sessions'; label?: string }) {
     <button
       type="button"
       onClick={() => openDrawer(props.drawer)}
-      class="lg:hidden shrink-0 flex items-center justify-center h-8 w-8 -ml-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] transition-colors"
+      class="lg:hidden shrink-0 flex items-center justify-center h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 -ml-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
       aria-label={props.label ?? 'Open navigation'}
       title={props.label ?? 'Open navigation'}
     >

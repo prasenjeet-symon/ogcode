@@ -104,7 +104,7 @@ export default function CodeViewer(props: CodeViewerProps) {
         <pre class="sticky left-0 z-10 shrink-0 select-none text-right px-3 py-3 text-[color:var(--text-muted)] bg-[color:var(--bg-base)] border-r border-[color:var(--border-subtle)]">
           {gutter()}
         </pre>
-        <pre class="px-4 py-3">
+        <pre class="px-4 py-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
           <code class="hljs" innerHTML={html()} />
         </pre>
       </div>

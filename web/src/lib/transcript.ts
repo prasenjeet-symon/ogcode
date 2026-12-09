@@ -20,6 +20,13 @@ export function shallowEqualMessage(a: MessageWithParts, b: MessageWithParts): b
   if (a.info.id !== b.info.id) return false;
   if (a.info.finish !== b.info.finish) return false;
   if (a.info.error !== b.info.error) return false;
+  // Continuity stamps land after the turn ends (memory / summary writers),
+  // long after finish/error settled: without these the merge keeps the old
+  // row and the footer pills never appear until a full reload.
+  if (a.info.continuity?.memoryAt !== b.info.continuity?.memoryAt) return false;
+  if (a.info.continuity?.summarizedAt !== b.info.continuity?.summarizedAt) return false;
+  if (a.info.continuityLanded?.memoryAt !== b.info.continuityLanded?.memoryAt) return false;
+  if (a.info.continuityLanded?.summarizedAt !== b.info.continuityLanded?.summarizedAt) return false;
   const ap = a.parts || [];
   const bp = b.parts || [];
   if (ap.length !== bp.length) return false;

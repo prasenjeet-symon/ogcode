@@ -44,22 +44,28 @@ export default function Popover(props: PopoverProps) {
     const below = vh - r.bottom - GAP - MARGIN;
     const above = r.top - GAP - MARGIN;
     const up = below < 240 && above > below;
+    const heightCap = Math.max(80, vh - 2 * MARGIN);
     const style: JSX.CSSProperties = {};
     if (up) {
       style.bottom = `${vh - r.top + GAP}px`;
-      style['max-height'] = `${Math.max(120, above)}px`;
+      style['max-height'] = `${Math.min(Math.max(120, above), heightCap)}px`;
     } else {
       style.top = `${r.bottom + GAP}px`;
-      style['max-height'] = `${Math.max(120, below)}px`;
+      style['max-height'] = `${Math.min(Math.max(120, below), heightCap)}px`;
     }
+    // A panel anchored near the opposite edge must still be able to reach a
+    // usable width at 320px: cap how far toward the far edge it may sit so
+    // max-width never collapses to a sliver wider than the margin alone.
+    const minPanelW = Math.min(260, Math.max(0, vw - 2 * MARGIN));
+    const farthest = Math.max(MARGIN, vw - minPanelW - MARGIN);
     if ((props.align ?? 'end') === 'start') {
-      const left = Math.max(MARGIN, r.left);
+      const left = Math.min(Math.max(MARGIN, r.left), farthest);
       style.left = `${left}px`;
-      style['max-width'] = `${vw - left - MARGIN}px`;
+      style['max-width'] = `${Math.max(0, vw - left - MARGIN)}px`;
     } else {
-      const right = Math.max(MARGIN, vw - r.right);
+      const right = Math.min(Math.max(MARGIN, vw - r.right), farthest);
       style.right = `${right}px`;
-      style['max-width'] = `${vw - right - MARGIN}px`;
+      style['max-width'] = `${Math.max(0, vw - right - MARGIN)}px`;
     }
     setPlace({ style, side: up ? 'top' : 'bottom' });
   };

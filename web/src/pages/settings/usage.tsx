@@ -612,8 +612,8 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
                 return (
                   <div
                     class="absolute top-0 z-10 -translate-x-1/2 pointer-events-none rounded-md border border-[color:var(--border-default)]
-                           bg-[color:var(--bg-overlay)] shadow-lg px-2.5 py-2 min-w-[11rem]"
-                    style={{ left: `calc(3rem + (100% - 3rem) * ${left() / 100})` }}
+                           bg-[color:var(--bg-overlay)] shadow-lg px-2.5 py-2 min-w-[11rem] max-w-[calc(100vw-4rem)]"
+                    style={{ left: `min(calc(100% - 6rem), max(3rem, calc(3rem + (100% - 3rem) * ${left() / 100})))` }}
                   >
                     <div class="text-micro text-[color:var(--text-tertiary)] mb-1">{p().long}</div>
                     <ReadoutRow color={BILLED} value={formatUSD(p().billed, true)} label="Billed" />
@@ -629,10 +629,11 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
 
           {/* The same numbers without hovering. */}
           <details class="mt-3 group/tbl">
-            <summary class="text-micro text-[color:var(--text-tertiary)] cursor-pointer select-none hover:text-[color:var(--text-secondary)]">
+            <summary class="inline-flex items-center min-h-6 pointer-coarse:min-h-11 pointer-coarse:flex text-micro text-[color:var(--text-tertiary)] cursor-pointer select-none hover:text-[color:var(--text-secondary)]">
               Show as table
             </summary>
-            <table class="mt-2 w-full text-micro tabular-nums">
+            <div class="overflow-x-auto -mx-1 px-1">
+            <table class="mt-2 w-full min-w-[26rem] text-micro tabular-nums">
               <thead>
                 <tr class="text-left text-[color:var(--text-muted)]">
                   <th class="font-medium py-1">{built().weekly ? 'Week' : 'Day'}</th>
@@ -656,6 +657,7 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
                 </For>
               </tbody>
             </table>
+            </div>
           </details>
         </div>
       </Section>

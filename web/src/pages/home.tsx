@@ -99,7 +99,7 @@ function HomeContent() {
     <div class="flex h-dvh w-full">
       <SessionSidebar />
 
-      <main class="page-enter flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <main class="page-enter flex-1 flex flex-col min-w-0 overflow-hidden relative bg-[color:var(--bg-base)]">
         {/* Dot grid texture */}
         <div class="pointer-events-none absolute inset-0 bg-grid opacity-40" />
 
@@ -124,7 +124,7 @@ function HomeContent() {
               <button
                 type="button"
                 onClick={() => navigate('/settings', { state: { from: location.pathname } })}
-                class="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-200
+                class="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-200
                        border border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]
                        bg-[color:var(--bg-surface)]/50 transition-all var(--spring-sm)"
                 title="Settings"
@@ -140,10 +140,10 @@ function HomeContent() {
           <div class="relative flex flex-1 flex-col justify-center px-4 py-10 sm:px-6 sm:py-14">
             <section class="relative flex flex-col items-center text-center">
               <h1 class="animate-fade-in-up max-w-3xl text-[20px] sm:text-[26px] font-semibold tracking-tight
-                         leading-snug text-[color:var(--text-secondary)]"
+                         leading-snug break-words text-[color:var(--text-secondary)]"
                   style={{ 'animation-delay': '40ms' }}>
                 Hey OG coder, welcome to{' '}
-                <span class="bg-gradient-to-r from-[color:var(--accent)] via-[#ffb38a] to-[color:var(--accent)]
+                <span class="bg-gradient-to-r from-[color:var(--accent)] via-[color:var(--accent-ink)] to-[color:var(--accent)]
                              bg-clip-text text-transparent">
                   {server.directory() ? projectName(server.directory()) : 'ogcode'}
                 </span>
@@ -158,7 +158,7 @@ function HomeContent() {
           </div>
 
           {/* ── Prompt input ────────────────────────────────────── */}
-          <section class="relative flex flex-col items-center px-4 sm:px-6 pb-8">
+          <section class="relative flex flex-col items-center px-4 sm:px-6" style={{ 'padding-bottom': 'max(2rem, env(safe-area-inset-bottom))' }}>
             {/* Suggestion chips sit above the composer, so the input keeps the bottom edge. */}
             <div class="mb-4 flex flex-wrap items-center justify-center gap-2 animate-fade-in-up" style={{ 'animation-delay': '120ms' }}>
               <For each={SUGGESTIONS}>
@@ -169,7 +169,7 @@ function HomeContent() {
                       setText(s);
                       textareaRef?.focus();
                     }}
-                    class="h-8 px-3 rounded-full border border-[color:var(--border-subtle)]
+                    class="h-8 pointer-coarse:h-10 px-3 rounded-full border border-[color:var(--border-subtle)]
                            bg-[color:var(--bg-surface)]/60 hover:border-[color:var(--accent)]/40
                            hover:bg-[color:var(--accent-soft)] text-[12px] text-zinc-400 hover:text-[color:var(--accent-ink)]
                            transition-all var(--spring-sm) hover:scale-[1.02] active:scale-[0.98]"
@@ -192,7 +192,7 @@ function HomeContent() {
                   placeholder="Describe what you want to build…"
                   disabled={submitting()}
                   rows={2}
-                  class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[14px] text-zinc-100
+                  class="block w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[14px] pointer-coarse:text-[16px] text-zinc-100
                          placeholder-zinc-500 focus:outline-none disabled:opacity-60
                          min-h-[56px] max-h-[280px] leading-relaxed"
                 />
@@ -204,7 +204,7 @@ function HomeContent() {
                     type="submit"
                     disabled={!canSend()}
                     title={canSend() ? 'Send (Enter)' : 'Type a message'}
-                    class={`h-9 w-9 rounded-xl flex items-center justify-center transition-all shrink-0
+                    class={`h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 rounded-xl flex items-center justify-center transition-all shrink-0
                       ${canSend()
                         ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm hover:shadow-md hover:scale-[1.04] active:scale-[0.97]'
                         : 'bg-[color:var(--bg-elevated)] text-zinc-600 cursor-not-allowed'

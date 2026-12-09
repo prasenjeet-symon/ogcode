@@ -43,7 +43,7 @@ function ChatContent() {
         {/* Header. On phones the ambient resource sparkline is dropped and
             the remaining pills keep their compact labels; everything keeps
             the same order so muscle memory transfers. */}
-        <header class="h-11 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-2 sm:px-3.5 gap-2 backdrop-blur-md overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) color-mix(in srgb, var(--bg-surface) 82%, transparent)', 'z-index': 100, [ 'padding-top']: 'env(safe-area-inset-top)' }}>
+        <header class="min-h-11 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-2 sm:px-3.5 gap-2 backdrop-blur-md overflow-visible" style={{ background: 'linear-gradient(var(--tint), var(--tint)) color-mix(in srgb, var(--bg-surface) 82%, transparent)', 'z-index': 100, [ 'padding-top']: 'env(safe-area-inset-top)' }}>
           <DrawerToggle drawer="sessions" label="Open sessions" />
           <div class="flex items-baseline gap-2.5 min-w-0 flex-1">
             <h1 class="text-ui font-medium text-[color:var(--text-primary)] truncate">
@@ -55,7 +55,7 @@ function ChatContent() {
             <Show when={session.loading() || session.hasRunningTools()}>
               <span class="flex items-baseline gap-1.5 shrink-0">
                 <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse self-center" />
-                <span class="sweep-text text-micro font-medium">
+                <span class="sweep-text text-micro font-medium max-[419px]:hidden">
                   {session.waitingForSummary() ? 'summarizing last turn' : session.hasRunningTools() ? 'running tools' : 'generating'}
                   {session.turnStepCount() > 0 ? ` · step ${session.turnStepCount()}` : ''}
                 </span>

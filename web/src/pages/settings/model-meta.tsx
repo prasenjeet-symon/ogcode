@@ -297,7 +297,7 @@ export default function ModelMetaDialog(props: {
             type="checkbox"
             checked={form().images}
             onChange={(e) => patch({ images: e.currentTarget.checked })}
-            class="shrink-0 accent-[color:var(--accent)] cursor-pointer"
+            class="shrink-0 accent-[color:var(--accent)] cursor-pointer pointer-coarse:w-5 pointer-coarse:h-5"
           />
           Takes images
           <Show when={props.model.supportsImages && !form().images}>

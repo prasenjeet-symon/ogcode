@@ -1,4 +1,4 @@
-import { createSignal, createEffect, Show, For, on, onCleanup, onMount, untrack } from 'solid-js';
+import { createSignal, createEffect, createMemo, Show, For, on, onCleanup, onMount, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
 import { useServer } from '../context/server';
@@ -9,6 +9,15 @@ import PermissionPrompt from './permission-prompt';
 import PermissionModeToggle from './permission-mode-toggle';
 import { trackKeyboardInset } from '../lib/keyboard';
 import { prepareImageAttachment } from '../lib/images';
+import {
+  HISTORY_AT_BOTTOM,
+  caretOnFirstLine,
+  caretOnLastLine,
+  historyDown,
+  historyUp,
+  promptHistory,
+  type ComposerHistoryNav,
+} from '../lib/composer-history';
 
 // Largest file the picker accepts. This is a decode limit, not a send limit:
 // prepareImageAttachment downscales and re-encodes every attachment, so what
@@ -69,6 +78,22 @@ export default function PromptInput() {
   const drafts = new Map<string, Draft>();
   let draftSessionId = '';
 
+  // Shell-style prompt history (↑/↓), derived from this session's own
+  // transcript — see lib/composer-history.ts. Browsing position only: the
+  // entries themselves live in the transcript, so a sent prompt is newest
+  // the moment its optimistic bubble lands, and nothing here survives a
+  // session switch.
+  const [historyNav, setHistoryNav] = createSignal<ComposerHistoryNav>(HISTORY_AT_BOTTOM);
+  const historyEntries = createMemo(() => promptHistory(session.messages()));
+  const placeCaretAtEnd = () => {
+    // A recalled prompt lands whole; the caret goes to its end, where the
+    // next keystroke continues it (and where ↑ again can be pressed).
+    if (textareaRef) {
+      const end = textareaRef.value.length;
+      textareaRef.setSelectionRange(end, end);
+    }
+  };
+
   createEffect(() => {
     const id = session.activeSession()?.id ?? '';
     if (!id || id === draftSessionId) return;
@@ -91,6 +116,9 @@ export default function PromptInput() {
 
     // The badge is a transient confirmation for the session it was sent in,
     // never something the destination session should inherit.
+    // Browsing position is this session's too — never carry it into the
+    // session being entered, whose history is a different list.
+    setHistoryNav(HISTORY_AT_BOTTOM);
     setGuidanceSent(false);
     if (guidanceSentTimer) { clearTimeout(guidanceSentTimer); guidanceSentTimer = null; }
   });
@@ -279,6 +307,7 @@ export default function PromptInput() {
       // session while the guidance request was in flight, don't show the
       // "Guidance sent" badge on the destination session.
       if (accepted && session.activeSession()?.id === targetSessionId) {
+        setHistoryNav(HISTORY_AT_BOTTOM);
         setText('');
         if (textareaRef) textareaRef.style.height = '';
         setGuidanceSent(true);
@@ -286,10 +315,12 @@ export default function PromptInput() {
         guidanceSentTimer = setTimeout(() => setGuidanceSent(false), 2500);
       } else if (accepted) {
         // Session changed after guidance was accepted — still clear the input.
+        setHistoryNav(HISTORY_AT_BOTTOM);
         setText('');
         if (textareaRef) textareaRef.style.height = '';
       } else {
         // No running loop — fall back to a normal prompt
+        setHistoryNav(HISTORY_AT_BOTTOM);
         setText('');
         if (textareaRef) textareaRef.style.height = '';
         session.prompt(content);
@@ -310,6 +341,7 @@ export default function PromptInput() {
     // Clean up preview URLs
     images.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     setPendingImages([]);
+    setHistoryNav(HISTORY_AT_BOTTOM);
     setText('');
     if (textareaRef) textareaRef.style.height = '';
     session.prompt(content, apiImages);
@@ -319,6 +351,33 @@ export default function PromptInput() {
     if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       handleSubmit(e);
+      return;
+    }
+    // ↑/↓ browse this session's sent prompts, shell-style. Bare arrows only
+    // (a modifier keeps its own meaning), and only at the textarea's edge
+    // lines: inside a multiline draft the arrows move the caret between
+    // lines first, and history takes over on the first/last line.
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = e.target as HTMLTextAreaElement | null;
+    if (!el) return;
+    const value = el.value;
+    if (e.key === 'ArrowUp') {
+      if (!caretOnFirstLine(value, el.selectionStart ?? 0)) return;
+      const step = historyUp(historyNav(), historyEntries(), text());
+      if (!step) return;
+      e.preventDefault();
+      setHistoryNav(step.nav);
+      setText(step.text);
+      placeCaretAtEnd();
+    } else {
+      if (!caretOnLastLine(value, el.selectionEnd ?? 0)) return;
+      const step = historyDown(historyNav(), historyEntries());
+      if (!step) return;
+      e.preventDefault();
+      setHistoryNav(step.nav);
+      setText(step.text);
+      placeCaretAtEnd();
     }
   };
 
@@ -496,7 +555,7 @@ export default function PromptInput() {
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); removeImage(index()); }}
-                      class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80
+                      class="absolute top-0.5 right-0.5 w-5 h-5 pointer-coarse:w-8 pointer-coarse:h-8 rounded-full bg-black/60 hover:bg-black/80
                              flex items-center justify-center text-white/80 hover:text-white transition"
                       title="Remove image"
                     >
@@ -515,13 +574,13 @@ export default function PromptInput() {
 
           {/* Error message */}
           <Show when={imageError()}>
-            <div class="px-4 pt-2 text-micro text-amber-400/80">{imageError()}</div>
+            <div class="px-4 pt-2 text-micro text-amber-400/80 break-words">{imageError()}</div>
           </Show>
 
           {/* Guidance-in-flight indicator: queued until the loop picks the
               guidance up, then a brief "applied" before it clears. */}
           <Show when={session.guidanceStatus() !== 'idle'}>
-            <div class="px-4 pt-2 flex items-center gap-1.5 text-micro text-[color:var(--accent-ink)]">
+            <div class="px-4 pt-2 flex items-center gap-1.5 text-micro text-[color:var(--accent-ink)] break-words">
               <Show
                 when={session.guidanceStatus() === 'delivered'}
                 fallback={
@@ -571,7 +630,7 @@ export default function PromptInput() {
               aria-expanded={attachOpen()}
               title="Attach an image — or paste / drop one anywhere on the composer"
               aria-label="Attach image"
-              class="icon-btn h-8 min-w-8 transition-colors"
+              class="icon-btn h-8 min-w-8 pointer-coarse:h-11 pointer-coarse:min-w-11 transition-colors"
               classList={{ 'is-open': attachOpen() }}
             >
               <svg class="w-4 h-4 transition-transform" classList={{ 'rotate-45': attachOpen() }} fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -602,7 +661,7 @@ export default function PromptInput() {
 
             {/* Guidance-sent confirmation badge */}
             <Show when={guidanceSent()}>
-              <span class="text-micro font-medium text-[color:var(--accent-ink)] select-none animate-fade-in">
+              <span class="text-micro font-medium text-[color:var(--accent-ink)] select-none animate-fade-in min-w-0 break-words">
                 Guidance sent
               </span>
             </Show>
@@ -676,6 +735,9 @@ export default function PromptInput() {
             <div class="flex items-center gap-3.5 animate-fade-in">
               <span class="flex items-center gap-1"><kbd class="kbd">↵</kbd>send</span>
               <span class="flex items-center gap-1"><kbd class="kbd">⇧↵</kbd>newline</span>
+              <Show when={historyEntries().length > 0}>
+                <span class="flex items-center gap-1"><kbd class="kbd">↑↓</kbd>history</span>
+              </Show>
               <Show when={isRunning()}>
                 <span class="flex items-center gap-1"><kbd class="kbd">esc</kbd>stop</span>
               </Show>

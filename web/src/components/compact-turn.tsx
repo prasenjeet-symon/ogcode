@@ -20,6 +20,11 @@ import { editDiffTexts } from '../lib/edit-diff';
 // to-do list each turn was working to. update_intent replaces the whole plan on
 // every call; a step that disappears from a later revision was discarded, so it
 // stays in place, struck through, instead of vanishing from the record.
+//
+// Display-only user messages (mid-turn guidance, board receipts) belong to the
+// running turn, not to a new one: the loop folds them into the step they
+// steered, so compact mode keeps them inside the turn they landed in rather
+// than splitting it at an arbitrary point.
 
 type PlanStatus = 'pending' | 'active' | 'done' | 'dropped';
 
@@ -31,14 +36,26 @@ type PlanStep = {
   superseded: boolean;
 };
 
-type ChangedFile = {
-  path: string;
-  adds: number;
-  dels: number;
+type FileCall = {
   oldText: string;
   newText: string;
   mode: 'create' | 'edit' | 'overwrite';
   omitted: boolean;
+};
+
+type ChangedFile = {
+  path: string;
+  /** Every completed edit/write of this path, in order. An edit's before/after
+   *  is a fragment of the file, so calls cannot be merged into one honest
+   *  diff — each renders as its own, and the counts are their sum. */
+  calls: FileCall[];
+  adds: number;
+  dels: number;
+  /** True when at least one call's diff was too large to carry; the counts
+   *  then cover only the calls that could be diffed and say so. */
+  anyOmitted: boolean;
+  syntaxErr: number;
+  syntaxPre: boolean;
 };
 
 const normStatus = (raw: unknown): PlanStatus => {
@@ -72,8 +89,9 @@ function partsOf(msgs: MessageWithParts[], tool: string): ToolPartData[] {
 function formatDuration(ms: number): string {
   const sec = Math.max(0, ms) / 1000;
   if (sec < 60) return `${Math.floor(sec)}s`;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  let m = Math.floor(sec / 60);
+  let s = Math.round(sec % 60);
+  if (s === 60) { s = 0; m++; }
   return `${m}m ${s < 10 ? '0' : ''}${s}s`;
 }
 
@@ -112,20 +130,55 @@ export default function CompactTurn(props: {
   const assistants = () => (user() ? props.turn.slice(1) : props.turn);
   const lastAssistant = () => assistants()[assistants().length - 1];
 
+  // Mid-turn guidance and board receipts: user-role rows the loop delivered
+  // into this turn without starting a new one. They render under the prompt
+  // they steered, not as the head of a turn of their own.
+  const guidanceMsgs = () =>
+    assistants().filter((m) => m.info.role === 'user' && m.info.displayOnly);
+
+  // Prose belongs to the turn's answer, not to the narration between steps.
+  // A step that ended asking for tools ('tool_calls') only narrated its way to
+  // the next call; its text is interstitial and folds away. The answer is the
+  // last message that actually finished — gated on the finish reason, not on
+  // being last, because while the next step streams the previous step is
+  // briefly the tail and its narration would otherwise pose as the answer and
+  // then blink out when the new step's first part lands.
+  const proseCarrier = (): MessageWithParts | undefined => {
+    const list = assistants();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (m.info.error || m.info.interrupted) continue;
+      if (m.info.finish && m.info.finish !== 'tool_calls') return m;
+    }
+    return undefined;
+  };
+
   // The plan, rebuilt revision by revision. A later update_intent is a full
   // replacement: matching labels keep their place and take the new status,
   // unseen ones are appended, and anything the new revision omitted is kept as
-  // a struck-through record of what the agent discarded.
+  // a struck-through record of what the agent discarded. Only revisions the
+  // tool accepted count — a rejected list comes back as a completed result
+  // whose output says the plan was NOT updated, and replaying it would show
+  // phantom steps and strike through the real plan.
   const plan = createMemo<PlanStep[]>(() => {
     const out: PlanStep[] = [];
     const byKey = new Map<string, PlanStep>();
     for (const d of partsOf(assistants(), 'update_intent')) {
+      if (d.state?.status !== 'completed') continue;
+      // Accepted revisions say so (intentSet metadata, or the "Plan updated"
+      // echo); rejected ones say "The plan was NOT updated". Older parts
+      // carry neither signal \u2014 they predate the metadata \u2014 so absence of the
+      // rejection is accepted, presence of it is not.
+      const output = String(d.state?.output ?? '');
+      if (output.startsWith('The plan was NOT updated')) continue;
       const raw = (d.state?.input as any)?.steps;
-      if (!Array.isArray(raw) || raw.length === 0) continue;
+      if (!Array.isArray(raw)) continue;
       const seen = new Set<string>();
+      let labeled = 0;
       for (const s of raw) {
         const label = String(s?.step ?? '').trim();
         if (!label) continue;
+        labeled++;
         const key = stepKey(label);
         seen.add(key);
         const status = normStatus(s?.status);
@@ -139,6 +192,8 @@ export default function CompactTurn(props: {
           out.push(step);
         }
       }
+      // A revision carrying no readable steps supersedes nothing.
+      if (labeled === 0) continue;
       for (const s of out) {
         if (!seen.has(s.key)) {
           s.superseded = true;
@@ -149,24 +204,33 @@ export default function CompactTurn(props: {
     return out;
   });
 
-  const doneCount = () => plan().filter((s) => s.status === 'done').length;
-
   // The single line that stands in for every tool call: the newest call that is
   // still in flight, or a plain "Thinking" while the model writes the next one.
+  // Only the turn's last assistant message can hold a call in flight — the
+  // loop is sequential, so a pending/running part further back is a stale
+  // terminal write that history left behind, not work in progress.
   const activity = createMemo((): { verb: string; name: string; detail: string | null } => {
     if (!props.live) return { verb: 'Worked for', name: '', detail: null };
-    const calls = assistants()
-      .flatMap((m) => m.parts)
+    const last = lastAssistant();
+    const calls = (last?.parts ?? [])
       .map(toolData)
       .filter((d): d is ToolPartData => !!d);
     const pending = calls.filter((d) => d.state?.status === 'running' || d.state?.status === 'pending');
     const tail = pending[pending.length - 1];
     if (!tail) return { verb: 'Thinking', name: '', detail: null };
-    const preparing = tail.state?.status === 'pending' && pending.every((d) => d.state?.status === 'pending');
+    const preparing = pending.every((d) => d.state?.status === 'pending');
+    let name = tail.state?.title || tail.tool || 'tool';
+    const detail = summarizeInput(tail.tool, tail.state?.input);
+    // bash/grep/glob hand back their input as the title, so name and detail
+    // would print the command twice — the same dedup the tool rows apply.
+    if (detail) {
+      const stem = detail.replace(/…$/, '');
+      if (name === stem || name.startsWith(stem)) name = tail.tool;
+    }
     return {
       verb: preparing ? 'Preparing' : 'Running',
-      name: tail.state?.title || tail.tool || 'tool',
-      detail: summarizeInput(tail.tool, tail.state?.input),
+      name,
+      detail,
     };
   });
 
@@ -179,33 +243,49 @@ export default function CompactTurn(props: {
     const id = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(id));
   });
-  const startedAt = () => user()?.info.createdAt ?? props.turn[0]?.info.createdAt ?? 0;
+  const startedAt = () => {
+    const u = user();
+    if (u?.info.createdAt) return u.info.createdAt;
+    return props.turn[0]?.info.createdAt ?? 0;
+  };
   const endedAt = () => {
     let end = 0;
     for (const msg of props.turn) {
+      // The message stamps bound the turn even when a part's own stamps are
+      // missing (older transcripts), and the delivery stamp covers a turn
+      // that died before its last part was stamped at all.
+      if (msg.info.createdAt > end) end = msg.info.createdAt;
+      const dispatched = msg.info.delivery?.dispatchedAt;
+      if (dispatched && dispatched > end) end = dispatched;
       for (const part of msg.parts) {
         if (part.updatedAt > end) end = part.updatedAt;
+        else if (!part.updatedAt && part.createdAt > end) end = part.createdAt;
       }
     }
     return end || startedAt();
   };
   const clock = () => formatDuration((props.live ? now() : endedAt()) - startedAt());
 
-  // The files this turn wrote or edited, one row per path. A file changed more
-  // than once shows the turn's net change: the first text it replaced and the
-  // last text it left behind.
+  // The files this turn wrote or edited, one row per path. Only completed
+  // calls count: a failed, denied, cancelled or still-streaming edit changed
+  // nothing on disk, and presenting its intended hunks as changed lines would
+  // be a confident lie. Each completed call keeps its own before/after — an
+  // edit's texts are fragments of the file, so merging calls first-old →
+  // last-new fabricates a diff that never happened; the row sums their counts
+  // and renders each call's diff in turn, the way the ordinary rows do.
   const files = createMemo<ChangedFile[]>(() => {
     const byPath = new Map<string, ChangedFile>();
     for (const msg of assistants()) {
       for (const part of msg.parts) {
         const d = toolData(part);
         if (!d || (d.tool !== 'edit' && d.tool !== 'write')) continue;
+        if (d.state?.status !== 'completed') continue;
         const input = (d.state?.input && typeof d.state.input === 'object' ? d.state.input : {}) as Record<string, any>;
         const path = String(input.path ?? input.file_path ?? '').trim();
         if (!path) continue;
         let oldText = '';
         let newText = '';
-        let mode: ChangedFile['mode'] = 'edit';
+        let mode: FileCall['mode'] = 'edit';
         let omitted = false;
         if (d.tool === 'edit') {
           const texts = editDiffTexts(input);
@@ -219,15 +299,32 @@ export default function CompactTurn(props: {
           mode = created ? 'create' : 'overwrite';
           omitted = !!meta.diffOmitted;
         }
-        const stat = omitted ? { adds: 0, dels: 0 } : diffStat(oldText, newText);
+        const meta = d.state?.metadata || {};
+        const synErr = meta.syntaxOK === false ? Number(meta.syntaxErrors) || 0 : 0;
         const prev = byPath.get(path);
         if (prev) {
-          prev.adds += stat.adds;
-          prev.dels += stat.dels;
-          prev.newText = newText;
-          prev.omitted = prev.omitted && omitted;
+          prev.calls.push({ oldText, newText, mode, omitted });
+          if (!omitted) {
+            const stat = diffStat(oldText, newText);
+            prev.adds += stat.adds;
+            prev.dels += stat.dels;
+          }
+          prev.anyOmitted = prev.anyOmitted || omitted;
+          if (synErr) {
+            if (prev.syntaxErr === 0) prev.syntaxPre = !!meta.syntaxPreexisting;
+            prev.syntaxErr += synErr;
+          }
         } else {
-          byPath.set(path, { path, adds: stat.adds, dels: stat.dels, oldText, newText, mode, omitted });
+          const stat = omitted ? { adds: 0, dels: 0 } : diffStat(oldText, newText);
+          byPath.set(path, {
+            path,
+            calls: [{ oldText, newText, mode, omitted }],
+            adds: stat.adds,
+            dels: stat.dels,
+            anyOmitted: omitted,
+            syntaxErr: synErr,
+            syntaxPre: !!meta.syntaxPreexisting,
+          });
         }
       }
     }
@@ -240,14 +337,15 @@ export default function CompactTurn(props: {
   const [openPath, setOpenPath] = createSignal<string | null>(null);
   const baseName = (p: string) => p.split('/').pop() || p;
 
-  // Assistant messages worth rendering in compact form: the ones carrying a
-  // question the agent blocked on, a teammate pane, an image, an error or an
-  // interruption. Prose rides only on the turn's final message, so interstitial
-  // narration folds away with the tool calls.
+  // Assistant messages worth rendering in compact form: the one carrying the
+  // answer, plus any message holding a question the agent blocked on, a
+  // teammate pane, an image, an error or an interruption. Everything else —
+  // the tool steps and their interstitial narration — folds into the activity
+  // line above.
   const rendered = createMemo(() => {
-    const final = lastAssistant();
+    const carrier = proseCarrier();
     return assistants().filter((msg) => {
-      if (msg === final) return true;
+      if (msg === carrier) return true;
       if (msg.info.error || msg.info.interrupted) return true;
       return msg.parts.some((part) => {
         if (part.type === 'image' || part.type === 'agent') return true;
@@ -267,34 +365,48 @@ export default function CompactTurn(props: {
         )}
       </Show>
 
-      <div class="ct-head">
-        <div class="ct-activity">
-          <Show
-            when={props.live}
-            fallback={
-              <Show
-                when={plan().length > 0 && plan().every((s) => s.status === 'done' || s.status === 'dropped')}
-                fallback={<span class="ct-verb">{activity().verb}</span>}
-              >
-                <svg class="ct-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M5 12.5l4.2 4.2L19 6.8" />
-                </svg>
-                <span class="ct-verb">Worked for</span>
+      <For each={guidanceMsgs()}>
+        {(msg) => (
+          <div class="ct-user">
+            <UserMessage msg={msg} />
+          </div>
+        )}
+      </For>
+
+      {/* An orphan user row — a prompt history left unanswered, with no
+          assistant after it — has no work to head; "Worked for 0s" over an
+          empty turn would only confuse. The live tail still shows the head
+          while the first reply is on its way. */}
+      <Show when={assistants().length > 0 || props.live}>
+        <div class="ct-head">
+          <div class="ct-activity">
+            <Show
+              when={props.live}
+              fallback={
+                <Show
+                  when={plan().length > 0 && plan().every((s) => s.status === 'done' || s.status === 'dropped')}
+                  fallback={<span class="ct-verb">{activity().verb}</span>}
+                >
+                  <svg class="ct-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12.5l4.2 4.2L19 6.8" />
+                  </svg>
+                  <span class="ct-verb">Worked for</span>
+                </Show>
+              }
+            >
+              <span class="ct-pulse" aria-hidden="true" />
+              <span class={props.live ? 'ct-verb sweep-text' : 'ct-verb'}>{activity().verb}</span>
+              <Show when={activity().name}>
+                <span class="ct-name">{activity().name}</span>
               </Show>
-            }
-          >
-            <span class="ct-pulse" aria-hidden="true" />
-            <span class={props.live ? 'ct-verb sweep-text' : 'ct-verb'}>{activity().verb}</span>
-            <Show when={activity().name}>
-              <span class="ct-name">{activity().name}</span>
+              <Show when={activity().detail}>
+                <span class="ct-detail">{activity().detail}</span>
+              </Show>
             </Show>
-            <Show when={activity().detail}>
-              <span class="ct-detail">{activity().detail}</span>
-            </Show>
-          </Show>
+          </div>
+          <span class="ct-clock" classList={{ 'is-live': props.live }}>{clock()}</span>
         </div>
-        <span class="ct-clock" classList={{ 'is-live': props.live }}>{clock()}</span>
-      </div>
+      </Show>
 
       <Show when={plan().length > 0}>
         <ol class="ct-steps" aria-label="Turn plan">
@@ -311,7 +423,7 @@ export default function CompactTurn(props: {
 
       <For each={rendered()}>
         {(msg) => (
-          <AssistantMessage msg={msg} compact final={msg === lastAssistant()} />
+          <AssistantMessage msg={msg} compact final={msg === proseCarrier()} />
         )}
       </For>
 
@@ -327,8 +439,13 @@ export default function CompactTurn(props: {
               <path d="M14 3v5h5M6 3h9l4 4v14H6z" />
             </svg>
             <span class="ct-fname">{files().length === 1 ? baseName(files()[0].path) : `${files().length} files`}</span>
-            <span class="ct-adds">+{totalAdds()}</span>
-            <span class="ct-dels">−{totalDels()}</span>
+            {/* When a call's diff was too large to carry, the totals cover
+                only the diffable calls — printing them as the file's totals
+                would understate the change, so the counts step aside. */}
+            <Show when={!files().some((f) => f.anyOmitted)}>
+              <span class="ct-adds">+{totalAdds()}</span>
+              <span class="ct-dels">−{totalDels()}</span>
+            </Show>
             <svg class="ct-chev" classList={{ 'is-open': filesOpen() }} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />
             </svg>
@@ -350,15 +467,32 @@ export default function CompactTurn(props: {
                   >
                     <span class="ct-dot-add" aria-hidden="true" />
                     <span class="ct-fpath">{f.path}</span>
-                    <span class="ct-adds">+{f.adds}</span>
-                    <span class="ct-dels">−{f.dels}</span>
+                    <Show when={f.syntaxErr > 0}>
+                      <span
+                        class={f.syntaxPre ? 'ct-synpre' : 'ct-synbad'}
+                        title={f.syntaxPre
+                          ? 'The file already had syntax errors before this change'
+                          : 'This change left the file with syntax errors; the agent was told to fix them'}
+                      >
+                        {f.syntaxErr} syntax error{f.syntaxErr === 1 ? '' : 's'}
+                      </span>
+                    </Show>
+                    <Show when={!f.anyOmitted}>
+                      <span class="ct-adds">+{f.adds}</span>
+                      <span class="ct-dels">−{f.dels}</span>
+                    </Show>
                     <svg class="ct-chev" classList={{ 'is-open': openPath() === f.path }} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
                       <path d="M6 9l6 6 6-6" />
                     </svg>
                   </button>
                   <Show when={openPath() === f.path}>
                     <div class="ct-file-diff">
-                      <FileDiff oldText={f.oldText} newText={f.newText} mode={f.mode} omitted={f.omitted} />
+                      <For each={f.calls}>
+                        {(c) => <FileDiff oldText={c.oldText} newText={c.newText} mode={c.mode} omitted={c.omitted} />}
+                      </For>
+                      <Show when={f.anyOmitted}>
+                        <div class="ct-file-omitted">Some changes in this file were too large to diff.</div>
+                      </Show>
                     </div>
                   </Show>
                 </div>

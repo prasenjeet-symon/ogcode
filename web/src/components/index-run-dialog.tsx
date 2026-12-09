@@ -148,7 +148,7 @@ export default function IndexRunDialog(props: {
         tabindex={isSel() ? 0 : -1}
         data-model={p.model.id}
         onClick={() => docIndex.selectModel(p.model.id)}
-        class="group h-8 px-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer select-none outline-none transition-colors focus-visible:shadow-[inset_0_0_0_1px_var(--accent-ring)]"
+        class="group h-8 pointer-coarse:h-10 px-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer select-none outline-none transition-colors focus-visible:shadow-[inset_0_0_0_1px_var(--accent-ring)]"
         classList={{
           'bg-[color:var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-default)]': isSel(),
           'hover:bg-[color:var(--bg-elevated)]/70': !isSel(),
@@ -227,7 +227,7 @@ export default function IndexRunDialog(props: {
       />
 
       {/* ---- What this run will do ---- */}
-      <div class="shrink-0 px-6 py-5 border-b border-[color:var(--border-subtle)]">
+      <div class="shrink-0 px-4 sm:px-6 py-5 border-b border-[color:var(--border-subtle)]">
         <Show when={!plan.loading} fallback={
           <div class="flex flex-col gap-3" aria-busy="true" aria-label="Scanning the workspace">
             <div class="flex items-center justify-between">
@@ -321,10 +321,10 @@ export default function IndexRunDialog(props: {
 
       {/* ---- Model ---- */}
       <div class="flex-1 min-h-0 flex flex-col">
-        <div class="shrink-0 px-6 pt-4 pb-2 flex items-center gap-2">
+        <div class="shrink-0 px-4 sm:px-6 pt-4 pb-2 flex items-center gap-2">
           <h3 id="idx-run-model" class="text-[0.625rem] font-semibold uppercase tracking-[0.06em] text-[color:var(--text-muted)]">Model</h3>
           <div class="flex-1" />
-          <span class="text-[0.625rem] text-[color:var(--text-muted)] font-mono">in / out per 1M tokens</span>
+          <span class="hidden min-[420px]:inline text-[0.625rem] text-[color:var(--text-muted)] font-mono">in / out per 1M tokens</span>
         </div>
 
         <Show when={enabled().length > 7}>
@@ -340,7 +340,7 @@ export default function IndexRunDialog(props: {
                 onInput={(e) => setQuery(e.currentTarget.value)}
                 placeholder={`Filter ${enabled().length} models — just start typing`}
                 aria-label="Filter models"
-                class="h-8 w-full pl-7 pr-3 rounded-lg text-meta bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
+                class="h-8 w-full pl-7 pr-3 rounded-lg text-meta pointer-coarse:text-[16px] bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
               />
             </div>
           </div>

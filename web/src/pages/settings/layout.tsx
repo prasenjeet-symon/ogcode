@@ -207,23 +207,23 @@ export default function SettingsLayout(props: RouteSectionProps) {
         title={compact ? page.label : undefined}
         aria-label={compact ? page.label : undefined}
         class={compact
-          ? `w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150
+          ? `w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150
              ${active()
-               ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]'
+               ? 'bg-[color:var(--bg-hover)] text-[color:var(--text-primary)]'
                : 'text-[color:var(--text-label)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
              }`
-          : `flex items-center gap-2 md:w-full h-8 px-2.5 md:px-2 rounded-md text-left shrink-0
+          : `flex items-center gap-2 md:w-full h-8 pointer-coarse:h-11 px-2.5 rounded-lg text-left shrink-0
              transition-colors duration-150 whitespace-nowrap
              ${active()
-               ? 'bg-[color:var(--bg-elevated)]/70 text-[color:var(--text-primary)] font-medium'
-               : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]/50'
+               ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
+               : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
              }`}
       >
         {/* The accent marks the page you are on and nothing else, so the eye
             lands on it without a filled pill shouting. */}
         <svg
           class={`w-4 h-4 shrink-0 transition-colors duration-150
-            ${active() ? 'text-[color:var(--accent-ink)]' : 'text-[color:var(--text-muted)]'}`}
+            ${active() ? 'text-[color:var(--text-primary)]' : 'text-[color:var(--text-muted)]'}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"
         >
           <path stroke-linecap="round" stroke-linejoin="round" d={page.icon} />
@@ -256,7 +256,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
               type="button"
               onClick={goBack}
               title="Close settings"
-              class="flex items-center gap-0.5 h-8 pl-1 pr-2 rounded-lg shrink-0 transition-colors
+              class="flex items-center gap-0.5 h-8 pointer-coarse:h-10 pl-1 pr-2 rounded-lg shrink-0 transition-colors
                      text-[color:var(--accent-ink)] hover:bg-[color:var(--bg-hover)]"
             >
               <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
@@ -275,7 +275,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
           </span>
 
           <div class="flex items-center justify-end gap-2 min-w-0">
-            <div class="relative w-[15rem] max-w-[40vw]">
+            <div class="relative w-[15rem] max-w-[40vw] min-w-0">
               <svg
                 class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-[color:var(--text-muted)]"
                 fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"
@@ -301,7 +301,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                   type="button"
                   onClick={() => { setQuery(''); searchEl?.focus(); }}
                   aria-label="Clear search"
-                  class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full flex items-center justify-center
+                  class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 pointer-coarse:w-6 pointer-coarse:h-6 rounded-full flex items-center justify-center
                          bg-[color:var(--text-muted)] text-[color:var(--bg-base)] hover:bg-[color:var(--text-tertiary)] transition-colors"
                 >
                   <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.5">
@@ -320,7 +320,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
               horizontal tab strip pinned under the header: a rail there would
               cost more height than a seven-item nav is worth. */}
           <nav
-            class="relative border-b md:border-b-0 md:border-r md:shrink-0 md:flex md:flex-col border-[color:var(--border-subtle)]"
+            class="relative border-b md:border-b-0 md:border-r md:rounded-r-[14px] md:overflow-hidden md:shrink-0 md:flex md:flex-col border-[color:var(--border-subtle)]"
             style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}
             aria-label="Settings pages"
           >
@@ -338,7 +338,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 {/* The fold control sits where the session sidebar keeps its
                     own — top right of the panel. */}
                 <div class="flex items-center justify-between pl-3 pr-2 pb-1">
-                  <span class="text-micro font-medium uppercase tracking-[0.07em] text-[color:var(--text-label)] select-none">
+                  <span class="text-meta font-medium text-[color:var(--text-label)] select-none">
                     Settings
                   </span>
                   <button
@@ -395,8 +395,9 @@ export default function SettingsLayout(props: RouteSectionProps) {
                   aria-label="Expand menu"
                   class="icon-btn"
                 >
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                    <path stroke-linecap="round" d="M9.5 4v16" />
                   </svg>
                 </button>
                 <For each={PAGES}>{(page) => navRow(page, true)}</For>

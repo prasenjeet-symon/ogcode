@@ -333,7 +333,7 @@ export function TreeRow(props: TreeRowProps) {
         props.onSelect(props.node);
         if (isDir()) props.onToggle(props.node.id);
       }}
-      class="group relative flex items-center gap-1.5 pr-2.5 cursor-pointer select-none"
+      class="group relative flex items-center gap-1.5 pr-2.5 cursor-pointer select-none pointer-coarse:min-h-9"
       classList={{
         'tree-row-selected': props.selected,
         'hover:bg-[color:var(--bg-elevated)]': !props.selected,

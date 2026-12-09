@@ -304,11 +304,11 @@ export default function Onboarding() {
   return (
     <div class="flex h-dvh w-full items-center justify-center bg-[color:var(--bg-base)] px-4 py-6 overflow-y-auto"
          style={{ 'padding-top': 'max(1.5rem, env(safe-area-inset-top))', 'padding-bottom': 'max(1.5rem, env(safe-area-inset-bottom))' }}>
-      <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[color:var(--bg-elevated,#18181b)] p-5 sm:p-8 shadow-xl my-auto">
+      <div class="w-full max-w-lg rounded-2xl border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] p-5 sm:p-8 shadow-xl my-auto">
         {/* Header + step indicator */}
         <div class="mb-6 text-center">
-          <h1 class="text-2xl font-semibold text-zinc-100">Welcome to Ogcode</h1>
-          <p class="mt-2 text-sm text-zinc-400">
+          <h1 class="text-2xl font-semibold text-[color:var(--text-primary)]">Welcome to Ogcode</h1>
+          <p class="mt-2 text-sm text-[color:var(--text-tertiary)]">
             Connect an AI provider to start coding. Takes about a minute.
           </p>
           <Show when={step() !== 'ready'}>
@@ -317,7 +317,7 @@ export default function Onboarding() {
                 {(n) => (
                   <div
                     class={`h-1.5 rounded-full transition-all ${
-                      (step() === n || (step() === 'ready' && n === 1)) ? 'w-8 bg-zinc-200' : 'w-4 bg-zinc-700'
+                      (step() === n || (step() === 'ready' && n === 1)) ? 'w-8 bg-[color:var(--text-primary)]' : 'w-4 bg-[color:var(--border-strong)]'
                     }`}
                   />
                 )}
@@ -330,36 +330,36 @@ export default function Onboarding() {
         <Show when={step() === 'ready'}>
           <div class="space-y-5">
             <div class="flex flex-col items-center gap-3 text-center">
-              <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-500/10 ring-1 ring-sky-400/30">
-                <svg class="h-7 w-7 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color:var(--accent-soft)] ring-1 ring-[color:var(--border-default)]">
+                <svg class="h-7 w-7 text-[color:var(--success)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </div>
               <div>
-                <h2 class="text-lg font-semibold text-zinc-100">Ollama detected — you're all set</h2>
-                <p class="mt-1.5 text-sm text-zinc-400">
+                <h2 class="text-lg font-semibold text-[color:var(--text-primary)]">Ollama detected — you're all set</h2>
+                <p class="mt-1.5 text-sm text-[color:var(--text-tertiary)]">
                   A running Ollama instance was found on your machine. No API key or
                   configuration needed — pick a model and start coding.
                 </p>
               </div>
             </div>
 
-            <div class="rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 py-3">
+            <div class="rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] px-4 py-3">
               <div class="flex items-center justify-between text-xs">
-                <span class="text-zinc-500">Status</span>
-                <span class="flex items-center gap-1.5 font-medium text-emerald-400">
-                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span class="text-[color:var(--text-muted)]">Status</span>
+                <span class="flex items-center gap-1.5 font-medium text-[color:var(--success)]">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[color:var(--success)] animate-pulse" />
                   Running
                 </span>
               </div>
               <div class="mt-2 flex items-center justify-between text-xs">
-                <span class="text-zinc-500">Endpoint</span>
-                <span class="font-mono text-zinc-300">{ollamaStatus()?.baseUrl || OLLAMA_DEFAULT_BASE_URL}</span>
+                <span class="text-[color:var(--text-muted)]">Endpoint</span>
+                <span class="font-mono text-[color:var(--text-secondary)] text-right min-w-0 [overflow-wrap:anywhere]">{ollamaStatus()?.baseUrl || OLLAMA_DEFAULT_BASE_URL}</span>
               </div>
             </div>
 
             <Show when={error()}>
-              <p class="rounded-lg border border-red-900/50 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+              <p class="rounded-lg border border-[color:var(--danger)]/40 bg-[color:var(--bg-surface)] px-3 py-2 text-xs text-[color:var(--danger)]">
                 {error()}
               </p>
             </Show>
@@ -372,19 +372,19 @@ export default function Onboarding() {
             {/* First-party providers — these have native API support and a
                 dedicated onboarding flow. */}
             <div>
-              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-[color:var(--text-muted)]">
                 Recommended
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
                 <For each={PROVIDER_DEFS.filter((p) => p.firstParty)}>
                   {(p) => (
                     <button
                       type="button"
                       onClick={() => pickProvider(p.id)}
-                      class={`flex items-center gap-3 rounded-xl border border-zinc-800 ${p.bg} p-4 text-left ring-1 ${p.ring} transition hover:border-zinc-600`}
+                      class={`flex items-center gap-3 rounded-xl border border-[color:var(--border-default)] ${p.bg} p-4 text-left ring-1 ${p.ring} transition hover:border-[color:var(--border-strong)]`}
                     >
                       <span class={`h-2.5 w-2.5 rounded-full ${p.dot}`} />
-                      <span class="text-sm font-medium text-zinc-100">{p.label}</span>
+                      <span class="text-sm font-medium text-[color:var(--text-primary)]">{p.label}</span>
                     </button>
                   )}
                 </For>
@@ -394,7 +394,7 @@ export default function Onboarding() {
             {/* OpenAI-compatible providers — routed through the OpenAI provider
                 with a custom base URL. Models are grouped by collection name. */}
             <div>
-              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-[color:var(--text-muted)]">
                 OpenAI-compatible
               </div>
               <div class="grid grid-cols-1 gap-2">
@@ -403,12 +403,12 @@ export default function Onboarding() {
                     <button
                       type="button"
                       onClick={() => pickCompatible(preset)}
-                      class="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5 text-left transition hover:border-zinc-600"
+                      class="flex items-center gap-3 rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] p-3.5 text-left transition hover:border-[color:var(--border-strong)]"
                     >
                       <span class={`h-2.5 w-2.5 rounded-full ${preset.dot}`} />
                       <div class="min-w-0">
-                        <div class="text-sm font-medium text-zinc-100">{preset.collection}</div>
-                        <div class="truncate text-[11px] text-zinc-500">{preset.baseURL}</div>
+                        <div class="text-sm font-medium text-[color:var(--text-primary)]">{preset.collection}</div>
+                        <div class="truncate text-[11px] text-[color:var(--text-muted)]">{preset.baseURL}</div>
                       </div>
                     </button>
                   )}
@@ -418,19 +418,19 @@ export default function Onboarding() {
 
             {/* Other / local providers */}
             <div>
-              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+              <div class="mb-2 text-xs font-medium uppercase tracking-wider text-[color:var(--text-muted)]">
                 Local &amp; aggregator
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
                 <For each={PROVIDER_DEFS.filter((p) => !p.firstParty)}>
                   {(p) => (
                     <button
                       type="button"
                       onClick={() => pickProvider(p.id)}
-                      class={`flex items-center gap-3 rounded-xl border border-zinc-800 ${p.bg} p-4 text-left ring-1 ${p.ring} transition hover:border-zinc-600`}
+                      class={`flex items-center gap-3 rounded-xl border border-[color:var(--border-default)] ${p.bg} p-4 text-left ring-1 ${p.ring} transition hover:border-[color:var(--border-strong)]`}
                     >
                       <span class={`h-2.5 w-2.5 rounded-full ${p.dot}`} />
-                      <span class="text-sm font-medium text-zinc-100">{p.label}</span>
+                      <span class="text-sm font-medium text-[color:var(--text-primary)]">{p.label}</span>
                     </button>
                   )}
                 </For>
@@ -442,7 +442,7 @@ export default function Onboarding() {
         {/* Step 2 — credentials */}
         <Show when={step() === 2}>
           <div class="space-y-4">
-            <div class="flex items-center gap-2 text-sm text-zinc-300">
+            <div class="flex items-center gap-2 text-sm text-[color:var(--text-secondary)]">
               <span class={`h-2.5 w-2.5 rounded-full ${compatPreset()?.dot || def()?.dot}`} />
               <span class="font-medium">
                 {compatPreset() ? compatPreset()!.label : def()?.label}
@@ -450,15 +450,15 @@ export default function Onboarding() {
             </div>
 
             <Show when={compatPreset()}>
-              <p class="rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-400">
+              <p class="rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] px-3 py-2 text-xs text-[color:var(--text-tertiary)]">
                 {compatPreset()!.collection} uses an OpenAI-compatible API. Your
-                models will be grouped under <span class="font-medium text-zinc-300">{compatPreset()!.collection}</span> in the model picker and routed through the OpenAI provider.
+                models will be grouped under <span class="font-medium text-[color:var(--text-secondary)]">{compatPreset()!.collection}</span> in the model picker and routed through the OpenAI provider.
               </p>
             </Show>
 
             <Show when={showKey()}>
               <label class="block">
-                <span class="mb-1.5 block text-xs font-medium text-zinc-400">
+                <span class="mb-1.5 block text-xs font-medium text-[color:var(--text-tertiary)]">
                   API key{keyRequired() ? '' : ' (optional)'}
                 </span>
                 <input
@@ -470,14 +470,14 @@ export default function Onboarding() {
                     resetTest();
                   }}
                   placeholder={compatPreset()?.keyHint || KEY_HINTS[providerId()] || ''}
-                  class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
+                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
                 />
               </label>
             </Show>
 
             <Show when={def()?.hasBaseURL}>
               <label class="block">
-                <span class="mb-1.5 block text-xs font-medium text-zinc-400">
+                <span class="mb-1.5 block text-xs font-medium text-[color:var(--text-tertiary)]">
                   Base URL{providerId() === 'ollama' || compatPreset() ? '' : ' (optional)'}
                 </span>
                 <input
@@ -489,13 +489,13 @@ export default function Onboarding() {
                     resetTest();
                   }}
                   placeholder="https://..."
-                  class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
+                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
                 />
               </label>
             </Show>
 
             <Show when={providerId() === 'ollama'}>
-              <p class="text-xs text-zinc-500">
+              <p class="text-xs text-[color:var(--text-muted)]">
                 {isCloudURL(baseUrl())
                   ? 'Cloud Ollama endpoint detected — enter your API key if the endpoint requires one, then confirm the base URL.'
                   : 'Ollama runs locally — no API key needed. Just confirm the base URL.'}
@@ -507,15 +507,15 @@ export default function Onboarding() {
                 type="button"
                 onClick={testKey}
                 disabled={testing()}
-                class="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-100 disabled:opacity-50"
+                class="rounded-lg border border-[color:var(--border-default)] px-3 py-1.5 pointer-coarse:h-10 text-xs font-medium text-[color:var(--text-secondary)] transition hover:border-[color:var(--border-strong)] hover:text-[color:var(--text-primary)] disabled:opacity-50"
               >
                 {testing() ? 'Testing…' : 'Test connection'}
               </button>
               <Show when={testResult() === 'ok'}>
-                <span class="text-xs text-emerald-400">✓ Connected</span>
+                <span class="text-xs text-[color:var(--success)]">✓ Connected</span>
               </Show>
               <Show when={testResult() === 'fail'}>
-                <span class="truncate text-xs text-red-400" title={testMessage()}>
+                <span class="min-w-0 text-xs text-[color:var(--danger)] [overflow-wrap:anywhere]" title={testMessage()}>
                   ✗ {testMessage()}
                 </span>
               </Show>
@@ -526,14 +526,14 @@ export default function Onboarding() {
         {/* Step 3 — choose default model */}
         <Show when={step() === 3}>
           <div class="space-y-3">
-            <p class="text-sm text-zinc-400">Choose your default model:</p>
+            <p class="text-sm text-[color:var(--text-tertiary)]">Choose your default model:</p>
             <input
               type="text"
               autocomplete="off"
               value={modelQuery()}
               onInput={(e) => setModelQuery(e.currentTarget.value)}
               placeholder="Search models…"
-              class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
+              class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
             />
             <div class="max-h-64 space-y-1.5 overflow-y-auto pr-1">
               <For each={filteredModels()}>
@@ -543,22 +543,22 @@ export default function Onboarding() {
                     onClick={() => setSelectedModelId(m.id)}
                     class={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-left transition ${
                       selectedModelId() === m.id
-                        ? 'border-zinc-400 bg-zinc-800/60'
-                        : 'border-zinc-800 hover:border-zinc-600'
+                        ? 'border-[color:var(--border-strong)] bg-[color:var(--bg-hover)]'
+                        : 'border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]'
                     }`}
                   >
                     <span class="min-w-0">
-                      <span class="block truncate text-sm text-zinc-100">{m.name}</span>
-                      <span class="block truncate text-xs text-zinc-500">{m.id}</span>
+                      <span class="block truncate text-sm text-[color:var(--text-primary)]">{m.name}</span>
+                      <span class="block truncate text-xs text-[color:var(--text-muted)]">{m.id}</span>
                     </span>
                     <Show when={selectedModelId() === m.id}>
-                      <span class="ml-3 shrink-0 text-xs text-zinc-300">✓</span>
+                      <span class="ml-3 shrink-0 text-xs text-[color:var(--text-secondary)]">✓</span>
                     </Show>
                   </button>
                 )}
               </For>
               <Show when={filteredModels().length === 0}>
-                <p class="px-1 py-6 text-center text-xs text-zinc-500">
+                <p class="px-1 py-6 text-center text-xs text-[color:var(--text-muted)]">
                   No models match “{modelQuery()}”.
                 </p>
               </Show>
@@ -568,7 +568,7 @@ export default function Onboarding() {
 
         {/* Error */}
         <Show when={error() && step() !== 'ready'}>
-          <p class="mt-4 rounded-lg border border-red-900/50 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+          <p class="mt-4 rounded-lg border border-[color:var(--danger)]/40 bg-[color:var(--bg-surface)] px-3 py-2 text-xs text-[color:var(--danger)]">
             {error()}
           </p>
         </Show>
@@ -581,7 +581,7 @@ export default function Onboarding() {
               <button
                 type="button"
                 onClick={skip}
-                class="text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-300"
+                class="inline-flex items-center min-h-8 pointer-coarse:min-h-11 text-xs text-[color:var(--text-muted)] underline underline-offset-4 hover:text-[color:var(--text-primary)]"
               >
                 Skip for now
               </button>
@@ -591,7 +591,7 @@ export default function Onboarding() {
               type="button"
               onClick={back}
               disabled={saving()}
-              class="text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+              class="inline-flex items-center min-h-8 pointer-coarse:min-h-11 text-sm text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] disabled:opacity-50"
             >
               ← Back
             </button>
@@ -602,7 +602,7 @@ export default function Onboarding() {
               type="button"
               onClick={saveAndContinue}
               disabled={saving()}
-              class="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white disabled:opacity-50"
+              class="rounded-lg bg-[color:var(--accent)] px-4 py-2 pointer-coarse:h-11 pointer-coarse:inline-flex pointer-coarse:items-center text-sm font-medium text-[color:var(--on-primary)] transition hover:bg-[color:var(--accent-hover)] disabled:opacity-50"
             >
               {saving() ? 'Saving…' : 'Continue'}
             </button>
@@ -613,7 +613,7 @@ export default function Onboarding() {
               type="button"
               onClick={goReadyToModels}
               disabled={saving()}
-              class="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white disabled:opacity-50"
+              class="rounded-lg bg-[color:var(--accent)] px-4 py-2 pointer-coarse:h-11 pointer-coarse:inline-flex pointer-coarse:items-center text-sm font-medium text-[color:var(--on-primary)] transition hover:bg-[color:var(--accent-hover)] disabled:opacity-50"
             >
               {saving() ? 'Loading models…' : 'Choose a model'}
             </button>
@@ -623,7 +623,7 @@ export default function Onboarding() {
             <button
               type="button"
               onClick={finish}
-              class="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white"
+              class="rounded-lg bg-[color:var(--accent)] px-4 py-2 pointer-coarse:h-11 pointer-coarse:inline-flex pointer-coarse:items-center text-sm font-medium text-[color:var(--on-primary)] transition hover:bg-[color:var(--accent-hover)]"
             >
               Start coding
             </button>

@@ -73,6 +73,7 @@
   position: fixed;
   z-index: 4;
   width: 228px;
+  max-width: calc(100vw - 16px);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
@@ -219,4 +220,34 @@
 .abg-btn-stop:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* Touch: the floating zoom/frame cluster and the tooltip actions are the
+   board's only controls at 320 — 26px/24px mouse targets are not thumb
+   targets. Grow the boxes on coarse pointers without moving the glyphs. */
+@media (pointer: coarse) {
+  .abg-ctl button {
+    width: 36px;
+    height: 36px;
+  }
+  .abg-ctl button svg {
+    width: 16px;
+    height: 16px;
+  }
+  .abg-btn {
+    height: 36px;
+  }
+}
+
+/* Narrow viewports: the 228px tooltip still fits 320, but keep the zoom
+   cluster clear of the bottom-right corner glyphs and shrink the tip
+   padding so more of the board stays visible. */
+@media (max-width: 420px) {
+  .abg-ctl {
+    right: 6px;
+    bottom: 6px;
+  }
+  .abg-tip {
+    width: 208px;
+  }
 }

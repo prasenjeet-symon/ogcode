@@ -74,16 +74,24 @@ export default function ContextMeter() {
   return (
     <Show when={last()}>
       <div
-        class="group relative flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible"
+        class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+        tabIndex={0}
         role="meter"
         aria-label="Context used by the last request"
         aria-valuemin={0}
         aria-valuemax={ceiling() || undefined}
         aria-valuenow={used()}
         aria-valuetext={valueText()}
+        aria-haspopup="dialog"
+        aria-expanded={showBreakdown()}
         onClick={() => { if (isCoarse()) setPinned((v) => !v); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onFocus={() => setHovered(true)}
+        onBlur={() => { setHovered(false); setPinned(false); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPinned((v) => !v); }
+        }}
       >
         <svg class="w-3.5 h-3.5 shrink-0 -rotate-90" viewBox="0 0 14 14" aria-hidden="true">
           <circle cx="7" cy="7" r={RING_R} fill="none" stroke="var(--meter-track)" stroke-width="2" />
@@ -108,7 +116,7 @@ export default function ContextMeter() {
 
         {/* Hover/tap breakdown */}
         <div
-          class="absolute top-full right-0 mt-1.5 w-60 p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition"
+          class="absolute top-full right-0 mt-1.5 w-60 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
           classList={{
             'opacity-0 pointer-events-none': !showBreakdown(),
             'opacity-100 pointer-events-auto': showBreakdown(),

@@ -193,7 +193,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
             </div>
           </Show>
           <p
-            class={`whitespace-pre-wrap ${dialog()
+            class={`whitespace-pre-wrap [overflow-wrap:anywhere] ${dialog()
               ? 'text-[13px] text-[color:var(--text-secondary)] leading-relaxed'
               : 'text-[12.5px] text-[color:var(--text-secondary)] leading-[1.62]'}`}
           >
@@ -237,7 +237,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
                           </svg>
                         </Show>
                       </span>
-                      <span class="min-w-0">
+                      <span class="min-w-0 flex-1">
                         <span
                           class={`block font-medium leading-snug text-[color:var(--text-primary)] ${dialog() ? 'text-[12.5px]' : 'text-[12px]'}`}
                         >
@@ -271,7 +271,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
               rows={q().options?.length ? 2 : dialog() ? 4 : 3}
               placeholder="Type your answer, or leave blank…"
               class={`w-full resize-y bg-[color:var(--bg-base)] border border-[color:var(--border-default)] rounded-lg text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] transition focus:outline-none focus:border-[color:var(--accent)] ${
-                dialog() ? 'px-3 py-2 text-[12.5px]' : 'px-2.5 py-1.5 text-[12px]'
+                dialog() ? 'px-3 py-2 text-[12.5px] pointer-coarse:text-[16px]' : 'px-2.5 py-1.5 text-[12px] pointer-coarse:text-[16px]'
               }`}
             />
           </div>
@@ -295,9 +295,9 @@ export function AskUserPrompt(props: AskUserPromptProps) {
                 type="button"
                 onClick={() => setPos(i())}
                 aria-label={`Question ${i() + 1}`}
-                class={`h-1.5 rounded-full transition-all ${
+                class={`h-1.5 pointer-coarse:h-11 pointer-coarse:bg-transparent pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:left-0 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:h-1.5 pointer-coarse:after:rounded-full pointer-coarse:after:bg-[color:var(--border-default)] rounded-full transition-all ${
                   i() === pos()
-                    ? 'w-5 bg-[color:var(--accent)]'
+                    ? 'w-5 bg-[color:var(--accent)] pointer-coarse:bg-transparent pointer-coarse:after:bg-[color:var(--accent)]'
                     : 'w-1.5 bg-[color:var(--border-default)] hover:bg-[color:var(--text-tertiary)]'
                 }`}
               />
@@ -311,7 +311,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
   // ---- Actions -------------------------------------------------------------
 
   const hint = () => (
-    <span class="flex items-center gap-1 text-[10.5px] text-[color:var(--text-tertiary)]">
+    <span class="flex items-center gap-1 text-[10.5px] text-[color:var(--text-tertiary)] pointer-coarse:hidden">
       <Kbd>⌘</Kbd>
       <Kbd>↵</Kbd>
       <span class="ml-0.5">to submit</span>
@@ -327,7 +327,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
           disabled={pos() === 0}
           class={dialog()
             ? 'dlg-btn'
-            : 'h-7 px-2.5 rounded-md border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] text-[11.5px] font-medium text-[color:var(--text-secondary)] transition-colors hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed'}
+            : 'h-7 pointer-coarse:h-10 px-2.5 rounded-md border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] text-[11.5px] font-medium text-[color:var(--text-secondary)] transition-colors hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed'}
         >
           Back
         </button>
@@ -340,7 +340,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
             onClick={submit}
             class={dialog()
               ? 'dlg-btn dlg-btn-primary'
-              : 'h-7 px-3 rounded-md bg-[color:var(--accent)] text-[11.5px] font-semibold text-[color:var(--on-primary)] transition-colors hover:bg-[color:var(--accent-hover)]'}
+              : 'h-7 pointer-coarse:h-10 px-3 rounded-md bg-[color:var(--accent)] text-[11.5px] font-semibold text-[color:var(--on-primary)] transition-colors hover:bg-[color:var(--accent-hover)]'}
           >
             {total() > 1 ? 'Submit answers' : 'Submit'}
           </button>
@@ -351,7 +351,7 @@ export function AskUserPrompt(props: AskUserPromptProps) {
           onClick={() => setPos((i) => Math.min(total() - 1, i + 1))}
           class={dialog()
             ? 'dlg-btn dlg-btn-primary'
-            : 'h-7 px-3 rounded-md bg-[color:var(--accent)] text-[11.5px] font-semibold text-[color:var(--on-primary)] transition-colors hover:bg-[color:var(--accent-hover)]'}
+            : 'h-7 pointer-coarse:h-10 px-3 rounded-md bg-[color:var(--accent)] text-[11.5px] font-semibold text-[color:var(--on-primary)] transition-colors hover:bg-[color:var(--accent-hover)]'}
         >
           Next
         </button>
@@ -479,13 +479,13 @@ export function AskUserAnswers(props: AskUserMeta) {
             <div class="text-micro font-medium uppercase tracking-[.09em] text-[color:var(--text-muted)]">
               {row.q.header || 'Question'}
             </div>
-            <div class="text-[12px] text-[color:var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+            <div class="text-[12px] text-[color:var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words">
               {row.q.question}
             </div>
             <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-0.5">
               <For each={row.answer.selected ?? []}>
                 {(label) => (
-                  <span class="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)] text-[11px] font-medium">
+                  <span class="inline-flex items-center gap-1 h-5 pointer-coarse:h-auto pointer-coarse:py-1.5 px-2 rounded-full max-w-full [overflow-wrap:anywhere] bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)] text-[11px] font-medium">
                     <svg class="w-2.5 h-2.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.2">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
@@ -498,7 +498,7 @@ export function AskUserAnswers(props: AskUserMeta) {
               </Show>
             </div>
             <Show when={row.answer.text}>
-              <div class="mt-0.5 pl-2 border-l border-[color:var(--border-strong)] text-[12px] text-[color:var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+              <div class="mt-0.5 pl-2 border-l border-[color:var(--border-strong)] text-[12px] text-[color:var(--text-primary)] leading-relaxed whitespace-pre-wrap break-words">
                 {row.answer.text}
               </div>
             </Show>
@@ -526,7 +526,7 @@ export function JumpToQuestion(props: { onClick: () => void }) {
       onClick={props.onClick}
       title="Jump to the question waiting for your answer"
       aria-label="Jump to the question waiting for your answer"
-      class="pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full border border-[color:var(--accent)] bg-[color:var(--bg-overlay)]/90 backdrop-blur-sm text-micro font-medium text-[color:var(--text-primary)] shadow-lg shadow-black/30 hover:bg-[color:var(--bg-hover)] anim-enter"
+      class="pointer-events-auto inline-flex items-center gap-1.5 h-7 pointer-coarse:h-11 pl-2.5 pr-2 rounded-full border border-[color:var(--accent)] bg-[color:var(--bg-overlay)]/90 backdrop-blur-sm text-micro font-medium text-[color:var(--text-primary)] shadow-lg shadow-black/30 hover:bg-[color:var(--bg-hover)] anim-enter"
     >
       <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse shrink-0" />
       <span>The agent has a question</span>

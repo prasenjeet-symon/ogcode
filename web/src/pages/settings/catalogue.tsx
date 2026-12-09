@@ -174,6 +174,7 @@ export function CatalogueGroup(props: { hide: Hide }) {
       description="One shared list of models, fetched by ogcode itself and laid over every provider's rows. It syncs at startup and again once a day."
     >
       <Row
+        stackOnMobile
         label="Shared model list"
         helper="The list every provider's rows sit under. Fetch it yourself whenever you want the newest one."
         hidden={props.hide('Shared model list', ...terms)}
@@ -207,7 +208,7 @@ export function CatalogueGroup(props: { hide: Hide }) {
         <button
           type="button"
           onClick={() => navigate('/settings/models')}
-          class="text-meta font-medium text-[color:var(--accent-ink)] hover:underline underline-offset-2 transition-colors whitespace-nowrap"
+          class="inline-flex items-center text-meta font-medium text-[color:var(--accent-ink)] hover:underline underline-offset-2 transition-colors whitespace-nowrap pointer-coarse:min-h-11"
         >
           View models
         </button>
@@ -243,7 +244,7 @@ export function CatalogueGroup(props: { hide: Hide }) {
               target="_blank"
               rel="noreferrer noopener"
               title={source()}
-              class="font-mono text-micro text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:underline underline-offset-2 truncate transition-colors"
+              class="font-mono text-micro text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:underline underline-offset-2 truncate min-w-0 transition-colors"
             >
               {shortSource()}
             </a>

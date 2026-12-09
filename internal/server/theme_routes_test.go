@@ -1,7 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -130,5 +134,48 @@ func TestLabelFor_PrefersTheMarginOverBothFills(t *testing.T) {
 	}
 	if got := labelFor("#ff5e1f", "#f54500"); got != "#0a0a0b" {
 		t.Errorf("orange label = %s, want #0a0a0b", got)
+	}
+}
+
+// TestDeriveTheme_CanonicalisesPrimaryColor pins the stored form: whatever
+// shape the caller sent, the palette reports lowercase "#rrggbb" \u2014 the only
+// form the settings colour input accepts back.
+func TestDeriveTheme_CanonicalisesPrimaryColor(t *testing.T) {
+	for in, want := range map[string]string{
+		"#abc":    "#aabbcc",
+		"#ABCDEF": "#abcdef",
+		"ff5e1f":  "#ff5e1f",
+		" #F00 ":  "#ff0000",
+	} {
+		if got := deriveTheme(in, "/proj").PrimaryColor; got != want {
+			t.Errorf("deriveTheme(%q).PrimaryColor = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// TestHandleSetTheme_RejectsInvalidHex pins the validation contract: garbage
+// is a 400, never a silently substituted favourite colour stored as the
+// user's choice.
+func TestHandleSetTheme_RejectsInvalidHex(t *testing.T) {
+	srv := newTestServer(t)
+	for _, body := range []string{`{"primaryColor":"garbage"}`, `{"primaryColor":"#12"}`, `{"primaryColor":""}`, `not json`} {
+		rec := httptest.NewRecorder()
+		srv.handleSetTheme(rec, httptest.NewRequest(http.MethodPost, "/api/theme", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s = %d, want 400 (body: %s)", body, rec.Code, rec.Body.String())
+		}
+	}
+	// A valid shorthand is accepted and stored canonically.
+	rec := httptest.NewRecorder()
+	srv.handleSetTheme(rec, httptest.NewRequest(http.MethodPost, "/api/theme", strings.NewReader(`{"primaryColor":"#abc"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST #abc = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var got Theme
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode theme: %v", err)
+	}
+	if got.PrimaryColor != "#aabbcc" {
+		t.Errorf("stored primary = %s, want #aabbcc", got.PrimaryColor)
 	}
 }

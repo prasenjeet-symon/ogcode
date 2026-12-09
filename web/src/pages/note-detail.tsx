@@ -273,7 +273,7 @@ export default function NoteDetailPage() {
               <Show when={currentNote()?.status === 'done' && !isEditing()}>
                 <button
                   onClick={enterEditMode}
-                  class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-[color:var(--accent-ink)] hover:bg-[color:var(--accent-soft)] transition"
+                  class="shrink-0 w-7 h-7 pointer-coarse:w-9 pointer-coarse:h-9 rounded-md flex items-center justify-center text-zinc-500 hover:text-[color:var(--accent-ink)] hover:bg-[color:var(--accent-soft)] transition"
                   title="Edit note"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -309,7 +309,7 @@ export default function NoteDetailPage() {
               <Show when={currentNote() && !isEditing()}>
                 <button
                   onClick={handleExport}
-                  class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition"
+                  class="shrink-0 w-7 h-7 pointer-coarse:w-9 pointer-coarse:h-9 rounded-md flex items-center justify-center text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition"
                   title="Export note"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -323,7 +323,7 @@ export default function NoteDetailPage() {
                 <button
                   onClick={handleDelete}
                   disabled={deleting()}
-                  class="shrink-0 w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40 transition"
+                  class="shrink-0 w-7 h-7 pointer-coarse:w-9 pointer-coarse:h-9 rounded-md flex items-center justify-center text-zinc-500 hover:text-red-400 hover:bg-red-400/10 disabled:opacity-40 transition"
                   title="Delete note"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -334,9 +334,9 @@ export default function NoteDetailPage() {
             </div>
 
             {/* Title + meta */}
-            <div class="px-6 pb-4">
+            <div class="px-4 sm:px-6 pb-4">
               <Show when={isEditing()} fallback={
-                <h1 class="text-[20px] font-semibold text-zinc-100 leading-snug tracking-tight">
+                <h1 class="text-[20px] font-semibold text-zinc-100 leading-snug tracking-tight break-words">
                   {currentNote()?.title || currentNote()?.query || '…'}
                 </h1>
               }>
@@ -386,7 +386,7 @@ export default function NoteDetailPage() {
           {/* Body: content + optional history panel */}
           <div class="flex-1 flex overflow-hidden">
             {/* Main content */}
-            <div class="flex-1 overflow-y-auto px-6 py-6">
+            <div class="flex-1 min-w-0 overflow-y-auto px-4 py-6 sm:px-6">
               <div class="max-w-3xl mx-auto flex flex-col min-h-full">
                 <Show when={!currentNote()}>
                   <div class="flex items-center justify-center h-32">
@@ -457,14 +457,18 @@ export default function NoteDetailPage() {
               </div>
             </div>
 
-            {/* Version history panel */}
+            {/* Version history panel. Below md it becomes an overlay sheet
+                (fixed, right-anchored, capped at the viewer width) instead of
+                a shrink-0 w-64 column: at 320–767 the fixed column left the
+                note itself a ~50px sliver, and at 768 the reading column was
+                squeezed to under 450px. */}
             <Show when={showHistory() && !isEditing()}>
-              <div class="w-64 shrink-0 border-l border-[color:var(--border-subtle)] flex flex-col bg-[color:var(--bg-surface)]">
+              <div class="fixed inset-y-0 right-0 z-40 w-64 max-w-[85vw] border-l border-[color:var(--border-subtle)] flex flex-col bg-[color:var(--bg-surface)] shadow-[var(--shadow-lg)] md:static md:z-auto md:max-w-none md:shadow-none">
                 <div class="shrink-0 px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
                   <span class="text-[12px] font-semibold text-zinc-300">Version History</span>
                   <button
                     onClick={() => { setShowHistory(false); setPreviewVersion(null); }}
-                    class="w-5 h-5 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition"
+                    class="w-5 h-5 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition pointer-coarse:w-8 pointer-coarse:h-8"
                   >
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />

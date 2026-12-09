@@ -95,8 +95,8 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
           {/* Delete — always visible on touch, on hover with a pointer */}
           <button
             onClick={(e) => { e.stopPropagation(); props.onDelete(e); }}
-            class="w-6 h-6 rounded flex items-center justify-center
-                   opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100
+            class="w-6 h-6 pointer-coarse:w-9 pointer-coarse:h-9 rounded flex items-center justify-center
+                   opacity-100 pointer-fine:sm:opacity-0 pointer-fine:sm:group-hover:opacity-100 focus-visible:opacity-100
                    text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition"
             title="Delete note"
             aria-label="Delete note"
@@ -267,8 +267,8 @@ export default function NotesPage() {
                 value={search()}
                 onInput={(e) => setSearch(e.currentTarget.value)}
                 placeholder="Search notes…"
-                class="h-8 w-40 sm:w-48 pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md
-                       text-[12px] text-zinc-200 placeholder-zinc-600
+                class="h-8 w-36 sm:w-48 pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md
+                       text-[12px] pointer-coarse:text-[16px] text-zinc-200 placeholder-zinc-600
                        focus:outline-none focus:border-[color:var(--border-default)] transition"
               />
             </div>
@@ -301,7 +301,7 @@ export default function NotesPage() {
             </p>
           </Show>
 
-          <div class="max-w-3xl mx-auto space-y-4">
+          <div class="w-full max-w-3xl mx-auto space-y-4">
             <For each={filtered()}>
               {(n) => (
                 <NoteCard

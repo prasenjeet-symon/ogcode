@@ -316,7 +316,7 @@ export default function AgentsPage() {
               type="button"
               onClick={() => setNotice(null)}
               aria-label="Dismiss"
-              class="shrink-0 text-current opacity-70 hover:opacity-100 transition-opacity"
+              class="shrink-0 -m-1 p-1 text-current opacity-70 hover:opacity-100 transition-opacity pointer-coarse:p-2"
             >
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />

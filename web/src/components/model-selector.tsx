@@ -1,4 +1,4 @@
-import { createSignal, For, Show, createMemo } from 'solid-js';
+import { createSignal, For, Show, createMemo, createEffect, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
 import type { ModelInfo } from '../api/client';
@@ -98,29 +98,60 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
     return map;
   });
 
-  // Open the dropdown as a viewport-fixed, clamped popover anchored to the trigger
-  // so it stays fully visible — even inside a right-edge drawer or near a screen edge.
-  // On phones (<640px) the .model-dropdown CSS in index.css overrides the inline
-  // coordinates into a bottom sheet; the math below is skipped there because
-  // !important wins over inline styles anyway and computing it is wasted work.
+  // Place the dropdown as a viewport-fixed, clamped popover anchored to the
+  // trigger so it stays fully visible — even inside a right-edge drawer or
+  // near a screen edge. On phones (<640px) the .model-dropdown CSS in
+  // index.css overrides the inline coordinates into a bottom sheet; at that
+  // width place() is skipped because !important wins over inline styles
+  // anyway and computing it is wasted work.
+  const place = () => {
+    const r = triggerRef?.getBoundingClientRect();
+    if (!r) return;
+    const W = Math.min(384, window.innerWidth - 16), GAP = 6, M = 8; // dropdown width (w-96 capped to viewport), gap, margin
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = Math.min(r.left, vw - W - M);
+    if (left < M) left = M;
+    const below = vh - r.bottom - GAP - M;
+    const above = r.top - GAP - M;
+    const preferUp = (props.placement ?? 'top') === 'top';
+    const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
+    if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
+    else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
+  };
+
   const toggleOpen = () => {
     if (open()) { setOpen(false); return; }
     if (window.matchMedia('(max-width: 640px)').matches) { setOpen(true); return; }
-    const r = triggerRef?.getBoundingClientRect();
-    if (r) {
-      const W = 384, GAP = 6, M = 8; // dropdown width (w-96), gap, viewport margin
-      const vw = window.innerWidth, vh = window.innerHeight;
-      let left = Math.min(r.left, vw - W - M);
-      if (left < M) left = M;
-      const below = vh - r.bottom - GAP - M;
-      const above = r.top - GAP - M;
-      const preferUp = (props.placement ?? 'top') === 'top';
-      const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
-      if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
-      else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
-    }
+    place();
     setOpen(true);
   };
+
+  // While open, keep the popover clamped to the viewport: a resize, a
+  // rotation, a sidebar fold, or the page scrolling under the trigger must
+  // not strand it off-screen. Escape closes only the menu (the composer
+  // reads Escape as "stop the agent") and returns focus to the trigger.
+  createEffect(() => {
+    if (!open()) return;
+    const onMove = () => {
+      if (window.matchMedia('(max-width: 640px)').matches) return; // CSS bottom sheet owns placement
+      place();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      triggerRef?.focus();
+    };
+    window.addEventListener('resize', onMove);
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('keydown', onKey, true);
+    onCleanup(() => {
+      window.removeEventListener('resize', onMove);
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('keydown', onKey, true);
+    });
+  });
 
   const allModels = () => (props.models ? props.models() : session.models());
   const enabledModels = createMemo(() => allModels().filter((m) => m.enabled));
@@ -158,9 +189,12 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         ref={triggerRef}
         type="button"
         onClick={toggleOpen}
-        class="flex items-center gap-1.5 px-2 py-1 h-8 text-meta font-medium text-zinc-300
+        aria-haspopup="listbox"
+        aria-expanded={open()}
+        title={selectedModelInfo()?.name}
+        class="flex min-w-0 items-center gap-1.5 px-2 py-1 h-8 pointer-coarse:h-11 text-meta font-medium text-zinc-300
                hover:bg-[color:var(--bg-hover)] rounded-md
-               transition-colors whitespace-nowrap max-w-[200px]"
+               transition-colors whitespace-nowrap max-w-[min(200px,42vw)]"
       >
         <span class={`w-1.5 h-1.5 rounded-full ${
           selectedModelInfo() ? groupDot(modelGroup(selectedModelInfo()!)) : 'bg-zinc-500'
@@ -174,7 +208,7 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         <Portal>
           <div class="fixed inset-0 z-[210]" onClick={() => setOpen(false)} />
           <div
-            class="model-dropdown fixed w-96 bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto"
+            class="model-dropdown fixed w-96 max-w-[calc(100vw-1rem)] bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
             style={{
               left: `${pos()?.left ?? 0}px`,
               ...(pos()?.top !== undefined ? { top: `${pos()!.top}px` } : { bottom: `${pos()?.bottom ?? 0}px` }),
@@ -197,15 +231,16 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
                       <button
                         type="button"
                         onClick={() => handleSelect(model.id, model.providerId)}
-                        class={`w-full text-left px-3 py-1.5 text-ui transition-colors
+                        title={model.name}
+                        class={`w-full text-left px-3 py-1.5 pointer-coarse:py-2.5 text-ui transition-colors
                                 flex items-center justify-between gap-2
                                 ${isSelected()
                                   ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]'
                                   : 'text-zinc-200 hover:bg-[color:var(--bg-hover)]'
                                 }`}
                       >
-                        <span class="truncate flex items-center gap-2">
-                          <Show when={isSelected()} fallback={<span class="w-3.5" />}>
+                        <span class="min-w-0 truncate flex items-center gap-2">
+                          <Show when={isSelected()} fallback={<span class="w-3.5 shrink-0" />}>
                             <svg class="w-3.5 h-3.5 text-[color:var(--accent-ink)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                               <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                             </svg>

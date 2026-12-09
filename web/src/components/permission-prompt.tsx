@@ -105,7 +105,7 @@ export default function PermissionPrompt() {
               </code>
               <Show when={fromTeammate(req())}>
                 <span
-                  class="shrink-0 rounded bg-[color:var(--bg-hover)] px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
+                  class="shrink-0 max-w-[7rem] truncate rounded bg-[color:var(--bg-hover)] px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
                   title={`Permission requested by teammate ${req().teammate}`}
                 >
                   {req().teammate}
@@ -142,7 +142,7 @@ export default function PermissionPrompt() {
               <button
                 type="button"
                 onClick={() => session.respondPermission(req().permissionId, 'reject')}
-                class="inline-flex h-8 pointer-coarse:h-10 items-center gap-1.5 rounded-md px-2.5 text-meta font-medium text-[color:var(--text-tertiary)] transition-all hover:bg-red-500/10 hover:text-red-300 active:scale-[0.97]"
+                class="inline-flex h-8 pointer-coarse:h-10 pointer-coarse:flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 text-meta font-medium text-[color:var(--text-tertiary)] transition-all hover:bg-red-500/10 hover:text-red-300 active:scale-[0.97]"
               >
                 Reject
                 <kbd class="hidden sm:inline rounded border border-current px-1 font-mono text-[9.5px] leading-[14px] opacity-55">esc</kbd>

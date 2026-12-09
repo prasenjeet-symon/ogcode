@@ -375,8 +375,9 @@ export default function NoteEditor(props: NoteEditorProps) {
     const lines = ta.value.substring(0, si).split('\n').length - 1;
     const y = rect.top + parseFloat(cs.paddingTop) + lines * lh - ta.scrollTop + lh + 4;
     const x = rect.left + parseFloat(cs.paddingLeft) + 4;
-    const ph = 330;
-    return { top: y + ph > window.innerHeight - 20 ? y - lh - ph - 8 : y, left: Math.min(x, window.innerWidth - 240) };
+    const ph = 270;
+    const top = y + ph > window.innerHeight - 20 ? y - lh - ph - 8 : y;
+    return { top: Math.max(8, top), left: Math.max(8, Math.min(x, window.innerWidth - 240)) };
   }
 
   function detectSlash(ta: HTMLTextAreaElement) {
@@ -485,7 +486,7 @@ export default function NoteEditor(props: NoteEditorProps) {
     setSelState({
       text,
       top:  rect.top,
-      left: Math.max(140, Math.min(rect.left + rect.width / 2, window.innerWidth - 140)),
+      left: Math.max(160, Math.min(rect.left + rect.width / 2, window.innerWidth - 160)),
       startBlockId: startBlockEl?.getAttribute('data-block-id') ?? null,
       endBlockId:   endBlockEl?.getAttribute('data-block-id') ?? null,
       startOffset:  rawOffset(startBlockEl, range.startContainer, range.startOffset),
@@ -643,10 +644,10 @@ export default function NoteEditor(props: NoteEditorProps) {
                     <path stroke-linecap="round" stroke-linejoin="round" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" />
                   </svg>
                   <input type="text" value={alt()} onInput={e => saveAlt(e.currentTarget.value)} placeholder="Alt text…"
-                    class="flex-1 text-[12px] text-zinc-400 bg-transparent focus:outline-none placeholder-zinc-700" />
-                  <button onClick={replace} class="shrink-0 text-[11px] text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">Replace</button>
+                    class="flex-1 min-w-0 text-[12px] pointer-coarse:text-[16px] text-zinc-400 bg-transparent focus:outline-none placeholder-zinc-700" />
+                  <button onClick={replace} class="shrink-0 text-[11px] pointer-coarse:py-2 text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">Replace</button>
                   <button onClick={() => { const fid = deleteBlock(block.id); notify(); if (fid) focusBlock(fid, 'end'); }}
-                    class="shrink-0 text-[11px] text-red-400/70 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
+                    class="shrink-0 text-[11px] pointer-coarse:py-2 text-red-400/70 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
                 </div>
               </div>
             );
@@ -685,7 +686,7 @@ export default function NoteEditor(props: NoteEditorProps) {
               case 'todo': {
                 const done = () => /^[-*+] \[[xX]\] /.test(block.raw);
                 return <div class="flex items-center gap-2.5 py-0.5">
-                  <input type="checkbox" checked={done()} class="shrink-0 accent-[color:var(--accent)] cursor-pointer mt-[1px]"
+                  <input type="checkbox" checked={done()} class="shrink-0 w-4 h-4 pointer-coarse:w-5 pointer-coarse:h-5 accent-[color:var(--accent)] cursor-pointer mt-[1px]"
                     onClick={e => { e.stopPropagation(); const nr = done() ? block.raw.replace(/^([-*+] )\[[xX]\] /,'$1[ ] ') : block.raw.replace(/^([-*+] )\[ \] /,'$1[x] '); const i = idxOf(block.id); if (i !== -1) setBlocks(i,'raw',nr); notify(); }} />
                   <span onClick={() => activate()} class={`text-[14px] leading-relaxed cursor-text flex-1 ${done() ? 'line-through text-zinc-600' : 'text-zinc-300'}`} innerHTML={safeInline(stripPrefix(block.raw,'todo'))} />
                 </div>;
@@ -721,7 +722,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                 draggable="true"
                 onDragStart={[onHandleDragStart, block.id] as any}
                 onDragEnd={onHandleDragEnd}
-                class="shrink-0 w-5 flex items-center justify-center pt-[5px] opacity-0 group-hover/block:opacity-100 transition cursor-grab active:cursor-grabbing text-zinc-700 hover:text-zinc-400 select-none"
+                class="shrink-0 w-5 pointer-coarse:w-7 flex items-center justify-center pt-[5px] opacity-0 group-hover/block:opacity-100 pointer-coarse:opacity-60 transition cursor-grab active:cursor-grabbing text-zinc-700 hover:text-zinc-400 select-none"
                 title="Drag to reorder"
               >
                 <GripIcon />
@@ -798,7 +799,7 @@ export default function NoteEditor(props: NoteEditorProps) {
           <div class="flex items-center gap-0.5 p-1 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl">
             {([ ['improve', 'Improve'], ['shorter', 'Shorter'], ['longer', 'Longer'], ['grammar', 'Fix grammar'] ] as [string, string][]).map(([instr, label]) => (
               <button
-                class="px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] rounded-md transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                class="px-2.5 py-1.5 pointer-coarse:px-3.5 pointer-coarse:py-2.5 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] rounded-md transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                 disabled={transformLoading()}
                 onMouseDown={e => { e.preventDefault(); applyTransform(instr); }}
               >
@@ -826,13 +827,13 @@ export default function NoteEditor(props: NoteEditorProps) {
               </div>
               <div class="px-3 py-2 border-t border-[color:var(--border-subtle)] flex items-center gap-2">
                 <button
-                  class="flex-1 px-3 py-1.5 text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] rounded-md hover:opacity-90 transition"
+                  class="flex-1 px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] rounded-md hover:opacity-90 transition"
                   onMouseDown={e => { e.preventDefault(); applyResult(); }}
                 >
                   Apply
                 </button>
                 <button
-                  class="px-3 py-1.5 text-[12px] text-zinc-400 hover:text-zinc-200 rounded-md border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)] transition"
+                  class="px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] text-zinc-400 hover:text-zinc-200 rounded-md border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)] transition"
                   onMouseDown={e => { e.preventDefault(); setSelState(null); setTransformResult(null); }}
                 >
                   Dismiss
