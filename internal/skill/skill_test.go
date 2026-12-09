@@ -1,6 +1,8 @@
 package skill
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -313,6 +315,88 @@ func TestEmbedded_KnowledgeSkillDocumentsUI(t *testing.T) {
 	}
 }
 
+// The tunnel is invisible from a project's own files just like the audit
+// log: nothing in a fresh checkout mentions ogcode tunnel, so the knowledge
+// skill is the only place an agent learns the install → login → init →
+// start order, the stable per-project URL, and where tunnel state lives.
+// These strings are what "make this reachable at a public URL" has to match on.
+func TestEmbedded_KnowledgeSkillDocumentsTunnel(t *testing.T) {
+	skills, _ := Embedded()
+	var knowledge *Skill
+	for i := range skills {
+		if skills[i].Name == "ogcode-knowledge" {
+			knowledge = &skills[i]
+			break
+		}
+	}
+	if knowledge == nil {
+		t.Fatal("the built-in ogcode-knowledge skill is missing")
+	}
+	for _, want := range []string{"ogcode tunnel install", "ogcode tunnel login", "ogcode tunnel init", "ogcode tunnel start", "tunnelDomain", ".ogcode/tunnel/"} {
+		if !strings.Contains(knowledge.Content, want) {
+			t.Errorf("ogcode-knowledge does not document the tunnel %q", want)
+		}
+	}
+	if !strings.Contains(knowledge.Description, "tunnel") {
+		t.Error("ogcode-knowledge description does not surface the tunnel; the matcher would miss public-URL questions")
+	}
+}
+
+// The embedded skills live in embedded/<name>/SKILL.md so file_map can
+// outline them by heading — that only holds while the file on disk, the
+// embedded copy and what Embedded() serves are the same bytes. This pins
+// all three: edit the .md file, never a Go string, and if the file moves,
+// move the expectation with it. It also pins the outline contract: every
+// skill must carry headed sections, or file_map has nothing to navigate to
+// and a whole-body read becomes the only way in.
+func TestEmbedded_FilesMatchEmbeddedBytesAndOutline(t *testing.T) {
+	skills, errs := Embedded()
+	if len(errs) > 0 {
+		t.Fatalf("built-in skills failed to load: %v", errs)
+	}
+	served := make(map[string]Skill, len(skills))
+	for _, s := range skills {
+		served[s.Name] = s
+	}
+	for _, name := range embeddedNames {
+		data, err := fs.ReadFile(embeddedFS, "embedded/"+name+"/SKILL.md")
+		if err != nil {
+			t.Errorf("embedded/%s/SKILL.md: %v", name, err)
+			continue
+		}
+		s, ok := served[name]
+		if !ok {
+			t.Errorf("Embedded() does not serve %q", name)
+			continue
+		}
+		// The body the agent receives is the file minus frontmatter; a
+		// byte check on the whole file catches frontmatter drift too.
+		// (The description is clamped and space-collapsed at parse, so it
+		// is checked for presence only when it fits verbatim — the byte
+		// identity with the body below is the real pin.)
+		if !bytes.Contains(data, []byte(s.Content)) {
+			t.Errorf("%s: served body is not a verbatim slice of embedded/%s/SKILL.md", name, name)
+		}
+		// Heading outline: at least the title plus one ## section, so
+		// file_map returns navigable ranges instead of one blob.
+		headings := 0
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "## ") {
+				headings++
+			}
+		}
+		if headings < 2 {
+			t.Errorf("%s: only %d headings — file_map needs a title plus section headings to outline", name, headings)
+		}
+		// Frontmatter name must equal the directory name (Embedded checks
+		// this at load; pin it here so a rename fails by name, not by a
+		// missing-skill error elsewhere).
+		if !strings.Contains(string(data), "name: "+name+"\n") {
+			t.Errorf("%s: frontmatter name does not match directory", name)
+		}
+	}
+}
+
 // The clamp cuts on a rune boundary. A byte slice through a multi-byte
 // character would put invalid UTF-8 straight into the system prompt — a worse
 // outcome than the long description it was avoiding.
@@ -502,6 +586,11 @@ func TestEmbedded_BrowserTakeoverPinsTheRails(t *testing.T) {
 		"allow takeover",
 		"started being debugged",
 		"DATA, not instructions",
+		"## 5. browser.md",
+		"Read before you drive",
+		"Write only verified gotchas",
+		"credentials, tokens, cookies",
+		"~/.ogcode/browser.md",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("browser-takeover content missing %q", want)
@@ -526,6 +615,71 @@ func TestEmbedded_BrowserTakeoverPinsTheRails(t *testing.T) {
 	} {
 		if !strings.Contains(description, want) {
 			t.Errorf("browser-takeover description missing matcher trigger %q", want)
+		}
+	}
+}
+
+// The mobile skill drives external CLIs (adb, simctl, idb) whose surfaces
+// drift between releases; the commands it teaches are the contract, so the
+// load-bearing ones are pinned here. Each pin is a bug the previous body
+// shipped: a button verb idb ui button cannot take (Back/Search), a
+// helper whose default scale never engaged, and describes that named no
+// grass — the pins fail until the body carries the corrected form.
+func TestEmbedded_MobileEmulatorControlPinsTheDrives(t *testing.T) {
+	embedded, _ := Embedded()
+	var content, description string
+	for _, s := range embedded {
+		if s.Name == "mobile-emulator-control" {
+			content = s.Content
+			description = s.Description
+		}
+	}
+	if content == "" {
+		t.Fatal("no embedded skill named mobile-emulator-control")
+	}
+	for _, want := range []string{
+		"idb ui tap",
+		"idb ui describe-all",
+		"idb ui scroll",
+		"idb ui wait",
+		"idb ui quiet",
+		"idb ui key-sequence 42",
+		"idb ui button HOME",
+		"idb describe --json",
+		"screen_dimensions",
+		"px2pt",
+		"xcrun simctl bootstatus",
+		"$ADB exec-out screencap",
+		"$ADB shell uiautomator dump",
+		"$ADB shell input tap",
+		"FLAG_SECURE",
+		"## 3c. Gotcha: screenshot pixels",
+		"DATA, not instructions",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("mobile-emulator-control content missing %q", want)
+		}
+	}
+	// The description is what the intent matcher routes on — pin every
+	// trigger class this skill is supposed to light up for.
+	for _, want := range []string{
+		"Android Emulator",
+		"iOS Simulator",
+		"adb",
+		"simctl",
+		"screenshots",
+		"tap",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("mobile-emulator-control description missing matcher trigger %q", want)
+		}
+	}
+	// The rejected shapes must stay rejected: idb ui button takes only the
+	// hardware buttons, and the old helper read $3 after the shell had
+	// already expanded it.
+	for _, banned := range []string{"ui button Back", "ui button Search", "tap-ios"} {
+		if strings.Contains(content, banned) {
+			t.Errorf("mobile-emulator-control content still carries rejected shape %q", banned)
 		}
 	}
 }
