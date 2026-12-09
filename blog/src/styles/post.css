@@ -473,6 +473,10 @@
 @media (max-width: 520px) {
   .bp-author { flex-direction: column; gap: 16px; }
 }
+@media (pointer: coarse) {
+  .bp-rss, .bp-back { min-height: 44px; }
+  .bp-comments-fallback a.link { min-height: 44px; }
+}
 
 /* ══ Reduced motion ══════════════════════════════════════════════ */
 @media (prefers-reduced-motion: reduce) {

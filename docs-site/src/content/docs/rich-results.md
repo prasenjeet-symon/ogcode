@@ -44,10 +44,10 @@ The first number is the service's port; the trailing number is the port your Ogc
 
 ## Opening previews from another machine
 
-By default a preview reaches only the machine the browser is on. To open previews from a browser elsewhere, give Ogcode a real domain: the `OGCODE_PREVIEW_DOMAIN` environment variable, or the `previewDomain` key in `ogcode.json`:
+By default a preview reaches only the machine the browser is on. To open previews from a browser elsewhere, give Ogcode a real domain: the `--preview-domain` flag, the `OGCODE_PREVIEW_DOMAIN` environment variable, or the `previewDomain` key in `ogcode.json` (an explicit flag wins over both):
 
 ```bash
-OGCODE_PREVIEW_DOMAIN=preview.example.com ogcode serve --port 9595
+ogcode serve --port 9595 --preview-domain preview.example.com
 ```
 
 ```json

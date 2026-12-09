@@ -365,7 +365,8 @@
     .nav {
       position: fixed; top: 0; left: 0; right: 0; z-index: 50;
       height: 72px;
-      padding: 0 clamp(16px, 2vw, 24px);
+      padding-left: max(clamp(16px, 2vw, 24px), env(safe-area-inset-left, 0px));
+      padding-right: max(clamp(16px, 2vw, 24px), env(safe-area-inset-right, 0px));
       display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
       background: transparent;
       pointer-events: none;
@@ -419,7 +420,7 @@
     }
     .nav.stuck .nav-install { box-shadow: 0 6px 24px rgba(0,0,0,.35); border-color: rgba(255,255,255,.16); }
 
-    .nav-burger { display: none; width: 40px; height: 40px; padding: 0; }
+    .nav-burger { display: none; width: 44px; height: 44px; padding: 0; }
     .nav-burger svg { width: 18px; height: 18px; }
     .nav-burger .i-close { display: none; }
     .nav-burger[aria-expanded="true"] .i-menu { display: none; }
@@ -575,7 +576,10 @@
       display: inline-flex; gap: 2px; padding: 3px;
       border: 1px solid var(--line-2); border-radius: 999px;
       background: rgba(255,255,255,.03);
+      max-width: 100%; overflow-x: auto; scrollbar-width: none;
     }
+    .dl-tabs::-webkit-scrollbar { display: none; }
+    .dl-tab { flex: none; }
     .dl-tab {
       height: 30px; padding: 0 14px;
       border: 0; border-radius: 999px; background: transparent;
@@ -782,6 +786,12 @@
     }
     @media (max-width: 340px) {
       .footer-grid { grid-template-columns: minmax(0, 1fr); }
+      .nav .nav-install { display: none; }
+    }
+    @media (pointer: coarse) {
+      .btn-sm, .pill-tab, .dl-tab, .nav-link, .dl-copy { min-height: 44px; }
+      .nav-burger { width: 44px; height: 44px; }
+      .nav-menu a { min-height: 44px; }
     }
 
     /* ══ Sections (spliced) ═════════════════════════════════════ */
