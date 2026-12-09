@@ -320,3 +320,37 @@ func TestPruneDeletesOnlyOldTerminalRows(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkDeliveredIsIdempotent pins the retry contract: a delivery report
+// retried after a crash between the session write and MarkDelivered — or
+// simply delivered twice — succeeds both times. Only a timer that is not
+// already delivered (missing, still pending, cancelled) is an error.
+func TestMarkDeliveredIsIdempotent(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := context.Background()
+	due := makeTimer(t, s, "ses_1", StatusDue, -time.Minute)
+
+	if err := s.MarkDelivered(ctx, []string{due.ID}); err != nil {
+		t.Fatalf("first mark delivered: %v", err)
+	}
+	if err := s.MarkDelivered(ctx, []string{due.ID}); err != nil {
+		t.Fatalf("second mark delivered (retry) = %v, want nil", err)
+	}
+	if err := s.MarkDelivered(ctx, []string{"t_missing1"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing id = %v, want ErrNotFound", err)
+	}
+	pending := create(t, s, "ses_1", "not yet due", time.Now().Add(time.Hour))
+	if err := s.MarkDelivered(ctx, []string{pending.ID}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("pending id = %v, want ErrNotFound", err)
+	}
+}
+
+// TestNewTimerIDShape pins the widened id space: "t" plus 8 hex chars.
+func TestNewTimerIDShape(t *testing.T) {
+	for range 100 {
+		id := newTimerID()
+		if len(id) != 9 || id[0] != 't' {
+			t.Fatalf("timer id = %q, want t + 8 hex chars", id)
+		}
+	}
+}

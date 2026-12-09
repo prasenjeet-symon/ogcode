@@ -25,7 +25,7 @@ func utilityLoopRunner(t *testing.T, p provider.Provider) (*LoopRunner, session.
 
 	store := session.NewStore(database)
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

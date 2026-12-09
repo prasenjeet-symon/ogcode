@@ -98,7 +98,7 @@ func runDeliveryScript(t *testing.T, p *deliveryScriptProvider) (assistant *sess
 		Dir: t.TempDir(), MaxSteps: 4,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-delivery-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

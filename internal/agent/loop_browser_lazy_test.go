@@ -130,7 +130,6 @@ func TestRunLoop_BrowserSkillLoadPutsFamilyOnWire(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-model",

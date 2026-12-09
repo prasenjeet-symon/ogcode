@@ -239,7 +239,7 @@ func TestPreviewPortsForProject(t *testing.T) {
 	t.Run("the transcript is never mined", func(t *testing.T) {
 		srv := newTestServer(t)
 		srv.store = session.NewStore(srv.db)
-		sess := &session.Session{ID: id.NewSessionID(), Directory: srv.dir, ProjectID: srv.dir, SessionType: "build"}
+		sess := &session.Session{ID: id.NewSessionID(), Directory: srv.dir, SessionType: "build"}
 		if err := srv.store.Create(sess); err != nil {
 			t.Fatalf("create session: %v", err)
 		}

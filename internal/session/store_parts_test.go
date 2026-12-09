@@ -21,7 +21,7 @@ func partsTestStore(t *testing.T) (*Store, SessionID) {
 	store := NewStore(database)
 	id := NewSessionID()
 	if err := store.Create(&Session{
-		ID: id, ProjectID: "/p", Directory: "/p", Title: "t",
+		ID: id, Directory: "/p", Title: "t",
 		SessionType: "build", CreatedAt: Now(), UpdatedAt: Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)

@@ -108,7 +108,6 @@ func runSteerTurn(t *testing.T, status func() (bool, int)) string {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-model",
@@ -199,6 +198,20 @@ func TestRunLoop_BrowserSteerAbsentWithoutAStatusSource(t *testing.T) {
 // level, so an edit that drops the deep_search fallback language from either
 // fails locally.
 func TestBrowserSteerPromptVariants(t *testing.T) {
+	// The browser.md pointer rides only when a file was discovered; with
+	// none, both wordings stay byte-identical to the pre-pointer steer.
+	plain := browserSteerPrompt(2)
+	if strings.Contains(plain, "browser.md") {
+		t.Errorf("steer with no discovered browser.md still points at one: %s", plain)
+	}
+	withFile := browserSteerPrompt(2, []string{"/tmp/proj/browser.md"})
+	if !strings.Contains(withFile, "browser.md") || !strings.Contains(withFile, "/tmp/proj/browser.md") {
+		t.Errorf("steer lost the browser.md pointer: %s", withFile)
+	}
+	if !strings.Contains(withFile, "Closest file wins") || !strings.Contains(withFile, "section 5") {
+		t.Errorf("steer lost the closest-wins / skill-section rule: %s", withFile)
+	}
+
 	granted := browserSteerPrompt(2)
 	if !strings.Contains(granted, "2 tab(s)") {
 		t.Errorf("granted steer lost the count: %s", granted)

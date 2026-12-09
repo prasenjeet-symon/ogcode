@@ -134,7 +134,7 @@ func TestRunLoop_SupersedingPromptDoesNotStealTheTurnRecord(t *testing.T) {
 		Dir: dir, TurnSummary: true,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

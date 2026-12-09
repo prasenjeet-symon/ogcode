@@ -38,7 +38,6 @@ func TestCancelPartialToolCalls_PairsToolUseWithResult(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "proj",
 		Directory:   "/tmp/proj",
 		Title:       "t",
 		SessionType: "build",
@@ -150,7 +149,7 @@ func TestCancelPartialToolCalls_SanitizesInvalidJSONArgs(t *testing.T) {
 	lr := newTestLoopRunner(t)
 	store := lr.Store
 
-	sess := &session.Session{ID: session.NewSessionID(), ProjectID: "p", Directory: "/tmp/p", Title: "t", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now()}
+	sess := &session.Session{ID: session.NewSessionID(), Directory: "/tmp/p", Title: "t", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now()}
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -230,7 +229,7 @@ func TestCancelPartialToolCalls_SanitizesInvalidJSONArgs(t *testing.T) {
 // message should be created.
 func TestCancelPartialToolCalls_NoParts(t *testing.T) {
 	lr := newTestLoopRunner(t)
-	sess := &session.Session{ID: session.NewSessionID(), ProjectID: "p", Directory: "/tmp/p", Title: "t", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now()}
+	sess := &session.Session{ID: session.NewSessionID(), Directory: "/tmp/p", Title: "t", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now()}
 	if err := lr.Store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}

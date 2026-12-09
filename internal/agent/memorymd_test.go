@@ -56,6 +56,38 @@ func TestDiscoverMemoryFiles_CollectsAllThreeStores(t *testing.T) {
 	}
 }
 
+// browser.md discovery mirrors MEMORY.md (walk up, outermost first) plus
+// the global ~/.ogcode/browser.md as the outermost store — deduped when the
+// walk already passed through the home directory.
+func TestBrowserMDPaths_WalksUpAndIncludesGlobal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	project := filepath.Join(home, "proj")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".ogcode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalPath := filepath.Join(home, ".ogcode", "browser.md")
+	projectPath := filepath.Join(project, "browser.md")
+	mustWrite(t, globalPath, "Global learnings.")
+	mustWrite(t, projectPath, "Project learnings.")
+
+	got := browserMDPaths(project)
+	if len(got) != 2 || got[0] != globalPath || got[1] != projectPath {
+		t.Errorf("want [global project] %v, got %v", []string{globalPath, projectPath}, got)
+	}
+}
+
+func TestBrowserMDPaths_NoFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if got := browserMDPaths(t.TempDir()); len(got) != 0 {
+		t.Errorf("expected no paths, got %v", got)
+	}
+}
+
 // A project with none of the files still gets the session path: it is where the
 // writable agent is told to create the file.
 func TestDiscoverMemoryFiles_NoProjectFiles(t *testing.T) {

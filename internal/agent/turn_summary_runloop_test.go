@@ -92,7 +92,7 @@ func TestRunLoop_StepLimitExitWritesSummary(t *testing.T) {
 		MemFiles: memfile.NewStore(database), MemBarrier: memfile.NewManager(), TurnMemory: true, TurnSummary: true,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -177,7 +177,7 @@ func TestRunLoop_SummarySurvivesMemoryBeingOff(t *testing.T) {
 		TurnMemory: false, MemFiles: nil, TurnSummary: true,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

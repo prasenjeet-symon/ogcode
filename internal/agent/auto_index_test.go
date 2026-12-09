@@ -38,13 +38,12 @@ func (m *autoIndexProvider) StreamChat(ctx context.Context, req provider.StreamR
 	return ch, nil
 }
 
-// autoIndexCase describes the session a turn runs against. directory and
-// projectID are separate so a test can reproduce a task session, which stores
-// the project in one field and its own worktree in the other.
+// autoIndexCase describes the session a turn runs against. directory is
+// separate from the runner's Dir so a test can reproduce a task session,
+// whose directory is its own worktree rather than the project.
 type autoIndexCase struct {
 	sessionType string
 	directory   string
-	projectID   string
 	model       string
 	provider    string
 }
@@ -87,13 +86,8 @@ func autoIndexFixture(t *testing.T, c autoIndexCase, autoIndex func(string, stri
 	if sessDir == "" {
 		sessDir = dir
 	}
-	sessProject := c.projectID
-	if sessProject == "" {
-		sessProject = dir
-	}
-
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: sessProject, Directory: sessDir,
+		ID: session.NewSessionID(), Directory: sessDir,
 		Title: "t", Model: model, Provider: c.provider, SessionType: c.sessionType,
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -171,19 +165,19 @@ func TestRunLoop_AutoIndexSkipsNonBuildAgents(t *testing.T) {
 	}
 }
 
-// A session whose directory is not its project is working in a worktree. Its
+// A session whose directory is outside the runner's project is in a worktree. Its
 // turn must not refresh the project index: every file in a fresh checkout is new
 // to the index, so one turn would index a whole duplicate tree.
 func TestRunLoop_AutoIndexSkipsWorktreeSessions(t *testing.T) {
 	called := make(chan string, 4)
 	worktree := t.TempDir()
 
-	// The session is stored as "build", but it points at its own worktree
-	// rather than the project — the directory decides, not the session type.
+	// The session is stored as "build", but its directory is its own
+	// worktree rather than the runner's project dir — the directory
+	// decides, not the session type.
 	lr, sessionID, _ := autoIndexFixture(t, autoIndexCase{
 		sessionType: "build",
 		directory:   worktree,
-		projectID:   "/some/project",
 	}, func(d, _, _ string) { called <- d })
 
 	runOneTurn(t, lr, sessionID, "build")

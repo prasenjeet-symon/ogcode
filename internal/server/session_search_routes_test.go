@@ -120,7 +120,7 @@ func TestSessionSearchRanksTitleAboveBody(t *testing.T) {
 		t.Helper()
 		id := session.NewSessionID()
 		if err := srv.store.Create(&session.Session{
-			ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: title,
+			ID: id, Directory: srv.dir, Title: title,
 			SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 		}); err != nil {
 			t.Fatalf("create session %q: %v", title, err)

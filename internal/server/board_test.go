@@ -69,7 +69,7 @@ func registerBoardAgent(t *testing.T, srv *Server, h board.Handle) board.Handle 
 func createBoardSession(t *testing.T, srv *Server, id session.SessionID) {
 	t.Helper()
 	if err := srv.store.Create(&session.Session{
-		ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: "t",
+		ID: id, Directory: srv.dir, Title: "t",
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
@@ -163,7 +163,6 @@ func TestSpawnTeammateAllowsNestingAndCapsNothing(t *testing.T) {
 	mk := func() *session.Session {
 		s := &session.Session{
 			ID:          session.NewSessionID(),
-			ProjectID:   srv.dir,
 			Directory:   srv.dir,
 			SessionType: "build",
 			CreatedAt:   session.Now(),
@@ -303,7 +302,6 @@ func TestSpawnPublishesSessionCreatedAfterTheBoardEdge(t *testing.T) {
 	ctx := context.Background()
 	parent := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   srv.dir,
 		Directory:   srv.dir,
 		SessionType: "build",
 		CreatedAt:   session.Now(),
@@ -994,7 +992,7 @@ func TestSpawnBackgroundTaskRegistersATaskChild(t *testing.T) {
 
 	ctx := context.Background()
 	parent := &session.Session{
-		ID: session.NewSessionID(), ProjectID: srv.dir, Directory: srv.dir,
+		ID: session.NewSessionID(), Directory: srv.dir,
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
 	if err := srv.store.Create(parent); err != nil {
@@ -1300,7 +1298,7 @@ func TestSpawnTeammateRefusesANameSomebodyHolds(t *testing.T) {
 	srv := boardTestServer(t)
 	ctx := context.Background()
 	parent := &session.Session{
-		ID: session.NewSessionID(), ProjectID: srv.dir, Directory: srv.dir,
+		ID: session.NewSessionID(), Directory: srv.dir,
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
 	parentHandle, err := srv.joinBoard(ctx, parent.ID, "build")

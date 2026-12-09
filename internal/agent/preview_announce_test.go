@@ -28,7 +28,7 @@ func announceLoopRunner(t *testing.T) (*LoopRunner, *session.Session) {
 	store := session.NewStore(database)
 	dir := t.TempDir()
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -101,10 +101,10 @@ func TestRecordAnnouncedPorts(t *testing.T) {
 	})
 
 	t.Run("a session outside its project records nothing", func(t *testing.T) {
-		lr, proj := announceLoopRunner(t)
-		// The project in one field, the session's own worktree in the other.
+		lr, _ := announceLoopRunner(t)
+		// The session's own worktree, outside the runner's project dir.
 		outside := &session.Session{
-			ID: session.NewSessionID(), ProjectID: proj.Directory, Directory: t.TempDir(),
+			ID: session.NewSessionID(), Directory: t.TempDir(),
 			Title: "t", Model: "mock-model", SessionType: "build",
 			CreatedAt: session.Now(), UpdatedAt: session.Now(),
 		}
@@ -112,7 +112,7 @@ func TestRecordAnnouncedPorts(t *testing.T) {
 			t.Fatalf("create outside-project session: %v", err)
 		}
 		lr.recordAnnouncedPorts("build", outside.ID, "serving at http://4321."+PreviewDomain()+":7799/")
-		for _, dir := range []string{outside.Directory, outside.ProjectID} {
+		for _, dir := range []string{outside.Directory, lr.Dir} {
 			if got := announcedIn(t, lr, dir); len(got) != 0 {
 				t.Fatalf("%s: got %v, want none", dir, got)
 			}
@@ -204,7 +204,7 @@ func TestRunLoop_RecordsPreviewURLMidTurn(t *testing.T) {
 
 	lr := &LoopRunner{Store: store, Bus: bus.New(64), Registry: reg, Tools: tools, Dir: dir, MaxSteps: 6}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

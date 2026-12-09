@@ -10,6 +10,8 @@ import (
 
 const memoryMDFilename = "MEMORY.md"
 
+const browserMDFilename = "browser.md"
+
 // memoryFiles is what the prompt discovers about the project's memory
 // documents: where they live, never what they say. The prompt lists these
 // paths and the agent opens them with file_map and read, so editing a memory
@@ -21,6 +23,7 @@ const memoryMDFilename = "MEMORY.md"
 type memoryFiles struct {
 	agentMD   []string
 	memoryMD  []string
+	browserMD []string
 	sessionMD string
 }
 
@@ -31,6 +34,7 @@ func discoverMemoryFiles(dir, sessionKey string) memoryFiles {
 	return memoryFiles{
 		agentMD:   agentMDPaths(dir),
 		memoryMD:  memoryMDPaths(dir),
+		browserMD: browserMDPaths(dir),
 		sessionMD: memfile.SessionMemoryRelPath(dir, sessionKey),
 	}
 }
@@ -74,5 +78,54 @@ func memoryMDPaths(dir string) []string {
 		paths[i], paths[j] = paths[j], paths[i]
 	}
 
+	return paths
+}
+
+// browserMDPaths walks from dir up to the filesystem root collecting
+// browser.md paths, root-to-leaf (outermost first), exactly as
+// memoryMDPaths does — plus the global ~/.ogcode/browser.md as the
+// outermost store, deduped against the walk (a walk that already passed
+// through the home directory must not list it twice), so per-site
+// learnings shared across projects sit below any project file and the
+// closest file wins.
+func browserMDPaths(dir string) []string {
+	paths := walkUpPaths(dir, browserMDFilename)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		global := filepath.Join(home, ".ogcode", browserMDFilename)
+		found := false
+		for _, p := range paths {
+			if p == global {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if info, err := os.Stat(global); err == nil && !info.IsDir() {
+				paths = append([]string{global}, paths...)
+			}
+		}
+	}
+	return paths
+}
+
+// walkUpPaths collects every <name> from dir up to the filesystem root,
+// root-to-leaf (outermost first), without reading any of them.
+func walkUpPaths(dir, name string) []string {
+	var paths []string
+	current := dir
+	for {
+		candidate := filepath.Join(current, name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			paths = append(paths, candidate)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	for i, j := 0, len(paths)-1; i < j; i, j = i+1, j-1 {
+		paths[i], paths[j] = paths[j], paths[i]
+	}
 	return paths
 }

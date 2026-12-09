@@ -75,7 +75,7 @@ func TestSearchCacheClearRouteWithNilCache(t *testing.T) {
 // as enabled with its one entry, and the POST reports exactly that row gone.
 func TestSearchCacheClearRouteDeletesRows(t *testing.T) {
 	srv := newTestServer(t)
-	cache, err := webcache.Open(srv.globalDB.DB, webcache.Options{
+	cache, err := webcache.Open(srv.globalDB, webcache.Options{
 		Enabled: true,
 		TTL:     map[webcache.Kind]time.Duration{webcache.KindSearch: time.Hour},
 	})

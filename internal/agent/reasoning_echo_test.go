@@ -155,7 +155,7 @@ func runEchoTurn(t *testing.T, echo bool) *echoingProvider {
 		Dir: t.TempDir(), MaxSteps: 6,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(), Title: "t",
+		ID: session.NewSessionID(), Directory: t.TempDir(), Title: "t",
 		Model: "mock-echo-model", Provider: "mock-echo", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

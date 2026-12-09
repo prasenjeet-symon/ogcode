@@ -72,7 +72,7 @@ func TestHandleActivity(t *testing.T) {
 
 	id := session.NewSessionID()
 	if err := srv.store.Create(&session.Session{
-		ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: "t",
+		ID: id, Directory: srv.dir, Title: "t",
 		SessionType: "build", CreatedAt: yesterday.noon, UpdatedAt: yesterday.noon,
 	}); err != nil {
 		t.Fatalf("create session: %v", err)

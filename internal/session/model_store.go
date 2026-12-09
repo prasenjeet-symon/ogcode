@@ -57,7 +57,7 @@ func GetModelPreferences(database *db.DB) ([]*ModelPreference, error) {
 		}
 		prefs = append(prefs, &p)
 	}
-	return prefs, nil
+	return prefs, rows.Err()
 }
 
 // SetModelPreference upserts a model preference into the database.
@@ -169,24 +169,24 @@ func SetModelCapability(database *db.DB, c *ModelCapability) error {
 // LearnModelContextWindow records a context window discovered from a
 // context-overflow error body, without disturbing whatever else is known about
 // the model. Windows ≤ 0 (nothing parsed) are ignored. When no capability
-// record exists yet, one is created carrying only the window — the image
-// fields stay at their defaults until a probe writes them.
+// record exists yet, one is created carrying only the window — supports_images
+// stays at its default 0 until a probe writes it. On conflict only the window
+// and probed_at change; supports_images is left untouched, so learning a
+// window can never clobber an image probe (and the single upsert cannot race
+// one the way a Get-then-Set pair could).
 func LearnModelContextWindow(database *db.DB, modelID string, window int) error {
 	if window <= 0 {
 		return nil
 	}
-	if cap, ok, err := GetModelCapability(database, modelID); err != nil {
-		return err
-	} else if ok {
-		cap.ContextWindow = window
-		cap.ProbedAt = Now()
-		return SetModelCapability(database, cap)
-	}
-	return SetModelCapability(database, &ModelCapability{
-		ModelID:       modelID,
-		ContextWindow: window,
-		ProbedAt:      Now(),
-	})
+	_, err := database.Exec(
+		`INSERT INTO model_capability (model_id, supports_images, probed_at, context_window)
+		 VALUES (?, 0, ?, ?)
+		 ON CONFLICT(model_id) DO UPDATE SET
+		   context_window = excluded.context_window,
+		   probed_at = excluded.probed_at`,
+		modelID, Now(), window,
+	)
+	return err
 }
 
 // DeleteModelCapability clears a model's cached capability so it is re-probed on

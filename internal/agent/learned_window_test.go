@@ -98,7 +98,7 @@ func TestRunLoop_LearnsContextWindowFromOverflowError(t *testing.T) {
 		Dir: t.TempDir(), MaxSteps: 10,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-learn", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

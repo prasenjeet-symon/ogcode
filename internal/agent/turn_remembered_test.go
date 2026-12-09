@@ -8,6 +8,7 @@ import (
 
 	"github.com/prasenjeet-symon/ogcode/internal/bus"
 	"github.com/prasenjeet-symon/ogcode/internal/project"
+	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
 // nextEvent drains a bus subscription until one event of the wanted type
@@ -30,11 +31,41 @@ func nextEvent(t *testing.T, ch <-chan bus.Event, eventType string) bus.Event {
 
 func sessionIdOf(t *testing.T, evt bus.Event) string {
 	t.Helper()
-	var props map[string]string
+	var props map[string]any // the payload now mixes the id with landed flags
 	if err := json.Unmarshal(evt.Properties, &props); err != nil {
 		t.Fatalf("decode event properties: %v", err)
 	}
-	return props["sessionId"]
+	id, _ := props["sessionId"].(string)
+	return id
+}
+
+// rememberedFlags decodes which continuity records the turn.remembered
+// payload reports as landed — the footer's memory/summary status.
+func rememberedFlags(t *testing.T, evt bus.Event) (summaryLanded, memoryLanded bool) {
+	t.Helper()
+	var props map[string]any
+	if err := json.Unmarshal(evt.Properties, &props); err != nil {
+		t.Fatalf("decode event properties: %v", err)
+	}
+	summaryLanded, _ = props["summaryLanded"].(bool)
+	memoryLanded, _ = props["memoryLanded"].(bool)
+	return summaryLanded, memoryLanded
+}
+
+// lastAssistantContinuity reloads the session's messages and reports the
+// stamps on its newest assistant message.
+func lastAssistantContinuity(t *testing.T, lr *LoopRunner, sessID session.SessionID) *session.TurnContinuity {
+	t.Helper()
+	msgs, err := lr.Store.GetMessages(sessID, "", 1000)
+	if err != nil {
+		t.Fatalf("load messages: %v", err)
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Info.Role == session.RoleAssistant {
+			return msgs[i].Info.Continuity
+		}
+	}
+	return nil
 }
 
 // assertNoSecondRemembered fails when a second turn.remembered arrives for the
@@ -58,6 +89,9 @@ func assertNoSecondRemembered(t *testing.T, ch <-chan bus.Event) {
 // corpus off the summary is the turn's only continuity write, so the rememberer
 // must still announce the turn — otherwise an OGCODE_TURN_MEMORY=0 install
 // would never light the composer.
+// Its payload names the summary as the landed record (and memory as not),
+// and the stamp the writer left on the turn's last assistant message is what
+// the footer reads after a reload.
 func TestWriteTurnSummary_PublishesTurnRememberedWithoutMemory(t *testing.T) {
 	defer collapseSynthBackoff(t)()
 	lr, sess := scribeRunner(t)
@@ -66,6 +100,7 @@ func TestWriteTurnSummary_PublishesTurnRememberedWithoutMemory(t *testing.T) {
 	p := &recordingProvider{text: `{"summary":"Did the work.","briefing":""}`}
 	msgs, idx, text, digest := turnWriteArgs(t, lr.Store, sess.ID, "")
 	rem := newTurnRememberer(lr, sess.ID)
+	rem.targetID = lastAssistantMessageID(msgs)
 
 	lr.writeTurnSummary(context.Background(), sess.ID, p, "mock-model", msgs, idx, text, digest, rem)
 	rem.announce()
@@ -74,6 +109,12 @@ func TestWriteTurnSummary_PublishesTurnRememberedWithoutMemory(t *testing.T) {
 	evt := nextEvent(t, events, "turn.remembered")
 	if got := sessionIdOf(t, evt); got != string(sess.ID) {
 		t.Errorf("sessionId = %q, want %q", got, sess.ID)
+	}
+	if summaryLanded, memoryLanded := rememberedFlags(t, evt); !summaryLanded || memoryLanded {
+		t.Errorf("flags = (summary %v, memory %v), want (true, false)", summaryLanded, memoryLanded)
+	}
+	if c := lastAssistantContinuity(t, lr, sess.ID); c == nil || c.SummarizedAt == 0 || c.MemoryAt != 0 {
+		t.Errorf("continuity = %+v, want summarizedAt stamped, memoryAt unset", c)
 	}
 	assertNoSecondRemembered(t, events)
 }
@@ -89,6 +130,7 @@ func TestWriteTurnMemory_PublishesTurnRememberedOnce(t *testing.T) {
 	p := &recordingProvider{text: "# Turn memory\n\nDid the work."}
 	msgs, idx, text, digest := turnWriteArgs(t, lr.Store, sess.ID, "")
 	rem := newTurnRememberer(lr, sess.ID)
+	rem.targetID = lastAssistantMessageID(msgs)
 
 	lr.writeTurnSummary(context.Background(), sess.ID, p, "mock-model", msgs, idx, text, digest, rem)
 	lr.writeTurnMemory(context.Background(), sess.ID, sess, p, "mock-model", msgs, idx, text, digest, rem)
@@ -98,6 +140,12 @@ func TestWriteTurnMemory_PublishesTurnRememberedOnce(t *testing.T) {
 	evt := nextEvent(t, events, "turn.remembered")
 	if got := sessionIdOf(t, evt); got != string(sess.ID) {
 		t.Errorf("sessionId = %q, want %q", got, sess.ID)
+	}
+	if summaryLanded, memoryLanded := rememberedFlags(t, evt); !summaryLanded || !memoryLanded {
+		t.Errorf("flags = (summary %v, memory %v), want (true, true)", summaryLanded, memoryLanded)
+	}
+	if c := lastAssistantContinuity(t, lr, sess.ID); c == nil || c.SummarizedAt == 0 || c.MemoryAt == 0 {
+		t.Errorf("continuity = %+v, want both halves stamped", c)
 	}
 	assertNoSecondRemembered(t, events)
 }
@@ -115,6 +163,7 @@ func TestTurnRemembered_SurvivesAMemoryWriterThatBails(t *testing.T) {
 	p := &recordingProvider{text: `{"summary":"Did the work.","briefing":""}`}
 	msgs, idx, text, digest := turnWriteArgs(t, lr.Store, sess.ID, "")
 	rem := newTurnRememberer(lr, sess.ID)
+	rem.targetID = lastAssistantMessageID(msgs)
 
 	lr.writeTurnSummary(context.Background(), sess.ID, p, "mock-model", msgs, idx, text, digest, rem)
 	// A nil provider is writeTurnMemory's synchronous bail, before it can write
@@ -127,6 +176,12 @@ func TestTurnRemembered_SurvivesAMemoryWriterThatBails(t *testing.T) {
 	if got := sessionIdOf(t, evt); got != string(sess.ID) {
 		t.Errorf("sessionId = %q, want %q", got, sess.ID)
 	}
+	if summaryLanded, memoryLanded := rememberedFlags(t, evt); !summaryLanded || memoryLanded {
+		t.Errorf("flags = (summary %v, memory %v), want (true, false): the bailed writer must not claim a landing", summaryLanded, memoryLanded)
+	}
+	if c := lastAssistantContinuity(t, lr, sess.ID); c == nil || c.SummarizedAt == 0 || c.MemoryAt != 0 {
+		t.Errorf("continuity = %+v, want summarizedAt stamped, memoryAt unset", c)
+	}
 	assertNoSecondRemembered(t, events)
 }
 
@@ -137,7 +192,7 @@ func TestTurnRememberer_SilentWhenNoWriterLanded(t *testing.T) {
 	events := lr.Bus.SubscribeAll()
 	rem := newTurnRememberer(lr, sess.ID)
 
-	end := rem.writer()
+	end := rem.writer(true)
 	end(false)
 	rem.announce()
 

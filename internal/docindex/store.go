@@ -30,25 +30,18 @@ func (s *Store) Upsert(entry *PageEntry) error {
 	if entry.IndexedAt == 0 {
 		entry.IndexedAt = time.Now().UnixMilli()
 	}
-	if entry.Keywords == nil {
-		entry.Keywords = []string{}
-	}
 	if entry.Labels == nil {
 		entry.Labels = []string{}
-	}
-	keywordsJSON, err := json.Marshal(entry.Keywords)
-	if err != nil {
-		return fmt.Errorf("marshal keywords: %w", err)
 	}
 	labelsJSON, err := json.Marshal(entry.Labels)
 	if err != nil {
 		return fmt.Errorf("marshal labels: %w", err)
 	}
 	_, err = s.db.Exec(
-		`INSERT OR REPLACE INTO doc_page_index (id, doc_path, page_num, keywords, labels, indexed_at, mod_time)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT OR REPLACE INTO doc_page_index (id, doc_path, page_num, labels, indexed_at, mod_time)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
 		entry.ID, entry.DocPath, entry.PageNum,
-		string(keywordsJSON), string(labelsJSON), entry.IndexedAt, entry.ModTime,
+		string(labelsJSON), entry.IndexedAt, entry.ModTime,
 	)
 	return err
 }
@@ -56,7 +49,7 @@ func (s *Store) Upsert(entry *PageEntry) error {
 // GetByDoc returns all PageEntry rows for a given document path.
 func (s *Store) GetByDoc(docPath string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at, mod_time
+		`SELECT id, doc_path, page_num, labels, indexed_at, mod_time
 		 FROM doc_page_index WHERE doc_path = ? ORDER BY page_num ASC`, docPath,
 	)
 	if err != nil {
@@ -178,7 +171,7 @@ func pathExclusionConditions(extensions []string) string {
 // ListSheetFiles and group by DocPath, never count rows as files.
 func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at, mod_time
+		`SELECT id, doc_path, page_num, labels, indexed_at, mod_time
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? ESCAPE '\'
 		   AND page_num = 1
@@ -210,7 +203,7 @@ func (s *Store) ListTextFiles(dirPrefix string) ([]*PageEntry, error) {
 // callers group them by DocPath. The extensions come from PDFExtensions.
 func (s *Store) ListPDFFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at, mod_time
+		`SELECT id, doc_path, page_num, labels, indexed_at, mod_time
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? ESCAPE '\'
 		   AND `+pdfPathMatchConditions()+`
@@ -241,7 +234,7 @@ func (s *Store) ListPDFFiles(dirPrefix string) ([]*PageEntry, error) {
 // container); .doc/.dotm are in no list and are indexed by neither.
 func (s *Store) ListDocxFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at, mod_time
+		`SELECT id, doc_path, page_num, labels, indexed_at, mod_time
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? ESCAPE '\'
 		   AND `+docxPathMatchConditions()+`
@@ -272,7 +265,7 @@ func (s *Store) ListDocxFiles(dirPrefix string) ([]*PageEntry, error) {
 // .xls/.ods are in no list and are indexed by neither.
 func (s *Store) ListSheetFiles(dirPrefix string) ([]*PageEntry, error) {
 	rows, err := s.db.Query(
-		`SELECT id, doc_path, page_num, keywords, labels, indexed_at, mod_time
+		`SELECT id, doc_path, page_num, labels, indexed_at, mod_time
 		 FROM doc_page_index
 		 WHERE doc_path LIKE ? ESCAPE '\'
 		   AND `+sheetPathMatchConditions()+`
@@ -368,12 +361,9 @@ func (s *Store) DeleteAllByPrefix(dirPrefix string) error {
 
 func scanEntry(rows *sql.Rows) (*PageEntry, error) {
 	var e PageEntry
-	var keywordsJSON, labelsJSON string
-	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &keywordsJSON, &labelsJSON, &e.IndexedAt, &e.ModTime); err != nil {
+	var labelsJSON string
+	if err := rows.Scan(&e.ID, &e.DocPath, &e.PageNum, &labelsJSON, &e.IndexedAt, &e.ModTime); err != nil {
 		return nil, fmt.Errorf("scan entry: %w", err)
-	}
-	if err := json.Unmarshal([]byte(keywordsJSON), &e.Keywords); err != nil {
-		e.Keywords = []string{}
 	}
 	if err := json.Unmarshal([]byte(labelsJSON), &e.Labels); err != nil {
 		e.Labels = []string{}

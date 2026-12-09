@@ -71,7 +71,7 @@ func (s *Store) List(directory string) ([]*Note, error) {
 		}
 		notes = append(notes, n)
 	}
-	return notes, nil
+	return notes, rows.Err()
 }
 
 func (s *Store) UpdateContent(id, title, content, status string, version int) error {
@@ -92,9 +92,22 @@ func (s *Store) UpdateContent(id, title, content, status string, version int) er
 
 // FinalizeBySession is called when the note agent loop completes. It increments
 // the version, saves the new content to the note table, and records a version
-// entry so the full history is preserved.
+// entry so the full history is preserved. The row read, the versioned update,
+// and the version snapshot all run in ONE transaction (the write handle's
+// BEGIN IMMEDIATE serializes writers, and the increment is SQL-side), so two
+// finalizers cannot land on the same version or leave a note updated without
+// its snapshot. The file is written only after the commit succeeds.
 func (s *Store) FinalizeBySession(sessionID, content, exitReason string) error {
-	note, err := s.GetBySessionID(sessionID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	note, err := scanNote(tx.QueryRow(
+		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		 FROM note WHERE session_id = ?`, sessionID,
+	))
 	if err != nil || note == nil {
 		return err
 	}
@@ -103,29 +116,39 @@ func (s *Store) FinalizeBySession(sessionID, content, exitReason string) error {
 		status = StatusError
 	}
 	title := extractTitle(content, note.Query)
-	nextVersion := note.Version + 1
-
-	if err := s.UpdateContent(note.ID, title, content, status, nextVersion); err != nil {
+	now := Now()
+	nextVersion, err := writeVersionedUpdate(tx, note, title, content, status, now)
+	if err != nil {
 		return err
 	}
-
-	// Record version snapshot
-	v := &NoteVersion{
-		ID:        id.NewNoteVersionID(),
-		NoteID:    note.ID,
-		Version:   nextVersion,
-		Content:   content,
-		CreatedAt: Now(),
+	if err := tx.Commit(); err != nil {
+		return err
 	}
-	return s.createVersion(v)
+	note.Title, note.Content, note.Status, note.Version, note.UpdatedAt = title, content, status, nextVersion, now
+	return s.writeFile(note)
 }
 
-func (s *Store) createVersion(v *NoteVersion) error {
-	_, err := s.db.Exec(
+// writeVersionedUpdate applies a title/content/status update and its version
+// snapshot inside tx, returning the version the note now carries. The bump is
+// SQL-side (version = version + 1) taken from the row the caller read inside
+// the same IMMEDIATE transaction, so concurrent writers serialize instead of
+// colliding on one version or skipping a snapshot. The caller commits, then
+// writes the file from the updated note — never inside the transaction.
+func writeVersionedUpdate(tx *sql.Tx, n *Note, title, content, status string, now int64) (int, error) {
+	nextVersion := n.Version + 1
+	if _, err := tx.Exec(
+		`UPDATE note SET title = ?, content = ?, status = ?, version = version + 1, time_updated = ? WHERE id = ?`,
+		title, content, status, now, n.ID,
+	); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(
 		`INSERT INTO note_version (id, note_id, version, content, created_at) VALUES (?, ?, ?, ?, ?)`,
-		v.ID, v.NoteID, v.Version, v.Content, v.CreatedAt,
-	)
-	return err
+		id.NewNoteVersionID(), n.ID, nextVersion, content, now,
+	); err != nil {
+		return 0, err
+	}
+	return nextVersion, nil
 }
 
 func (s *Store) ListVersions(noteID string) ([]*NoteVersion, error) {
@@ -146,27 +169,39 @@ func (s *Store) ListVersions(noteID string) ([]*NoteVersion, error) {
 		}
 		versions = append(versions, &v)
 	}
-	return versions, nil
+	return versions, rows.Err()
 }
 
-// SaveContent updates a note's title and content, increments version, and records a version snapshot.
+// SaveContent updates a note's title and content, increments version, and records a version snapshot,
+// all in ONE transaction (see FinalizeBySession); the file is written only
+// after the commit succeeds.
 func (s *Store) SaveContent(noteID, title, content string) error {
-	n, err := s.Get(noteID)
-	if err != nil || n == nil {
-		return fmt.Errorf("note not found: %w", err)
-	}
-	nextVersion := n.Version + 1
-	if err := s.UpdateContent(noteID, title, content, StatusDone, nextVersion); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	v := &NoteVersion{
-		ID:        id.NewNoteVersionID(),
-		NoteID:    noteID,
-		Version:   nextVersion,
-		Content:   content,
-		CreatedAt: Now(),
+	defer tx.Rollback()
+
+	n, err := scanNote(tx.QueryRow(
+		`SELECT id, directory, title, query, content, session_id, status, source, version, time_created, time_updated
+		 FROM note WHERE id = ?`, noteID,
+	))
+	if err != nil {
+		return fmt.Errorf("note not found: %w", err)
 	}
-	return s.createVersion(v)
+	if n == nil {
+		return fmt.Errorf("note not found: %s", noteID)
+	}
+	now := Now()
+	nextVersion, err := writeVersionedUpdate(tx, n, title, content, StatusDone, now)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	n.Title, n.Content, n.Status, n.Version, n.UpdatedAt = title, content, StatusDone, nextVersion, now
+	return s.writeFile(n)
 }
 
 // RecoverStuckNotes finds all notes still in "generating" status and marks
@@ -189,6 +224,10 @@ func (s *Store) RecoverStuckNotes() ([]*Note, error) {
 			return nil, err
 		}
 		stuck = append(stuck, n)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	now := Now()

@@ -23,7 +23,7 @@ func TestSessionTokensTotalsTheWholeTranscript(t *testing.T) {
 
 	id := session.NewSessionID()
 	if err := srv.store.Create(&session.Session{
-		ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: "t",
+		ID: id, Directory: srv.dir, Title: "t",
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
@@ -115,7 +115,7 @@ func tokenTestSession(t *testing.T, srv *Server, title string) session.SessionID
 	t.Helper()
 	id := session.NewSessionID()
 	if err := srv.store.Create(&session.Session{
-		ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: title,
+		ID: id, Directory: srv.dir, Title: title,
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("create session %q: %v", title, err)

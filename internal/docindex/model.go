@@ -5,7 +5,6 @@ type PageEntry struct {
 	ID        string   `json:"id"`
 	DocPath   string   `json:"docPath"`
 	PageNum   int      `json:"pageNum"`
-	Keywords  []string `json:"keywords"`
 	Labels    []string `json:"labels"`
 	IndexedAt int64    `json:"indexedAt"`
 	// ModTime is the file's modification time in Unix milliseconds as it stood

@@ -809,8 +809,8 @@ func seedEvalSessions(database *db.DB, corpus *evalCorpus) error {
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO session
-		(id, project_id, directory, title, permission, time_created, time_updated)
-		VALUES (?, ?, ?, ?, NULL, ?, ?)`)
+		(id, directory, title, permission, time_created, time_updated)
+		VALUES (?, ?, ?, NULL, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -821,7 +821,7 @@ func seedEvalSessions(database *db.DB, corpus *evalCorpus) error {
 		if len(turns) > 0 {
 			title = turns[0].title
 		}
-		if _, err := stmt.Exec(id, corpus.projectID, "", title, 0, 0); err != nil {
+		if _, err := stmt.Exec(id, corpus.projectID, title, 0, 0); err != nil {
 			return fmt.Errorf("insert session %s: %w", id, err)
 		}
 	}

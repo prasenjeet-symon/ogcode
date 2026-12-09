@@ -92,7 +92,7 @@ func newTaskWireRunner(t *testing.T) (*LoopRunner, *taskWireProvider) {
 func TestRunLoopSendsTheTurnTask(t *testing.T) {
 	lr, p := newTaskWireRunner(t)
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(), Title: "t",
+		ID: session.NewSessionID(), Directory: t.TempDir(), Title: "t",
 		Model: "mock-model", Provider: "mock", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

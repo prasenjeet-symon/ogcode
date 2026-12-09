@@ -176,6 +176,10 @@ func (s *Store) Undelivered(ctx context.Context, sessionID string) ([]Timer, err
 
 // MarkDelivered records that these claimed timers reached their sessions. A
 // delivered timer is terminal and never reclaimed. An empty list is a no-op.
+//
+// Idempotent: a timer already marked delivered (e.g. by an earlier attempt
+// whose acknowledgement was lost) is success, not an error — only a missing
+// timer, or one still in a non-delivered state, reports ErrNotFound.
 func (s *Store) MarkDelivered(ctx context.Context, ids []string) error {
 	for _, id := range ids {
 		res, err := s.database.ExecContext(ctx,
@@ -184,8 +188,18 @@ func (s *Store) MarkDelivered(ctx context.Context, ids []string) error {
 		if err != nil {
 			return fmt.Errorf("mark timer %s delivered: %w", id, err)
 		}
-		if n, err := res.RowsAffected(); err == nil && n == 0 {
-			return fmt.Errorf("mark timer %s delivered: %w", id, ErrNotFound)
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("mark timer %s delivered: %w", id, err)
+		}
+		if n == 0 {
+			// Not due: either already delivered (ok) or missing/other
+			// state (ErrNotFound). Distinguish by reading the row.
+			var status string
+			row := s.database.QueryRowContext(ctx, `SELECT status FROM agent_timer WHERE id = ?`, id)
+			if err := row.Scan(&status); err != nil || status != StatusDelivered {
+				return fmt.Errorf("mark timer %s delivered: %w", id, ErrNotFound)
+			}
 		}
 	}
 	return nil
@@ -230,14 +244,16 @@ func scanTimer(row rowScanner) (Timer, error) {
 	return t, nil
 }
 
-// newTimerID is "t" plus six random hex characters, in the board store's
-// random-hex style, so a client can address a reminder without a session key.
+// newTimerID is "t" plus eight random hex characters (4 random bytes), in
+// the board store's random-hex style, so a client can address a reminder
+// without a session key. Four bytes keeps collisions negligible at timer
+// volumes without making ids unwieldy to read back.
 func newTimerID() string {
-	buf := make([]byte, 3)
+	buf := make([]byte, 4)
 	if _, err := rand.Read(buf); err != nil {
 		// crypto/rand does not fail on a supported platform; fall back to the
 		// clock rather than panic in a tool call.
-		return "t" + fmt.Sprintf("%0*x", 6, time.Now().UnixNano()&0xffffff)
+		return "t" + fmt.Sprintf("%0*x", 8, time.Now().UnixNano()&0xffffffff)
 	}
 	return "t" + hex.EncodeToString(buf)
 }

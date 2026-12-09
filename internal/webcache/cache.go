@@ -99,7 +99,7 @@ type Options struct {
 // a nil receiver, so a caller can carry "caching is off" as a nil pointer
 // instead of branching at each site.
 type Cache struct {
-	db   *sql.DB
+	db   execQuerier
 	opts Options
 	now  func() time.Time
 
@@ -120,9 +120,17 @@ type entry struct {
 	expiresAt time.Time
 }
 
+// execQuerier is the part of a database handle the cache uses. db.DB routes
+// Exec to the single write connection and QueryRow to the read pool; a plain
+// *sql.DB still satisfies it, which keeps the tests simple.
+type execQuerier interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 // Open returns a cache over db. The web_cache table is created by migration 074,
 // which runs when the database is opened — Open does not create it.
-func Open(db *sql.DB, opts Options) (*Cache, error) {
+func Open(db execQuerier, opts Options) (*Cache, error) {
 	if db == nil {
 		return nil, errors.New("webcache: nil database")
 	}
@@ -355,7 +363,9 @@ func (c *Cache) Stats() Stats {
 	}
 	var rows, bytes sql.NullInt64
 	err := c.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM web_cache`).Scan(&rows, &bytes)
-	if err == nil {
+	if err != nil {
+		slog.Warn("webcache stats", "err", err)
+	} else {
 		s.Entries = rows.Int64
 		s.Bytes = bytes.Int64
 	}

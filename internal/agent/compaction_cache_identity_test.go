@@ -136,8 +136,8 @@ func agentOnly(reqs []requestSnapshot) []requestSnapshot {
 // long enough for a compaction boundary to exist.
 type cacheIdentityGrepTool struct{}
 
-func (cacheIdentityGrepTool) ID() string            { return "grep" }
-func (cacheIdentityGrepTool) Description() string    { return "grep for a pattern" }
+func (cacheIdentityGrepTool) ID() string          { return "grep" }
+func (cacheIdentityGrepTool) Description() string { return "grep for a pattern" }
 func (cacheIdentityGrepTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{}}`)
 }
@@ -178,7 +178,7 @@ func runCacheIdentityTurn(t *testing.T, mock *cacheIdentityProvider, window int)
 		Dir: t.TempDir(), MaxSteps: 20,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

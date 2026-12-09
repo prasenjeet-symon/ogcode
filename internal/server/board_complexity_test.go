@@ -82,7 +82,7 @@ func TestSpawnedTeammateSendsTheSpawnersComplexityPrediction(t *testing.T) {
 
 	ctx := context.Background()
 	parent := &session.Session{
-		ID: session.NewSessionID(), ProjectID: srv.dir, Directory: srv.dir, Title: "parent",
+		ID: session.NewSessionID(), Directory: srv.dir, Title: "parent",
 		Model: "mock-model", Provider: "mock", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -163,7 +163,7 @@ func TestSpawnedTeammateWithoutAPredictionSendsNoComplexityHeader(t *testing.T) 
 
 	ctx := context.Background()
 	parent := &session.Session{
-		ID: session.NewSessionID(), ProjectID: srv.dir, Directory: srv.dir, Title: "parent",
+		ID: session.NewSessionID(), Directory: srv.dir, Title: "parent",
 		Model: "mock-model", Provider: "mock", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

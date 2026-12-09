@@ -65,7 +65,7 @@ func TestWriteTurnSummary_InterruptedTurnIsRecorded(t *testing.T) {
 	lr := &LoopRunner{Store: store, Bus: bus.New(16), Dir: dir}
 
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -116,7 +116,7 @@ func TestWriteTurnSummary_SkipsTurnWithNoWork(t *testing.T) {
 	dir := t.TempDir()
 	lr := &LoopRunner{Store: store, Bus: bus.New(16), Dir: dir}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
@@ -160,7 +160,7 @@ func scribeRunner(t *testing.T) (*LoopRunner, *session.Session) {
 		MemFiles: memfile.NewStore(database), MemBarrier: memfile.NewManager(),
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

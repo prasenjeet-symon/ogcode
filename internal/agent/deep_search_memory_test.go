@@ -82,7 +82,7 @@ func TestRunLoopRecordsDeepSearchInSessionMemory(t *testing.T) {
 		Dir: dir, MaxSteps: 5,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir, Title: "t",
+		ID: session.NewSessionID(), Directory: dir, Title: "t",
 		Model: "mock-model", Provider: "mock", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

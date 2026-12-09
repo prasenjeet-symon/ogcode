@@ -39,7 +39,7 @@ func TestResetRunningStatusesClearsOnlyRunning(t *testing.T) {
 	store, running := utilityTestStore(t)
 	failed := NewSessionID()
 	if err := store.Create(&Session{
-		ID: failed, ProjectID: "/p", Directory: "/p", Title: "f",
+		ID: failed, Directory: "/p", Title: "f",
 		SessionType: "build", CreatedAt: Now(), UpdatedAt: Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)

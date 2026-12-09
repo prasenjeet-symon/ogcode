@@ -356,7 +356,10 @@ func (s *Store) Reconcile(ctx context.Context, live map[string]bool) error {
 		if h.SessionID != "" && live[h.SessionID] {
 			continue
 		}
-		if err := s.SetStatus(ctx, h.Handle, StatusStale); err != nil {
+		// UnlessTerminal, not SetStatus: the roster snapshot is stale the
+		// moment it is read, and a handle that finished in between must not
+		// have its terminal report overwritten with stale.
+		if _, err := s.SetStatusUnlessTerminal(ctx, h.Handle, StatusStale); err != nil {
 			return err
 		}
 	}

@@ -255,7 +255,7 @@ func runStepReminderScript(t *testing.T, rounds int) [][]provider.ModelMessage {
 		Dir: t.TempDir(), MaxSteps: 40,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

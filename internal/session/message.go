@@ -7,7 +7,6 @@ import (
 
 type Session struct {
 	ID                SessionID    `json:"id"`
-	ProjectID         string       `json:"projectId"`
 	Directory         string       `json:"directory"`
 	Title             string       `json:"title"`
 	Model             string       `json:"model,omitempty"`
@@ -125,6 +124,23 @@ type MessageInfo struct {
 	// first-use order. The server is the unit the footer shows: one server may
 	// contribute dozens of tools, and naming every call would drown the reading.
 	MCPServers []string `json:"mcpServers,omitempty"`
+	// Continuity records which of the turn's background continuity writes
+	// have landed on disk: the turn_summary row (SummarizedAt) and the
+	// markdown memory file (MemoryAt), each stamped by its own writer when it
+	// stores. Nil until the first of them lands and on any message written
+	// before the field existed. The transcript footer reads it beside
+	// Skills/MCPServers, so a turn can show an empty slot only for a write
+	// that is still running or that never ran — never for one that landed
+	// and was then lost from view.
+	Continuity *TurnContinuity `json:"continuity,omitempty"`
+	// ContinuityLanded is the in-memory half of the same status, carried
+	// only on the message.updated re-publication MarkTurnContinuity returns:
+	// which halves have landed at publish time, including ones this process
+	// did not stamp. It is never persisted (json:"-") — the stored halves
+	// above are the durable record, and this exists so a client whose
+	// message.updated frame for the OTHER writer's stamp arrived first (or
+	// whose two stamps raced) still learns both landings from either frame.
+	ContinuityLanded TurnContinuity `json:"-"`
 	// DisplayOnly marks a message that belongs in the transcript but must never
 	// be sent to a model. Mid-loop guidance is the case it exists for: the text
 	// is already folded into the running turn's user message, so persisting it
@@ -142,6 +158,22 @@ type MessageInfo struct {
 	// fields existed, which are priced at the session's model instead.
 	Model    string `json:"model,omitempty"`
 	Provider string `json:"provider,omitempty"`
+}
+
+// TurnContinuity is the per-turn record of the background writes finishTurn
+// runs after the model stops: the turn_summary row the next turn injects and
+// the dated markdown memory file under .ogcode/memory/. Each writer stamps
+// its own half the moment its record reaches disk (see
+// Store.MarkTurnContinuity), so the two halves land independently and in
+// either order — the summary first on the usual path, since the memory
+// writer serializes behind it. A zero half means that writer has not landed
+// (still synthesizing, bailed, or not armed on this install); a non-zero
+// half is the unix-milli time the record was stored. It rides on the turn's
+// last assistant message only — the one the footer renders — never on every
+// step.
+type TurnContinuity struct {
+	SummarizedAt int64 `json:"summarizedAt,omitempty"`
+	MemoryAt     int64 `json:"memoryAt,omitempty"`
 }
 
 // InterruptReason classifies why a turn stopped short.

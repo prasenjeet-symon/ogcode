@@ -31,7 +31,7 @@ func usageTestRunner(t *testing.T, p provider.Provider) (*LoopRunner, *session.S
 	reg.Register(p)
 	dir := t.TempDir()
 	parent := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir, Title: "parent",
+		ID: session.NewSessionID(), Directory: dir, Title: "parent",
 		Model: "mock-model", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
 	if err := store.Create(parent); err != nil {
@@ -164,7 +164,7 @@ func TestRunTaskSessionWithoutAnOwnerChargesNothing(t *testing.T) {
 // to whatever the parent already had.
 func TestFoldChildUsageAddsStepsAndChildUtility(t *testing.T) {
 	lr, parent, dir := usageTestRunner(t, &ctxSessionProvider{})
-	child := &session.Session{ID: session.NewSessionID(), ProjectID: dir, Directory: dir, SessionType: "subagent", CreatedAt: session.Now(), UpdatedAt: session.Now()}
+	child := &session.Session{ID: session.NewSessionID(), Directory: dir, SessionType: "subagent", CreatedAt: session.Now(), UpdatedAt: session.Now()}
 	if err := lr.Store.Create(child); err != nil {
 		t.Fatalf("create child: %v", err)
 	}

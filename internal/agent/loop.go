@@ -1069,6 +1069,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// before it can bail, and it publishes turn.remembered once, after
 			// every one of them has ended, if any record landed.
 			rem := newTurnRememberer(lr, sessionID)
+			rem.targetID = lastAssistantMessageID(messages)
 			if turnSummaryActive {
 				lr.writeTurnSummary(ctx, sessionID, p, modelID, messages, userMsgIdx, userText, digest, rem)
 			}
@@ -1235,7 +1236,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	browserSteer := ""
 	if browserOffered && hasDeepSearch && lr.BrowserStatus != nil {
 		if connected, granted := lr.BrowserStatus(); connected {
-			browserSteer = browserSteerPrompt(granted)
+			browserSteer = browserSteerPrompt(granted, memFiles.browserMD)
 		}
 	}
 	allowIDs := append([]string{}, agent.Tools...)
@@ -2207,9 +2208,14 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 
 		// Streaming text part: created on first delta and flushed to DB periodically
 		// so the UI shows live output instead of waiting for the full response.
+		// lastTextFlushedLen is how much text the stored part already holds, so a
+		// flush that would rewrite the same blob is skipped: with synchronous
+		// writes each flush is a whole part row rewritten, and the delta between
+		// two of them is what the UI actually needs.
 		var streamTextPart *session.Part
 		var lastTextFlush time.Time
-		const textFlushInterval = 300 * time.Millisecond
+		var lastTextFlushedLen int
+		const textFlushInterval = 600 * time.Millisecond
 
 		// sessionLost is set when a part insert reports that the session's
 		// cascade is gone. The provider keeps streaming, so the consume loop
@@ -2220,6 +2226,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// instead of creating a new Part per thinking chunk.
 		var streamReasoningPart *session.Part
 		var lastReasoningFlush time.Time
+		var lastReasoningFlushedLen int
+		var lastReasoningFlushedSig string
 		const reasoningFlushInterval = 1 * time.Second
 
 		flushReasoningPart := func(final bool) {
@@ -2227,6 +2235,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				return
 			}
 			if !final && time.Since(lastReasoningFlush) < reasoningFlushInterval {
+				return
+			}
+			if currentReasoning.Len() == lastReasoningFlushedLen && currentReasoningSignature == lastReasoningFlushedSig {
 				return
 			}
 			text := currentReasoning.String()
@@ -2237,8 +2248,16 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			reasonData, _ := json.Marshal(session.ReasoningPartData{Text: text, Signature: currentReasoningSignature, Model: modelID})
 			streamReasoningPart.Data = reasonData
 			streamReasoningPart.UpdatedAt = session.Now()
-			lr.Store.UpdatePart(streamReasoningPart)
+			if err := lr.Store.UpdatePart(streamReasoningPart); err != nil {
+				if errors.Is(err, session.ErrSessionDeleted) {
+					sessionLost = true
+				}
+				slog.Error("update reasoning part", "err", err)
+				return
+			}
 			lastReasoningFlush = time.Now()
+			lastReasoningFlushedLen = currentReasoning.Len()
+			lastReasoningFlushedSig = currentReasoningSignature
 			lr.Bus.Publish("message.part.updated", map[string]string{
 				"sessionId": string(sessionID),
 				"partId":    string(streamReasoningPart.ID),
@@ -2272,6 +2291,8 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				return nil
 			}
 			lastReasoningFlush = time.Now()
+			lastReasoningFlushedLen = len(data.Text)
+			lastReasoningFlushedSig = data.Signature
 			lr.Bus.Publish("message.part.updated", map[string]string{
 				"sessionId": string(sessionID),
 				"partId":    string(part.ID),
@@ -2286,11 +2307,21 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			if !final && time.Since(lastTextFlush) < textFlushInterval {
 				return
 			}
+			if currentText.Len() == lastTextFlushedLen {
+				return
+			}
 			textData, _ := json.Marshal(session.TextPartData{Text: currentText.String()})
 			streamTextPart.Data = textData
 			streamTextPart.UpdatedAt = session.Now()
-			lr.Store.UpdatePart(streamTextPart)
+			if err := lr.Store.UpdatePart(streamTextPart); err != nil {
+				if errors.Is(err, session.ErrSessionDeleted) {
+					sessionLost = true
+				}
+				slog.Error("update text part", "err", err)
+				return
+			}
 			lastTextFlush = time.Now()
+			lastTextFlushedLen = currentText.Len()
 			lr.Bus.Publish("message.part.updated", map[string]string{
 				"sessionId": string(sessionID),
 				"partId":    string(streamTextPart.ID),
@@ -2535,7 +2566,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 					})
 					streamReasoningPart.Data = reasonData
 					streamReasoningPart.UpdatedAt = session.Now()
-					lr.Store.UpdatePart(streamReasoningPart)
+					if err := lr.Store.UpdatePart(streamReasoningPart); err != nil {
+						if errors.Is(err, session.ErrSessionDeleted) {
+							sessionLost = true
+						}
+						slog.Error("update reasoning part", "err", err)
+					}
 				}
 
 			case provider.EventReasoningRedacted:
@@ -3273,7 +3309,7 @@ func (lr *LoopRunner) cancelPartialToolCalls(sessionID session.SessionID, assist
 // reloads the history or rebuilds the digest (see finishTurn). The no-work guard
 // is kept here too so a direct caller cannot store an empty summary.
 func (lr *LoopRunner) writeTurnSummary(ctx context.Context, sessionID session.SessionID, chatProvider provider.Provider, chatModel string, messages []*session.MessageWithParts, userMsgIdx int, userText, digest string, rem *turnRememberer) {
-	end := rem.writer()
+	end := rem.writer(true)
 	if lr.Store == nil {
 		end(false)
 		return
@@ -3381,6 +3417,7 @@ func (lr *LoopRunner) writeTurnSummary(ctx context.Context, sessionID session.Se
 		}
 		landed = true
 		slog.Info("writeTurnSummary: turn summary stored", "session", sessionID)
+		rem.markContinuity(true)
 		if briefing != "" && lr.Bus != nil {
 			lr.Bus.Publish("turn.briefing", map[string]string{
 				"sessionId": string(sessionID),
@@ -3402,13 +3439,24 @@ func (lr *LoopRunner) turnMemoryArmed() bool {
 // at its end whether a record reached disk; announce waits for all of them and
 // publishes once if any did. The announcement therefore survives one writer
 // failing after the other landed (a memory write with no background provider,
-// say) and is never doubled when both succeed.
+// say) and is never doubled when both succeed. It also owns the footer's
+// continuity status: targetID is the turn's last assistant message, and each
+// writer stamps its own half of that message's TurnContinuity
+// (markContinuity) the moment its record reaches disk, so the transcript can
+// show memory written / summary generated as they land — and keep showing
+// them after a reload. summaryLanded/memoryLanded mirror those stamps for
+// the turn.remembered payload.
 type turnRememberer struct {
 	lr        *LoopRunner
 	sessionID session.SessionID
-	pending   sync.WaitGroup
-	landed    atomic.Bool
-	announced sync.Once
+	// targetID is the turn's last assistant message — where the footer
+	// continuity stamps land. Set by finishTurn before the writers run.
+	targetID      session.MessageID
+	pending       sync.WaitGroup
+	landed        atomic.Bool
+	summaryLanded atomic.Bool
+	memoryLanded  atomic.Bool
+	announced     sync.Once
 }
 
 // newTurnRememberer returns the announcer for one finished turn.
@@ -3418,14 +3466,42 @@ func newTurnRememberer(lr *LoopRunner, sessionID session.SessionID) *turnRemembe
 
 // writer registers one armed writer and returns the func that writer must call
 // exactly once when it can no longer produce a record — landed says whether it
-// left one on disk.
-func (r *turnRememberer) writer() func(landed bool) {
+// left one on disk. isSummary names which continuity record the writer owns,
+// so the turn.remembered payload can say which of the two landed.
+func (r *turnRememberer) writer(isSummary bool) func(landed bool) {
 	r.pending.Add(1)
 	return func(landed bool) {
 		if landed {
 			r.landed.Store(true)
+			if isSummary {
+				r.summaryLanded.Store(true)
+			} else {
+				r.memoryLanded.Store(true)
+			}
 		}
 		r.pending.Done()
+	}
+}
+
+// markContinuity stamps one half of the turn's footer status on its last
+// assistant message and re-publishes that message, so the transcript gains
+// the "memory written" / "summary generated" pill the moment the record
+// reaches disk — without waiting for the other writer, and permanently, via
+// the stored JSON merge in MarkTurnContinuity. Best-effort by design: a
+// failed stamp loses only the pill, never the record itself, and the
+// turn.remembered payload still reports the landing. Called by each writer
+// only after its record stored successfully.
+func (r *turnRememberer) markContinuity(isSummary bool) {
+	if r == nil || r.targetID == "" || r.lr == nil || r.lr.Store == nil {
+		return
+	}
+	info, err := r.lr.Store.MarkTurnContinuity(r.targetID, isSummary, session.Now())
+	if err != nil {
+		slog.Warn("turnRememberer: stamp continuity status failed", "session", r.sessionID, "summary", isSummary, "err", err)
+		return
+	}
+	if info != nil && r.lr.Bus != nil {
+		r.lr.Bus.Publish("message.updated", info)
 	}
 }
 
@@ -3438,7 +3514,7 @@ func (r *turnRememberer) announce() {
 		go func() {
 			r.pending.Wait()
 			if r.landed.Load() {
-				r.lr.publishTurnRemembered(r.sessionID)
+				r.lr.publishTurnRemembered(r.sessionID, r.summaryLanded.Load(), r.memoryLanded.Load())
 			}
 		}()
 	})
@@ -3450,12 +3526,19 @@ func (r *turnRememberer) announce() {
 // turnRememberer, after every armed writer has ended and one of them left a
 // record. The session composer answers with a brief accent bloom, the only
 // acknowledgement that this background turn-end work (as opposed to the answer
-// itself) finished.
-func (lr *LoopRunner) publishTurnRemembered(sessionID session.SessionID) {
+// itself) finished. The payload also says which records landed
+// (summaryLanded, memoryLanded), so a client can refresh the footer's
+// continuity pills to match the stamps both writers left on the turn's last
+// assistant message.
+func (lr *LoopRunner) publishTurnRemembered(sessionID session.SessionID, summaryLanded, memoryLanded bool) {
 	if lr.Bus == nil {
 		return
 	}
-	lr.Bus.Publish("turn.remembered", map[string]string{"sessionId": string(sessionID)})
+	lr.Bus.Publish("turn.remembered", map[string]any{
+		"sessionId":     string(sessionID),
+		"summaryLanded": summaryLanded,
+		"memoryLanded":  memoryLanded,
+	})
 }
 
 // turnSummaryWindowEnv names how many recent turn summaries the next turn
@@ -3742,7 +3825,7 @@ func condenseUserText(s string) string {
 // turn); sess is the session row that same turn already loaded. The no-work
 // guard is kept here too so a direct caller cannot write an empty memory file.
 func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.SessionID, sess *session.Session, chatProvider provider.Provider, chatModel string, messages []*session.MessageWithParts, userMsgIdx int, userText, digest string, rem *turnRememberer) {
-	end := rem.writer()
+	end := rem.writer(false)
 	chatProvider, chatModel = lr.resolveBackgroundProvider(chatProvider, chatModel)
 	if chatProvider == nil {
 		slog.Info("writeTurnMemory: no provider to synthesize with, skipping")
@@ -3764,8 +3847,6 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 	if sess != nil {
 		if sess.Directory != "" {
 			dir = sess.Directory
-		} else if sess.ProjectID != "" {
-			dir = sess.ProjectID
 		}
 		meta.SessionType = sess.SessionType
 		meta.Title = sess.Title
@@ -3866,6 +3947,7 @@ func (lr *LoopRunner) writeTurnMemory(ctx context.Context, sessionID session.Ses
 			return
 		}
 		landed = true
+		rem.markContinuity(false)
 		if memorable {
 			if err := lr.MemFiles.IndexFile(path, meta); err != nil {
 				// Log and continue — do NOT return. A transient IndexFile error
@@ -4022,6 +4104,20 @@ var turnResourceAgents = map[string]bool{
 // The work itself is incremental, so within those sessions the cost is bounded
 // by what the turn actually changed: unchanged files are skipped, new and
 // edited ones are indexed, deleted ones are purged.
+// outsideProjectDir reports whether a session's stored directory lies
+// outside the runner's project directory — the task-worktree case. The
+// runner's Dir is the project the server was started for; a session whose
+// directory resolves elsewhere is working in a second checkout. Empty on
+// either side is never outside: legacy rows with a blank directory fall
+// back to the runner dir, exactly as the pre-092 project_id comparison
+// tolerated blanks.
+func outsideProjectDir(runnerDir, sessDir string) bool {
+	if runnerDir == "" || sessDir == "" {
+		return false
+	}
+	return project.Resolve(sessDir) != project.Resolve(runnerDir)
+}
+
 func (lr *LoopRunner) autoIndexTurn(agentID string, sessionID session.SessionID, model, provider string) {
 	if lr.AutoIndex == nil {
 		return
@@ -4040,17 +4136,13 @@ func (lr *LoopRunner) autoIndexTurn(agentID string, sessionID session.SessionID,
 	dir := lr.Dir
 	if sess.Directory != "" {
 		dir = sess.Directory
-	} else if sess.ProjectID != "" {
-		dir = sess.ProjectID
 	}
 	if dir == "" {
 		return
 	}
-	// A session whose directory is not its project is working in a worktree (or
-	// some other checkout); refreshing the project index from it would import
-	// that whole tree. Compared as they are stored: both are written from the
-	// same resolved path for an ordinary session.
-	if sess.Directory != "" && sess.ProjectID != "" && sess.Directory != sess.ProjectID {
+	// A session working outside the runner's project (a task worktree);
+	// refreshing the project index from it would import that whole tree.
+	if outsideProjectDir(lr.Dir, sess.Directory) {
 		slog.Info("autoIndex: skipping a session working outside the project directory", "session", sessionID, "dir", dir)
 		return
 	}
@@ -4098,13 +4190,11 @@ func (lr *LoopRunner) recordAnnouncedPorts(agentID string, sessionID session.Ses
 	dir := lr.Dir
 	if sess.Directory != "" {
 		dir = sess.Directory
-	} else if sess.ProjectID != "" {
-		dir = sess.ProjectID
 	}
 	if dir == "" {
 		return
 	}
-	if sess.Directory != "" && sess.ProjectID != "" && sess.Directory != sess.ProjectID {
+	if outsideProjectDir(lr.Dir, sess.Directory) {
 		return
 	}
 	for _, port := range ports {
@@ -4597,7 +4687,9 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 			if updatedData, merr := json.Marshal(toolData); merr == nil {
 				part.Data = updatedData
 				part.UpdatedAt = session.Now()
-				lr.Store.UpdatePart(part)
+				if err := lr.Store.UpdatePart(part); err != nil {
+					slog.Error("update running tool part", "err", err, "callId", toolData.CallID)
+				}
 			} else {
 				slog.Error("marshal running tool part", "err", merr, "callId", toolData.CallID)
 			}
@@ -5592,6 +5684,19 @@ func extractLastAssistantText(messages []*session.MessageWithParts) string {
 		}
 		if reasoning != "" {
 			return reasoning
+		}
+	}
+	return ""
+}
+
+// lastAssistantMessageID returns the ID of the newest assistant message in
+// the slice — the message the transcript footer renders for the turn, and so
+// the one turn-end continuity status is stamped on. Empty when the history
+// holds no assistant message, in which case there is nothing to stamp.
+func lastAssistantMessageID(messages []*session.MessageWithParts) session.MessageID {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Info.Role == session.RoleAssistant {
+			return messages[i].Info.ID
 		}
 	}
 	return ""
@@ -6873,9 +6978,6 @@ func (lr *LoopRunner) indexSessionSummary(sessionID session.SessionID) {
 			return
 		}
 		dir := sess.Directory
-		if dir == "" {
-			dir = sess.ProjectID
-		}
 		if err := lr.Search.IndexSession(string(sess.ID), sess.Title, sess.CompactionSummary, project.Resolve(dir), sess.UpdatedAt); err != nil {
 			slog.Warn("indexSessionSummary: search index failed", "session", sessionID, "err", err)
 		}
@@ -7169,7 +7271,6 @@ func (lr *LoopRunner) RunTaskSession(ctx context.Context, description, prompt, d
 	// own work, at the depth the user asked for it.
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       "Task: " + truncateText(label, 60),
 		Model:       model,
@@ -7289,7 +7390,6 @@ func (lr *LoopRunner) RunMemoryRecallSession(ctx context.Context, question, scop
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       "Memory recall: " + truncateText(question, 60),
 		Model:       model,

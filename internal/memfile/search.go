@@ -117,34 +117,28 @@ func (s *SearchStore) rootOf(sessionID string) string {
 // literals here because memory storage must not depend on the board package.
 func (s *SearchStore) resolveRoot(sessionID string) string {
 	const maxDepth = 32
-	rows, err := s.db.Query(`SELECT handle, session_id, spawned_by, kind FROM board_agent
-		WHERE handle <> ''`)
-	if err != nil {
-		// A missing board_agent table (fresh db before migrations, or an
-		// embedded use without board) must not break indexing: the session
-		// is then simply its own root.
-		return sessionID
-	}
-	defer rows.Close()
-	byHandle := make(map[string]boardRow)
-	for rows.Next() {
+	// Point lookups instead of loading the whole board: one row by session
+	// id, then one row per spawn-chain hop by handle. Any lookup failure —
+	// a missing board_agent table (fresh db before migrations, or an
+	// embedded use without board) — reports not-found and the walk falls
+	// back to the session itself, so indexing never breaks on the board.
+	lookup := func(query, arg string) (boardRow, bool) {
 		var r boardRow
-		if err := rows.Scan(&r.handle, &r.sessionID, &r.spawnedBy, &r.kind); err != nil {
-			return sessionID
+		if err := s.db.QueryRow(query, arg).Scan(&r.handle, &r.sessionID, &r.spawnedBy, &r.kind); err != nil {
+			return boardRow{}, false
 		}
-		byHandle[r.handle] = r
-	}
-	if err := rows.Err(); err != nil {
-		return sessionID
+		return r, true
 	}
 
-	self, ok := byHandleBySessionID(byHandle, sessionID)
+	self, ok := lookup(`SELECT handle, session_id, spawned_by, kind FROM board_agent
+		WHERE session_id = ?`, sessionID)
 	if !ok {
 		return sessionID
 	}
 	cur := self
 	for depth := 0; depth < maxDepth; depth++ {
-		parent, ok := byHandle[cur.spawnedBy]
+		parent, ok := lookup(`SELECT handle, session_id, spawned_by, kind FROM board_agent
+			WHERE handle = ?`, cur.spawnedBy)
 		if !ok || parent.sessionID == "" || parent.kind != "teammate" {
 			// Chain top: the spawned row's parent is not another teammate,
 			// so its session is the root conversation.
@@ -167,16 +161,6 @@ type boardRow struct {
 	sessionID string
 	spawnedBy string
 	kind      string
-}
-
-// byHandleBySessionID finds the board row registered for a session id.
-func byHandleBySessionID(byHandle map[string]boardRow, sessionID string) (boardRow, bool) {
-	for _, r := range byHandle {
-		if r.sessionID == sessionID {
-			return r, true
-		}
-	}
-	return boardRow{}, false
 }
 
 // searchDoc is one document on its way into the index.
@@ -923,13 +907,14 @@ type projectSession struct {
 	updatedAt int64
 }
 
-// projectSessions lists this project's conversations, newest first. A session's
-// project_id is the directory it was created in; directory is the same value on
-// the rows the server creates, and both spellings are matched so a project
-// reached through a symlinked path is not invisible.
+// projectSessions lists this project's conversations, newest first. The
+// session row's directory is the project it was created in (the former
+// project_id column held the same value and was dropped in migration 092).
+// Both the raw and resolved spellings are matched so a project reached
+// through a symlinked path is not invisible.
 func (s *SearchStore) projectSessions(projectDir, projectID string) ([]projectSession, error) {
 	rows, err := s.db.Query(`SELECT id, time_updated FROM session
-		WHERE directory = ? OR project_id = ? ORDER BY time_updated DESC`, projectDir, projectID)
+		WHERE directory = ? OR directory = ? ORDER BY time_updated DESC`, projectDir, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("memfile: list project sessions: %w", err)
 	}

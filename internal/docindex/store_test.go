@@ -22,11 +22,11 @@ func TestListDocPaths(t *testing.T) {
 
 	// Insert entries for three documents under /proj.
 	entries := []*PageEntry{
-		{DocPath: "/proj/a.go", PageNum: 1, Keywords: []string{"foo"}, Labels: []string{"L1"}},
-		{DocPath: "/proj/b.go", PageNum: 1, Keywords: []string{"bar"}, Labels: []string{"L2"}},
-		{DocPath: "/proj/doc.pdf", PageNum: 1, Keywords: []string{"pdf"}, Labels: []string{"L3"}},
-		{DocPath: "/proj/doc.pdf", PageNum: 2, Keywords: []string{"pdf2"}, Labels: []string{"L4"}},
-		{DocPath: "/other/c.go", PageNum: 1, Keywords: []string{"other"}, Labels: []string{"L5"}},
+		{DocPath: "/proj/a.go", PageNum: 1, Labels: []string{"L1"}},
+		{DocPath: "/proj/b.go", PageNum: 1, Labels: []string{"L2"}},
+		{DocPath: "/proj/doc.pdf", PageNum: 1, Labels: []string{"L3"}},
+		{DocPath: "/proj/doc.pdf", PageNum: 2, Labels: []string{"L4"}},
+		{DocPath: "/other/c.go", PageNum: 1, Labels: []string{"L5"}},
 	}
 	for _, e := range entries {
 		if err := s.Upsert(e); err != nil {
@@ -53,10 +53,10 @@ func TestListDocPaths(t *testing.T) {
 func TestDeleteByDoc(t *testing.T) {
 	s := newTestStore(t)
 
-	if err := s.Upsert(&PageEntry{DocPath: "/proj/a.go", PageNum: 1, Keywords: []string{"foo"}, Labels: []string{}}); err != nil {
+	if err := s.Upsert(&PageEntry{DocPath: "/proj/a.go", PageNum: 1, Labels: []string{}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	if err := s.Upsert(&PageEntry{DocPath: "/proj/a.go", PageNum: 2, Keywords: []string{"bar"}, Labels: []string{}}); err != nil {
+	if err := s.Upsert(&PageEntry{DocPath: "/proj/a.go", PageNum: 2, Labels: []string{}}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
@@ -89,12 +89,12 @@ func TestListDocModTimes(t *testing.T) {
 	s := newTestStore(t)
 
 	entries := []*PageEntry{
-		{DocPath: "/proj/a.go", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}, ModTime: 1000},
+		{DocPath: "/proj/a.go", PageNum: 1, Labels: []string{"L"}, ModTime: 1000},
 		// A multi-page document carries the same file time on every page; the
 		// map must collapse them to one entry, not report the path twice.
-		{DocPath: "/proj/doc.pdf", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}, ModTime: 2000},
-		{DocPath: "/proj/doc.pdf", PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}, ModTime: 2000},
-		{DocPath: "/other/c.go", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}, ModTime: 3000},
+		{DocPath: "/proj/doc.pdf", PageNum: 1, Labels: []string{"L"}, ModTime: 2000},
+		{DocPath: "/proj/doc.pdf", PageNum: 2, Labels: []string{"L"}, ModTime: 2000},
+		{DocPath: "/other/c.go", PageNum: 1, Labels: []string{"L"}, ModTime: 3000},
 	}
 	for _, e := range entries {
 		if err := s.Upsert(e); err != nil {
@@ -189,8 +189,8 @@ func TestListSheetFilesEveryPage(t *testing.T) {
 	for i, ext := range SheetExtensions {
 		path := fmt.Sprintf("/proj/book%d%s", i, ext)
 		entries = append(entries,
-			&PageEntry{DocPath: path, PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-			&PageEntry{DocPath: path, PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 1, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 2, Labels: []string{"L"}},
 		)
 	}
 	for _, e := range entries {
@@ -227,12 +227,12 @@ func TestListPDFFilesEveryPage(t *testing.T) {
 	for i, ext := range PDFExtensions {
 		path := fmt.Sprintf("/proj/paper%d%s", i, ext)
 		entries = append(entries,
-			&PageEntry{DocPath: path, PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-			&PageEntry{DocPath: path, PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 1, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 2, Labels: []string{"L"}},
 		)
 	}
 	entries = append(entries,
-		&PageEntry{DocPath: "/proj/notes.md", PageNum: 1, Keywords: []string{"notes"}, Labels: []string{"L"}},
+		&PageEntry{DocPath: "/proj/notes.md", PageNum: 1, Labels: []string{"L"}},
 	)
 	for _, e := range entries {
 		if err := s.Upsert(e); err != nil {
@@ -269,12 +269,12 @@ func TestListTextFilesOnlyFirstPages(t *testing.T) {
 	// .csv/.tsv are sheet extensions, so a text file here has to be something
 	// the index treats as single-entry, like notes.md.
 	entries := []*PageEntry{
-		{DocPath: "/proj/notes.md", PageNum: 1, Keywords: []string{"notes"}, Labels: []string{"L"}},
+		{DocPath: "/proj/notes.md", PageNum: 1, Labels: []string{"L"}},
 		// A hypothetical future multi-page kind with no exclusion clause: page
 		// 1 is indistinguishable from a single-entry file and stays listed;
 		// page 2 must not leak in.
-		{DocPath: "/proj/fut.parquet", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-		{DocPath: "/proj/fut.parquet", PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}},
+		{DocPath: "/proj/fut.parquet", PageNum: 1, Labels: []string{"L"}},
+		{DocPath: "/proj/fut.parquet", PageNum: 2, Labels: []string{"L"}},
 	}
 	// The known multi-page kinds are excluded by extension wholesale: no page
 	// of any of them appears, whatever its page number.
@@ -289,8 +289,8 @@ func TestListTextFilesOnlyFirstPages(t *testing.T) {
 		for i, ext := range kind.exts {
 			path := fmt.Sprintf("/proj/%s%d%s", kind.name, i, ext)
 			entries = append(entries,
-				&PageEntry{DocPath: path, PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-				&PageEntry{DocPath: path, PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}},
+				&PageEntry{DocPath: path, PageNum: 1, Labels: []string{"L"}},
+				&PageEntry{DocPath: path, PageNum: 2, Labels: []string{"L"}},
 			)
 		}
 	}
@@ -368,13 +368,13 @@ func TestListDocxFilesEveryExtension(t *testing.T) {
 		path := fmt.Sprintf("/proj/spec%d%s", i, ext)
 		wordPaths[path] = struct{}{}
 		entries = append(entries,
-			&PageEntry{DocPath: path, PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-			&PageEntry{DocPath: path, PageNum: 2, Keywords: []string{"k"}, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 1, Labels: []string{"L"}},
+			&PageEntry{DocPath: path, PageNum: 2, Labels: []string{"L"}},
 		)
 	}
 	entries = append(entries,
-		&PageEntry{DocPath: "/proj/legacy.doc", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
-		&PageEntry{DocPath: "/proj/template.dotm", PageNum: 1, Keywords: []string{"k"}, Labels: []string{"L"}},
+		&PageEntry{DocPath: "/proj/legacy.doc", PageNum: 1, Labels: []string{"L"}},
+		&PageEntry{DocPath: "/proj/template.dotm", PageNum: 1, Labels: []string{"L"}},
 	)
 	for _, e := range entries {
 		if err := s.Upsert(e); err != nil {

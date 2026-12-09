@@ -40,32 +40,40 @@ func GetNavState(database *db.DB) (NavState, error) {
 
 // SetNavState upserts the navigation state on the singleton row. A nil field
 // leaves that panel as it was, so a client can report one fold at a time.
+//
+// The merge happens in the single upsert, not in a Get-then-write pair: each
+// column takes its incoming value only when that argument is present
+// (hasSidebar/hasSettings = 1) and otherwise keeps the stored column, so two
+// concurrent one-panel reports cannot revert each other's fold. The stored
+// row is then read back and returned.
 func SetNavState(database *db.DB, sidebar, settings *bool) (NavState, error) {
 	if database == nil {
 		return NavState{}, nil
 	}
-	state, err := GetNavState(database)
-	if err != nil {
-		return state, err
-	}
+	hasSidebar, sidebarVal := 0, 0
 	if sidebar != nil {
-		state.SidebarCollapsed = *sidebar
+		hasSidebar, sidebarVal = 1, boolColumn(*sidebar)
 	}
+	hasSettings, settingsVal := 0, 0
 	if settings != nil {
-		state.SettingsNavCollapsed = *settings
+		hasSettings, settingsVal = 1, boolColumn(*settings)
 	}
-	_, err = database.Exec(`
+	// Parameter order is load-bearing: VALUES binds ?1..?3 (the two values
+	// for a fresh row, then its stamp), and the CASE flags are ?4/?5. Mixed
+	// anonymous/?NNN numbering shares one parameter space in SQLite, so
+	// interleaving them would silently bind flags as column values.
+	_, err := database.Exec(`
 		INSERT INTO project_ui_prefs (id, sidebar_collapsed, settings_nav_collapsed, time_updated)
-		VALUES (1, ?, ?, ?)
+		VALUES (1, ?1, ?2, ?3)
 		ON CONFLICT(id) DO UPDATE SET
-			sidebar_collapsed      = excluded.sidebar_collapsed,
-			settings_nav_collapsed = excluded.settings_nav_collapsed,
+			sidebar_collapsed      = CASE WHEN ?4 = 1 THEN ?1 ELSE project_ui_prefs.sidebar_collapsed END,
+			settings_nav_collapsed = CASE WHEN ?5 = 1 THEN ?2 ELSE project_ui_prefs.settings_nav_collapsed END,
 			time_updated           = excluded.time_updated
-	`, boolColumn(state.SidebarCollapsed), boolColumn(state.SettingsNavCollapsed), Now())
+	`, sidebarVal, settingsVal, Now(), hasSidebar, hasSettings)
 	if err != nil {
 		return NavState{}, fmt.Errorf("set nav state: %w", err)
 	}
-	return state, nil
+	return GetNavState(database)
 }
 
 func boolColumn(v bool) int {

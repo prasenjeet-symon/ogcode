@@ -42,7 +42,6 @@ func (s *Server) HostSession(id session.SessionID, dir, prompt, agentName string
 
 	sess := &session.Session{
 		ID:          id,
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       truncateTitle(prompt, 60),
 		Model:       "",

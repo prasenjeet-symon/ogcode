@@ -232,7 +232,7 @@ func TestToolCallLandsInAuditCSV(t *testing.T) {
 		Dir: dir, MaxSteps: 5,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

@@ -16,7 +16,7 @@ func turnSummaryTestStore(t *testing.T) (*Store, SessionID) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	store := NewStore(database)
-	sess := &Session{ID: NewSessionID(), ProjectID: "proj_1", Directory: "/p", Title: "T", CreatedAt: Now(), UpdatedAt: Now()}
+	sess := &Session{ID: NewSessionID(), Directory: "/p", Title: "T", CreatedAt: Now(), UpdatedAt: Now()}
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestTurnSummarySurvivesReopen(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	store := NewStore(database)
-	sess := &Session{ID: NewSessionID(), ProjectID: "proj_1", Directory: "/p", Title: "T", CreatedAt: Now(), UpdatedAt: Now()}
+	sess := &Session{ID: NewSessionID(), Directory: "/p", Title: "T", CreatedAt: Now(), UpdatedAt: Now()}
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}

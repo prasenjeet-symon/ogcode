@@ -14,10 +14,13 @@ package usage
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
+	"time"
 
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
@@ -193,9 +196,19 @@ func (l *Ledger) Backfill(store *session.Store) (steps, utility int, err error) 
 	return steps, utility, nil
 }
 
+// idCounter backs randomID's fallback when crypto/rand fails: every fallback
+// id mixes in a fresh counter value, so two of them never collide.
+var idCounter uint64
+
 // randomID is a 16-byte hex id for rows that have no natural key.
 func randomID() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		// Never return an all-zero id: a crypto/rand failure must not
+		// silently mint colliding ids. Mix the wall clock with the atomic
+		// counter into both halves instead.
+		binary.LittleEndian.PutUint64(b[:8], uint64(time.Now().UnixNano())^atomic.AddUint64(&idCounter, 1))
+		binary.LittleEndian.PutUint64(b[8:], uint64(time.Now().UnixNano())^atomic.AddUint64(&idCounter, 1))
+	}
 	return hex.EncodeToString(b[:])
 }

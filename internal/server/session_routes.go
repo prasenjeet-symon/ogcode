@@ -60,7 +60,6 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       "New session",
 		Model:       input.Model,
@@ -138,20 +137,36 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Column-scoped writes only: a whole-row Update from this stale copy
+	// would clobber a concurrent compaction/model change. Each setter
+	// touches only its own columns (plus time_updated).
 	if update.Title != nil {
-		sess.Title = *update.Title
+		if err := s.store.SetTitle(id, *update.Title); err != nil {
+			slog.ErrorContext(r.Context(), "update session title", "err", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
-	if update.Model != nil {
-		sess.Model = *update.Model
-	}
-	if update.Provider != nil {
-		sess.Provider = *update.Provider
-	}
-	if update.Effort != nil {
-		sess.Effort = *update.Effort
+	if update.Model != nil || update.Provider != nil || update.Effort != nil {
+		model, providerID := sess.Model, sess.Provider
+		if update.Model != nil {
+			model = *update.Model
+		}
+		if update.Provider != nil {
+			providerID = *update.Provider
+		}
+		if err := s.store.SetModelProviderEffort(id, model, providerID, update.Effort); err != nil {
+			slog.ErrorContext(r.Context(), "update session model/provider/effort", "err", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	if update.Permission != nil {
-		sess.Permission = *update.Permission
+		if err := s.store.SetPermission(id, *update.Permission); err != nil {
+			slog.ErrorContext(r.Context(), "update session permission", "err", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		// Remember the choice as the mode new sessions start in: a user who
 		// prefers Auto should not reselect it for every session. Last toggle
 		// wins, and this session keeps its own mode on its row regardless.
@@ -159,12 +174,16 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("failed to persist default permission mode", "err", err)
 		}
 	}
-	sess.UpdatedAt = session.Now()
-
-	if err := s.store.Update(sess); err != nil {
-		slog.ErrorContext(r.Context(), "update session", "err", err)
+	// Re-read so the response (and the publish) reflect the stored row,
+	// including any concurrent change the scoped writes preserved.
+	updated, err := s.store.Get(id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "get session after update", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if updated != nil {
+		sess = updated
 	}
 
 	s.bus.Publish("session.updated", sess)
@@ -173,6 +192,12 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := session.SessionID(chi.URLParam(r, "sessionID"))
+
+	// Capture everything the post-delete cleanup needs BEFORE the row goes:
+	// after Delete, Get finds nothing and the board lookup has no live
+	// session to resolve against. sessBefore may be nil (already gone).
+	sessBefore, _ := s.store.Get(id)
+	parent, _ := s.parentSessionOf(id)
 
 	// Abort any running agent loop for this session before deleting, and wait
 	// for it to exit: the loop writes messages and parts as it runs, so deleting
@@ -238,16 +263,43 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Best-effort orphan cleanup for tables keyed by session_id that the
+	// session delete does not cascade to. Failures are warned, never fatal:
+	// the session row is already gone, so blocking the response on the
+	// board/timer/search rows would strand the client on a deleted session.
+	// Order matters only for the search mirror: FTS rows go first, since
+	// the second DELETE removes the rowids the subquery matches on.
+	if s.db != nil {
+		ctx := r.Context()
+		bestEffortExec := func(sql string, args ...any) {
+			if _, err := s.db.ExecContext(ctx, sql, args...); err != nil {
+				slog.Warn("session delete: orphan cleanup", "session", id, "err", err)
+			}
+		}
+		bestEffortExec(`DELETE FROM board_agent WHERE session_id = ?`, string(id))
+		bestEffortExec(`DELETE FROM agent_timer WHERE session_id = ?`, string(id))
+		bestEffortExec(`DELETE FROM memory_search_fts WHERE rowid IN (SELECT rowid FROM memory_search WHERE session_id = ?)`, string(id))
+		bestEffortExec(`DELETE FROM memory_search WHERE session_id = ?`, string(id))
+		// Derived indexes with no startup sweep of their own: a dead
+		// session's turn rows otherwise accumulate forever (49 orphans
+		// measured at audit). file_change is deliberately NOT deleted —
+		// migration 066 keeps it as permanent mutation history outliving
+		// its author — and file_bookmark rows are session-scoped gate
+		// state the startup sweep already reaps, deleted here too so a
+		// reused id can never inherit a stale rev.
+		bestEffortExec(`DELETE FROM memory_turn_index WHERE session_id = ?`, string(id))
+		bestEffortExec(`DELETE FROM file_bookmark WHERE session_id = ?`, string(id))
+	}
+
 	// The session memory file is keyed to the ROOT conversation and shared with
 	// every teammate it spawned, so only a root delete drops it — a child's
 	// deletion must not take the conversation's memory with it.
-	// parentSessionOf returns ("", "") for a session that is not a teammate,
-	// which is exactly the root-key case.
-	if parent, _ := s.parentSessionOf(id); parent == "" {
-		if sess, err := s.store.Get(id); err == nil && sess != nil && sess.Directory != "" {
-			if rmErr := memfile.DeleteSessionMemory(sess.Directory, string(id)); rmErr != nil {
-				slog.Warn("failed to delete session memory", "session", id, "err", rmErr)
-			}
+	// parent returns ("", "") for a session that is not a teammate,
+	// which is exactly the root-key case. Uses the pre-delete captures:
+	// the row itself is gone by now.
+	if parent == "" && sessBefore != nil && sessBefore.Directory != "" {
+		if rmErr := memfile.DeleteSessionMemory(sessBefore.Directory, string(id)); rmErr != nil {
+			slog.Warn("failed to delete session memory", "session", id, "err", rmErr)
 		}
 	}
 
@@ -710,30 +762,33 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update session model if provided and different
-	if input.Model != "" && sess.Model != input.Model {
-		sess.Model = input.Model
-		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
-			slog.Error("update session model", "err", err)
+	// Record any model/provider/effort change in one column-scoped write.
+	// A model id can be served by more than one provider, so the id alone
+	// does not pin the endpoint; effort rides along only when the caller
+	// sent one (nil leaves the stored choice alone). Fields the caller did
+	// not send keep sess's current values.
+	modelChanged := input.Model != "" && sess.Model != input.Model
+	providerChanged := input.Provider != "" && sess.Provider != input.Provider
+	effortChanged := input.Effort != nil && sess.Effort != *input.Effort
+	if modelChanged || providerChanged || effortChanged {
+		model, providerID := sess.Model, sess.Provider
+		if input.Model != "" {
+			model = input.Model
 		}
-	}
-	// Record the provider alongside the model. A model id can be served by more
-	// than one provider, so the id alone does not pin the endpoint this
-	// conversation runs on.
-	if input.Provider != "" && sess.Provider != input.Provider {
-		sess.Provider = input.Provider
-		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
-			slog.Error("update session provider", "err", err)
+		if input.Provider != "" {
+			providerID = input.Provider
 		}
-	}
-	// And the effort picked with them, which this turn runs at.
-	if input.Effort != nil && sess.Effort != *input.Effort {
-		sess.Effort = *input.Effort
-		sess.UpdatedAt = session.Now()
-		if err := s.store.Update(sess); err != nil {
-			slog.Error("update session effort", "err", err)
+		var effort *string
+		if effortChanged {
+			effort = input.Effort
+		}
+		if err := s.store.SetModelProviderEffort(sessionID, model, providerID, effort); err != nil {
+			slog.Error("update session model/provider/effort", "err", err)
+		} else {
+			sess.Model, sess.Provider = model, providerID
+			if effort != nil {
+				sess.Effort = *effort
+			}
 		}
 	}
 
@@ -953,26 +1008,23 @@ func (s *Server) generateTitle(sessionID session.SessionID, firstMessage string,
 		generated = generated[:100] + "…"
 	}
 
-	// Re-fetch the session to avoid stale data (title may have been manually changed)
-	sess, err := s.store.Get(sessionID)
-	if err != nil || sess == nil {
-		slog.Warn("generateTitle: session not found", "err", err)
+	// One conditional UPDATE: the row changes only while its title is still
+	// the default, so a title the user set during generation can never be
+	// overwritten — no re-read, no stale whole-row write.
+	updated, err := s.store.SetTitleIfDefault(sessionID, generated)
+	if err != nil {
+		slog.Error("generateTitle: failed to update session title", "err", err)
 		return
 	}
-	// Only update if the title is still the default — don't overwrite a user-set title
-	if sess.Title != "New session" {
+	if !updated {
 		slog.Info("generateTitle: title was manually changed, skipping", "session", sessionID)
 		return
 	}
 
-	sess.Title = generated
-	sess.UpdatedAt = session.Now()
-	if err := s.store.Update(sess); err != nil {
-		slog.Error("generateTitle: failed to update session title", "err", err)
-		return
+	// Publish the stored row so listeners see the title that actually landed.
+	if sess, getErr := s.store.Get(sessionID); getErr == nil && sess != nil {
+		s.bus.Publish("session.updated", sess)
 	}
-
-	s.bus.Publish("session.updated", sess)
 	slog.Info("generateTitle: updated session title", "session", sessionID, "title", generated)
 }
 

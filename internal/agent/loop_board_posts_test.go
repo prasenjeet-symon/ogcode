@@ -229,7 +229,7 @@ func newPostRig(t *testing.T, prov provider.Provider, modelID string, note func(
 
 	lr := &LoopRunner{Store: store, Bus: bus.New(64), Registry: reg, Tools: tools, Dir: t.TempDir(), MaxSteps: 20}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: modelID, SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

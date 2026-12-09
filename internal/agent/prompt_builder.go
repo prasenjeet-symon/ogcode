@@ -233,7 +233,11 @@ After calling "deep_search", report the findings as your own SHORT synthesis —
 }
 
 // browserSteerPrompt is the conditional takeover guidance RunLoop appends as a
-// per-turn system entry when the browser bridge is live. It is the complement
+// per-turn system entry when the browser bridge is live. paths are the
+// discovered browser.md files (outermost first, closest last) and are
+// rendered by browserMDPointer when non-empty; the prompt itself is a pure
+// function of granted and paths, so it stays byte-identical within a turn.
+// It is the complement
 // deepSearchPrompt assumes: the search agent answers from sources that can be
 // stale, and a granted tab in the user's own Chrome is ground truth for live
 // state — their logged-in session, JavaScript-rendered pages, sites that block
@@ -246,19 +250,43 @@ After calling "deep_search", report the findings as your own SHORT synthesis —
 // granted is the number of tabs the extension has granted; 0 is still worth
 // saying, because browser_navigate with newTab opens a tab granted
 // automatically.
-func browserSteerPrompt(granted int) string {
+func browserSteerPrompt(granted int, paths ...[]string) string {
+	pointer := ""
+	if len(paths) > 0 {
+		pointer = browserMDPointer(paths[0])
+	}
 	if granted > 0 {
 		return fmt.Sprintf(`## Browser at hand
 
 The user's Chrome is connected to this server and %d tab(s) are granted for takeover (browser_status lists them). That tab is ground truth for the live web: their logged-in session, JavaScript-rendered pages, sites that block robots.
 
-For a check of CURRENT web state — today's news, a price, a specific article or page — drive the granted tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic. When a deep_search answer hinges on one specific article being current, verify it in the granted tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`, granted)
+For a check of CURRENT web state — today's news, a price, a specific article or page — drive the granted tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic. When a deep_search answer hinges on one specific article being current, verify it in the granted tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`, granted) + pointer
 	}
 	return `## Browser at hand
 
 The user's Chrome is connected to this server, but no tab has been granted for takeover yet in the extension's side panel. browser_navigate with newTab opens a tab that is granted automatically.
 
-For a check of CURRENT web state — today's news, a price, a specific article or page — drive a tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic; verify a specific article it names in the tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.`
+For a check of CURRENT web state — today's news, a price, a specific article or page — drive a tab (browser_navigate), routing on how the turn ends: a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset) — before reaching for "deep_search". Keep "deep_search" for what it is built for: broad multi-source synthesis of a topic; verify a specific article it names in the tab before presenting it as the latest. If the browser tools themselves are not on the wire yet, load the "browser-takeover" skill and they arrive.` + pointer
+}
+
+// browserMDPointer is the one-line discovery notice appended to the takeover
+// steer: which browser.md files exist for this working directory, and the
+// rule that governs them. It carries paths only, never contents, so a
+// browser.md edit never rewrites the cached prompt — the agent opens the
+// file with file_map/read when the site matches. Empty when nothing was
+// discovered: the skill still teaches creating one, but no pointer is spent
+// on a file that is not there.
+func browserMDPointer(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nBrowser learnings live in `browser.md` — per-site gotchas recorded from earlier takeover sessions (stable selectors, login/overlay quirks, required pre-steps). Before driving a site, check the section for its host:\n")
+	for _, p := range paths {
+		b.WriteString("- `" + p + "`\n")
+	}
+	b.WriteString("Closest file wins per site; the full read/write discipline is in the browser-takeover skill (section 5).")
+	return b.String()
 }
 
 // indexStatusPrompt states whether the project index holds anything, so the

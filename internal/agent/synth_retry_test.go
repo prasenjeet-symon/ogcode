@@ -153,7 +153,7 @@ func TestWriteTurnMemoryWritesAFallbackFileWhenSynthesisFails(t *testing.T) {
 		MemFiles: memfile.NewStore(database), MemBarrier: memfile.NewManager(),
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir,
+		ID: session.NewSessionID(), Directory: dir,
 		Title: "scribe", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

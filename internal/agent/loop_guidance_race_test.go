@@ -118,7 +118,6 @@ func TestRunLoop_GuidanceWithoutCancelNotLost(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-block-model",
@@ -323,7 +322,6 @@ func TestRunLoop_GuidanceAfterFinishNotDropped(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-fb-model",

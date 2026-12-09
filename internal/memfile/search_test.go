@@ -55,7 +55,6 @@ func (e *searchEnv) seedSessionAs(id, title, model, sessionType string) {
 	e.t.Helper()
 	if err := e.sess.Create(&session.Session{
 		ID:          session.SessionID(id),
-		ProjectID:   e.pid,
 		Directory:   e.pid,
 		Title:       title,
 		Model:       model,

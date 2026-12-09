@@ -46,7 +46,7 @@ func seedActivitySession(t *testing.T, store *Store, dir, sessionType string, cr
 	t.Helper()
 	id := NewSessionID()
 	if err := store.Create(&Session{
-		ID: id, ProjectID: dir, Directory: dir, Title: "t",
+		ID: id, Directory: dir, Title: "t",
 		SessionType: sessionType, CreatedAt: createdAt, UpdatedAt: createdAt,
 	}); err != nil {
 		t.Fatalf("create session: %v", err)

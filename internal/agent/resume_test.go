@@ -19,7 +19,6 @@ func resumeFixture(t *testing.T) (*LoopRunner, *session.Session, session.Message
 	lr := newTestLoopRunner(t)
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "proj",
 		Directory:   "/tmp/proj",
 		Title:       "t",
 		SessionType: "build",

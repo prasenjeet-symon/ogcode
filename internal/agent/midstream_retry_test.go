@@ -114,7 +114,7 @@ func runResetScript(t *testing.T, p *resetProvider) (error, []*session.MessageIn
 		Dir: t.TempDir(), MaxSteps: 4,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-reset-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

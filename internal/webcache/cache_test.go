@@ -48,7 +48,7 @@ func openTestCache(t *testing.T, database *db.DB, clock *testClock, opts Options
 		opts.Now = clock.Now
 	}
 	opts.Enabled = true
-	c, err := Open(database.DB, opts)
+	c, err := Open(database, opts)
 	if err != nil {
 		t.Fatalf("open cache: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestPromotionKeepsOriginalExpiry(t *testing.T) {
 
 func TestCacheDisabledStoresNothing(t *testing.T) {
 	database := openTestDB(t)
-	c, err := Open(database.DB, Options{Enabled: false})
+	c, err := Open(database, Options{Enabled: false})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

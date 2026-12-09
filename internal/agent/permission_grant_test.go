@@ -31,7 +31,7 @@ func newPermissionLoopRunner(t *testing.T, sessPermission string) (*LoopRunner, 
 
 	store := session.NewStore(projectDB)
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		Permission: sessPermission,
 		CreatedAt:  session.Now(), UpdatedAt: session.Now(),

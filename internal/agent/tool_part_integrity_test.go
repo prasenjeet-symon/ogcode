@@ -78,7 +78,7 @@ func TestRunLoop_InvalidToolArgumentsStayPairable(t *testing.T) {
 		Dir: t.TempDir(), MaxSteps: 4,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-badargs-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

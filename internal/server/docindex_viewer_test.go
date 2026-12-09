@@ -117,7 +117,7 @@ func TestGetIndexedDoc_ReturnsWhatTheIndexRecorded(t *testing.T) {
 		2: {"Troubleshooting"},
 	} {
 		if err := srv.docindexStore.Upsert(&docindex.PageEntry{
-			DocPath: doc, PageNum: page, Labels: labels, Keywords: []string{"setup"},
+			DocPath: doc, PageNum: page, Labels: labels,
 		}); err != nil {
 			t.Fatalf("upsert: %v", err)
 		}

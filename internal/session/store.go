@@ -23,16 +23,16 @@ func (s *Store) DB() *db.DB { return s.db }
 
 func (s *Store) Create(session *Session) error {
 	_, err := s.db.Exec(
-		`INSERT INTO session (id, project_id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		session.ID, session.ProjectID, session.Directory, session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.CompactionSummary, session.CreatedAt, session.UpdatedAt,
+		`INSERT INTO session (id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		session.ID, session.Directory, session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.CompactionSummary, session.CreatedAt, session.UpdatedAt,
 	)
 	return err
 }
 
 func (s *Store) Get(id SessionID) (*Session, error) {
 	row := s.db.QueryRow(
-		`SELECT id, project_id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session WHERE id = ?`, id,
@@ -40,7 +40,7 @@ func (s *Store) Get(id SessionID) (*Session, error) {
 	var sess Session
 	var uIn, uOut, uReason, uCacheRead, uCacheWrite int
 	var intentRaw string
-	err := row.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+	err := row.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
 		&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -55,7 +55,7 @@ func (s *Store) Get(id SessionID) (*Session, error) {
 
 func (s *Store) List(directory string) ([]*Session, error) {
 	rows, err := s.db.Query(
-		`SELECT id, project_id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session WHERE directory = ? AND session_type NOT IN ('note', 'index', 'search') ORDER BY time_updated DESC`, directory,
@@ -70,7 +70,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 		var sess Session
 		var uIn, uOut, uReason, uCacheRead, uCacheWrite int
 		var intentRaw string
-		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
 			&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw); err != nil {
 			return nil, err
 		}
@@ -78,7 +78,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 		sess.Intent = parseIntent(intentRaw)
 		sessions = append(sessions, &sess)
 	}
-	return sessions, nil
+	return sessions, rows.Err()
 }
 
 // ListAll returns every session row regardless of directory or type, including
@@ -86,7 +86,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 // project identity onto nodes written before that column existed.
 func (s *Store) ListAll() ([]*Session, error) {
 	rows, err := s.db.Query(
-		`SELECT id, project_id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session ORDER BY time_updated DESC`,
@@ -101,7 +101,7 @@ func (s *Store) ListAll() ([]*Session, error) {
 		var sess Session
 		var uIn, uOut, uReason, uCacheRead, uCacheWrite int
 		var intentRaw string
-		if err := rows.Scan(&sess.ID, &sess.ProjectID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
 			&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw); err != nil {
 			return nil, err
 		}
@@ -116,12 +116,68 @@ func (s *Store) ListAll() ([]*Session, error) {
 // deliberately leaves the utility_* columns alone: those are written only by
 // AddUtilityUsage, which increments them, so a read-modify-write here would
 // clobber an increment that landed between the caller's Get and this Update.
+// It likewise leaves compaction_summary alone — that column is owned solely
+// by UpdateCompactionSummary, and writing it here reverted a summary that
+// landed between the caller's Get and this Update. Prefer the column-scoped
+// setters (SetTitle, SetModelProviderEffort) for single-field changes.
 func (s *Store) Update(session *Session) error {
 	_, err := s.db.Exec(
-		`UPDATE session SET title = ?, model = ?, provider = ?, effort = ?, complexity = ?, workload = ?, session_type = ?, permission = ?, compaction_summary = ?, time_updated = ? WHERE id = ?`,
-		session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.CompactionSummary, session.UpdatedAt, session.ID,
+		`UPDATE session SET title = ?, model = ?, provider = ?, effort = ?, complexity = ?, workload = ?, session_type = ?, permission = ?, time_updated = ? WHERE id = ?`,
+		session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.UpdatedAt, session.ID,
 	)
 	return err
+}
+
+// SetTitle updates only the title (and time_updated) of a session, so it
+// cannot clobber a concurrent model, provider, or compaction change the way
+// a whole-row Update from a stale copy could.
+func (s *Store) SetTitle(id SessionID, title string) error {
+	_, err := s.db.Exec(`UPDATE session SET title = ?, time_updated = ? WHERE id = ?`, title, Now(), id)
+	return err
+}
+
+// SetPermission updates only the permission mode (and time_updated) of a
+// session, like SetTitle, so a mode toggle cannot clobber a concurrent
+// model or compaction change from a stale whole-row copy.
+func (s *Store) SetPermission(id SessionID, permission string) error {
+	_, err := s.db.Exec(`UPDATE session SET permission = ?, time_updated = ? WHERE id = ?`, permission, Now(), id)
+	return err
+}
+
+// SetModelProviderEffort updates a session's model and provider, and its
+// effort only when effort is non-nil (passing a pointer to the new value);
+// a nil effort leaves the stored effort untouched, so a caller that has no
+// effort to contribute cannot erase one another writer set. The SET clause
+// is built only from these fixed columns.
+func (s *Store) SetModelProviderEffort(id SessionID, model, provider string, effort *string) error {
+	sets := []string{"model = ?", "provider = ?"}
+	args := []any{model, provider}
+	if effort != nil {
+		sets = append(sets, "effort = ?")
+		args = append(args, *effort)
+	}
+	sets = append(sets, "time_updated = ?")
+	args = append(args, Now(), id)
+	_, err := s.db.Exec(`UPDATE session SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	return err
+}
+
+// SetTitleIfDefault replaces the title only while it is still the default
+// 'New session', so a generated title can never overwrite one the user (or
+// an earlier generation) already set. It reports whether the row changed.
+func (s *Store) SetTitleIfDefault(id SessionID, generated string) (bool, error) {
+	res, err := s.db.Exec(
+		`UPDATE session SET title = ?, time_updated = ? WHERE id = ? AND title = 'New session'`,
+		generated, Now(), id,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // AddUtilityUsage adds the tokens a utility call spent to the session's running
@@ -258,7 +314,60 @@ func (s *Store) UpdateMessage(msg *MessageInfo) error {
 		`UPDATE message SET data = ? WHERE id = ?`,
 		string(data), msg.ID,
 	)
-	return err
+	return markDeleted(err)
+}
+
+// MarkTurnContinuity stamps one half of a message's TurnContinuity —
+// summarized when isSummary is true, memory otherwise — with at (unix
+// millis), inside the stored JSON, and returns the updated MessageInfo for
+// re-publication. The merge happens in SQL json_set over the CURRENT stored
+// data, not over a copy a caller loaded earlier: the two turn-end writers
+// land at different times and read-modify-write would let the later one
+// resurrect the other's zero half. It also leaves every other field the loop
+// may have written since the caller's snapshot (finish, delivery, tokens,
+// skills) exactly as stored. Returns (nil, nil) when the message is gone —
+// a session deleted while its writers were synthesizing is the expected
+// case, not an error — so callers publish only a non-nil result.
+func (s *Store) MarkTurnContinuity(id MessageID, isSummary bool, at int64) (*MessageInfo, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	key := "$.continuity.memoryAt"
+	if isSummary {
+		key = "$.continuity.summarizedAt"
+	}
+	// json_set on a path whose parent is missing creates it, and on a row
+	// written before the field existed $.continuity is simply absent, so the
+	// nested assignment materialises both halves at once.
+	res, err := s.db.Exec(
+		`UPDATE message SET data = json_set(data, ?, ?) WHERE id = ?`,
+		key, at, id,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("mark turn continuity: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return nil, nil
+	}
+	row := s.db.QueryRow(`SELECT data FROM message WHERE id = ?`, id)
+	var data string
+	if err := row.Scan(&data); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("mark turn continuity: read back: %w", err)
+	}
+	var msg MessageInfo
+	if err := json.Unmarshal([]byte(data), &msg); err != nil {
+		return nil, fmt.Errorf("mark turn continuity: decode: %w", err)
+	}
+	// Carry both landed halves on the returned copy (never persisted): the
+	// message.updated this enables is how a client learns the OTHER writer
+	// already landed, even when that writer's own frame was burst-dropped.
+	if msg.Continuity != nil {
+		msg.ContinuityLanded = *msg.Continuity
+	}
+	return &msg, nil
 }
 
 // StepUsage is what one assistant step spent and on which endpoint: the part of
@@ -277,10 +386,36 @@ type StepUsage struct {
 // decodes only the message rows, never their parts, so pricing a long session
 // does not load its transcript.
 func (s *Store) ListStepUsage(sessionID SessionID) ([]StepUsage, error) {
-	query := `SELECT data FROM message`
+	// Assistant/usage filtering happens in SQL via json_extract so a
+	// whole-project backfill (sessionID == "") no longer Go-decodes all
+	// ~168k message blobs to keep ~84k assistant rows. json_valid gates
+	// the extract: malformed JSON raises in json_extract, so one corrupt
+	// row would otherwise abort the whole scan — the old code skipped
+	// unreadable rows individually ("One unreadable row must not hide the
+	// rest of a project's spend"), and json_valid preserves exactly that.
+	// coalesce mirrors TokenCounts' zero-value fields when a key is absent.
+	query := `SELECT
+		json_extract(data, '$.id'),
+		json_extract(data, '$.sessionId'),
+		coalesce(json_extract(data, '$.model'), ''),
+		coalesce(json_extract(data, '$.provider'), ''),
+		coalesce(json_extract(data, '$.createdAt'), 0),
+		coalesce(json_extract(data, '$.tokens.total'), 0),
+		coalesce(json_extract(data, '$.tokens.input'), 0),
+		coalesce(json_extract(data, '$.tokens.output'), 0),
+		coalesce(json_extract(data, '$.tokens.reasoning'), 0),
+		coalesce(json_extract(data, '$.tokens.cacheRead'), 0),
+		coalesce(json_extract(data, '$.tokens.cacheWrite'), 0)
+	 FROM message
+	 WHERE json_valid(data)
+	   AND json_extract(data, '$.role') = 'assistant'
+	   AND coalesce(json_extract(data, '$.tokens.input'), 0)
+	     + coalesce(json_extract(data, '$.tokens.cacheRead'), 0)
+	     + coalesce(json_extract(data, '$.tokens.cacheWrite'), 0)
+	     + coalesce(json_extract(data, '$.tokens.output'), 0) > 0`
 	var args []any
 	if sessionID != "" {
-		query += ` WHERE session_id = ?`
+		query += ` AND session_id = ?`
 		args = append(args, sessionID)
 	}
 	query += ` ORDER BY time_created, id`
@@ -292,26 +427,14 @@ func (s *Store) ListStepUsage(sessionID SessionID) ([]StepUsage, error) {
 
 	var out []StepUsage
 	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
+		var su StepUsage
+		var tc TokenCounts
+		if err := rows.Scan(&su.MessageID, &su.SessionID, &su.Model, &su.Provider, &su.CreatedAt,
+			&tc.Total, &tc.Input, &tc.Output, &tc.Reasoning, &tc.CacheRead, &tc.CacheWrite); err != nil {
 			return nil, err
 		}
-		var msg MessageInfo
-		// One unreadable row must not hide the rest of a project's spend.
-		if json.Unmarshal([]byte(data), &msg) != nil {
-			continue
-		}
-		if msg.Role != RoleAssistant || msg.Tokens == nil || msg.Tokens.Consumed() == 0 {
-			continue
-		}
-		out = append(out, StepUsage{
-			MessageID: msg.ID,
-			SessionID: msg.SessionID,
-			Model:     msg.Model,
-			Provider:  msg.Provider,
-			Tokens:    *msg.Tokens,
-			CreatedAt: msg.CreatedAt,
-		})
+		su.Tokens = tc
+		out = append(out, su)
 	}
 	return out, rows.Err()
 }
@@ -326,7 +449,18 @@ func (s *Store) DeleteMessage(messageID MessageID) error {
 	return err
 }
 
+// maxGetMessagesLimit bounds a single GetMessages read. Callers pass a large
+// int (1_000_000, or -1 for "all") to mean everything; without a ceiling that
+// binds a LIMIT the caller chose blindly rather than the size of the transcript.
+const maxGetMessagesLimit = 100_000
+
 func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([]*MessageWithParts, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > maxGetMessagesLimit {
+		limit = maxGetMessagesLimit
+	}
 	var rows *sql.Rows
 	var err error
 	if before != "" {
@@ -403,6 +537,14 @@ func (s *Store) GetMessages(sessionID SessionID, before MessageID, limit int) ([
 // and it is dropped before returning — so a page that happens to end exactly
 // at the first message still reports that nothing is left.
 func (s *Store) GetMessagesPage(sessionID SessionID, before MessageID, limit int) ([]*MessageWithParts, bool, error) {
+	// Clamp the page size before the +1 look-ahead row, so a caller cannot
+	// inflate the read past the page cap HTTP enforces.
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
 	msgs, err := s.GetMessages(sessionID, before, limit+1)
 	if err != nil {
 		return nil, false, err
@@ -461,7 +603,7 @@ func (s *Store) UpdatePart(part *Part) error {
 		`UPDATE part SET data = ?, time_updated = ? WHERE id = ?`,
 		string(data), part.UpdatedAt, part.ID,
 	)
-	return err
+	return markDeleted(err)
 }
 
 // GetPartsForMessages loads the parts of many messages in a single query,
@@ -536,7 +678,7 @@ func (s *Store) GetParts(messageID MessageID) ([]Part, error) {
 		}
 		parts = append(parts, p)
 	}
-	return parts, nil
+	return parts, rows.Err()
 }
 
 func (s *Store) GetPart(partID PartID) (*Part, error) {

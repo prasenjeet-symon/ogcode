@@ -659,7 +659,6 @@ func (s *Server) spawnTeammate(ctx context.Context, parent *session.Session, par
 	childID := session.NewSessionID()
 	child := &session.Session{
 		ID:          childID,
-		ProjectID:   parent.Directory,
 		Directory:   parent.Directory,
 		Title:       handle + " — " + truncateTitle(req.Prompt, 48),
 		Model:       parent.Model,
@@ -822,7 +821,6 @@ func (s *Server) spawnBackgroundTask(cctx context.Context, sessionID, title, pro
 	childID := session.NewSessionID()
 	child := &session.Session{
 		ID:          childID,
-		ProjectID:   parent.Directory,
 		Directory:   parent.Directory,
 		Title:       "Task: " + truncateTitle(title, 60),
 		Model:       taskModel,

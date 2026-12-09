@@ -118,7 +118,6 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	// Create a session to run the note agent
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       "Note: " + truncate(input.Query, 60),
 		Model:       input.Model,

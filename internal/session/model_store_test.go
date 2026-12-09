@@ -175,7 +175,7 @@ func TestSessionProviderRoundTrips(t *testing.T) {
 	store := NewStore(database)
 
 	sess := &Session{
-		ID: NewSessionID(), ProjectID: "p", Directory: "d", Title: "t",
+		ID: NewSessionID(), Directory: "d", Title: "t",
 		Model: "glm-5.3-flash", Provider: "ogx",
 		SessionType: "build", CreatedAt: Now(), UpdatedAt: Now(),
 	}

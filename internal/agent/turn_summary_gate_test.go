@@ -92,7 +92,7 @@ func gateRunner(t *testing.T, p *gateProvider) (*LoopRunner, *session.Session) {
 	dir := t.TempDir()
 	lr := &LoopRunner{Store: store, Bus: bus.New(256), Registry: reg, Tools: tool.NewRegistry(), Dir: dir, MaxSteps: 5, TurnSummary: true}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: dir, Directory: dir, Title: "t",
+		ID: session.NewSessionID(), Directory: dir, Title: "t",
 		Model: "mock-model", SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
 	if err := store.Create(sess); err != nil {

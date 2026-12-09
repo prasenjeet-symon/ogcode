@@ -140,7 +140,6 @@ func TestRunLoop_NoticeGapRestartRidesTheNextRequestFull(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-gap-model",
@@ -329,7 +328,6 @@ func TestLoopBoardReportsStampOnlyAtDispatch(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-fail-then-ok-model",

@@ -17,7 +17,7 @@ func utilityTestStore(t *testing.T) (*Store, SessionID) {
 	store := NewStore(database)
 	id := NewSessionID()
 	if err := store.Create(&Session{
-		ID: id, ProjectID: "/p", Directory: "/p", Title: "t",
+		ID: id, Directory: "/p", Title: "t",
 		SessionType: "build", CreatedAt: Now(), UpdatedAt: Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
@@ -151,5 +151,50 @@ func TestEffectiveLeavesOutCacheReadsOnly(t *testing.T) {
 	}
 	if got, want := tc.Consumed()-tc.Effective(), tc.CacheRead; got != want {
 		t.Errorf("Consumed() - Effective() = %d, want the cache reads %d", got, want)
+	}
+}
+
+// TestUpdateLeavesCompactionSummaryAlone pins the ownership split: the
+// whole-row Update no longer writes compaction_summary, so a stale copy
+// saved after a summary landed cannot revert it. Only
+// UpdateCompactionSummary writes that column.
+func TestUpdateLeavesCompactionSummaryAlone(t *testing.T) {
+	store, id := utilityTestStore(t)
+
+	loaded, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if err := store.UpdateCompactionSummary(id, "fresh summary"); err != nil {
+		t.Fatalf("update compaction: %v", err)
+	}
+	loaded.Title = "renamed again"
+	loaded.UpdatedAt = Now()
+	if err := store.Update(loaded); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if got.CompactionSummary != "fresh summary" {
+		t.Errorf("CompactionSummary = %q, want preserved across Update", got.CompactionSummary)
+	}
+	if got.Title != "renamed again" {
+		t.Errorf("Title = %q, want renamed again", got.Title)
+	}
+	// And the column-scoped setters preserve it too.
+	if err := store.SetTitle(id, "third"); err != nil {
+		t.Fatalf("set title: %v", err)
+	}
+	if err := store.SetPermission(id, "auto"); err != nil {
+		t.Fatalf("set permission: %v", err)
+	}
+	got, err = store.Get(id)
+	if err != nil {
+		t.Fatalf("get after setters: %v", err)
+	}
+	if got.CompactionSummary != "fresh summary" || got.Permission != "auto" {
+		t.Errorf("after setters: summary=%q permission=%q, want fresh summary/auto", got.CompactionSummary, got.Permission)
 	}
 }

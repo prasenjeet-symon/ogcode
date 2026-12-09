@@ -1444,7 +1444,7 @@ func OpenWebCache(database *db.DB, cfg *session.SearchConfig) *webcache.Cache {
 		return nil
 	}
 	opts := resolveWebCacheOptions(cfg)
-	cache, err := webcache.Open(database.DB, opts)
+	cache, err := webcache.Open(database, opts)
 	if err != nil {
 		slog.Warn("web cache: open failed; caching stays off", "err", err)
 		return nil

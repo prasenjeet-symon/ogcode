@@ -24,8 +24,8 @@ func testStore(t *testing.T) *Store {
 func seedSession(t *testing.T, s *Store, id string) {
 	t.Helper()
 	if _, err := s.database.ExecContext(context.Background(),
-		`INSERT INTO session (id, project_id, directory, time_created, time_updated) VALUES (?, ?, ?, ?, ?)`,
-		id, s.dir, s.dir, 1, 1); err != nil {
+		`INSERT INTO session (id, directory, time_created, time_updated) VALUES (?, ?, ?, ?)`,
+		id, s.dir, 1, 1); err != nil {
 		t.Fatalf("seed session %s: %v", id, err)
 	}
 }

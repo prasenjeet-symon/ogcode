@@ -335,7 +335,6 @@ func TestRunLoop_PDFPairOfferedByMatcher(t *testing.T) {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "p",
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-model",
@@ -502,7 +501,7 @@ func TestRunLoop_SkillMCPToolMatcherOffersMatchedTools(t *testing.T) {
 	tools.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities})
 
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

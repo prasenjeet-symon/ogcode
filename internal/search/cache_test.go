@@ -21,7 +21,7 @@ func openTestCache(t *testing.T) *webcache.Cache {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 
-	c, err := webcache.Open(database.DB, webcache.Options{
+	c, err := webcache.Open(database, webcache.Options{
 		Enabled: true,
 		TTL: map[webcache.Kind]time.Duration{
 			webcache.KindSearch: time.Hour,

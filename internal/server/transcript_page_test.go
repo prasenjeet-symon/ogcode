@@ -21,7 +21,7 @@ func TestGetMessagesPagesWithHasOlder(t *testing.T) {
 
 	id := session.NewSessionID()
 	if err := srv.store.Create(&session.Session{
-		ID: id, ProjectID: srv.dir, Directory: srv.dir, Title: "t",
+		ID: id, Directory: srv.dir, Title: "t",
 		SessionType: "build", CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)

@@ -150,7 +150,7 @@ func runFinishScript(t *testing.T, finish string, prepare ...func(store *session
 		Dir: t.TempDir(), MaxSteps: 5,
 	}
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(),
+		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}

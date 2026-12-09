@@ -83,7 +83,7 @@ func newEffortRunner(t *testing.T) (*LoopRunner, *effortProvider) {
 func runEffortTurn(t *testing.T, lr *LoopRunner, effort string) {
 	t.Helper()
 	sess := &session.Session{
-		ID: session.NewSessionID(), ProjectID: "p", Directory: t.TempDir(), Title: "t",
+		ID: session.NewSessionID(), Directory: t.TempDir(), Title: "t",
 		Model: "mock-model", Provider: "mock", Effort: effort, SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
 	}
