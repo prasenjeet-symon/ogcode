@@ -48,6 +48,12 @@ const NativeHostName = "com.ogcode"
 // flag. (Unpacked repo installs keep their path-derived id alongside it.)
 const WebStoreExtensionID = "kacnfgnhmmnhdpokflkiemdehhjhkidp"
 
+// FirefoxExtensionID is the companion extension's gecko id — the
+// browser_specific_settings.gecko.id an AMO-signed build runs under and the
+// value Firefox matches against a manifest's allowed_extensions. Boot-time
+// registration allowlists it the way WebStoreExtensionID covers Chrome.
+const FirefoxExtensionID = "ogweb@ogcode.in"
+
 // maxMessageBytes bounds one framed message. Real requests are a few dozen
 // bytes and the pair reply a few hundred; the cap exists so a broken frame
 // cannot name an absurd length and have the reader allocate for it.

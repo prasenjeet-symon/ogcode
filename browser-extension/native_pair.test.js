@@ -389,23 +389,24 @@ async function main() {
     const w = makeWorld({ hub: HUB });
     await settle();
     check("stored hub: boot opens one socket", w.sockets.length === 1, w.sockets.length);
-    check("no alarm is armed while a connect attempt is holding a socket",
-      w.alarms.created.length === 0, w.alarms.created);
+    check("the reconnect alarm is armed from boot (suspend insurance, socket or not)",
+      w.alarms.created.length >= 1
+      && w.alarms.created.every((a) => a.name === "ogweb-reconnect" && a.periodInMinutes === 1),
+      w.alarms.created);
     const sock = w.sockets[0];
     sock.readyState = 1; // CONNECTING -> open
     await settle();
     sock.onopen();
     await settle();
-    check("socket open: the alarm is cleared (the open socket keeps the SW alive)",
-      w.alarms.created.length === 0 && w.alarms.cleared.length === 1,
+    check("socket open: the alarm stays armed (Firefox suspends the page even with the socket open; the handler no-ops while it is up)",
+      w.alarms.cleared.length === 0 && w.alarms.created.length >= 1,
       { created: w.alarms.created, cleared: w.alarms.cleared });
     sock.readyState = 3; // CLOSED
     sock.onclose();
     await settle();
-    check("socket lost with pending intent: one repeating ~60s alarm is armed under the single name",
-      w.alarms.created.length === 1
-      && w.alarms.created[0].name === "ogweb-reconnect"
-      && w.alarms.created[0].periodInMinutes === 1, w.alarms.created);
+    check("socket lost with pending intent: the repeating ~60s alarm is armed under the single name",
+      w.alarms.created.length >= 1
+      && w.alarms.created.every((a) => a.name === "ogweb-reconnect" && a.periodInMinutes === 1), w.alarms.created);
     w.alarms.handlers.forEach((fn) => fn({ name: "ogweb-reconnect" }));
     await settle();
     check("the alarm handler re-enters the connect path (one more socket attempt)",

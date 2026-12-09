@@ -591,6 +591,7 @@ function hubLabel(hub) {
 // ---------------------------------------------------------------------------
 function connect() {
   wantConnected = true;
+  syncConnectAlarm(); // arm the suspend insurance before the first attempt
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
@@ -658,7 +659,7 @@ async function openSocket() {
       helloPending.clear();
       startHeartbeat();
       setStatus("connected", hubLabel(hub));
-      syncConnectAlarm(); // the open socket keeps the worker alive: drop the alarm
+      syncConnectAlarm(); // stays armed: Firefox suspends the page even with the socket open
       // The hub answers with hub_state; the per-server hellos follow from it.
     };
     sock.onmessage = (ev) => onWsMessage(ev);
@@ -754,7 +755,13 @@ function computeBackoff(base) {
 // events into a freshly evaluated worker after each suspend. One stable name —
 // re-creating replaces, never stacks.
 function syncConnectAlarm() {
-  const pending = wantConnected && !(ws && (ws.readyState === 0 || ws.readyState === 1));
+  // Armed for the whole life of the connection intent, socket or not. Chrome's
+  // SW survives on its open socket + hub pings, but Firefox terminates the MV3
+  // event page ~30s after last activity even with the socket open (torn down
+  // silently, no onclose) — with the alarm dropped on open, nothing would ever
+  // resurrect the page. The handler no-ops while a socket is up, so in Chrome
+  // this costs one harmless wake per minute.
+  const pending = wantConnected;
   try {
     if (pending) {
       chrome.alarms.create(ALARM_RECONNECT,
@@ -1311,8 +1318,9 @@ function captureEvent(tabId, method, params) {
   }
 }
 
-// Event collector: capture errors never throw.
-chrome.debugger.onEvent.addListener((source, method, params) => {
+// Event collector: capture errors never throw. Guarded so the script also
+// loads where chrome.debugger is absent (the Firefox build).
+if (chrome.debugger && chrome.debugger.onEvent) chrome.debugger.onEvent.addListener((source, method, params) => {
   try {
     if (!source || typeof source.tabId !== "number") return;
     const tabId = source.tabId;
@@ -1343,7 +1351,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 // is gone — stop using it so the next op re-attaches fresh. The rings survive
 // (and their storage.session copy stays) so a transient detach does not erase
 // what was captured.
-chrome.debugger.onDetach.addListener((source) => {
+if (chrome.debugger && chrome.debugger.onDetach) chrome.debugger.onDetach.addListener((source) => {
   try {
     if (!source || typeof source.tabId !== "number") return;
     if (watchedTabs.has(source.tabId)) stopWatch(source.tabId);
@@ -3495,6 +3503,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 // leave the toolbar icon without a working fallback.
 function enablePanelFallback() {
   try {
+    // Guarded: the Firefox build has no chrome.sidePanel (sidebar_action instead).
+    if (!chrome.sidePanel || typeof chrome.sidePanel.setPanelBehavior !== "function") return;
     const p = chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
     if (p && typeof p.catch === "function") p.catch(() => {});
   } catch (e) { /* older Chrome: set via toolbar context menu */ }

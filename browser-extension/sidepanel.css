@@ -2,6 +2,8 @@
 :root { color-scheme: dark; }
 
 * { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+body { min-width: 0; }
 
 body {
   margin: 0;
@@ -48,6 +50,8 @@ label {
 
 input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: #12141a;
   color: #e8e8ea;
   border: 1px solid #2a2e36;
@@ -60,6 +64,7 @@ input:focus { outline: none; border-color: #ff5e1f; }
 
 button {
   width: 100%;
+  min-height: 44px;
   margin-top: 10px;
   padding: 8px 10px;
   background: #ff5e1f;
@@ -82,7 +87,7 @@ ul { list-style: none; margin: 8px 0 0; padding: 0; }
 
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #search { margin-top: 8px; }
-button.small { width: auto; margin: 0; padding: 4px 9px; font-size: 11px; }
+button.small { width: auto; min-height: 44px; margin: 0; padding: 10px 12px; font-size: 11px; }
 button.small:disabled { opacity: .45; cursor: default; }
 
 li.group {
@@ -136,7 +141,8 @@ li.in-use { box-shadow: inset 2px 0 0 #ff5e1f; }
   font-size: 11px; margin-top: 2px;
 }
 
-.hint { color: #9aa0aa; font-size: 11px; margin: 6px 0 0; }
+.hint { color: #9aa0aa; font-size: 11px; margin: 6px 0 0; overflow-wrap: anywhere; }
+.hint code, .hub-line { overflow-wrap: anywhere; }
 .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: #b8bdc7; }
 .hint code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
@@ -144,6 +150,7 @@ label.switch {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-height: 44px;
   margin: 8px 0 0;
   font-size: 12px;
   color: #c8ccd4;
@@ -161,6 +168,7 @@ summary {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-height: 44px;
   cursor: pointer;
   user-select: none;
   list-style: none;
@@ -173,6 +181,7 @@ details[open] summary::before { content: "▾"; }
 #oplog { list-style: none; margin: 8px 0 0; padding: 0; }
 #oplog li {
   display: block;
+  overflow-wrap: anywhere;
   padding: 5px 2px;
   border-bottom: 1px solid #23262d;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -236,6 +245,16 @@ summary.project-head {
 .project-state.state-stopped { color: #9aa0aa; border-color: #6b7280; }
 
 .project-body { margin-top: 6px; }
+/* Narrow panel (320–400px): iOS zoom guard + wrap long tokens. */
+@media (pointer: coarse) {
+  input { font-size: 16px; }
+}
+pre, code { overflow-wrap: anywhere; }
 .project-meta { margin: 0; color: #9aa0aa; font-size: 11px; }
 ul.tab-list { margin: 6px 0; }
 .project-body button.revoke-server { margin-top: 6px; }
+/* Narrow panel (320–400px): iOS zoom guard + wrap long tokens. */
+@media (pointer: coarse) {
+  input { font-size: 16px; }
+}
+pre, code { overflow-wrap: anywhere; }

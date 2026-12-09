@@ -80,10 +80,11 @@ func TestNativeHostInstallHintWithoutAnExtensionNamesTheEnvRoute(t *testing.T) {
 	}
 }
 
-// Chrome binds the host with the caller's origin as the first argument, not
-// the `native-host` spelling; that form must never reach cobra's dispatch,
-// which would otherwise exit "unknown command" before the extension gets a
-// single framed reply.
+// A browser binds the host with its launch arguments — Chrome the caller's
+// origin, Firefox the manifest path plus the add-on id — never the
+// `native-host` spelling. That form must not reach cobra's dispatch, which
+// would otherwise exit "unknown command" before the extension gets a single
+// framed reply.
 func TestIsBrowserLaunched(t *testing.T) {
 	const id = "lgecpjpmljakfjgcgboknboioblifleg"
 	if !IsBrowserLaunched([]string{"chrome-extension://" + id + "/"}) {
@@ -91,6 +92,14 @@ func TestIsBrowserLaunched(t *testing.T) {
 	}
 	if !IsBrowserLaunched([]string{"chrome-extension://" + id + "/", "--parent-window=0"}) {
 		t.Fatal("the origin is not recognized with --parent-window trailing")
+	}
+	// Firefox's launch: the manifest path, then the add-on's gecko id.
+	manifest := "/Users/someone/Library/Application Support/Mozilla/NativeMessagingHosts/com.ogcode.json"
+	if !IsBrowserLaunched([]string{manifest, nativehost.FirefoxExtensionID}) {
+		t.Fatal("Firefox's manifest path plus gecko id is not recognized as a launch")
+	}
+	if !IsBrowserLaunched([]string{nativehost.FirefoxExtensionID}) {
+		t.Fatal("a bare gecko id is not recognized as a launch")
 	}
 	if IsBrowserLaunched(nil) {
 		t.Fatal("empty argv misreads as a browser launch")

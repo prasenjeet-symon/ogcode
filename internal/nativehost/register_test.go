@@ -11,12 +11,26 @@ import (
 	"testing"
 )
 
-// setManifestDirs redirects the install targets into test trees for the
-// duration of the test.
+// setManifestDirs redirects the Chromium install targets into test trees for
+// the duration of the test, leaving the real Mozilla folders untouched.
 func setManifestDirs(t *testing.T, dirs ...string) {
 	t.Helper()
+	setManifestTargets(t, dirs, nil)
+}
+
+// setManifestTargets redirects every install target into test trees: chromeDirs
+// stand in for the Chromium browsers, firefoxDirs for Firefox.
+func setManifestTargets(t *testing.T, chromeDirs, firefoxDirs []string) {
+	t.Helper()
 	original := manifestDirsFor
-	manifestDirsFor = func() []string { return dirs }
+	targets := make([]manifestDir, 0, len(chromeDirs)+len(firefoxDirs))
+	for _, dir := range chromeDirs {
+		targets = append(targets, manifestDir{dir: dir})
+	}
+	for _, dir := range firefoxDirs {
+		targets = append(targets, manifestDir{dir: dir, firefox: true})
+	}
+	manifestDirsFor = func() []manifestDir { return targets }
 	t.Cleanup(func() { manifestDirsFor = original })
 }
 
@@ -290,5 +304,164 @@ func TestManifestPathsSkipsAbsentBrowsers(t *testing.T) {
 	want := filepath.Join(root, nativeHostDirName, manifestName)
 	if len(paths) != 1 || paths[0] != want {
 		t.Fatalf("ManifestPaths = %v, want just %q", paths, want)
+	}
+}
+
+// A bare project's boot-time install must reach both families: the store id in
+// the Chrome manifests, the AMO gecko id in the Firefox one.
+func TestEnsureRegisteredWritesTheFirefoxManifest(t *testing.T) {
+	root, _ := browserTree(t)
+	chromeDir := filepath.Join(root, nativeHostDirName)
+	firefoxRoot := filepath.Join(t.TempDir(), "Mozilla")
+	if err := os.MkdirAll(firefoxRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firefoxDir := filepath.Join(firefoxRoot, nativeHostDirName)
+	setManifestTargets(t, []string{chromeDir}, []string{firefoxDir})
+	t.Setenv(ExtensionIDsEnv, "")
+
+	if err := EnsureRegistered(t.TempDir()); err != nil {
+		t.Fatalf("EnsureRegistered: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(firefoxDir, manifestName))
+	if err != nil {
+		t.Fatalf("reading the Firefox manifest: %v", err)
+	}
+	var m firefoxManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{FirefoxExtensionID}; !reflect.DeepEqual(m.AllowedExtensions, want) {
+		t.Fatalf("allowed_extensions = %v, want %v", m.AllowedExtensions, want)
+	}
+}
+
+// One machine, both browsers: the Chrome manifest keeps its origins and gains
+// no Firefox key, while the Firefox manifest carries the gecko id and no
+// origin at all.
+func TestRegisterWritesBothManifestFamilies(t *testing.T) {
+	root, _ := browserTree(t)
+	chromeDir := filepath.Join(root, nativeHostDirName)
+	firefoxRoot := filepath.Join(t.TempDir(), "Mozilla")
+	if err := os.MkdirAll(firefoxRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firefoxDir := filepath.Join(firefoxRoot, nativeHostDirName)
+	setManifestTargets(t, []string{chromeDir}, []string{firefoxDir})
+
+	const chromeID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := Register("/bin/ogcode", []string{chromeID, FirefoxExtensionID}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	chromeData, err := os.ReadFile(filepath.Join(chromeDir, manifestName))
+	if err != nil {
+		t.Fatalf("reading the Chrome manifest: %v", err)
+	}
+	var chrome nativeManifest
+	if err := json.Unmarshal(chromeData, &chrome); err != nil {
+		t.Fatalf("Chrome manifest is not JSON: %v", err)
+	}
+	if want := []string{"chrome-extension://" + chromeID + "/"}; !reflect.DeepEqual(chrome.AllowedOrigins, want) {
+		t.Errorf("Chrome allowed_origins = %v, want %v", chrome.AllowedOrigins, want)
+	}
+	if strings.Contains(string(chromeData), "allowed_extensions") {
+		t.Errorf("the Chrome manifest carries a Firefox key:\n%s", chromeData)
+	}
+
+	firefoxData, err := os.ReadFile(filepath.Join(firefoxDir, manifestName))
+	if err != nil {
+		t.Fatalf("reading the Firefox manifest: %v", err)
+	}
+	if strings.Contains(string(firefoxData), "allowed_origins") {
+		t.Errorf("the Firefox manifest carries a Chrome key:\n%s", firefoxData)
+	}
+	var firefox firefoxManifest
+	if err := json.Unmarshal(firefoxData, &firefox); err != nil {
+		t.Fatalf("Firefox manifest is not JSON: %v", err)
+	}
+	if firefox.Name != NativeHostName {
+		t.Errorf("Firefox name = %q, want %q", firefox.Name, NativeHostName)
+	}
+	if firefox.Path != "/bin/ogcode" {
+		t.Errorf("Firefox path = %q, want the executable path", firefox.Path)
+	}
+	if firefox.Type != "stdio" {
+		t.Errorf("Firefox type = %q, want stdio", firefox.Type)
+	}
+	if want := []string{FirefoxExtensionID}; !reflect.DeepEqual(firefox.AllowedExtensions, want) {
+		t.Errorf("Firefox allowed_extensions = %v, want %v", firefox.AllowedExtensions, want)
+	}
+}
+
+// A gecko id is not a Chrome origin, so registering with only that id leaves
+// the Chromium manifests alone (and never writes an empty allowed_origins).
+func TestRegisterWithOnlyAGeckoIDWritesNoChromeManifest(t *testing.T) {
+	root, _ := browserTree(t)
+	chromeDir := filepath.Join(root, nativeHostDirName)
+	firefoxRoot := filepath.Join(t.TempDir(), "Mozilla")
+	if err := os.MkdirAll(firefoxRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firefoxDir := filepath.Join(firefoxRoot, nativeHostDirName)
+	setManifestTargets(t, []string{chromeDir}, []string{firefoxDir})
+
+	if err := Register("/bin/ogcode", []string{FirefoxExtensionID}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(chromeDir, manifestName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Chrome manifest stat err = %v, want not-exist", err)
+	}
+	if _, err := os.Stat(filepath.Join(firefoxDir, manifestName)); err != nil {
+		t.Fatalf("the Firefox manifest was not written: %v", err)
+	}
+}
+
+// Firefox creates ~/Library/Application Support/Mozilla only once it has run;
+// a machine without it must get no manifest and no leftover directory.
+func TestRegisterSkipsAFirefoxDirWhoseParentIsAbsent(t *testing.T) {
+	base := t.TempDir()
+	firefoxDir := filepath.Join(base, "Mozilla", nativeHostDirName)
+	setManifestTargets(t, nil, []string{firefoxDir})
+
+	if err := Register("/bin/ogcode", []string{FirefoxExtensionID}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(firefoxDir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("absent Mozilla root stat err = %v, want not-exist (nothing written)", err)
+	}
+}
+
+// The Firefox folder is a full install target: ManifestPaths reports it when
+// it exists, and Uninstall removes the manifest there like the Chrome ones.
+func TestManifestPathsAndUninstallCoverTheFirefoxDir(t *testing.T) {
+	base := t.TempDir()
+	chromeDir := filepath.Join(base, "Chrome", nativeHostDirName)
+	firefoxDir := filepath.Join(base, "Mozilla", nativeHostDirName)
+	for _, dir := range []string{filepath.Dir(chromeDir), filepath.Dir(firefoxDir)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setManifestTargets(t, []string{chromeDir}, []string{firefoxDir, filepath.Join(base, "absent", nativeHostDirName)})
+
+	if err := Register("/bin/ogcode", []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", FirefoxExtensionID}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	want := []string{
+		filepath.Join(chromeDir, manifestName),
+		filepath.Join(firefoxDir, manifestName),
+	}
+	if paths := ManifestPaths(); !reflect.DeepEqual(paths, want) {
+		t.Fatalf("ManifestPaths = %v, want %v", paths, want)
+	}
+
+	if err := Uninstall(); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	for _, path := range want {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still present after Uninstall (err %v)", path, err)
+		}
 	}
 }

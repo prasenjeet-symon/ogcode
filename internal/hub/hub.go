@@ -50,8 +50,12 @@ const (
 )
 
 // errNoExtension is the result a project gets when it dispatches an op while
-// no extension holds the outer socket. The wording points at the fix.
-const errNoExtension = "browser extension is not connected to the ogcode hub — open Chrome with ogweb"
+// no browser holds an outer socket. The wording points at the fix.
+const errNoExtension = "browser extension is not connected to the ogcode hub — open Chrome or Firefox with ogweb"
+
+// errNoTabOwner is the result an op gets when its tab id belongs to no
+// connected browser: the tab closed, or the browser that announced it left.
+const errNoTabOwner = "tab %d is not announced by any connected browser — run browser_status"
 
 // Options configures Run.
 type Options struct {
@@ -82,21 +86,23 @@ type hubState struct {
 	Servers  []serverView `json:"servers"`
 }
 
-// Hub is one running daemon: its identity, its project links and the single
-// extension socket.
+// Hub is one running daemon: its identity, its project links and one
+// extension socket per browser.
 type Hub struct {
 	port    int
 	version string
 	dir     string
 
-	mu      sync.Mutex
-	key     string
-	reg     map[string]int // canonical dir -> port, refreshed by the sweep
-	links   map[string]*link
-	dialing map[int]bool
-	pending map[string]*pendingOp
-	ext     *extConn
-	stopped bool
+	mu       sync.Mutex
+	key      string
+	reg      map[string]int // canonical dir -> port, refreshed by the sweep
+	links    map[string]*link
+	dialing  map[int]bool
+	pending  map[string]*pendingOp
+	exts     map[string]*extConn // extension origin -> live socket
+	tabs     *tabTable           // every browser's tab ids in one namespace
+	affinity map[string]string   // server -> origin of the browser last answering for it
+	stopped  bool
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -140,15 +146,18 @@ func Run(ctx context.Context, opts Options) error {
 	defer ln.Close()
 
 	h := &Hub{
-		port:    port,
-		version: version.Version,
-		dir:     dir,
-		key:     key,
-		reg:     map[string]int{},
-		links:   map[string]*link{},
-		dialing: map[int]bool{},
-		pending: map[string]*pendingOp{},
-		stopCh:  make(chan struct{}),
+		port:     port,
+		version:  version.Version,
+		dir:      dir,
+		key:      key,
+		reg:      map[string]int{},
+		links:    map[string]*link{},
+		dialing:  map[int]bool{},
+		pending:  map[string]*pendingOp{},
+		exts:     map[string]*extConn{},
+		tabs:     newTabTable(),
+		affinity: map[string]string{},
+		stopCh:   make(chan struct{}),
 	}
 
 	info := Info{Port: port, Key: key, Version: h.version, PID: os.Getpid()}
@@ -207,8 +216,11 @@ func (h *Hub) shutdown() {
 		return
 	}
 	h.stopped = true
-	ext := h.ext
-	h.ext = nil
+	exts := make([]*extConn, 0, len(h.exts))
+	for origin, ec := range h.exts {
+		exts = append(exts, ec)
+		delete(h.exts, origin)
+	}
 	links := make([]*link, 0, len(h.links))
 	for id, l := range h.links {
 		links = append(links, l)
@@ -219,8 +231,8 @@ func (h *Hub) shutdown() {
 	h.pending = map[string]*pendingOp{}
 	h.mu.Unlock()
 
-	if ext != nil {
-		_ = ext.close(websocket.StatusGoingAway, "hub stopping")
+	for _, ec := range exts {
+		_ = ec.close(websocket.StatusGoingAway, "hub stopping")
 	}
 	for _, l := range links {
 		_ = l.conn.Close(websocket.StatusGoingAway, "hub stopping")
@@ -302,17 +314,20 @@ func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	h.key = newKey
-	ext := h.ext
-	h.ext = nil
+	exts := make([]*extConn, 0, len(h.exts))
+	for origin, ec := range h.exts {
+		exts = append(exts, ec)
+		delete(h.exts, origin)
+	}
 	stale := h.takeAllPendingLocked()
 	h.mu.Unlock()
 	if err := saveInfo(h.dir, Info{Port: h.port, Key: newKey, Version: h.version, PID: os.Getpid()}); err != nil {
 		slog.Warn("hub: persisting the rotated key failed", "err", err)
 	}
-	if ext != nil {
-		_ = ext.close(websocket.StatusServiceRestart, "key rotated")
+	for _, ec := range exts {
+		_ = ec.close(websocket.StatusServiceRestart, "key rotated")
 	}
-	// The old extension can never answer what it owed; the projects learn now.
+	// The old sockets can never answer what they owed; the projects learn now.
 	h.failPending(stale)
 	slog.Info("hub: key rotated")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -388,29 +403,52 @@ func (h *Hub) viewsLocked() []serverView {
 	return views
 }
 
-// broadcastState pushes hub_state to the extension, if one is connected.
+// broadcastState pushes hub_state to every connected browser. Each one gets
+// the project cards with its OWN tabs, because a browser can only grant and
+// drive the tabs it announced; another browser's tabs stay out of its panel.
 func (h *Hub) broadcastState() {
 	h.mu.Lock()
-	ext := h.ext
-	state := hubState{
-		Type:     "hub_state",
-		Protocol: Protocol,
-		Version:  h.version,
-		Port:     h.port,
-		Servers:  h.viewsLocked(),
+	type delivery struct {
+		ec   *extConn
+		data []byte
+	}
+	sends := make([]delivery, 0, len(h.exts))
+	for _, origin := range h.extOriginsLocked() {
+		ec := h.exts[origin]
+		state := hubState{
+			Type:     "hub_state",
+			Protocol: Protocol,
+			Version:  h.version,
+			Port:     h.port,
+			Servers:  h.viewsForLocked(ec),
+		}
+		data, err := json.Marshal(state)
+		if err != nil {
+			slog.Warn("hub: encoding hub_state", "origin", origin, "err", err)
+			continue
+		}
+		sends = append(sends, delivery{ec: ec, data: data})
 	}
 	h.mu.Unlock()
-	if ext == nil {
-		return
+	for _, s := range sends {
+		if err := s.ec.write(s.data); err != nil {
+			slog.Warn("hub: sending hub_state", "origin", s.ec.origin, "err", err)
+		}
 	}
-	data, err := json.Marshal(state)
-	if err != nil {
-		slog.Warn("hub: encoding hub_state", "err", err)
-		return
+}
+
+// viewsForLocked renders the panel cards for one browser: the project list is
+// shared, the tabs and the extension version are that browser's own.
+func (h *Hub) viewsForLocked(ec *extConn) []serverView {
+	views := h.viewsLocked()
+	for i := range views {
+		views[i].Tabs = []browser.TabInfo{}
+		if tabs, ok := ec.tabs[views[i].Server]; ok {
+			views[i].Tabs = append([]browser.TabInfo(nil), tabs...)
+			views[i].Version = ec.version
+		}
 	}
-	if err := ext.write(data); err != nil {
-		slog.Warn("hub: sending hub_state", "err", err)
-	}
+	return views
 }
 
 // listenLoopback binds 127.0.0.1. The default port walks a few ports past a

@@ -1,4 +1,4 @@
-.PHONY: dev build clean install dev-blog build-blog extension-zip
+.PHONY: dev build clean install dev-blog build-blog extension-zip extension-firefox
 
 dev:
 	@echo "Starting Go server on :9595..."
@@ -59,3 +59,10 @@ extension-zip:
 	cd browser-extension && rm -f ../ogweb-$(EXT_VERSION).zip && zip -X ../ogweb-$(EXT_VERSION).zip manifest.json background.js sidepanel.html sidepanel.js sidepanel.css README.md PROTOCOL.md icons/*
 	@unzip -l ogweb-$(EXT_VERSION).zip | head -20
 	@echo "Ready for upload: ogweb-$(EXT_VERSION).zip"
+
+# Package the same extension for Firefox (MV3, 128+) as an AMO upload. The
+# Firefox manifest is generated from browser-extension/manifest.json by the
+# script, so there is no second manifest to maintain. Bump the version there,
+# then run this.
+extension-firefox:
+	@sh .ogcode/scripts/build-firefox.sh

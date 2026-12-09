@@ -1,0 +1,199 @@
+package hub
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/prasenjeet-symon/ogcode/internal/browser"
+)
+
+const firefoxOrigin = "moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"
+
+// TestHubHoldsTwoBrowsersAtOnce is the reason the hub keeps a socket per
+// browser origin: Chrome and Firefox both run ogweb, and the old single-socket
+// hub had them evicting each other every few seconds. Both stay connected, each
+// panel sees only its own tabs, the project sees one merged inventory with
+// distinct ids, and every op runs in the browser that owns its tab.
+func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alpha")
+	p := newProject(t, dir)
+	hubPort, key := startTestHub(t, func() map[string]int { return map[string]int{dir: p.port} })
+	server := serverID(dir)
+
+	chrome := dialHubOrigin(t, hubPort, key, testOrigin)
+	firefox := dialHubOrigin(t, hubPort, key, firefoxOrigin)
+	for name, c := range map[string]*wsClient{"chrome": chrome, "firefox": firefox} {
+		if _, err := c.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+			t.Fatalf("%s never received hub_state: %v", name, err)
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for !p.bridge.Status().Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("the hub never linked the project")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	hello := func(c *wsClient, tabID int) {
+		c.send(map[string]any{
+			"type":     "hello",
+			"server":   server,
+			"version":  "2.0.0",
+			"protocol": 1,
+			"ops":      []string{"content"},
+			"tabs": []map[string]any{
+				{"id": tabID, "granted": true, "url": fmt.Sprintf("https://t%d.test/", tabID), "title": "T"},
+			},
+		})
+	}
+	// The same raw id in both browsers is the interesting case: each Chrome and
+	// Firefox numbering starts small, so 7 is almost always taken twice.
+	hello(chrome, 7)
+	hello(firefox, 7)
+
+	deadline = time.Now().Add(3 * time.Second)
+	var merged []browser.TabInfo
+	for {
+		merged = p.bridge.Status().Tabs
+		if len(merged) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("project tabs = %#v, want both browsers' tab 7", merged)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if merged[0].ID == merged[1].ID {
+		t.Fatalf("both browsers' tab 7 kept the same id: %#v", merged)
+	}
+	byOwner := map[string]int64{}
+	for _, tab := range merged {
+		if tab.ID == 7 {
+			byOwner["first"] = tab.ID
+		} else {
+			byOwner["second"] = tab.ID
+		}
+	}
+	if byOwner["first"] != 7 || byOwner["second"] < 1_000_000 {
+		t.Fatalf("merged ids = %#v, want one raw 7 and one high id", merged)
+	}
+
+	// Each panel gets only its own browser's tabs, under its own raw ids.
+	state, err := chrome.waitFor(2*time.Second, func(f map[string]any) bool {
+		if !isHubMessage(f, "hub_state") {
+			return false
+		}
+		for _, raw := range f["servers"].([]any) {
+			card, _ := raw.(map[string]any)
+			if card["server"] == server {
+				tabs, _ := card["tabs"].([]any)
+				return len(tabs) == 1
+			}
+		}
+		return false
+	})
+	if err != nil {
+		t.Fatalf("chrome's hub_state never showed its own tab: %v", err)
+	}
+	chromeTabs := state["servers"].([]any)[0].(map[string]any)
+	if got := len(chromeTabs["tabs"].([]any)); got != 1 {
+		t.Errorf("chrome's panel lists %d tabs, want only its own", got)
+	}
+
+	// An op for the second browser's tab goes to that browser with its raw id,
+	// and never appears on the other socket.
+	opTab := byOwner["second"]
+	var opID string
+	dispatched := make(chan error, 1)
+	go func() {
+		_, err := p.bridge.Dispatch(context.Background(), "content", &opTab, nil)
+		dispatched <- err
+	}()
+	op, err := firefox.waitFor(3*time.Second, func(f map[string]any) bool { return isHubMessage(f, "op") })
+	if err != nil {
+		t.Fatalf("firefox never received the op for its tab: %v", err)
+	}
+	if got, _ := op["tab"].(float64); int64(got) != 7 {
+		t.Errorf("op tab = %v, want firefox's raw 7", op["tab"])
+	}
+	opID, _ = op["id"].(string)
+	firefox.send(map[string]any{
+		"type": "result", "server": server, "id": opID,
+		"ok": true, "data": map[string]any{"text": "firefox", "tabId": 7},
+	})
+	select {
+	case err := <-dispatched:
+		if err != nil {
+			t.Fatalf("firefox's op failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("firefox's op never returned")
+	}
+
+	// Chrome's own tab still routes to Chrome.
+	var chromeOp int64 = 7
+	go func() {
+		_, err := p.bridge.Dispatch(context.Background(), "content", &chromeOp, nil)
+		dispatched <- err
+	}()
+	op, err = chrome.waitFor(3*time.Second, func(f map[string]any) bool { return isHubMessage(f, "op") })
+	if err != nil {
+		t.Fatalf("chrome never received the op for its tab: %v", err)
+	}
+	chrome.send(map[string]any{
+		"type": "result", "server": server, "id": op["id"],
+		"ok": true, "data": map[string]any{"text": "chrome"},
+	})
+	select {
+	case err := <-dispatched:
+		if err != nil {
+			t.Fatalf("chrome's op failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("chrome's op never returned")
+	}
+
+	// One browser leaving takes only its tabs out of the project's inventory.
+	_ = firefox.conn.Close(1000, "test done")
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		tabs := p.bridge.Status().Tabs
+		if len(tabs) == 1 && tabs[0].ID == 7 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("project tabs = %#v after firefox left, want only chrome's 7", tabs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestHubReplacesTheSameBrowsersSocket keeps the single-browser behaviour: one
+// socket per origin, a reconnect replaces the old one instead of stacking.
+func TestHubReplacesTheSameBrowsersSocket(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+
+	first := dialHubOrigin(t, port, key, testOrigin)
+	if _, err := first.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for the first hub_state: %v", err)
+	}
+	second := dialHubOrigin(t, port, key, testOrigin)
+	if _, err := second.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for the second hub_state: %v", err)
+	}
+	// The replaced socket is closed; reading it must fail.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := first.next(time.Until(deadline)); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replaced socket was never closed")
+		}
+	}
+}

@@ -49,10 +49,11 @@ func (l *link) write(data []byte) error {
 	return writeFrame(l.conn, &l.writeMu, data)
 }
 
-// pendingOp remembers which project owns an op id the hub rewrote, so the
-// result can be restored and routed home.
+// pendingOp remembers which project and which browser an op id the hub
+// rewrote belongs to, so the result can be restored and routed home.
 type pendingOp struct {
 	link     *link
+	ext      *extConn
 	original string
 }
 
@@ -229,6 +230,11 @@ func (h *Hub) connect(ctx context.Context, dir string, port int) {
 
 	slog.Info("hub: connected to project", "dir", dir, "port", port, "server", id)
 	h.broadcastState()
+	// A project that (re)connects gets the browsers' already-announced tabs
+	// without waiting for the next hello.
+	if h.hasGreeted(id) {
+		h.sendMergedHello(id)
+	}
 	h.readLink(ctx, l)
 }
 
@@ -262,6 +268,7 @@ func (h *Hub) retire(l *link) {
 		return
 	}
 	delete(h.links, l.id)
+	delete(h.affinity, l.id)
 	h.dropPendingForLocked(l.id)
 	h.mu.Unlock()
 
@@ -293,21 +300,35 @@ func (h *Hub) handleProjectFrame(l *link, data []byte) error {
 		if id == "" {
 			return errors.New("op frame has no id")
 		}
+		tab, hasTab := f.number("tab")
+
 		h.mu.Lock()
-		ext := h.ext
-		if ext == nil || h.stopped {
+		if h.stopped {
 			h.mu.Unlock()
-			// No extension is the ordinary "open Chrome" case, answered at
-			// once so the caller does not wait out the bridge's op budget.
 			h.answerOpError(l, id, errNoExtension)
 			return nil
 		}
+		ext, raw, ok := h.routeOpLocked(l.id, tab, hasTab)
+		if !ok {
+			h.mu.Unlock()
+			// No browser holds this op's tab (or no browser is connected): answer
+			// at once so the caller does not wait out the bridge's op budget.
+			if hasTab {
+				h.answerOpError(l, id, fmt.Sprintf(errNoTabOwner, tab))
+			} else {
+				h.answerOpError(l, id, errNoExtension)
+			}
+			return nil
+		}
 		prefixed := opPrefix(l.id) + "/" + id
-		h.pending[prefixed] = &pendingOp{link: l, original: id}
+		h.pending[prefixed] = &pendingOp{link: l, ext: ext, original: id}
 		h.mu.Unlock()
 
 		f.set("id", prefixed)
 		f.set("server", l.id)
+		if hasTab {
+			f.setNumber("tab", raw)
+		}
 		out, err := f.encode()
 		if err != nil {
 			h.dropPending(prefixed)
@@ -315,27 +336,23 @@ func (h *Hub) handleProjectFrame(l *link, data []byte) error {
 		}
 		if err := ext.write(out); err != nil {
 			h.dropPending(prefixed)
-			// The extension vanished between the check and the write; the
-			// project still deserves an answer.
+			// The browser vanished between the check and the write; the project
+			// still deserves an answer.
 			h.answerOpError(l, id, errNoExtension)
 			return nil
 		}
 		return nil
 	}
 
-	// hello, or anything else a bridge chooses to send: verbatim plus the tag.
+	// Anything else a bridge chooses to send: verbatim plus the tag, to every
+	// browser, so each panel sees the same project state.
 	f.set("server", l.id)
 	out, err := f.encode()
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", typ, err)
 	}
-	h.mu.Lock()
-	ext := h.ext
-	h.mu.Unlock()
-	if ext == nil {
-		return nil
-	}
-	return ext.write(out)
+	h.broadcastToExtensions(out)
+	return nil
 }
 
 // answerOpError answers a project op that never reached an extension.

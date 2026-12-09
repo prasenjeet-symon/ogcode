@@ -42,6 +42,53 @@ func (f frame) set(key, value string) {
 	f[key] = json.RawMessage(strconv.Quote(value))
 }
 
+// setNumber writes an integer field (a tab id after it is mapped back).
+func (f frame) setNumber(key string, value int64) {
+	f[key] = json.RawMessage(strconv.FormatInt(value, 10))
+}
+
+// number reads an integer field, false when absent or not a whole number.
+func (f frame) number(key string) (int64, bool) {
+	return numberValue(f[key])
+}
+
+// numberValue decodes one JSON number as an int64 (a whole-valued float too).
+func numberValue(raw json.RawMessage) (int64, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n, true
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err != nil || f != float64(int64(f)) {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+// protocolNumber normalises a hello protocol revision; an absent field reads
+// as 0 (unknown), which the project leg accepts as a legacy hello.
+func protocolNumber(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return 0
+	}
+	switch x := v.(type) {
+	case float64:
+		return int(x)
+	case string:
+		n, _ := strconv.Atoi(x)
+		return n
+	default:
+		return 0
+	}
+}
+
 // del removes a field the inner leg must not see.
 func (f frame) del(key string) {
 	delete(f, key)

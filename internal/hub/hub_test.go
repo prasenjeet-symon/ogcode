@@ -448,3 +448,41 @@ func TestHubYieldsAProjectADirectExtensionHolds(t *testing.T) {
 	_ = direct.Close(websocket.StatusNormalClosure, "extension closed")
 	waitProjectStatus(t, port, key, serverID(p.dir), "connected", 3*time.Second)
 }
+
+// A Firefox background page presents moz-extension://<uuid>, not a Chrome
+// origin, so the handshake allowlist must carry that scheme too or a Firefox
+// extension can never reach the hub.
+func TestExtensionHandshakeAcceptsAFirefoxOrigin(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	conn, resp, err := websocket.Dial(ctx, "ws://127.0.0.1:"+itoa(port)+"/api/hub?key="+key,
+		&websocket.DialOptions{HTTPHeader: http.Header{
+			"Origin": []string{"moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"},
+		}})
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("a Firefox extension origin was refused: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "test done")
+
+	// Accepted means the hub treats the socket as its extension: the first
+	// frame it sends is the full hub_state.
+	typ, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read the first frame: %v", err)
+	}
+	if typ != websocket.MessageText {
+		t.Fatalf("first frame type = %v, want text", typ)
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("first frame is not JSON: %v", err)
+	}
+	if !isHubMessage(frame, "hub_state") {
+		t.Fatalf("first frame = %#v, want hub_state", frame)
+	}
+}

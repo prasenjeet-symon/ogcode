@@ -17,14 +17,19 @@ import (
 // native messaging docs.
 const manifestName = NativeHostName + ".json"
 
-// nativeHostDirName is the subfolder of every supported browser's profile
-// root that holds native-messaging manifests.
+// nativeHostDirName is the subfolder of every Chromium-based browser's
+// profile root that holds native-messaging manifests. Firefox keeps one
+// directory per platform instead, spelled below in defaultManifestDirs.
 const nativeHostDirName = "NativeMessagingHosts"
 
 // errWindowsUnsupported is Register/Uninstall's answer on Windows: Chrome
 // there stores native-messaging hosts under the Windows registry, which is a
 // different (registry-based) installation this installer does not manage.
 var errWindowsUnsupported = errors.New("native host registration is not supported on Windows (registration is registry-based)")
+
+// manifestDescription is the one-line description every manifest carries, so
+// the two families cannot drift apart.
+const manifestDescription = "ogcode browser takeover host"
 
 // nativeManifest is the on-disk manifest shape Chrome reads.
 type nativeManifest struct {
@@ -35,38 +40,69 @@ type nativeManifest struct {
 	AllowedOrigins []string `json:"allowed_origins"`
 }
 
+// firefoxManifest is the Gecko shape: Firefox reads allowed_extensions with
+// gecko ids (the AMO extension's id), and a manifest carrying only
+// allowed_origins is one it refuses to launch.
+type firefoxManifest struct {
+	Name              string   `json:"name"`
+	Description       string   `json:"description"`
+	Path              string   `json:"path"`
+	Type              string   `json:"type"`
+	AllowedExtensions []string `json:"allowed_extensions"`
+}
+
+// manifestDir is one browser's manifest folder plus the family whose manifest
+// it expects: a Chromium profile reads allowed_origins, Firefox reads
+// allowed_extensions.
+type manifestDir struct {
+	dir     string
+	firefox bool
+}
+
 // manifestDirsFor lists the directories the manifest belongs in. A package
 // var so tests redirect them into a t.TempDir() tree instead of the real
 // browser profile folders.
 var manifestDirsFor = defaultManifestDirs
 
-// defaultManifestDirs lists every Chromium-based browser this binary supports,
-// macOS paths first, then the Linux ones. Registering only ever writes into a
-// dir whose parent profile folder already exists (Register's check), so the
-// uninstalled browsers in the list cost nothing to attempt.
-func defaultManifestDirs() []string {
-	roots := []string{
+// defaultManifestDirs lists every browser this binary supports, macOS paths
+// first, then the Linux ones, each tagged with the manifest family it reads.
+// Registering only ever writes into a dir whose parent profile folder already
+// exists (Register's check), so the uninstalled browsers in the list cost
+// nothing to attempt.
+func defaultManifestDirs() []manifestDir {
+	roots := []struct {
+		path    string // relative to the home directory, /-separated
+		firefox bool
+	}{
 		// macOS — Chrome and every fork keeps its profile under
 		// ~/Library/Application Support.
-		"Library/Application Support/Google/Chrome",
-		"Library/Application Support/Chromium",
-		"Library/Application Support/BraveSoftware/Brave-Browser",
-		"Library/Application Support/Microsoft Edge",
-		"Library/Application Support/Vivaldi",
-		"Library/Application Support/Arc/User Data",
+		{"Library/Application Support/Google/Chrome/" + nativeHostDirName, false},
+		{"Library/Application Support/Chromium/" + nativeHostDirName, false},
+		{"Library/Application Support/BraveSoftware/Brave-Browser/" + nativeHostDirName, false},
+		{"Library/Application Support/Microsoft Edge/" + nativeHostDirName, false},
+		{"Library/Application Support/Vivaldi/" + nativeHostDirName, false},
+		{"Library/Application Support/Arc/User Data/" + nativeHostDirName, false},
 		// Linux — Chrome's own convention under ~/.config.
-		".config/google-chrome",
-		".config/chromium",
-		".config/BraveSoftware/Brave-Browser",
-		".config/microsoft-edge",
+		{".config/google-chrome/" + nativeHostDirName, false},
+		{".config/chromium/" + nativeHostDirName, false},
+		{".config/BraveSoftware/Brave-Browser/" + nativeHostDirName, false},
+		{".config/microsoft-edge/" + nativeHostDirName, false},
+		// Firefox — one directory for every profile, created once Firefox has
+		// run as the parent of this one, and spelled differently per platform:
+		// NativeMessagingHosts on macOS, native-messaging-hosts on Linux.
+		{"Library/Application Support/Mozilla/NativeMessagingHosts", true},
+		{".mozilla/native-messaging-hosts", true},
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil // no home, no browser dirs; the caller installs nothing
 	}
-	dirs := make([]string, 0, len(roots))
+	dirs := make([]manifestDir, 0, len(roots))
 	for _, root := range roots {
-		dirs = append(dirs, filepath.Join(home, filepath.FromSlash(root), nativeHostDirName))
+		dirs = append(dirs, manifestDir{
+			dir:     filepath.Join(home, filepath.FromSlash(root.path)),
+			firefox: root.firefox,
+		})
 	}
 	return dirs
 }
@@ -81,35 +117,42 @@ func Register(executablePath string, extensionIDs []string) error {
 		return errWindowsUnsupported
 	}
 	ids := dedup(extensionIDs)
-	if len(ids) == 0 {
+	chromeIDs, geckoIDs := partitionIDs(ids)
+	if len(chromeIDs) == 0 && len(geckoIDs) == 0 {
 		return errors.New("native host: refusing to register without an extension id to allowlist")
 	}
 	exe, err := filepath.Abs(executablePath)
 	if err != nil {
 		return fmt.Errorf("native host: resolving the executable path: %w", err)
 	}
-	data, err := json.MarshalIndent(nativeManifest{
-		Name:           NativeHostName,
-		Description:    "ogcode browser takeover host",
-		Path:           exe,
-		Type:           "stdio",
-		AllowedOrigins: originsFor(ids),
-	}, "", "  ")
+	// One manifest per family: a Chrome manifest names origins, a Firefox one
+	// names gecko ids, and neither is a file the other browser reads.
+	chromeData, err := encodeManifest(exe, chromeIDs, false)
 	if err != nil {
-		return fmt.Errorf("native host: encoding the manifest: %w", err)
+		return err
 	}
-	data = append(data, '\n')
+	firefoxData, err := encodeManifest(exe, geckoIDs, true)
+	if err != nil {
+		return err
+	}
 
-	for _, dir := range manifestDirsFor() {
-		parent := filepath.Dir(dir)
+	for _, target := range manifestDirsFor() {
+		data := chromeData
+		if target.firefox {
+			data = firefoxData
+		}
+		if data == nil {
+			continue // no ids of this family to allowlist
+		}
+		parent := filepath.Dir(target.dir)
 		if info, err := os.Stat(parent); err != nil || !info.IsDir() {
 			continue // the browser this profile belongs to was never run
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("native host: creating %s: %w", dir, err)
+		if err := os.MkdirAll(target.dir, 0o755); err != nil {
+			return fmt.Errorf("native host: creating %s: %w", target.dir, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, manifestName), data, 0o644); err != nil {
-			return fmt.Errorf("native host: writing %s: %w", dir, err)
+		if err := os.WriteFile(filepath.Join(target.dir, manifestName), data, 0o644); err != nil {
+			return fmt.Errorf("native host: writing %s: %w", target.dir, err)
 		}
 	}
 	return nil
@@ -121,8 +164,8 @@ func Uninstall() error {
 	if runtime.GOOS == "windows" {
 		return errWindowsUnsupported
 	}
-	for _, dir := range manifestDirsFor() {
-		path := filepath.Join(dir, manifestName)
+	for _, target := range manifestDirsFor() {
+		path := filepath.Join(target.dir, manifestName)
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("native host: removing %s: %w", path, err)
 		}
@@ -135,13 +178,61 @@ func Uninstall() error {
 // report exactly what an install touches (and an uninstall clean up).
 func ManifestPaths() []string {
 	var paths []string
-	for _, dir := range manifestDirsFor() {
-		if info, err := os.Stat(filepath.Dir(dir)); err != nil || !info.IsDir() {
+	for _, target := range manifestDirsFor() {
+		if info, err := os.Stat(filepath.Dir(target.dir)); err != nil || !info.IsDir() {
 			continue
 		}
-		paths = append(paths, filepath.Join(dir, manifestName))
+		paths = append(paths, filepath.Join(target.dir, manifestName))
 	}
 	return paths
+}
+
+// encodeManifest renders the manifest one browser family reads; an empty id
+// list yields nil, which Register reads as "this family has nothing to
+// allowlist".
+func encodeManifest(exe string, ids []string, firefox bool) ([]byte, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var v any
+	if firefox {
+		v = firefoxManifest{
+			Name:              NativeHostName,
+			Description:       manifestDescription,
+			Path:              exe,
+			Type:              "stdio",
+			AllowedExtensions: ids,
+		}
+	} else {
+		v = nativeManifest{
+			Name:           NativeHostName,
+			Description:    manifestDescription,
+			Path:           exe,
+			Type:           "stdio",
+			AllowedOrigins: originsFor(ids),
+		}
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("native host: encoding the manifest: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+// partitionIDs splits an allowlist by the manifest that can carry it: a gecko
+// id contains "@" (ogweb@ogcode.in), a Chrome id is the 32-character a–p hash
+// Chrome derives from the extension's path or assigns in the store — so any id
+// without "@" stays a Chrome id, exactly where it went before Firefox.
+// Order is preserved inside each half.
+func partitionIDs(ids []string) (chromeIDs, geckoIDs []string) {
+	for _, id := range ids {
+		if strings.Contains(id, "@") {
+			geckoIDs = append(geckoIDs, id)
+			continue
+		}
+		chromeIDs = append(chromeIDs, id)
+	}
+	return chromeIDs, geckoIDs
 }
 
 // originsFor renders each id as the chrome-extension://<id>/ origin Chrome
@@ -193,8 +284,8 @@ func DisabledByEnv() bool {
 
 // CandidatesFor lists the extension ids projectDir is entitled to allowlist:
 // the unpacked browser-extension/ directory when the project ships one, ids
-// named in OGCODE_EXTENSION_IDS, and the published web store id once the
-// extension ships. Deduplicated in order, empty ids dropped.
+// named in OGCODE_EXTENSION_IDS, the published web store id once the extension
+// ships, and the AMO gecko id. Deduplicated in order, empty ids dropped.
 func CandidatesFor(projectDir string) []string {
 	var ids []string
 	if id, ok := UnpackedIDFor(projectDir); ok {
@@ -206,6 +297,7 @@ func CandidatesFor(projectDir string) []string {
 	if WebStoreExtensionID != "" {
 		ids = append(ids, WebStoreExtensionID)
 	}
+	ids = append(ids, FirefoxExtensionID)
 	return dedup(ids)
 }
 

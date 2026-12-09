@@ -9,21 +9,31 @@ Two legs, one changed:
 
 | leg | protocol | who talks | in v2 |
 |---|---|---|---|
-| extension ↔ hub | **2** | one socket for the whole machine | new |
+| extension ↔ hub | **2** | one socket per browser (Chrome and Firefox at once) | new |
 | hub ↔ project | **1** | one socket per `ogcode serve` | **unchanged** |
 
-The hub multiplexes: it speaks v1 to every project and v2 to the one extension.
-A project server never sees the hub protocol, another project's frames, or
-another project's tab grants.
+The hub multiplexes: it speaks v1 to every project and v2 to every connected
+browser. A project server never sees the hub protocol, another project's
+frames, or another project's tab grants.
 
 ## Extension ↔ hub (v2)
 
 Transport: `ws://127.0.0.1:<port>/api/hub?key=<hex key>` (`wss://` when the hub
 origin is https). The port and key arrive from the native host once
 (`{type:"hub"}`, below) and are stored in `chrome.storage.local` under `hub` =
-`{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}`. One socket, one
-credential, for every project on the machine. The hub accepts only loopback
-peers, the right key, and a `chrome-extension://*` origin.
+`{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}`. One socket per
+browser, one credential, for every project on the machine. The hub accepts only
+loopback peers, the right key, and a `chrome-extension://*` or
+`moz-extension://*` origin.
+
+**Browsers do not evict each other.** The socket's `Origin` is the browser's
+identity: the hub keeps one socket per origin, so Chrome and Firefox can both
+hold it at the same time. A second socket from the SAME origin replaces the
+first (that is a reconnect). Each browser keeps its own tabs, grants and
+in-flight ops; the hub merges them for the project and routes every op to the
+browser that owns its tab. A tab-less op (`navigate` with `newTab`) goes to the
+browser that last answered for that project (affinity), else to one that
+greeted it with a granted tab.
 
 ### Hub → extension — `hub_state`
 
@@ -38,16 +48,21 @@ server set):
 ```
 
 `status` is `connected` or `stopped`; a stopped project keeps its card and its
-grants survive. `tabs` is the last hello that project received. The extension
-holds this as `servers = Map<serverId, …>` and renders one panel card per entry.
+grants survive. `tabs` is the last hello THIS BROWSER sent for that project —
+never another browser's inventory, so each panel manages only the tabs it can
+drive. The extension holds this as `servers = Map<serverId, …>` and renders one
+panel card per entry.
 
-A project frame (hello, op) is forwarded **verbatim plus** `"server":"<id>"`.
-`{"type":"pong"}` answers the extension's ping; the hub also pings every 15 s. A
-project op received while no extension socket is open is answered by the hub
-itself: `{"type":"result","id":"<original id>","ok":false,"error":"browser
-extension is not connected to the ogcode hub — open Chrome with ogweb"}`.
+A project op is forwarded **verbatim plus** `"server":"<id>"` to the browser
+that owns the op's tab. `{"type":"pong"}` answers the extension's ping; the hub
+also pings every 15 s. A project op received while no browser socket is open is
+answered by the hub itself: `{"type":"result","id":"<original id>","ok":false,
+"error":"browser extension is not connected to the ogcode hub — open Chrome or
+Firefox with ogweb"}`. An op whose `tab` belongs to no connected browser is
+answered at once with `tab <id> is not announced by any connected browser —
+run browser_status`.
 
-### Extension → hub — `hello`, one per connected server
+### Extension → hub — `hello`, one per connected server, per browser
 
 ```json
 {"type":"hello","server":"a1b2c3d4e5f6","version":"2.0.0","protocol":1,
@@ -56,10 +71,21 @@ extension is not connected to the ogcode hub — open Chrome with ogweb"}`.
 ```
 
 Sent only for a server `hub_state` reports as `connected`, as soon as that
-server is named on the socket. `protocol` stays **1**: the hub strips `server`
-and forwards this body verbatim to that project, which still speaks v1. The
-extension re-sends a server's hello whenever the tab inventory changes or that
-server's grants change (debounced ~300 ms).
+server is named on the socket. `protocol` stays **1**. The extension re-sends a
+server's hello whenever the tab inventory changes or that server's grants
+change (debounced ~300 ms).
+
+**The hub merges every browser's hello for a project into one v1 hello** before
+forwarding it: the union of the ops, and every browser's tabs with the tab ids
+mapped into a hub-wide namespace. A raw id stays untouched when it is free; a
+collision gets an id from 1,000,000 upward (the first browser to announce tab 7
+keeps `7`, a second browser's tab 7 becomes e.g. `1000000`). The mapping is
+keyed by extension origin, so a browser that reconnects finds its tabs under
+the same ids. Ops sent back to a browser carry that browser's raw id again, and
+`tabId`/`openedTabs` in its results are mapped back to the hub-wide id before
+they reach the project. A browser disconnecting sends the project a fresh
+merged hello without its tabs, so the agent never keeps driving ids nobody
+owns.
 
 The inventory is that server's alone: a tab granted to another project is
 announced with `id` + `granted:false` only, never its url/title, and another
@@ -76,8 +102,11 @@ Exactly once per op id, tagged with the server that sent the op:
 
 `id` is the hub-rewritten `<serverShort>/<project op id>` string. The extension
 treats it as opaque and echoes it unchanged; the hub verifies `server` against
-the link that owns the prefix, strips the tag and restores the original project
-id. A mismatch is dropped by the hub.
+the link that owns the prefix AND that the socket belongs to the browser the op
+was routed to, strips the tag and restores the original project id. A mismatch
+is dropped by the hub (the op stays pending), so one browser can never answer
+another's op. A `tabId` (and every `openedTabs` entry) is mapped from that
+browser's raw id back into the hub-wide namespace before the project sees it.
 
 ### ping / pong (outer socket only)
 

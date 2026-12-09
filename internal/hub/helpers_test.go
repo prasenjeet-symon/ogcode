@@ -94,11 +94,18 @@ type wsClient struct {
 
 func dialHub(t *testing.T, port int, key string) *wsClient {
 	t.Helper()
+	return dialHubOrigin(t, port, key, testOrigin)
+}
+
+// dialHubOrigin is dialHub for a specific browser origin, so a test can hold
+// the hub as Chrome and as Firefox at the same time.
+func dialHubOrigin(t *testing.T, port int, key, origin string) *wsClient {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	target := fmt.Sprintf("ws://127.0.0.1:%d/api/hub?key=%s", port, key)
 	conn, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{testOrigin}},
+		HTTPHeader: http.Header{"Origin": []string{origin}},
 	})
 	if err != nil {
 		if resp != nil && resp.Body != nil {

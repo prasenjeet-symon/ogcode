@@ -5,6 +5,10 @@ A Chrome MV3 companion extension for ogcode: it connects once to the local
 **view and drive your real Chrome tabs** — the logged-in session, your actual
 browser. Access is strictly opt-in per tab, per project.
 
+**Firefox:** the same sources build as a Firefox MV3 package with a DOM driver in place
+of the debugger API — see `FIREFOX.md` for `make extension-firefox`, the install
+steps and the parity gaps.
+
 **Load it:**
 
 1. Open `chrome://extensions`
