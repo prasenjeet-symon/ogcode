@@ -32,7 +32,6 @@ func recoverFixtures(t *testing.T) (*session.Session, *session.Store, *agent.Loo
 	}
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   "proj",
 		Directory:   "/tmp/proj",
 		Title:       "t",
 		SessionType: "build",

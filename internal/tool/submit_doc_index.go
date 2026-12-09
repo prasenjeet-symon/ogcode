@@ -147,7 +147,6 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 		if err := t.Store.Upsert(&docindex.PageEntry{
 			DocPath:   params.DocPath,
 			PageNum:   p.PageNum,
-			Keywords:  []string{},
 			Labels:    labels,
 			IndexedAt: now,
 			ModTime:   modTime,

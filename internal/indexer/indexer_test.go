@@ -265,7 +265,7 @@ func TestPurgeDeletedDocs_RemovesStaleEntries(t *testing.T) {
 		filepath.Join(dir, "c.go"),
 	}
 	for _, p := range indexedPaths {
-		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"}}); err != nil {
+		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Labels: []string{"L"}}); err != nil {
 			t.Fatalf("upsert %s: %v", p, err)
 		}
 	}
@@ -300,7 +300,7 @@ func TestPurgeDeletedDocs_NoStaleEntries(t *testing.T) {
 
 	// Two indexed files, both still present.
 	for _, p := range []string{filepath.Join(dir, "a.go"), filepath.Join(dir, "b.go")} {
-		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{}}); err != nil {
+		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Labels: []string{}}); err != nil {
 			t.Fatalf("upsert: %v", err)
 		}
 	}
@@ -332,7 +332,7 @@ func TestPurgeDeletedDocs_EmptyWalkPurgesAll(t *testing.T) {
 		filepath.Join(dir, "b.go"),
 		filepath.Join(dir, "c.go"),
 	} {
-		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{}}); err != nil {
+		if err := store.Upsert(&docindex.PageEntry{DocPath: p, PageNum: 1, Labels: []string{}}); err != nil {
 			t.Fatalf("upsert: %v", err)
 		}
 	}
@@ -632,7 +632,7 @@ func TestReindex_PurgesFilesNewlyAddedToGitignore(t *testing.T) {
 	for _, rel := range files {
 		if err := store.Upsert(&docindex.PageEntry{
 			DocPath: filepath.Join(root, filepath.FromSlash(rel)), PageNum: 1,
-			Keywords: []string{"kw"}, Labels: []string{"L"},
+			Labels: []string{"L"},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -784,13 +784,13 @@ func TestPreviewCountsWork(t *testing.T) {
 		t.Fatalf("stat a.go: %v", err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: a, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: a, PageNum: 1, Labels: []string{"L"},
 		ModTime: aInfo.ModTime().UnixMilli(),
 	}); err != nil {
 		t.Fatalf("upsert %s: %v", a, err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: filepath.Join(dir, "deleted.go"), PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: filepath.Join(dir, "deleted.go"), PageNum: 1, Labels: []string{"L"},
 	}); err != nil {
 		t.Fatalf("upsert deleted.go: %v", err)
 	}
@@ -846,12 +846,12 @@ func TestFileList_MarksIndexedAndSkipsGitignored(t *testing.T) {
 	store := newTestDocStore(t)
 	// One file already in the index, plus a stale entry for a file no longer on disk.
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: a, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: a, PageNum: 1, Labels: []string{"L"},
 	}); err != nil {
 		t.Fatalf("upsert %s: %v", a, err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: filepath.Join(dir, "deleted.go"), PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: filepath.Join(dir, "deleted.go"), PageNum: 1, Labels: []string{"L"},
 	}); err != nil {
 		t.Fatalf("upsert stale: %v", err)
 	}
@@ -908,7 +908,7 @@ func TestFilesToIndex_PicksUpModifiedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: path, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: path, PageNum: 1, Labels: []string{"L"},
 		ModTime: info.ModTime().UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
@@ -993,7 +993,7 @@ func TestFilesToIndex_PicksUpBackwardsModTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: path, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: path, PageNum: 1, Labels: []string{"L"},
 		ModTime: info.ModTime().UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
@@ -1037,7 +1037,7 @@ func TestFilesToIndex_SkipsUnchangedAndTakesNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: old, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: old, PageNum: 1, Labels: []string{"L"},
 		ModTime: info.ModTime().UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
@@ -1066,7 +1066,7 @@ func TestFilesToIndex_ZeroModTimeReadsAsStale(t *testing.T) {
 
 	store := newTestDocStore(t)
 	if err := store.Upsert(&docindex.PageEntry{
-		DocPath: path, PageNum: 1, Keywords: []string{"kw"}, Labels: []string{"L"},
+		DocPath: path, PageNum: 1, Labels: []string{"L"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1172,7 +1172,7 @@ func storedPages(docPath string, nums ...int) []*docindex.PageEntry {
 func upsertPages(t *testing.T, store *docindex.Store, path string, nums ...int) {
 	t.Helper()
 	for _, n := range nums {
-		if err := store.Upsert(&docindex.PageEntry{DocPath: path, PageNum: n, Keywords: []string{"k"}, Labels: []string{"L"}}); err != nil {
+		if err := store.Upsert(&docindex.PageEntry{DocPath: path, PageNum: n, Labels: []string{"L"}}); err != nil {
 			t.Fatalf("upsert %s page %d: %v", path, n, err)
 		}
 	}
@@ -1644,7 +1644,7 @@ func (p *indexFakeProvider) StreamChat(ctx context.Context, req provider.StreamR
 	for docPath, nums := range p.pages {
 		for _, n := range nums {
 			if err := p.store.Upsert(&docindex.PageEntry{
-				DocPath: docPath, PageNum: n, Keywords: []string{"k"}, Labels: []string{"L"},
+				DocPath: docPath, PageNum: n, Labels: []string{"L"},
 			}); err != nil {
 				slog.Error("fake provider upsert failed", "path", docPath, "page", n, "err", err)
 			}

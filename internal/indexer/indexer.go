@@ -849,7 +849,6 @@ func (idx *Indexer) processBatch(ctx context.Context, b *batch) error {
 
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   idx.dir,
 		Directory:   idx.dir,
 		Title:       title,
 		Model:       idx.model,
