@@ -93,10 +93,19 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
+	// Hold the project's server lock for the run's life, so a `run` never
+	// opens the database under a live server (or another run). Acquired
+	// before either DB opens and deferred first here, it closes last.
+	lock, err := acquireProjectLock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	database, err := db.Open(dbPath)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
+	defer database.Close()
 
 	// Open global config DB (provider keys stored here when set via UI)
 	home, _ := os.UserHomeDir()
@@ -108,6 +117,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("open global config database: %w", err)
 	}
+	defer globalDatabase.Close()
 
 	// The provider request ceiling is machine-wide: apply the stored preference
 	// (the environment variable still wins) before any request is made.
@@ -272,7 +282,6 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	}
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
-		ProjectID:   dir,
 		Directory:   dir,
 		Title:       title,
 		Model:       runModel,
