@@ -11,6 +11,7 @@ This guide covers the four most common ways to reach a remote ogcode safely:
 2. [SSH tunnel](#2-ssh-tunnel): nothing exposed; reach it as if it were local.
 3. [Reverse proxy with HTTPS and authentication](#3-reverse-proxy-with-https-and-authentication): a public URL, gated by a password.
 4. [Docker](#4-docker): run it in a container, compose with either of the above.
+5. [Stable public URL with Cloudflare Tunnel](#5-stable-public-url-with-cloudflare-tunnel): your own domain, one stable URL per project, sign-in in the browser.
 
 It is about the **standalone server only**. If you are hosting ogcode for several people, with per-user accounts, workspace allowlists, and isolated workers, that is the control plane. See [controlplane/docs/deploy.md](https://github.com/prasenjeet-symon/ogcode/blob/main/controlplane/docs/deploy.md). The two are different things: the control plane authenticates and scopes users itself; the standalone server does not.
 
@@ -197,14 +198,55 @@ services:
 ogcode keeps machine-wide state in `~/.ogcode` and **per-project** state in `<project>/.ogcode/` (sessions, memory, notes). Mount both consistently: if the workspace path changes between runs, the project state moves with it and previously-created sessions and notes appear to vanish. Bind-mount the same host paths every time.
 
 
+## 5. Stable public URL with Cloudflare Tunnel
+
+For a **stable `https://<project>.<your-domain>/` URL per project** that survives restarts and port changes, publish the server through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) instead of a reverse proxy. This uses **your own** free Cloudflare account and domain — nothing to buy from ogcode, and no API token to mint or paste.
+
+**You need:** a Cloudflare account and a domain whose DNS is on Cloudflare (add it in the Cloudflare dashboard and point its nameservers there). [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) itself is fetched by `ogcode tunnel install` below — no package manager or sudo needed; an existing system `cloudflared` on PATH is used unchanged.
+
+```bash
+ogcode tunnel install             # download cloudflared for this OS/arch
+                                  # into ~/.ogcode/tunnel/bin (verified
+                                  # SHA-256; --version pins, --force
+                                  # re-downloads). A system cloudflared
+                                  # on PATH always wins resolution.
+ogcode tunnel login               # one-click: opens dash.cloudflare.com in your
+                                  # browser — sign in (or create an account),
+                                  # pick your domain. Runs once per machine.
+ogcode tunnel init --domain example.com
+                                  # creates the tunnel, routes DNS, and
+                                  # allocates this project's URL
+ogcode tunnel access              # print the dashboard steps for gating the
+                                  # URLs with Cloudflare Access (do this!)
+ogcode tunnel start               # start the tunnel in the background
+```
+
+Then in each project directory, once its server has run there once (`ogcode serve` records its port):
+
+```bash
+ogcode tunnel url                 # print (allocating if needed) https://<project>.example.com/
+ogcode tunnel sync                # refresh the tunnel config when ports change
+```
+
+**Gate it before you share the URL.** ogcode has file and shell tools, so a public hostname is a public shell unless something authenticates in front. `ogcode tunnel access` prints the steps for one wildcard Cloudflare Access application (`*.<your-domain>`) that covers every current and future project — enable Access on the account first (dashboard → Zero Trust → Access), then add the application with an Allow policy for your email or identity provider. ogcode's own login still applies behind Access.
+
+Notes:
+
+- If DNS routing fails with an authentication error, re-run `ogcode tunnel login` (a stale origin certificate fails with code 10000), or route headlessly with a `CLOUDFLARE_API_TOKEN` that has zone DNS edit rights: `CLOUDFLARE_API_TOKEN=… ogcode tunnel sync --route-dns`. The tunnel itself never needs the token.
+- A hostname answers only while that project's server is running on its recorded port; otherwise the tunnel returns 502.
+- `ogcode tunnel` (status), `ogcode tunnel list`, `ogcode tunnel logs` and `ogcode tunnel stop` manage the daemon; its log is at `~/.ogcode/logs/tunnel.log`.
+- The domain and tunnel ID can also come from `ogcode.json` (`tunnelDomain` / `tunnelId`) or the environment (`OGCODE_TUNNEL_DOMAIN` / `OGCODE_TUNNEL_ID`), mirroring `previewDomain` below.
+
+
 ## Live service preview, remotely
 
 When the agent starts a local server while working (a dev server, a dashboard), ogcode can hand you a URL for it. Locally those URLs look like `http://3000.preview.localhost:9595/`. That works because a browser resolves `*.localhost` to the machine the browser runs on, which is why it reaches the server only from its own machine or through an SSH tunnel.
 
-To open previews from a browser on a **different** machine, give ogcode a real domain: as an environment variable, or the matching `previewDomain` key in `ogcode.json`:
+To open previews from a browser on a **different** machine, give ogcode a real domain: with the `--preview-domain` flag, as an environment variable, or the matching `previewDomain` key in `ogcode.json` (in that precedence order — an explicit flag wins over both the environment and the file):
 
 ```bash
-OGCODE_PREVIEW_DOMAIN=preview.example.com ogcode serve --port 9595
+ogcode serve --port 9595 --preview-domain preview.example.com
+# equivalently: OGCODE_PREVIEW_DOMAIN=preview.example.com ogcode serve --port 9595
 ```
 
 ```json
@@ -246,7 +288,7 @@ Log shipping is **on by default**. Records at or above `OGCODE_POSTHOG_LOGS_LEVE
 ## Checklist
 
 - [ ] ogcode is **not** reachable on its port from the public internet.
-- [ ] Access is through an SSH tunnel **or** a reverse proxy with HTTPS **and** a password.
+- [ ] Access is through an SSH tunnel, **or** a reverse proxy with HTTPS **and** a password, **or** a Cloudflare Tunnel gated by a wildcard Access application (`ogcode tunnel access`).
 - [ ] The proxy does not buffer the SSE progress stream: verified by the UI updating live.
 - [ ] The global config volume (`~/.ogcode`) and the workspace are mounted at **stable paths**.
 - [ ] For remotely-viewable service previews, `OGCODE_PREVIEW_DOMAIN` is set with matching wildcard DNS and TLS.

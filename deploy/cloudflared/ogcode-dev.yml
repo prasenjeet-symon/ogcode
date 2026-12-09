@@ -1,3 +1,9 @@
+# SUPERSEDED (2026-12-09) by `ogcode tunnel` (internal/tunnel): the live
+# daemon now runs the generated ~/.ogcode/tunnel/config.yml, which routes
+# <project>.ogcode.in for every registered project. This file is kept only
+# as the historical single-host config; do not run it — two cloudflareds on
+# one tunnel fight over connections and the :20241 metrics port.
+#
 # Named Cloudflare tunnel for local ogcode dev server (port 9595).
 #
 # Its own file rather than ~/.cloudflared/config.yml, which is already pointed

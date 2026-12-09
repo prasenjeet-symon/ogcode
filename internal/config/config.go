@@ -131,6 +131,15 @@ type MCPConfig map[string]MCPServerConfig
 // shell does — and, being read once at startup, it stays fixed for the session.
 const previewDomainEnv = "OGCODE_PREVIEW_DOMAIN"
 
+// tunnelDomainEnv / tunnelIDEnv are what a configured tunnel domain and ID
+// are exported into, for exactly the same reason as previewDomainEnv: the
+// tunnel package reads them after startup, and the file and the shell reach
+// it the same way.
+const (
+	tunnelDomainEnv = "OGCODE_TUNNEL_DOMAIN"
+	tunnelIDEnv     = "OGCODE_TUNNEL_ID"
+)
+
 // Config is ogcode's file-based configuration.
 type Config struct {
 	Providers map[string]ProviderConfig `json:"providers,omitempty"`
@@ -138,10 +147,22 @@ type Config struct {
 	MCP       MCPConfig                 `json:"mcp,omitempty"`
 	// PreviewDomain is the host suffix loopback services are served under —
 	// the file-config equivalent of the OGCODE_PREVIEW_DOMAIN environment
-	// variable, which wins when both are set. Empty keeps the default
+	// variable, which wins when both are set, as does an explicit
+	// --preview-domain flag (exported after this file is applied). Empty keeps the default
 	// *.localhost, which reaches this server only from the machine it runs on;
 	// a real wildcard domain serves previews to a browser anywhere.
 	PreviewDomain string `json:"previewDomain,omitempty"`
+	// TunnelDomain is the domain `ogcode tunnel` publishes this machine's
+	// projects under — the file-config equivalent of OGCODE_TUNNEL_DOMAIN,
+	// which wins when both are set. Empty leaves the tunnel unconfigured;
+	// `ogcode tunnel init` is what sets the real tunnel up. See
+	// internal/tunnel for the generated ingress and hostname allocations.
+	TunnelDomain string `json:"tunnelDomain,omitempty"`
+	// TunnelID is the named Cloudflare tunnel's ID, the file-config
+	// equivalent of OGCODE_TUNNEL_ID. Machine-local in practice (set by
+	// `ogcode tunnel init` into ~/.ogcode/tunnel/state.json), but a global
+	// config value is honoured the same way.
+	TunnelID string `json:"tunnelId,omitempty"`
 }
 
 // envNames maps each provider ID ogcode knows about to the environment
@@ -202,6 +223,12 @@ func Load(dir string) *Config {
 		}
 		if c.PreviewDomain != "" {
 			merged.PreviewDomain = c.PreviewDomain
+		}
+		if c.TunnelDomain != "" {
+			merged.TunnelDomain = c.TunnelDomain
+		}
+		if c.TunnelID != "" {
+			merged.TunnelID = c.TunnelID
 		}
 		merged.Skills.Paths = appendUnique(merged.Skills.Paths, c.Skills.Paths)
 		merged.Skills.URLs = appendUnique(merged.Skills.URLs, c.Skills.URLs)
@@ -420,6 +447,12 @@ func (c *Config) ApplyEnv() {
 	}
 	if c.PreviewDomain != "" {
 		setIfUnset(previewDomainEnv, c.PreviewDomain)
+	}
+	if c.TunnelDomain != "" {
+		setIfUnset(tunnelDomainEnv, c.TunnelDomain)
+	}
+	if c.TunnelID != "" {
+		setIfUnset(tunnelIDEnv, c.TunnelID)
 	}
 }
 

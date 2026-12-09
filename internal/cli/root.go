@@ -36,6 +36,7 @@ var port int
 var indexModel string
 var ollamaURLFlag string
 var ollamaKeyFlag string
+var previewDomainFlag string
 
 var rootCmd = &cobra.Command{
 	Use:   "ogcode",
@@ -44,12 +45,7 @@ var rootCmd = &cobra.Command{
 	// beat everything else, so apply them as env var overrides last, after
 	// the config file has already filled any gaps in Execute().
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		if ollamaURLFlag != "" {
-			os.Setenv("OLLAMA_BASE_URL", ollamaURLFlag)
-		}
-		if ollamaKeyFlag != "" {
-			os.Setenv("OLLAMA_API_KEY", ollamaKeyFlag)
-		}
+		applyExplicitFlagEnv()
 		startLogging(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -75,9 +71,31 @@ func init() {
 	indexCmd.Flags().StringVar(&indexModel, "model", "", "Model to use for the IndexAgent (default: provider default)")
 	rootCmd.PersistentFlags().StringVar(&ollamaURLFlag, "ollama-url", "", "Ollama server address, e.g. http://100.x.x.x:11434 (overrides OLLAMA_BASE_URL and the config file)")
 	rootCmd.PersistentFlags().StringVar(&ollamaKeyFlag, "ollama-key", "", "API key for a hosted/authenticated Ollama-compatible endpoint (overrides OLLAMA_API_KEY)")
+	rootCmd.PersistentFlags().StringVar(&previewDomainFlag, "preview-domain", "", "Domain live-preview services are served under, e.g. preview.example.com (overrides OGCODE_PREVIEW_DOMAIN and ogcode.json; default preview.localhost)")
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(hubCmd)
+	rootCmd.AddCommand(tunnelCmd)
 	rootCmd.AddCommand(indexCmd)
+}
+
+// applyExplicitFlagEnv exports the explicit --ollama-url, --ollama-key and
+// --preview-domain flag values as the environment variables their readers
+// consult. It runs from PersistentPreRun — after Execute has applied
+// ogcode.json via config.Load().ApplyEnv() — so an explicit flag wins over
+// both the config file and the shell environment. The preview domain is
+// normalized (and a malformed one warned about and ignored) by
+// agent.PreviewDomain, exactly as a value arriving through the environment
+// or ogcode.json is.
+func applyExplicitFlagEnv() {
+	if ollamaURLFlag != "" {
+		os.Setenv("OLLAMA_BASE_URL", ollamaURLFlag)
+	}
+	if ollamaKeyFlag != "" {
+		os.Setenv("OLLAMA_API_KEY", ollamaKeyFlag)
+	}
+	if previewDomainFlag != "" {
+		os.Setenv("OGCODE_PREVIEW_DOMAIN", previewDomainFlag)
+	}
 }
 
 func runIndex(cmd *cobra.Command, args []string) error {
@@ -93,6 +111,11 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
+	lock, err := acquireProjectLock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 
 	database, err := db.Open(dbPath)
 	if err != nil {
