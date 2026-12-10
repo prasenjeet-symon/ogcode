@@ -1,3 +1,68 @@
+# Release Notes — v0.64.0
+
+## Major: A Wiki over every note, and a NoteAgent that never blocks the turn
+
+The notes feature flag is gone: the notes routes and a new Wiki are always
+served. The Wiki (`/wiki`) lists every stored note beside every bare
+`.ogcode/notes/*.md` file — a page written by hand or left by a headless run is
+as reachable as a server-created one — newest first, through one merged
+listing and a reader that refuses any path outside the notes directory. Saved
+pages render the way chat does: their `plotly`, `rough` and `html` fences draw
+as a chart, a diagram and a sandboxed iframe, while the rest of the document
+keeps its links, anchors, front matter and alerts. And the main agent now
+reaches the NoteAgent only through `create_note`, which starts the note
+detached and returns at once with its id and path; the loop's finalizer flips
+the row to done or error, the Wiki's live event catches it, and a one-shot
+`ogcode run` drains pending notes before it exits, so no half-written page is
+orphaned.
+
+## Minor: xAI is a first-class slot, priced with its long-context tier
+
+`XAI_API_KEY`/`XAI_BASE_URL` configure a first-party xAI slot in the CLI,
+config file and server, with its own settings tab and a Grok catalogue that
+works before the first fetch. The listing's long-context tier is followed end
+to end: once a request's prompt reaches the threshold, the long input, output
+and cached rates apply to the whole request, the tier is stored in the
+catalogue (migration 093), and the usage ledger prices each request at its own
+prompt size instead of a summed bucket — so a 250K-prompt call and a 2K one
+are billed separately. xAI's own listing is authoritative for image support,
+so a text-only Grok never reports vision.
+
+## Minor: Downloads through the browser, Firefox uploads through the host
+
+A new `browser_download` op (extension 2.1.0, `downloads` and `downloads.ui`)
+starts a download into the browser's Downloads folder and reports where it
+landed, its state, size and MIME type. The filename is relative to Downloads
+— an absolute path or a `..` segment is refused — and `saveAs:false` means no
+picker appears for a download the extension starts. A page-initiated download
+keeps the browser's own save behaviour unless `interceptPageDownloads` arms a
+narrow interceptor, and a danger interstitial is reported rather than silently
+accepted. On Firefox, `upload` now works: the driver fetches the files' bytes
+from the native host (`{type:"filedata"}`, up to 10 files, 8 MiB each) and
+attaches them in-page through a `DataTransfer`.
+
+## Minor: Search settings apply live, and the engine is harder to wedge
+
+Changing the web-search provider, cache toggle or cache TTLs no longer needs a
+restart: the cache is reconfigured in place and the save replies naming the
+few fields that still need one. The native engine gains a bounded cookie jar
+and host limiter, a same-host OS persona so a Mac does not present a Windows
+handshake, a process group so a cancelled Chromium load leaves no orphaned
+renderers, and hardening against non-HTTP redirects; Tavily tripped on a
+rejected key or rate limit now cools down instead of retrying every call. Deep
+search cuts page text by rune count rather than bytes and parses the ranker's
+picks strictly, so prose that merely mentions a number cannot choose a source.
+
+## Minor: A solid-black default accent that stays legible
+
+The default accent is now pure black, derived into a legible foreground
+(`--accent-fg`), a control edge and a switch-knob ring, so the black fill, its
+white label, spinners, carets and focus borders all clear the contrast floor
+in both themes. Light mode gets its own file-chip palette and badge/status
+inks, and the shell is a little calmer: flat sidebar corners, a session-search
+button beside collapse, a settings nav that matches the sidebar, and a step
+count on a compact turn.
+
 # Release Notes — v0.63.0
 
 ## Major: A stable public URL for every project, through your own Cloudflare tunnel

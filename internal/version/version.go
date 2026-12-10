@@ -17,7 +17,7 @@ import (
 
 // Build info set via ldflags during build.
 var (
-	Version = "v0.63.0"
+	Version = "v0.64.0"
 	Commit  = "none"
 	Date    = "unknown"
 )
