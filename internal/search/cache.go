@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ type cacheBackend struct {
 }
 
 var _ Backend = (*cacheBackend)(nil)
+var _ io.Closer = (*cacheBackend)(nil)
 
 // WithCache wraps b so successful searches and page fetches are served from c.
 // A nil or disabled c leaves b's behaviour untouched, so the wiring can stay
@@ -35,6 +37,10 @@ func WithCache(b Backend, c *webcache.Cache) Backend {
 
 // Name reports the wrapped backend's provider name.
 func (b *cacheBackend) Name() string { return b.inner.Name() }
+
+// Close releases the wrapped backend, so shutdown through closeBackend
+// reaches a closer sitting under the cache decorator.
+func (b *cacheBackend) Close() error { return closeBackend(b.inner) }
 
 // Search answers from the cache when the same query at the same limit was
 // already asked of the same provider, otherwise delegates and stores what came

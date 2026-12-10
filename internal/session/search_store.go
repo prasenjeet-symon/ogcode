@@ -3,6 +3,8 @@ package session
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/prasenjeet-symon/ogcode/internal/db"
@@ -86,6 +88,47 @@ type SearchConfig struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+// ParseEnvBool reports the boolean named by v, trimming surrounding space and
+// ignoring case. The truthy spellings are "1", "true", "yes" and "on"; the
+// falsey spellings are "0", "false", "no" and "off". Anything else — an
+// empty or unset value, "2", "enabled" — reports ok=false, so the caller can
+// fall back to its own default instead of silently disabling the feature on a
+// typo. This is the one vocabulary every OGCODE_* boolean switch shares.
+func ParseEnvBool(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	}
+	return false, false
+}
+
+// EnvBool resolves the OGCODE_* environment switch name: a recognised value
+// (see ParseEnvBool) wins, while an unset, empty or unrecognised one falls
+// back to def. An unrecognised value must not silently disable the feature —
+// a mistyped "OGCODE_SEARCH_ENABLED=ture" should leave the stored setting in
+// charge, not turn search off.
+func EnvBool(name string, def bool) bool {
+	if v, ok := ParseEnvBool(os.Getenv(name)); ok {
+		return v
+	}
+	return def
+}
+
+// DefaultSearchConfig returns the config a fresh install starts from: search
+// and its web cache enabled, on the built-in native provider, with every knob
+// normalised to its default. It is the single definition of "defaults", used
+// both when no row is stored yet and by callers that must fall back after a
+// database error, so the fallback can never drift from the stored default —
+// above all on CacheEnabled, which MUST be true here: every caller treats
+// this as the user's untouched intent.
+func DefaultSearchConfig() *SearchConfig {
+	def := &SearchConfig{Enabled: true, CacheEnabled: true, Provider: SearchProviderNative}
+	def.normalise()
+	return def
+}
+
 // normalise pins every field to a known, usable value. Applied on both read and
 // write so consumers always see a valid config regardless of how the row was
 // populated or what a client sent.
@@ -138,9 +181,7 @@ func GetSearchConfig(database *db.DB) (*SearchConfig, error) {
 	).Scan(&enabled, &provider, &tavilyKey, &fetchTopK, &pageChars, &browser,
 		&cacheEnabled, &cacheSearchTTL, &cachePageTTL, &cacheAnswerTTL, &updatedAt)
 	if err == sql.ErrNoRows {
-		def := &SearchConfig{Enabled: true, CacheEnabled: true, Provider: SearchProviderNative}
-		def.normalise()
-		return def, nil
+		return DefaultSearchConfig(), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get search config: %w", err)

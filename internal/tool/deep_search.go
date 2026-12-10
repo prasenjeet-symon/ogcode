@@ -10,33 +10,36 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/webcache"
 )
 
-// DeepSearchFunc is a function that runs a child search-agent session and returns
-// the synthesised answer. Implemented by agent.LoopRunner.RunSearchSession and
-// wired in from server.go to avoid the tool→agent import cycle.
+// DeepSearchFunc runs the deterministic deep-search pipeline — one web search of
+// the query verbatim, results pooled and ranked, top pages fetched in parallel,
+// findings synthesised — and returns the synthesised answer. Implemented by
+// agent.LoopRunner.RunSearchSession and wired in from server.go to avoid the
+// tool→agent import cycle. There is no search agent: ranking and fetching are
+// orchestrated in Go, and the only LLM calls are the rank and synthesis steps.
 type DeepSearchFunc func(ctx context.Context, query, dir, model, provider string) (string, error)
 
 // deepSearchTimeout bounds the total time a deep search can run. This prevents
-// a misbehaving search agent from burning tokens forever. The search agent is
-// designed to complete in ~2 LLM rounds (search + fetch + synthesise), but
+// a misbehaving pipeline from burning tokens forever. The pipeline makes exactly
+// two LLM calls (rank, then synthesise), but
 // realistic timings are: ~15s LLM inference × 3 rounds + ~10s searches + ~30s
 // parallel fetches (bridged, may queue) = ~85s on a good day. Slow models (Claude
 // Opus, o3) or queued bridge requests can push this well past 90s. 180s gives
 // comfortable headroom while still preventing runaway sessions.
 const deepSearchTimeout = 180 * time.Second
 
-// DeepSearchTool lets any agent delegate a research query to the SearchAgent.
-// It creates an ephemeral child session, runs the full search loop, and returns
+// DeepSearchTool lets any agent delegate a research query to the deterministic
+// deep-search pipeline (search → rank → fetch → synthesise, via Run). It returns
 // the synthesised text as the tool result.
 type DeepSearchTool struct {
 	Run DeepSearchFunc
 	// Cache stores the synthesised answer so an identical question on the same
 	// model and provider is served from disk instead of repeating the pipeline's
-	// two LLM round trips. nil disables caching entirely.
+	// two LLM calls. nil disables caching entirely.
 	Cache *webcache.Cache
 }
 
 // deepSearchCacheDate is the answer cache's granularity in the key and in the
-// envelope: a deep search costs two LLM round trips, so a same-day answer is
+// envelope: a deep search costs two LLM calls, so a same-day answer is
 // reused.
 const deepSearchCacheDate = "2006-01-02"
 
@@ -99,7 +102,7 @@ func (DeepSearchTool) Parameters() json.RawMessage {
 			},
 			"context": {
 				"type": "string",
-				"description": "Optional: extra context to help the search agent focus (e.g. language, framework, constraints)"
+				"description": "Optional: extra context to focus the search (e.g. language, framework, constraints)"
 			},
 			"fresh": {
 				"type": "boolean",
@@ -154,16 +157,16 @@ func (t DeepSearchTool) Execute(ctx context.Context, args json.RawMessage, tctx 
 		}
 	}
 
-	// Bound the search session with its own timeout so it doesn't inherit an
-	// unbounded context from the parent loop. A well-structured search completes
-	// in ~2 tool-call rounds (~30-60s for LLM + ~5s for search/fetch). Slow
-	// models or queued bridge requests can push past that, so 180s is generous.
+	// Bound the pipeline with its own timeout so it doesn't inherit an
+	// unbounded context from the parent loop. Two LLM calls plus search/fetch
+	// normally finish in ~30-60s; slow models or queued bridge requests can
+	// push past that, so 180s is generous.
 	searchCtx, cancel := context.WithTimeout(ctx, deepSearchTimeout)
 	defer cancel()
 
 	answer, err := t.Run(searchCtx, fullQuery, tctx.SessionDir, tctx.Model, tctx.Provider)
 	if err != nil {
-		return Result{Output: fmt.Sprintf("Search agent error: %s", err)}, nil
+		return Result{Output: fmt.Sprintf("Deep search error: %s", err)}, nil
 	}
 
 	// An error is never cached, and neither is an empty answer. A cache failure

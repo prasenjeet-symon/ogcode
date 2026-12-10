@@ -355,7 +355,7 @@ func TestDeepSearchToolAnswerCacheIgnoresFailures(t *testing.T) {
 		{
 			name:      "pipeline error is not cached",
 			counter:   &deepSearchCounter{errs: []error{errors.New("pipeline exploded")}},
-			wantFirst: "Search agent error: pipeline exploded",
+			wantFirst: "Deep search error: pipeline exploded",
 		},
 		{
 			name:      "empty answer is not cached",

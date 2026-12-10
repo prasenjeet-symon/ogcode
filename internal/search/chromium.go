@@ -175,13 +175,24 @@ func (s *ChromiumBackend) loadHTML(ctx context.Context, rawURL string) (string, 
 	// over a Windows desktop, and bound pipe drain after termination so a
 	// surviving renderer/GPU child holding stdout open cannot hang cmd.Run().
 	configureChromiumCmd(cmd)
+	// Own process group so a cancelled load does not leave renderer/GPU
+	// children orphaned: CommandContext kills only the leader. On Windows
+	// setBridgeProcessGroup is a no-op and killProcessGroup kills the direct
+	// child (same package/signature in process_windows.go).
+	setBridgeProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
+	defer func() {
+		if loadCtx.Err() != nil {
+			killProcessGroup(cmd)
+		}
+	}()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
 		if loadCtx.Err() != nil {
+			killProcessGroup(cmd)
 			return "", loadCtx.Err()
 		}
 		if msg := lastLine(stderr.String()); msg != "" {

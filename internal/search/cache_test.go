@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -299,5 +300,30 @@ func TestCanonicalPageURL(t *testing.T) {
 		if got := canonicalPageURL(tt.in); got != tt.want {
 			t.Errorf("canonicalPageURL(%q) = %q; want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+type closeableFakeBackend struct {
+	*fakeBackend
+	closed atomic.Bool
+}
+
+func (f *closeableFakeBackend) Close() error { f.closed.Store(true); return nil }
+
+func TestCacheBackendClosePropagatesToInner(t *testing.T) {
+	inner := &closeableFakeBackend{fakeBackend: cachedFake(ProviderNative)}
+	b := WithCache(inner, openTestCache(t))
+	closer, ok := b.(interface{ Close() error })
+	if !ok {
+		t.Fatal("cacheBackend does not implement io.Closer")
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !inner.closed.Load() {
+		t.Error("inner backend was not closed through cacheBackend")
+	}
+	if err := closeBackend(b); err != nil {
+		t.Fatalf("closeBackend(cacheBackend): %v", err)
 	}
 }

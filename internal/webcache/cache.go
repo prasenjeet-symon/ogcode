@@ -98,10 +98,20 @@ type Options struct {
 // Cache is a memory LRU in front of the web_cache table. Every method tolerates
 // a nil receiver, so a caller can carry "caching is off" as a nil pointer
 // instead of branching at each site.
+//
+// Bodies are stored plaintext in the config database's web_cache table —
+// the keys are hashed, but the body column holds the payload itself, so
+// treat config.db as holding copies of fetched page text and answers.
+// Caching is opt-out: OGCODE_SEARCH_CACHE=off (or the search settings'
+// cache toggle) disables reads and writes entirely.
 type Cache struct {
-	db   execQuerier
-	opts Options
-	now  func() time.Time
+	db execQuerier
+	// optsMu guards opts: Configure swaps it live while Get/Put/TTL/
+	// Enabled read it concurrently. now is not guarded because Configure
+	// never changes it — the clock is fixed at Open.
+	optsMu sync.RWMutex
+	opts   Options
+	now    func() time.Time
 
 	mu    sync.Mutex
 	ll    *list.List // front = most recently used
@@ -150,6 +160,15 @@ func Open(db execQuerier, opts Options) (*Cache, error) {
 	if now == nil {
 		now = time.Now
 	}
+	// Own the TTL map so a caller mutating its map after Open cannot race
+	// TTL() readers — the same isolation Configure applies on every swap.
+	if opts.TTL != nil {
+		ttl := make(map[Kind]time.Duration, len(opts.TTL))
+		for k, v := range opts.TTL {
+			ttl[k] = v
+		}
+		opts.TTL = ttl
+	}
 	return &Cache{
 		db:    db,
 		opts:  opts,
@@ -160,16 +179,68 @@ func Open(db execQuerier, opts Options) (*Cache, error) {
 }
 
 // Enabled reports whether reads and writes are live.
-func (c *Cache) Enabled() bool { return c != nil && c.opts.Enabled }
+func (c *Cache) Enabled() bool { return c.currentOpts().Enabled }
 
 // TTL returns the lifetime configured for kind.
 func (c *Cache) TTL(kind Kind) time.Duration {
-	if c != nil {
-		if d, ok := c.opts.TTL[kind]; ok && d > 0 {
-			return d
-		}
+	if d, ok := c.currentOpts().TTL[kind]; ok && d > 0 {
+		return d
 	}
 	return defaultTTL(kind)
+}
+
+// currentOpts snapshots the live options under optsMu. The TTL map in the
+// snapshot is shared with the cache, which is safe because Configure only
+// ever replaces the map wholesale — never mutates one it has installed.
+func (c *Cache) currentOpts() Options {
+	if c == nil {
+		return Options{}
+	}
+	c.optsMu.RLock()
+	defer c.optsMu.RUnlock()
+	return c.opts
+}
+
+// Configure swaps the cache's live options so Enabled and the per-kind TTLs
+// follow the search settings without a restart. It is safe to call
+// concurrently with every other method.
+//
+// Enabled and TTL are replaced outright: a nil or partial TTL map means the
+// missing kinds fall back to their defaults, exactly as at Open. The
+// capacity fields (L1Entries, L1Bytes, L2Rows, L2Bytes) are replaced only
+// when non-zero in opts — a zero capacity keeps the current value, so a
+// caller that only carries the toggle and TTLs cannot accidentally reset
+// the budgets to the defaults. Now is never changed: the clock is fixed at
+// Open. A nil receiver is a no-op, like every other method.
+func (c *Cache) Configure(opts Options) {
+	if c == nil {
+		return
+	}
+	// Clone the TTL map so later caller-side mutation of the map it passed
+	// cannot race TTL() readers.
+	var ttl map[Kind]time.Duration
+	if opts.TTL != nil {
+		ttl = make(map[Kind]time.Duration, len(opts.TTL))
+		for k, v := range opts.TTL {
+			ttl[k] = v
+		}
+	}
+	c.optsMu.Lock()
+	defer c.optsMu.Unlock()
+	c.opts.Enabled = opts.Enabled
+	c.opts.TTL = ttl
+	if opts.L1Entries > 0 {
+		c.opts.L1Entries = opts.L1Entries
+	}
+	if opts.L1Bytes > 0 {
+		c.opts.L1Bytes = opts.L1Bytes
+	}
+	if opts.L2Rows > 0 {
+		c.opts.L2Rows = opts.L2Rows
+	}
+	if opts.L2Bytes > 0 {
+		c.opts.L2Bytes = opts.L2Bytes
+	}
 }
 
 func defaultTTL(kind Kind) time.Duration {
@@ -384,8 +455,9 @@ func (c *Cache) trim() (int64, error) {
 	if err := c.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM web_cache`).Scan(&rows, &bytes); err != nil {
 		return 0, err
 	}
+	opts := c.currentOpts()
 	var deleted int64
-	for rows > 0 && (rows > c.opts.L2Rows || bytes > c.opts.L2Bytes) {
+	for rows > 0 && (rows > opts.L2Rows || bytes > opts.L2Bytes) {
 		res, err := c.db.Exec(`
 			DELETE FROM web_cache WHERE rowid IN (
 				SELECT rowid FROM web_cache ORDER BY expires_at ASC, created_at ASC LIMIT 50
@@ -399,7 +471,7 @@ func (c *Cache) trim() (int64, error) {
 		}
 		deleted += n
 		rows -= n
-		if bytes > c.opts.L2Bytes {
+		if bytes > opts.L2Bytes {
 			if err := c.db.QueryRow(`SELECT COALESCE(SUM(bytes), 0) FROM web_cache`).Scan(&bytes); err != nil {
 				return deleted, err
 			}
@@ -448,7 +520,11 @@ func (c *Cache) putL1(k string, body []byte, expiresAt time.Time) {
 // inside both caps. A single entry larger than the byte cap evicts everything
 // and is dropped rather than thrashing.
 func (c *Cache) evictLocked() {
-	for (len(c.items) > c.opts.L1Entries || c.bytes > c.opts.L1Bytes) && c.ll.Len() > 0 {
+	// Capacities are read under optsMu (briefly, before the loop) because
+	// Configure can swap them concurrently; the lock order is mu -> optsMu
+	// here, and Configure never takes mu, so the two cannot deadlock.
+	opts := c.currentOpts()
+	for (len(c.items) > opts.L1Entries || c.bytes > opts.L1Bytes) && c.ll.Len() > 0 {
 		back := c.ll.Back()
 		e := back.Value.(*entry)
 		c.ll.Remove(back)

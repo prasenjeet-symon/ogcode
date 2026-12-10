@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 
 	utls "github.com/refraction-networking/utls"
@@ -27,7 +28,11 @@ import (
 // is unremarkable in real traffic. A brand-new User-Agent over an old
 // handshake is not.
 type persona struct {
-	name  string
+	name string
+	// os is the host OS family this persona belongs to ("macos" or
+	// "windows"). A mac host presenting a Windows persona — or the
+	// reverse — is a coherence tell no User-Agent fix can hide.
+	os    string
 	hello utls.ClientHelloID
 
 	userAgent      string
@@ -57,6 +62,7 @@ type persona struct {
 var personas = []persona{
 	{
 		name:            "chrome-133-macos",
+		os:              "macos",
 		hello:           utls.HelloChrome_133,
 		userAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 		accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
@@ -69,6 +75,7 @@ var personas = []persona{
 	},
 	{
 		name:            "chrome-133-windows",
+		os:              "windows",
 		hello:           utls.HelloChrome_133,
 		userAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 		accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
@@ -81,6 +88,7 @@ var personas = []persona{
 	},
 	{
 		name:           "firefox-120-windows",
+		os:             "windows",
 		hello:          utls.HelloFirefox_120,
 		userAgent:      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0",
 		accept:         "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -91,6 +99,7 @@ var personas = []persona{
 	},
 	{
 		name:           "safari-16-macos",
+		os:             "macos",
 		hello:          utls.HelloSafari_16_0,
 		userAgent:      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Safari/605.1.15",
 		accept:         "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -108,7 +117,35 @@ var personas = []persona{
 // from request to request is a pattern no household produces, and it is easier
 // to spot than any one User-Agent. Real variety comes from different ogcode
 // installs drawing differently, which this gives us for free.
-func pickPersona() persona { return personas[rand.IntN(len(personas))] }
+func pickPersona() persona {
+	pool := personasForOS(runtime.GOOS)
+	return pool[rand.IntN(len(pool))]
+}
+
+// personasForOS returns the personas coherent with the given host OS.
+// darwin maps to the macos personas and windows to the windows ones;
+// any other GOOS falls back to the full pool rather than an empty one.
+func personasForOS(goos string) []persona {
+	var family string
+	switch goos {
+	case "darwin":
+		family = "macos"
+	case "windows":
+		family = "windows"
+	default:
+		return personas
+	}
+	pool := make([]persona, 0, len(personas))
+	for _, p := range personas {
+		if p.os == family {
+			pool = append(pool, p)
+		}
+	}
+	if len(pool) == 0 {
+		return personas
+	}
+	return pool
+}
 
 // personaByName returns the named persona, for OGCODE_SEARCH_PERSONA. The
 // second result reports whether the name matched.

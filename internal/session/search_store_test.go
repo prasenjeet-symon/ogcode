@@ -35,6 +35,105 @@ func TestSearchConfigDefaultsToEnabled(t *testing.T) {
 	}
 }
 
+// TestDefaultSearchConfigCacheEnabled pins the defaults as one value: the
+// no-row read and the database-error fallback both serve it, so
+// DefaultSearchConfig must itself carry CacheEnabled=true, the native
+// provider and normalised knobs at their defaults.
+func TestDefaultSearchConfigCacheEnabled(t *testing.T) {
+	cfg := DefaultSearchConfig()
+	if cfg == nil {
+		t.Fatal("DefaultSearchConfig returned nil")
+	}
+	if !cfg.Enabled {
+		t.Error("search should be enabled by default")
+	}
+	if !cfg.CacheEnabled {
+		t.Error("the web cache should be enabled by default")
+	}
+	if cfg.Provider != SearchProviderNative {
+		t.Errorf("provider = %q, want %q", cfg.Provider, SearchProviderNative)
+	}
+	if cfg.FetchTopK != DefaultSearchFetchTopK || cfg.PageChars != DefaultSearchPageChars {
+		t.Errorf("knobs not normalised to defaults: got %+v", cfg)
+	}
+	if cfg.CacheSearchTTL != DefaultCacheSearchTTL || cfg.CachePageTTL != DefaultCachePageTTL || cfg.CacheAnswerTTL != DefaultCacheAnswerTTL {
+		t.Errorf("cache TTLs not normalised to defaults: got %+v", cfg)
+	}
+	// A fresh copy each call: mutating one verdict must not poison the next.
+	cfg.Enabled = false
+	if again := DefaultSearchConfig(); !again.Enabled {
+		t.Error("DefaultSearchConfig shares state between calls")
+	}
+}
+
+// TestParseEnvBool pins the one OGCODE_* boolean vocabulary: truthy and
+// falsey spellings are recognised case-insensitively with surrounding space
+// trimmed, and anything else is unrecognised (ok=false) so callers fall back
+// to their default instead of silently disabling a feature on a typo.
+func TestParseEnvBool(t *testing.T) {
+	tests := map[string]struct {
+		in     string
+		want   bool
+		wantOk bool
+	}{
+		"truthy 1":          {in: "1", want: true, wantOk: true},
+		"truthy true":       {in: "true", want: true, wantOk: true},
+		"truthy TRUE":       {in: "TRUE", want: true, wantOk: true},
+		"truthy Yes":        {in: "Yes", want: true, wantOk: true},
+		"truthy on":         {in: "on", want: true, wantOk: true},
+		"truthy padded":     {in: "  true  ", want: true, wantOk: true},
+		"falsey 0":          {in: "0", want: false, wantOk: true},
+		"falsey false":      {in: "false", want: false, wantOk: true},
+		"falsey NO":         {in: "NO", want: false, wantOk: true},
+		"falsey Off":        {in: "Off", want: false, wantOk: true},
+		"falsey padded":     {in: "\toff ", want: false, wantOk: true},
+		"empty":             {in: "", wantOk: false},
+		"spaces only":       {in: "   ", wantOk: false},
+		"unrecognised 2":    {in: "2", wantOk: false},
+		"unrecognised yes!": {in: "yes!", wantOk: false},
+		"unrecognised name": {in: "enabled", wantOk: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := ParseEnvBool(tc.in)
+			if ok != tc.wantOk || got != tc.want {
+				t.Fatalf("ParseEnvBool(%q) = (%v, %v), want (%v, %v)", tc.in, got, ok, tc.want, tc.wantOk)
+			}
+		})
+	}
+}
+
+// TestEnvBool pins the fallback contract: a recognised value wins, while an
+// unset, empty or unrecognised one returns the caller's default unchanged —
+// so OGCODE_SEARCH_ENABLED with a typo cannot silently disable search.
+func TestEnvBool(t *testing.T) {
+	const name = "OGCODE_TEST_ENV_BOOL"
+	tests := map[string]struct {
+		set  string
+		def  bool
+		want bool
+	}{
+		"unset falls back to true":   {set: "", def: true, want: true},
+		"unset falls back to false":  {set: "", def: false, want: false},
+		"falsey wins over true":      {set: "off", def: true, want: false},
+		"truthy wins over false":     {set: "ON", def: false, want: true},
+		"unrecognised keeps default": {set: "ture", def: true, want: true},
+		"unrecognised keeps false":   {set: "ture", def: false, want: false},
+	}
+	for name2, tc := range tests {
+		t.Run(name2, func(t *testing.T) {
+			t.Setenv(name, tc.set)
+			if got := EnvBool(name, tc.def); got != tc.want {
+				t.Fatalf("EnvBool(%q, %v) with value %q = %v, want %v", name, tc.def, tc.set, got, tc.want)
+			}
+		})
+	}
+	// A genuinely unset variable (not merely empty) falls back too.
+	if got := EnvBool("OGCODE_TEST_ENV_BOOL_UNSET_XYZ", true); !got {
+		t.Errorf("EnvBool on an unset name = %v, want the default true", got)
+	}
+}
+
 // TestSearchConfigRespectsExplicitDisable is the other half of the contract:
 // on-by-default must not mean impossible-to-turn-off. A stored false has to
 // survive a round trip, or the settings toggle would silently do nothing.

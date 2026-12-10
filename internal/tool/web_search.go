@@ -52,11 +52,12 @@ func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, _ Cont
 	if err != nil {
 		// The bridge name is who was asked first; the server log carries the
 		// per-hop story when a fallback chain is wired.
-		slog.Info("web_search: search failed", "provider", t.Bridge.Name(), "query", input.Query, "err", err)
+		slog.Debug("web_search: query", "queryLen", len(input.Query))
+		slog.Info("web_search: search failed", "provider", t.Bridge.Name(), "err", err)
 		return Result{Output: fmt.Sprintf("Search failed: %s", err)}, nil
 	}
 	if len(results) == 0 {
-		slog.Info("web_search: no results", "provider", t.Bridge.Name(), "query", input.Query)
+		slog.Info("web_search: no results", "provider", t.Bridge.Name())
 		return Result{Title: input.Query, Output: "No results found."}, nil
 	}
 
@@ -67,7 +68,8 @@ func (t WebSearchTool) Execute(ctx context.Context, args json.RawMessage, _ Cont
 	if provider == "" {
 		provider = t.Bridge.Name()
 	}
-	slog.Info("web_search: results served", "provider", provider, "query", input.Query, "count", len(results))
+	slog.Debug("web_search: query", "queryLen", len(input.Query))
+	slog.Info("web_search: results served", "provider", provider, "count", len(results))
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Search results for: %s\nProvider: %s\n\n", input.Query, provider))

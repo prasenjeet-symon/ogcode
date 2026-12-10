@@ -59,6 +59,14 @@ func BuildBackend(provider, tavilyAPIKey, browser string) Backend {
 	return nativeChain
 }
 
+// ResolveTavilyKey returns the Tavily key in effect for stored: a non-empty
+// TAVILY_API_KEY in the environment always wins over the stored value, so
+// callers outside this package (e.g. the server's key-validation route) apply
+// exactly the same precedence BuildBackend builds with.
+func ResolveTavilyKey(stored string) string {
+	return resolveTavilyKey(stored)
+}
+
 // resolveTavilyKey returns the Tavily key in effect: the environment overrides
 // the stored value.
 func resolveTavilyKey(stored string) string {

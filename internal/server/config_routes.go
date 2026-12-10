@@ -80,7 +80,13 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		OutputPricePerM     float64 `json:"outputPricePerM"`
 		CacheReadPricePerM  float64 `json:"cacheReadPricePerM"`
 		CacheWritePricePerM float64 `json:"cacheWritePricePerM"`
-		SupportsImages      bool    `json:"supportsImages"`
+		// Long-context tier (xAI): rates past LongContextThreshold prompt
+		// tokens; 0/absent = no tier published for that side.
+		LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
+		InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
+		OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
+		CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
+		SupportsImages         bool    `json:"supportsImages"`
 		// ContextWindow is the window the agent loop sizes compaction against
 		// (catalogue, else learned from an overflow; 0 = unknown), and
 		// CompactAtTokens is the request size at which it compacts. The context
@@ -155,6 +161,13 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if cm, ok := s.registry.CatalogModel(m.ID); ok {
 			supportsImages = cm.SupportsImages
 		}
+		// xAI's listing is authoritative for its own models: a text-only Grok
+		// must read text-only here too, not carry the catalogue's or the
+		// name hint's vision (see ModelSupportsImagesOn). The probed
+		// capability and the user's force-ON below still outrank this.
+		if !s.registry.ModelSupportsImagesOn(m.ProviderID, m.ID) {
+			supportsImages = false
+		}
 		// What the user pays where the model runs: a provider's own listed price,
 		// else the catalogue's; nothing for local and subscription providers.
 		price, _ := s.registry.PriceOn(m.ProviderID, m.ID)
@@ -169,22 +182,26 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		window, compactAt := windowOf(m.ID)
 		entry := ModelEntry{
-			ID:                  m.ID,
-			Name:                m.Name,
-			ProviderID:          m.ProviderID,
-			Default:             m.Default,
-			Enabled:             defaultEnabled,
-			IsCustom:            false,
-			Collection:          m.Collection,
-			InputPricePerM:      price.Input,
-			OutputPricePerM:     price.Output,
-			CacheReadPricePerM:  price.CacheRead,
-			CacheWritePricePerM: price.CacheWrite,
-			SupportsImages:      supportsImages,
-			ContextWindow:       window,
-			CompactAtTokens:     compactAt,
-			MaxOutputTokens:     s.registry.MaxOutputTokens(m.ID),
-			Override:            override,
+			ID:                     m.ID,
+			Name:                   m.Name,
+			ProviderID:             m.ProviderID,
+			Default:                m.Default,
+			Enabled:                defaultEnabled,
+			IsCustom:               false,
+			Collection:             m.Collection,
+			InputPricePerM:         price.Input,
+			OutputPricePerM:        price.Output,
+			CacheReadPricePerM:     price.CacheRead,
+			CacheWritePricePerM:    price.CacheWrite,
+			LongContextThreshold:   price.LongThreshold,
+			InputPricePerMLong:     price.InputLong,
+			OutputPricePerMLong:    price.OutputLong,
+			CacheReadPricePerMLong: price.CacheReadLong,
+			SupportsImages:         supportsImages,
+			ContextWindow:          window,
+			CompactAtTokens:        compactAt,
+			MaxOutputTokens:        s.registry.MaxOutputTokens(m.ID),
+			Override:               override,
 		}
 		result = append(result, withEffort(entry))
 	}
@@ -285,7 +302,6 @@ func (s *Server) configPayload() map[string]any {
 		// always set. The web UI adopts it so that download, install and first
 		// session share one person.
 		"installId":          s.installID,
-		"notesEnabled":       s.notesEnabled.Load(),
 		"devicePanelEnabled": s.devicePanelEnabled.Load(),
 	}
 }
@@ -310,6 +326,29 @@ func (s *Server) handleGetSearchConfig(w http.ResponseWriter, r *http.Request) {
 		TavilyEnvKeySet: os.Getenv("TAVILY_API_KEY") != "",
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// searchConfigRestartFields names the fields whose change cannot take effect
+// in a running server, by diffing the incoming config against the stored one.
+// Both sides are normalised (GetSearchConfig on read, SetSearchConfig before
+// persisting), so the comparison is over canonical values. The cache fields
+// (cacheEnabled and the TTLs) are deliberately absent: they apply live through
+// webCache.Configure in handleSetSearchConfig. Enabled gates which tools are
+// registered, and FetchTopK/PageChars ride LoopRunner fields fixed at startup,
+// so those three need a restart — the handler reports them rather than
+// silently pretending the save took effect everywhere.
+func searchConfigRestartFields(existing, incoming *session.SearchConfig) []string {
+	fields := []string{}
+	if incoming.Enabled != existing.Enabled {
+		fields = append(fields, "enabled")
+	}
+	if incoming.FetchTopK != existing.FetchTopK {
+		fields = append(fields, "fetchTopK")
+	}
+	if incoming.PageChars != existing.PageChars {
+		fields = append(fields, "pageChars")
+	}
+	return fields
 }
 
 func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +386,21 @@ func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
 		logSearchProvider("web search: provider switched live", &incoming)
 	}
 
-	writeJSON(w, http.StatusOK, session.MaskedSearchConfig(&incoming))
+	// The cache toggle and TTLs apply live: reconfigure the running cache from
+	// the just-saved config so a settings change needs no restart. Configure
+	// tolerates a nil receiver, so this is a no-op when caching is off.
+	s.webCache.Configure(resolveWebCacheOptions(&incoming))
+
+	restartFields := searchConfigRestartFields(existing, &incoming)
+	writeJSON(w, http.StatusOK, struct {
+		*session.SearchConfig
+		RestartRequired bool     `json:"restartRequired"`
+		RestartFields   []string `json:"restartFields"`
+	}{
+		SearchConfig:    session.MaskedSearchConfig(&incoming),
+		RestartRequired: len(restartFields) > 0,
+		RestartFields:   restartFields,
+	})
 }
 
 // handleValidateSearchKey tests whether a third-party search key works, without
@@ -357,23 +410,28 @@ func (s *Server) handleSetSearchConfig(w http.ResponseWriter, r *http.Request) {
 // applied at startup, so this lets the user confirm a key before restarting.
 func (s *Server) handleValidateSearchKey(w http.ResponseWriter, r *http.Request) {
 	var incoming session.SearchConfig
-	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&incoming); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	apiKey := incoming.TavilyAPIKey
-	if apiKey == session.MaskedAPIKey || apiKey == "" {
+	// The submitted key wins, except that the mask sentinel (or an empty
+	// field) means "the stored one". ResolveTavilyKey then applies the
+	// environment over whatever remains — TAVILY_API_KEY always wins — which
+	// mirrors resolveTavilyKey in internal/search/build.go, so the key tested
+	// here is the key the backend would actually use. The check spends one
+	// Tavily credit (there is no free auth endpoint); that tradeoff is
+	// deliberate, as the user asked to test before restarting.
+	effective := incoming.TavilyAPIKey
+	if effective == session.MaskedAPIKey || effective == "" {
 		existing, err := session.GetSearchConfig(s.globalDB)
 		if err != nil {
 			http.Error(w, "failed to read search config", http.StatusInternalServerError)
 			return
 		}
-		apiKey = existing.TavilyAPIKey
+		effective = existing.TavilyAPIKey
 	}
-	if env := os.Getenv("TAVILY_API_KEY"); apiKey == "" && env != "" {
-		apiKey = env
-	}
+	apiKey := search.ResolveTavilyKey(effective)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()

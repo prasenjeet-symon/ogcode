@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"regexp"
@@ -151,13 +150,13 @@ func NewNativeBackend() *NativeBackend {
 	//
 	// A jar is also per-process state that a research run benefits from: the
 	// consent cookie an engine sets is honoured for the rest of the session.
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		// cookiejar.New only fails on a bad PublicSuffixList, and nil is valid,
-		// so this is unreachable — but a nil jar silently disables cookies, and
-		// that is worth a line rather than a surprise.
-		slog.Warn("web search: cookie jar unavailable, continuing without cookies", "err", err)
-	}
+	//
+	// boundedJar replaces net/http/cookiejar, which has no eviction API: a
+	// process-lifetime jar otherwise accumulates one cookie per host forever.
+	// It is deliberately simpler than the stdlib jar (host-scoped, no
+	// public-suffix domain matching) — search engines set host cookies, which
+	// is all this client ever sends back.
+	jar := newBoundedJar()
 
 	return &NativeBackend{
 		persona: p,
@@ -167,6 +166,9 @@ func NewNativeBackend() *NativeBackend {
 			// Belt-and-braces behind the per-request context deadlines.
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+					return fmt.Errorf("refusing redirect to non-http(s) scheme %q", req.URL.Scheme)
+				}
 				if len(via) >= 10 {
 					return fmt.Errorf("stopped after 10 redirects")
 				}
@@ -181,13 +183,163 @@ func NewNativeBackend() *NativeBackend {
 			},
 		},
 		sem:         make(chan struct{}, nativeMaxConcurrency),
-		searchCache: newTTLCache[[]SearchResult](nativeCacheTTL),
-		fetchCache:  newTTLCache[PageContent](nativeCacheTTL),
-		referers:    newTTLCache[string](nativeCacheTTL),
+		searchCache: newTTLCacheSized(nativeCacheTTL, searchResultsSize),
+		fetchCache:  newTTLCacheSized(nativeCacheTTL, pageContentSize),
+		referers:    newTTLCacheSized(nativeCacheTTL, stringSize),
 		engineWait:  newHostLimiter(nativeEngineInterval, nativeEngineJitter),
 		health:      newEngineHealth(),
 		engines:     buildEngines(os.Getenv(searxngEnv)),
 	}
+}
+
+// ── bounded cookie jar ────────────────────────────────────────────────────
+
+const boundedJarMaxCookies = 512
+
+// boundedJar is a host-scoped http.CookieJar capped at boundedJarMaxCookies.
+// Unlike net/http/cookiejar it has an eviction API: expired cookies are pruned
+// on SetCookies, and when the cap is exceeded the oldest-inserted cookies are
+// dropped first (insertion order tracked globally across hosts). Simplifying:
+// cookies are keyed by request host only — Domain/Path scoping and
+// public-suffix checks of the stdlib jar are intentionally not reproduced;
+// search engines set host cookies, which is what this client sends back.
+type boundedJar struct {
+	mu     sync.Mutex
+	byHost map[string][]*http.Cookie
+	order  []boundedJarEntry
+	max    int
+}
+
+type boundedJarEntry struct {
+	host string
+	name string
+}
+
+func newBoundedJar() *boundedJar {
+	return &boundedJar{byHost: make(map[string][]*http.Cookie), max: boundedJarMaxCookies}
+}
+
+func (j *boundedJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	if u == nil || u.Host == "" || len(cookies) == 0 {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.byHost == nil {
+		j.byHost = make(map[string][]*http.Cookie)
+	}
+	if j.max <= 0 {
+		j.max = boundedJarMaxCookies
+	}
+	now := time.Now()
+	host := strings.ToLower(u.Host)
+	list := j.byHost[host]
+	kept := list[:0]
+	for _, c := range list {
+		if c.Expires.IsZero() || c.Expires.After(now) {
+			kept = append(kept, c)
+		} else {
+			j.removeOrder(host, c.Name)
+		}
+	}
+	list = kept
+	for _, c := range cookies {
+		ck := *c
+		if !ck.Expires.IsZero() && !ck.Expires.After(now) {
+			list = removeCookie(list, ck.Name)
+			j.removeOrder(host, ck.Name)
+			continue
+		}
+		if idx := indexCookie(list, ck.Name); idx >= 0 {
+			list = append(list[:idx], list[idx+1:]...)
+			j.removeOrder(host, ck.Name)
+		}
+		cp := ck
+		list = append(list, &cp)
+		j.order = append(j.order, boundedJarEntry{host: host, name: ck.Name})
+	}
+	if len(list) == 0 {
+		delete(j.byHost, host)
+	} else {
+		j.byHost[host] = list
+	}
+	for j.total() > j.max && len(j.order) > 0 {
+		oldest := j.order[0]
+		j.order = j.order[1:]
+		if lst, ok := j.byHost[oldest.host]; ok {
+			lst = removeCookie(lst, oldest.name)
+			if len(lst) == 0 {
+				delete(j.byHost, oldest.host)
+			} else {
+				j.byHost[oldest.host] = lst
+			}
+		}
+	}
+}
+
+func (j *boundedJar) Cookies(u *url.URL) []*http.Cookie {
+	if u == nil || u.Host == "" {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	host := strings.ToLower(u.Host)
+	list := j.byHost[host]
+	now := time.Now()
+	out := make([]*http.Cookie, 0, len(list))
+	var kept []*http.Cookie
+	pruned := false
+	for _, c := range list {
+		if !c.Expires.IsZero() && !c.Expires.After(now) {
+			j.removeOrder(host, c.Name)
+			pruned = true
+			continue
+		}
+		kept = append(kept, c)
+		cp := *c
+		out = append(out, &cp)
+	}
+	if pruned {
+		if len(kept) == 0 {
+			delete(j.byHost, host)
+		} else {
+			j.byHost[host] = kept
+		}
+	}
+	return out
+}
+
+func (j *boundedJar) total() int {
+	n := 0
+	for _, l := range j.byHost {
+		n += len(l)
+	}
+	return n
+}
+
+func (j *boundedJar) removeOrder(host, name string) {
+	for i, e := range j.order {
+		if e.host == host && e.name == name {
+			j.order = append(j.order[:i], j.order[i+1:]...)
+			return
+		}
+	}
+}
+
+func indexCookie(list []*http.Cookie, name string) int {
+	for i, c := range list {
+		if c.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func removeCookie(list []*http.Cookie, name string) []*http.Cookie {
+	if idx := indexCookie(list, name); idx >= 0 {
+		return append(list[:idx], list[idx+1:]...)
+	}
+	return list
 }
 
 // personaEnv pins the impersonated browser, for debugging a host that behaves
@@ -277,7 +429,7 @@ func (n *NativeBackend) Search(ctx context.Context, query string, limit int) ([]
 	}
 	cacheKey := query + "\x00" + strconv.Itoa(limit)
 	if v, ok := n.searchCache.get(cacheKey); ok {
-		return v, nil
+		return cloneSearchResults(v), nil
 	}
 
 	if err := n.acquire(ctx); err != nil {
@@ -286,7 +438,7 @@ func (n *NativeBackend) Search(ctx context.Context, query string, limit int) ([]
 	defer n.release()
 	// Re-check: a concurrent caller may have filled the cache while we queued.
 	if v, ok := n.searchCache.get(cacheKey); ok {
-		return v, nil
+		return cloneSearchResults(v), nil
 	}
 
 	var failures []string
@@ -304,7 +456,7 @@ func (n *NativeBackend) Search(ctx context.Context, query string, limit int) ([]
 			// a consent wall, or markup that has moved on since the selectors
 			// were written. Treated as a soft failure so the next search starts
 			// somewhere more promising.
-			slog.Info("native search: engine returned no results", "engine", e.name, "query", query)
+			slog.Debug("native search: engine returned no results", "engine", e.name, "queryLen", len(query))
 			n.health.penalise(e.name, nativeSoftCooldown)
 			continue
 		}
@@ -315,7 +467,7 @@ func (n *NativeBackend) Search(ctx context.Context, query string, limit int) ([]
 		withProvider(results, ProviderNative)
 		n.rememberReferer(results, e.searchURL(query, limit))
 		n.searchCache.set(cacheKey, results)
-		return results, nil
+		return cloneSearchResults(results), nil
 	}
 
 	// Every engine erroring is a different condition from every engine honestly
@@ -1061,16 +1213,37 @@ func newHostLimiter(interval, jitter time.Duration) *hostLimiter {
 	return &hostLimiter{next: make(map[string]time.Time), interval: interval, jitter: jitter}
 }
 
+const hostLimiterMaxHosts = 1024
+
 func (l *hostLimiter) wait(ctx context.Context, host string) error {
 	l.mu.Lock()
 	now := time.Now()
+	if len(l.next) > hostLimiterMaxHosts {
+		for h, at := range l.next {
+			if at.Before(now) {
+				delete(l.next, h)
+			}
+		}
+	}
 	at := l.next[host]
 	if at.Before(now) {
 		at = now
 	}
-	l.next[host] = at.Add(l.gap())
+	g := l.gap()
+	nextVal := at.Add(g)
+	l.next[host] = nextVal
 	l.mu.Unlock()
-	return sleepCtx(ctx, time.Until(at))
+	if err := sleepCtx(ctx, time.Until(at)); err != nil {
+		// Roll back the reservation when still the tail, so a cancelled
+		// waiter does not burn the next slot.
+		l.mu.Lock()
+		if l.next[host].Equal(nextVal) {
+			l.next[host] = at
+		}
+		l.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (l *hostLimiter) gap() time.Duration {
@@ -1166,13 +1339,39 @@ func cooldownFor(err error) time.Duration {
 
 // rememberReferer records the results page that produced each URL, so a later
 // fetch of one can present itself as a click rather than as a bare request.
+// Only the origin+path is stored (see refererOrigin): the search page URL
+// carries the raw query, which must not leak into later Referer headers.
 func (n *NativeBackend) rememberReferer(results []SearchResult, searchPage string) {
-	if searchPage == "" {
+	origin := refererOrigin(searchPage)
+	if origin == "" {
 		return
 	}
 	for _, r := range results {
-		n.referers.set(dedupKey(r.URL), searchPage)
+		n.referers.set(dedupKey(r.URL), origin)
 	}
+}
+
+// refererOrigin strips query and fragment, keeping scheme://host + path.
+func refererOrigin(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func cloneSearchResults(in []SearchResult) []SearchResult {
+	if in == nil {
+		return nil
+	}
+	out := make([]SearchResult, len(in))
+	copy(out, in)
+	return out
 }
 
 func (n *NativeBackend) acquire(ctx context.Context) error {
@@ -1251,6 +1450,7 @@ func clipChars(s string, max int) string {
 type ttlEntry[T any] struct {
 	value     T
 	expiresAt time.Time
+	size      int
 }
 
 // ttlCacheMaxEntries is the default cap on one leaf cache. Every backend keeps
@@ -1258,6 +1458,11 @@ type ttlEntry[T any] struct {
 // long as the process does, so without a cap a long-running server accumulates
 // one entry per distinct query forever.
 const ttlCacheMaxEntries = 512
+
+// ttlCacheMaxBytes is the default per-cache byte budget (16MiB). Entries are
+// sized via the cache's sizeOf (or len(key)+64 when none is set); an entry
+// larger than the whole budget is never stored.
+const ttlCacheMaxBytesDefault = 16 << 20
 
 // ttlCache is a small mutex-guarded expiring map. Entries are evicted lazily on
 // read; a research run is short-lived, so no background sweeper is warranted.
@@ -1267,18 +1472,57 @@ type ttlCache[T any] struct {
 	mu         sync.Mutex
 	ttl        time.Duration
 	maxEntries int
+	maxBytes   int
+	totalBytes int
+	sizeOf     func(T) int
 	entries    map[string]ttlEntry[T]
 }
 
 func newTTLCache[T any](ttl time.Duration) *ttlCache[T] {
-	return &ttlCache[T]{ttl: ttl, maxEntries: ttlCacheMaxEntries, entries: make(map[string]ttlEntry[T])}
+	return &ttlCache[T]{ttl: ttl, maxEntries: ttlCacheMaxEntries, maxBytes: ttlCacheMaxBytesDefault, entries: make(map[string]ttlEntry[T])}
 }
+
+// newTTLCacheSized is newTTLCache with a value sizer for the byte budget.
+// Existing call sites keep using newTTLCache; only native caches opt in.
+func newTTLCacheSized[T any](ttl time.Duration, sizeOf func(T) int) *ttlCache[T] {
+	c := newTTLCache[T](ttl)
+	c.sizeOf = sizeOf
+	return c
+}
+
+func (c *ttlCache[T]) entrySize(key string, value T) int {
+	n := len(key) + 64
+	if c.sizeOf != nil {
+		n += c.sizeOf(value)
+	}
+	return n
+}
+
+func searchResultsSize(rs []SearchResult) int {
+	n := 0
+	for _, r := range rs {
+		n += len(r.Title) + len(r.URL) + len(r.Snippet) + len(r.Provider)
+	}
+	return n
+}
+
+func pageContentSize(p PageContent) int {
+	return len(p.Text) + len(p.Title) + len(p.URL) + len(p.Provider)
+}
+
+func stringSize(s string) int { return len(s) }
 
 func (c *ttlCache[T]) get(key string) (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
 	if !ok || time.Now().After(entry.expiresAt) {
+		if ok {
+			c.totalBytes -= entry.size
+			if c.totalBytes < 0 {
+				c.totalBytes = 0
+			}
+		}
 		delete(c.entries, key)
 		var zero T
 		return zero, false
@@ -1289,10 +1533,25 @@ func (c *ttlCache[T]) get(key string) (T, bool) {
 func (c *ttlCache[T]) set(key string, value T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	size := c.entrySize(key, value)
+	if c.maxBytes > 0 && size > c.maxBytes {
+		return // oversized single entry is not stored
+	}
+	if old, exists := c.entries[key]; exists {
+		c.totalBytes -= old.size
+		if c.totalBytes < 0 {
+			c.totalBytes = 0
+		}
+		delete(c.entries, key)
+	}
 	if _, exists := c.entries[key]; !exists && c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
 		c.evictOne()
 	}
-	c.entries[key] = ttlEntry[T]{value: value, expiresAt: time.Now().Add(c.ttl)}
+	for c.maxBytes > 0 && c.totalBytes+size > c.maxBytes && len(c.entries) > 0 {
+		c.evictOne()
+	}
+	c.entries[key] = ttlEntry[T]{value: value, expiresAt: time.Now().Add(c.ttl), size: size}
+	c.totalBytes += size
 }
 
 // evictOne drops the entry nearest its expiry to make room for a new one.
@@ -1305,13 +1564,18 @@ func (c *ttlCache[T]) evictOne() {
 	var (
 		victim   string
 		victimAt time.Time
+		victimSz int
 	)
 	for k, e := range c.entries {
 		if victim == "" || e.expiresAt.Before(victimAt) {
-			victim, victimAt = k, e.expiresAt
+			victim, victimAt, victimSz = k, e.expiresAt, e.size
 		}
 	}
 	if victim != "" {
 		delete(c.entries, victim)
+		c.totalBytes -= victimSz
+		if c.totalBytes < 0 {
+			c.totalBytes = 0
+		}
 	}
 }

@@ -23,8 +23,11 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// browserTransport is an http.RoundTripper whose TLS handshake is a real
-// browser's, byte for byte.
+// browserTransport is an http.RoundTripper whose TLS ClientHello is forged
+// with uTLS from a recorded browser handshake. The rest of the request is
+// Go's: header order and HTTP/2 settings remain the net/http and x/net/http2
+// defaults, and the http/1.1-only ALPN narrowing used on downgraded hosts
+// deviates from the recorded ClientHello by design.
 //
 // This is the single change that matters most for not being blocked, and it is
 // worth stating why plainly. Bot detection at Cloudflare, Akamai and the search
@@ -73,6 +76,12 @@ type browserTransport struct {
 // http2.Transport delegates entirely to DialTLSContext and does not check the
 // negotiated protocol itself, so the check has to live here.
 var errNotHTTP2 = errors.New("search: server did not negotiate http/2")
+
+// browserTransportMaxDowngraded caps the downgraded-host set. A long-running
+// server fetching arbitrary hosts would otherwise grow it without bound;
+// when it fills, the epoch resets (the map is cleared) and hosts re-downgrade
+// on their next failed h2 handshake.
+const browserTransportMaxDowngraded = 1024
 
 const (
 	// browserDialTimeout bounds the TCP connect and TLS handshake. Separate
@@ -186,6 +195,14 @@ func (t *browserTransport) isDowngraded(host string) bool {
 func (t *browserTransport) markDowngraded(host string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.downgraded == nil {
+		t.downgraded = make(map[string]bool)
+	}
+	if _, ok := t.downgraded[host]; !ok && len(t.downgraded) >= browserTransportMaxDowngraded {
+		// Epoch reset: bound memory at the cost of one re-probe per known
+		// downgraded host.
+		t.downgraded = make(map[string]bool)
+	}
 	t.downgraded[host] = true
 }
 

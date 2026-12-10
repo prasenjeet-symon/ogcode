@@ -3,12 +3,14 @@ package search
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // newTestTavily points a backend at a stub server instead of the real API.
@@ -126,6 +128,160 @@ func TestTavilyRejectedKey(t *testing.T) {
 func TestTavilyMissingKey(t *testing.T) {
 	if err := ValidateTavilyKey(context.Background(), "   "); err == nil {
 		t.Fatal("expected error for blank key")
+	}
+}
+
+// A 401 trips the breaker: the first Search reports the rejected key, the
+// second fails fast with ErrTavilyCooling and makes no HTTP request.
+func TestTavilyBreakerTripsOnRejectedKey(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"detail":"unauthorized"}`)
+	}))
+	defer srv.Close()
+	b := newTestTavily(srv.URL)
+	ctx := context.Background()
+
+	_, err := b.Search(ctx, "q", 3)
+	if err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Fatalf("first Search: want rejected-key error, got %v", err)
+	}
+	if errors.Is(err, ErrTavilyCooling) {
+		t.Fatalf("first Search must not wrap ErrTavilyCooling, got %v", err)
+	}
+
+	_, err = b.Search(ctx, "q2", 3)
+	if !errors.Is(err, ErrTavilyCooling) {
+		t.Fatalf("second Search: want ErrTavilyCooling, got %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("HTTP calls = %d, want 1 (breaker must fail fast)", got)
+	}
+}
+
+// A 429 trips the breaker the same way.
+func TestTavilyBreakerTripsOnRateLimit(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"detail":"rate limited"}`)
+	}))
+	defer srv.Close()
+	b := newTestTavily(srv.URL)
+	ctx := context.Background()
+
+	_, err := b.Search(ctx, "q", 3)
+	if err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("first Search: want rate-limit error, got %v", err)
+	}
+
+	_, err = b.Search(ctx, "q2", 3)
+	if !errors.Is(err, ErrTavilyCooling) {
+		t.Fatalf("second Search: want ErrTavilyCooling, got %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("HTTP calls = %d, want 1 (breaker must fail fast)", got)
+	}
+}
+
+// After the cooldown deadline passes, a successful call clears the breaker
+// and serves normally.
+func TestTavilyBreakerClearsAfterCooldownAndSuccess(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, `{"results":[{"title":"Back","url":"https://a.example","content":"ok"}]}`)
+	}))
+	defer srv.Close()
+	b := newTestTavily(srv.URL)
+	ctx := context.Background()
+
+	if _, err := b.Search(ctx, "q", 3); err == nil {
+		t.Fatal("first Search (403): expected error")
+	}
+	if _, err := b.Search(ctx, "q", 3); !errors.Is(err, ErrTavilyCooling) {
+		t.Fatalf("cooling Search: want ErrTavilyCooling, got %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("HTTP calls while cooling = %d, want 1", got)
+	}
+
+	// Expire the cooldown, then a success must serve and clear the breaker.
+	b.coolUntil.Store(time.Now().Add(-time.Second).UnixNano())
+	results, err := b.Search(ctx, "q", 3)
+	if err != nil {
+		t.Fatalf("Search after expiry: %v", err)
+	}
+	if len(results) != 1 || results[0].Title != "Back" {
+		t.Fatalf("unexpected results after expiry: %+v", results)
+	}
+	if got := b.coolUntil.Load(); got != 0 {
+		t.Fatalf("coolUntil = %d after success, want 0 (cleared)", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("HTTP calls = %d, want 2", got)
+	}
+}
+
+// tavilyRetryAfterCooldown parses seconds/dates and clamps to [1m, 30m].
+func TestTavilyRetryAfterCooldown(t *testing.T) {
+	cases := []struct {
+		header string
+		want   time.Duration
+	}{
+		{"", tavilyCoolRateLimited},
+		{"120", 2 * time.Minute},
+		{"10", tavilyCoolMin},
+		{"999999", tavilyCoolMax},
+		{"nonsense", tavilyCoolRateLimited},
+	}
+	for _, tc := range cases {
+		if got := tavilyRetryAfterCooldown(tc.header); got != tc.want {
+			t.Errorf("tavilyRetryAfterCooldown(%q) = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+	// HTTP-date ~2m out lands inside the clamp, past the 1m floor.
+	d := tavilyRetryAfterCooldown(time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat))
+	if d < tavilyCoolMin || d > tavilyCoolMax {
+		t.Errorf("HTTP-date cooldown = %v, want within [%v, %v]", d, tavilyCoolMin, tavilyCoolMax)
+	}
+}
+
+// Cached Search results are cloned on return: stamping Provider on a
+// returned slice must not corrupt the cache entry.
+func TestTavilySearchCacheCloneOnReturn(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"results":[{"title":"First","url":"https://a.example","content":"snippet"}]}`)
+	}))
+	defer srv.Close()
+	b := newTestTavily(srv.URL)
+	ctx := context.Background()
+
+	first, err := b.Search(ctx, "q", 5)
+	if err != nil {
+		t.Fatalf("first Search: %v", err)
+	}
+	first[0].Provider = "mutated"
+	first[0].Title = "mutated"
+
+	second, err := b.Search(ctx, "q", 5)
+	if err != nil {
+		t.Fatalf("second Search: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("HTTP calls = %d, want 1 (cache hit)", got)
+	}
+	if second[0].Provider != ProviderTavily || second[0].Title != "First" {
+		t.Errorf("cached result corrupted by caller mutation: %+v", second[0])
 	}
 }
 
