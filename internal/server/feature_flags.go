@@ -15,9 +15,6 @@ import (
 // response carries every flag, so the cache below holds them all and each
 // accessor reads its own key; a flag that is off or absent reads as off.
 const (
-	// notesFeatureFlagKey gates the notes feature: while it is off, no note
-	// route is served and no notes text reaches an agent's prompt.
-	notesFeatureFlagKey = "notes-feature"
 	// devicePanelFlagKey gates the scrcpy/device panel: while it is off, the
 	// /device UI, its /api/scrcpy/* endpoints and the /scrcpy/* stream proxy are
 	// all withheld — a live Android screen and input never leave this machine.
@@ -31,14 +28,8 @@ const (
 // A variable so a test can shorten it.
 var featureFlagTTL = 60 * time.Second
 
-// featureFlagHTTPTimeout bounds the background refresher's /decide request, and
-// NotesFlagCLITimeout the CLI's one startup lookup (exported because the CLI
-// packages are its callers). A one-shot CLI run must not stall on a slow
-// PostHog, so its budget is short; the server retries on the next tick anyway.
-const (
-	featureFlagHTTPTimeout = 5 * time.Second
-	NotesFlagCLITimeout    = 1500 * time.Millisecond
-)
+// featureFlagHTTPTimeout bounds the background refresher's /decide request.
+const featureFlagHTTPTimeout = 5 * time.Second
 
 // decideURL is the PostHog feature-flag endpoint. A variable so tests can point
 // it at a stub server.
@@ -75,7 +66,6 @@ func (s *Server) startFeatureFlagRefresh(ctx context.Context) {
 	}
 	refresh := func() {
 		flags := featureFlags(s.installID, featureFlagHTTPTimeout)
-		s.applyFeatureFlag(&s.notesEnabled, flags[notesFeatureFlagKey], "notes.changed")
 		s.applyFeatureFlag(&s.devicePanelEnabled, flags[devicePanelFlagKey], "device-panel.changed")
 	}
 	go func() {
@@ -111,19 +101,9 @@ func (s *Server) applyFeatureFlag(dst *atomic.Bool, enabled bool, event string) 
 	}
 }
 
-// NotesEnabled asks PostHog whether the notes feature is on for this install.
-// It is called from exactly two places — the server's background refresher and
-// the CLI's one startup lookup — because it may block on the network for up to
-// the timeout it is given. Request paths never call it: they read the server's
-// atomic flag (see notesUnavailable), which the refresher keeps current.
-func NotesEnabled(distinctID string, timeout time.Duration) bool {
-	return featureFlags(distinctID, timeout)[notesFeatureFlagKey]
-}
-
 // DevicePanelEnabled asks PostHog whether the device panel is on for this
-// install. Same contract as NotesEnabled: only the CLI and the refresher call
-// it, and request paths read the server's atomic flag instead (see
-// devicePanelUnavailable).
+// install. Called only from the server's background refresher; request paths
+// read the server's atomic flag instead (see devicePanelUnavailable).
 func DevicePanelEnabled(distinctID string, timeout time.Duration) bool {
 	return featureFlags(distinctID, timeout)[devicePanelFlagKey]
 }

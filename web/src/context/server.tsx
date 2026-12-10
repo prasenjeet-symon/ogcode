@@ -15,11 +15,8 @@ interface ServerContextValue {
   // until the stream next drops.
   connected: () => boolean;
   searchRunning: () => boolean;
-  // Whether the server resolved the notes feature flag as on for this install.
-  // The server owns the flag; the browser never queries PostHog for it.
-  notesEnabled: () => boolean;
   // Whether the server resolved the device-panel feature flag as on for this
-  // install. Same ownership model as notesEnabled.
+  // install. The server owns the flag; the browser never queries PostHog for it.
   devicePanelEnabled: () => boolean;
   // The host OS the server runs on (e.g. "darwin", "linux", "windows").
   // Safari web search drives osascript on that machine, so this decides the
@@ -62,7 +59,6 @@ export const ServerProvider: ParentComponent = (props) => {
   const [ghInstalled, setGhInstalled] = createSignal(true);
   const [connected, setConnected] = createSignal(false);
   const [searchRunning, setSearchRunning] = createSignal(false);
-  const [notesEnabled, setNotesEnabled] = createSignal(false);
   const [devicePanelEnabled, setDevicePanelEnabled] = createSignal(false);
   const [os, setOS] = createSignal('');
   const [eventTick, setEventTick] = createSignal(0);
@@ -112,12 +108,12 @@ export const ServerProvider: ParentComponent = (props) => {
   }).catch(() => { /* ignore */ });
 
   // Pulled out of the initial load so both the first fetch and every reconnect
-  // re-read it: the server decides the notes flag in the background, so a
-  // stream that dropped may have missed the notes.changed that announced it.
+  // re-read it: the server decides the device-panel flag in the background, so
+  // a stream that dropped may have missed the device-panel.changed that
+  // announced it.
   function loadConfig() {
     getConfig().then((config) => {
       setSearchRunning((config as any).searchRunning ?? false);
-      setNotesEnabled(config.notesEnabled ?? false);
       setDevicePanelEnabled(config.devicePanelEnabled ?? false);
       setOS(config.os ?? '');
     }).catch(() => { /* ignore */ });
@@ -170,13 +166,9 @@ export const ServerProvider: ParentComponent = (props) => {
           setResyncTick((n) => n + 1);
         }
       }
-    } else if (event.type === 'notes.changed') {
-      // The server flipped the notes feature flag (its background refresher
-      // polls PostHog). Flip the gate immediately; consumers keyed on
-      // notesEnabled load or clear their state in response.
-      setNotesEnabled((event.properties as any)?.enabled ?? false);
     } else if (event.type === 'device-panel.changed') {
-      // Same contract as notes.changed, for the device panel's flag.
+      // The server's background refresher flipped the device-panel feature
+      // flag (it polls PostHog). Flip the gate immediately.
       setDevicePanelEnabled((event.properties as any)?.enabled ?? false);
     } else {
       setLastEvent(event);
@@ -190,7 +182,7 @@ export const ServerProvider: ParentComponent = (props) => {
   });
 
   // A reconnect means whatever was published while the stream was down never
-  // arrived — including a notes.changed. Re-read the config so the flag is
+  // arrived — including a device-panel.changed. Re-read the config so the flag is
   // current even if that event was missed. Deferred so it does not run on the
   // initial pass (the first load already fetched it).
   createEffect(on(reconnectTick, () => { loadConfig(); }, { defer: true }));
@@ -233,7 +225,6 @@ export const ServerProvider: ParentComponent = (props) => {
     ghInstalled,
     connected,
     searchRunning,
-    notesEnabled,
     devicePanelEnabled,
     os,
     resources,

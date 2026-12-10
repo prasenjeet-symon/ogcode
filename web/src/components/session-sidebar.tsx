@@ -88,7 +88,6 @@ function SessionSidebarInner() {
   const server = useServer();
   const navigate = useNavigate();
   const location = useLocation();
-  const notesOn = () => server.notesEnabled();
   const deviceOn = () => server.devicePanelEnabled();
   const [query, setQuery] = createSignal('');
   // The fold is stored per project, server-side, so it lives in lib/nav-state
@@ -467,7 +466,7 @@ function SessionSidebarInner() {
               placeholder="Untitled"
               class="flex-1 min-w-0 bg-[color:var(--bg-base)] border border-[color:var(--border-default)]
                      rounded-md px-1.5 h-6 pointer-coarse:h-9 text-ui pointer-coarse:text-base text-[color:var(--text-primary)]
-                     focus:outline-none focus:border-[color:var(--accent)]"
+                     focus:outline-none focus:border-[color:var(--accent-fg)]"
             />
           }
         >
@@ -627,7 +626,7 @@ function SessionSidebarInner() {
     <Show
       when={!collapsed()}
       fallback={
-        <div class="w-12 border-r border-[color:var(--border-subtle)] rounded-r-[14px] overflow-hidden flex flex-col items-center py-2 gap-1 bg-[color:var(--bg-surface)]">
+        <div class="w-12 border-r border-[color:var(--border-subtle)] overflow-hidden flex flex-col items-center py-2 gap-1 bg-[color:var(--bg-surface)]">
           <button
             onClick={() => setCollapsed(false)}
             title="Expand sidebar"
@@ -640,6 +639,16 @@ function SessionSidebarInner() {
             </svg>
           </button>
           <button
+            onClick={() => openSessionPalette()}
+            title="Search sessions (⌘K)"
+            aria-label="Search sessions"
+            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+          </button>
+          <button
             onClick={handleNew}
             title="New session"
             aria-label="New session"
@@ -649,13 +658,12 @@ function SessionSidebarInner() {
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
             </svg>
           </button>
-          <Show when={notesOn()}>
             <button
-              onClick={() => navigate('/notes')}
-              title="Notes"
-              aria-label="Notes"
+              onClick={() => navigate('/wiki')}
+              title="Wiki"
+              aria-label="Wiki"
               class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
-                ${location.pathname.startsWith('/notes')
+                ${(location.pathname.startsWith('/wiki') || location.pathname.startsWith('/notes'))
                   ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
                   : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
                 }`}
@@ -664,7 +672,6 @@ function SessionSidebarInner() {
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
               </svg>
             </button>
-          </Show>
           <button
             onClick={() => navigate('/docindex')}
             title="Source"
@@ -737,7 +744,7 @@ function SessionSidebarInner() {
         </div>
       }
     >
-    <div class="relative shrink-0 max-w-full border-r border-[color:var(--border-subtle)] rounded-r-[14px] overflow-hidden flex flex-col" style={{ width: `${sidebar.width()}px`, background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}>
+    <div class="relative shrink-0 max-w-full border-r border-[color:var(--border-subtle)] overflow-hidden flex flex-col" style={{ width: `${sidebar.width()}px`, background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}>
       {/* Header: brand + collapse */}
       <div class="h-11 shrink-0 px-3 flex items-center gap-1">
         <button
@@ -766,18 +773,6 @@ function SessionSidebarInner() {
       {/* Search sessions + New session — pinned above the scroll
           column, so the sessions stay reachable at any scroll depth. */}
       <div class="shrink-0 px-3 pt-1 pb-2 flex flex-col gap-1.5">
-        <button
-          type="button"
-          onClick={handleNew}
-          title="New session"
-          aria-label="New session"
-          class="w-full h-8 pointer-coarse:h-11 px-3 flex items-center gap-2 rounded-lg bg-[color:var(--bg-elevated)] text-ui text-left text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]"
-        >
-          <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
-          </svg>
-          <span>New session</span>
-        </button>
         <div class="relative">
           <svg class="w-3 h-3 text-[color:var(--text-label)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -792,7 +787,7 @@ function SessionSidebarInner() {
             aria-label="Search sessions"
             class="w-full h-8 pointer-coarse:h-11 pl-7 pr-10 bg-[color:var(--bg-hover)]/40 border border-transparent
                    rounded-lg text-meta pointer-coarse:text-base text-[color:var(--text-primary)] placeholder:text-[color:var(--text-label)]
-                   focus:outline-none focus:border-[color:var(--accent)] focus:bg-[color:var(--bg-elevated)]
+                   focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-[color:var(--bg-elevated)]
                    transition-colors"
           />
           <Show when={!query()}>
@@ -804,6 +799,18 @@ function SessionSidebarInner() {
             </kbd>
           </Show>
         </div>
+        <button
+          type="button"
+          onClick={handleNew}
+          title="New session"
+          aria-label="New session"
+          class="w-full h-8 pointer-coarse:h-11 px-3 flex items-center gap-2 rounded-lg bg-[color:var(--bg-elevated)] text-ui text-left text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
+          </svg>
+          <span>New session</span>
+        </button>
       </div>
 
       {/* Scroll column: Workspace, then the sessions. NOTHING in here is
@@ -814,12 +821,11 @@ function SessionSidebarInner() {
           <div class="px-3 pt-2.5 pb-1 text-meta font-medium text-[color:var(--text-label)] select-none">
           Workspace
         </div>
-        <Show when={notesOn()}>
           <button
             type="button"
-            onClick={() => navigate('/notes')}
+            onClick={() => navigate('/wiki')}
             class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
-              ${location.pathname.startsWith('/notes')
+              ${(location.pathname.startsWith('/wiki') || location.pathname.startsWith('/notes'))
                 ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
                 : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
               }`}
@@ -827,9 +833,8 @@ function SessionSidebarInner() {
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
             </svg>
-            <span>Notes</span>
+            <span>Wiki</span>
           </button>
-        </Show>
         <button
           type="button"
           onClick={() => navigate('/docindex')}

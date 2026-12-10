@@ -11,7 +11,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"net"
-	"os"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -71,8 +70,7 @@ type BoardReport struct {
 }
 
 // boardReports is the per-runner report tracker, kept beside the runner rather
-// than on it: LoopRunner is copied by value for teammates and tasks (see
-// NotesEnabled, whose pointer dodges the same copylocks check), and the
+// than on it: LoopRunner is copied by value for teammates and tasks, and the
 // tracker lives one per process, keyed by the long-lived shared runner.
 var boardReports sync.Map // *LoopRunner → *boardReportQueue
 
@@ -487,15 +485,6 @@ type LoopRunner struct {
 	// there with the model it ran on, so one view can total spend across
 	// projects and models. nil (tests) records nothing.
 	Usage *usage.Ledger
-	// NotesEnabled points at the notes feature-flag decision. While it reads
-	// true, agents that operate on the project get the "## Project notes"
-	// section in their system prompt. The server points it at the flag its
-	// background refresher keeps current, so it can change while turns run —
-	// hence atomic — and it is a pointer so the runners a sub-agent or task
-	// copies from this one read the same live flag rather than a snapshot
-	// (copying the atomic itself is what go vet's copylocks check rejects).
-	// nil — the default in tests — reads as off.
-	NotesEnabled *atomic.Bool
 	// CatchUpTeammates, when set, hands this turn the completions its spawned
 	// teammates produced since it last heard, and the board posts addressed to it
 	// that it has not yet read, as pending notices, before the history is loaded.
@@ -583,18 +572,13 @@ func (lr *LoopRunner) resolveBackgroundProvider(fallbackProvider provider.Provid
 	return fallbackProvider, fallbackModel
 }
 
-// notesOn reports whether this runner's turns include the notes section.
-func (lr *LoopRunner) notesOn() bool {
-	return lr.NotesEnabled != nil && lr.NotesEnabled.Load()
-}
-
-// compactContextEnv names the process-wide switch that withholds compact_context.
-// Compaction is on by default; a falsey value (0/false/no/off) turns it off for
+// compactContextEnv names the process-wide switch that offers compact_context.
+// Compaction is off by default; a truthy value (1/true/yes/on) turns it on for
 // every agent in the process.
 const compactContextEnv = "OGCODE_COMPACT_CONTEXT"
 
 // compactContextEnabled reports whether the agent may reclaim its own context
-// mid-turn with compact_context. On unless OGCODE_COMPACT_CONTEXT names a falsey
+// mid-turn with compact_context. Off unless OGCODE_COMPACT_CONTEXT names a truthy
 // value.
 //
 // It is an environment switch rather than a per-project setting: it decides both
@@ -602,11 +586,7 @@ const compactContextEnv = "OGCODE_COMPACT_CONTEXT"
 // rather than to one workspace. A turn resolves it once and stays consistent
 // with itself, which is what keeps the cached prompt prefix stable across steps.
 func compactContextEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(compactContextEnv))) {
-	case "0", "false", "no", "off":
-		return false
-	}
-	return true
+	return session.EnvBool(compactContextEnv, false)
 }
 
 // stepBudgets resolves the runner's step limits into locals — never mutating
@@ -1215,16 +1195,18 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// a build session, so any other agent holding the tool would arm timers
 	// nothing ever delivers.
 	scheduleOffered := agent.canSchedule() && lr.Tools.Get("schedule") != nil
-	// The browser tools are the Chrome-takeover ops, offered to the interactive
-	// build agent alone (see canControlBrowser), the way board and teammate are:
-	// every server registry registers the family, but the loop only puts it on
+	// The browser tools are the Chrome-takeover ops, offered to the build
+	// agent only (see canControlBrowser): every server registry registers the
+	// family, but the loop only puts it on
 	// the turn when the registry holds the bridge — the CLI's registry does not,
 	// so its build agent never sees ids it could never reach. The glob rides the
 	// allowlist: executeTool checks HasTool against it at call time, so a new
 	// browser op needs no change here; the WIRE keeps only the browser_status
 	// sentinel on a matcher turn, and the ops arrive when the matcher names the
 	// browser-takeover skill or the agent loads it (newTurnToolset and the
-	// skill-load hook below).
+	// skill-load hook below). The NoteAgent never enters this seam: the Wiki
+	// is a source-code knowledge base, researched from the codebase and
+	// deep_search, with no browser control.
 	browserOffered := agent.canControlBrowser() && lr.Tools.Get("browser_status") != nil
 	// The takeover steer is live-state, resolved once per turn here and carried
 	// through as a fixed per-turn system entry (it is appended where the other
@@ -1232,11 +1214,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// wire and in the prompt, so an extension that disconnects mid-turn
 	// degrades to the tools' own pair-up refusals instead of blinding the
 	// agent — and the loop does not depend on re-checking bridge health
-	// per step.
+	// per step. It exists for build only: browserOffered is false for every
+	// other agent, note included, so their prompts never carry it.
 	browserSteer := ""
 	if browserOffered && hasDeepSearch && lr.BrowserStatus != nil {
 		if connected, granted := lr.BrowserStatus(); connected {
-			browserSteer = browserSteerPrompt(granted, memFiles.browserMD)
+			browserSteer = browserSteerPrompt(agent.ID, granted, memFiles.browserMD)
 		}
 	}
 	allowIDs := append([]string{}, agent.Tools...)
@@ -1598,7 +1581,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// only, so anything that changes mid-session must stay out of it.
 		// Recall guidance appears when turn-memory is active and the agent holds
 		// the recall tools.
-		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch, lr.notesOn())
+		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch)
 		// Only the current user turn goes on the wire — from the last text-user
 		// message forward — unless the agent narrowed it itself via compact_context.
 		// Earlier turns live on disk as summaries reachable through recall, with
@@ -4825,7 +4808,7 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 		}
 		// Offer what the matcher named for the rest of the turn, so the model can
 		// call what the hint just named: an MCP server's tools, the lazy tools
-		// (document tools, schedule) a plan step made relevant — one, a pair, or
+		// (document tools, schedule, create_note) a plan step made relevant — one, a pair, or
 		// the whole set, depending on the step. This only touches this turn's
 		// wire list; the agent's own allowlist already covers them.
 		for _, id := range offerIDs {
@@ -6358,18 +6341,18 @@ func appendSystemEntry(entries []string, a Agent, entry string) []string {
 
 // buildSystemPrompt builds the full system prompt with no model-family tuning
 // (family = generic). Retained for callers/tests that have no model in hand.
-func buildSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, notes bool) string {
-	return buildSystemPromptForFamily(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, "", notes)
+func buildSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int) string {
+	return buildSystemPromptForFamily(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, "")
 }
 
 // buildSystemPromptForFamily returns the assembled entries joined into one
 // string. The provider is given the entries separately (see
 // buildSystemPromptEntries) so the cacheable prefix can be isolated; this
 // convenience form is for callers and tests that just want the whole text.
-func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, notes bool) string {
+func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string) string {
 	// hasDeepSearch=true: these callers have no registry in hand, and the prompt
 	// they want is the full one.
-	return strings.Join(buildSystemPromptEntries(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, family, -1, true, notes), "\n\n")
+	return strings.Join(buildSystemPromptEntries(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, family, -1, true), "\n\n")
 }
 
 // buildSystemPromptEntries returns the system-prompt entries in wire order:
@@ -6397,8 +6380,8 @@ func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFile
 // while the session is open.
 //
 // indexedFiles < 0 means no count was reported and the status line is omitted.
-func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool, notes bool) []string {
-	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch, notes)}
+func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool) []string {
+	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch)}
 
 	// Ordered stable -> volatile, which is a caching decision and not a cosmetic
 	// one. OpenAI, Ollama and OpenRouter join EVERY system entry into a single
@@ -6439,7 +6422,7 @@ func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles 
 // plus everything that is fixed for the whole session. The model-family
 // working-style block belongs here — the model is fixed per session, so it stays
 // byte-identical across turns.
-func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool, notes bool) string {
+func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool) string {
 	// Project context (working dir, host env, memory files) is only relevant to
 	// agents that operate on the user's codebase. Utility agents — the keyword
 	// indexer and web-research agent — skip it to keep their prompt lean, which
@@ -6485,14 +6468,17 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		// HOWTO.md never rewrites entry [0].
 		prompt += "\n\n" + howToMDPrompt(canWriteFiles)
 
-		// Project notes: appended only when the notes feature is on. The agent
-		// definitions themselves carry no notes text, so an off flag leaves not a
-		// trace — there is nothing to strip. Gated on notesScoped, which is
-		// projectScoped minus the Subagent: a utility agent has no .ogcode/notes/,
-		// and the Subagent works from its delegated task alone and never had this
-		// section.
-		if notes && a.notesScoped() {
-			prompt += "\n\n" + projectNotesPrompt(canWriteFiles)
+		// Plan documents: the durable copy of a planning turn's reasoning,
+		// saved under .ogcode/plans/ beside the session memory file and
+		// named by the same root session key. Constant text plus the key, so
+		// editing a plan never rewrites entry [0].
+		prompt += "\n\n" + planDocumentsPrompt(canWriteFiles, memFiles.sessionKey)
+
+		// Project notes, gated on notesScoped, which is projectScoped minus the
+		// Subagent: a utility agent has no .ogcode/notes/, and the Subagent works
+		// from its delegated task alone and never had this section.
+		if a.notesScoped() {
+			prompt += "\n\n" + projectNotesPromptFor(canWriteFiles, a.HasTool("create_note"))
 		}
 
 		// External knowledge. Gated on the registry, not just the toolset: every
@@ -6536,17 +6522,23 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		}
 	}
 
-	// Advertise recall only to agents that hold the memory_recall tool (Build,
-	// Subagent). memoryEnabled here means turn-memory is active for this run.
-	if memoryEnabled && a.HasTool("memory_recall") {
+	// Advertise recall per held tool. memoryEnabled here means turn-memory is
+	// active for this run. Build and Subagent hold both tools and get the
+	// two-scope guidance; the NoteAgent holds only project_memory_recall —
+	// it is a one-loop delegation with no earlier turns of its own to recall,
+	// so session-scoped recall would search an empty session — and gets the
+	// project-scope paragraph standalone, with no memory_recall sentence.
+	if memoryEnabled && (a.HasTool("memory_recall") || a.HasTool("project_memory_recall")) {
 		prompt += `
 
 ## Recall past work
 
-This project keeps a persistent memory: every completed turn is saved as a structured markdown summary, and a read-only recall sub-agent searches those summaries on your behalf. Use it proactively whenever the request touches past work, prior decisions, or earlier context you do not already have in view — do not guess or hallucinate past details. Each call runs the sub-agent, so it may take a moment and returns a brief, synthesized answer rather than raw excerpts. Ask one precise question per call.
+This project keeps a persistent memory: every completed turn is saved as a structured markdown summary, and a read-only recall sub-agent searches those summaries on your behalf. Use it proactively whenever the request touches past work, prior decisions, or earlier context you do not already have in view — do not guess or hallucinate past details. Each call runs the sub-agent, so it may take a moment and returns a brief, synthesized answer rather than raw excerpts. Ask one precise question per call.`
+		if a.HasTool("memory_recall") {
+			prompt += `
 
 Use memory_recall for THIS conversation's earlier turns — what was decided or done before but is no longer in view. The session memory file holds only what an earlier turn chose to write down; recall searches the saved summaries themselves, so it reaches detail the file never recorded.`
-
+		}
 		if a.HasTool("project_memory_recall") {
 			prompt += `
 Use project_memory_recall for anything reaching beyond this session — why something was built a certain way, what was tried before, when a convention was introduced. It searches ALL past sessions and takes only the question. When summaries disagree, prefer the most recent.`

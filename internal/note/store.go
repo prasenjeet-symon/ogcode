@@ -271,11 +271,11 @@ func (s *Store) Delete(id string) error {
 }
 
 func (s *Store) writeFile(n *Note) error {
-	dir := filepath.Join(n.Directory, ".ogcode", "notes")
+	path := n.FilePath()
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create notes dir: %w", err)
 	}
-	path := filepath.Join(dir, n.ID+".md")
 	content := n.Content
 	if content == "" {
 		content = "# " + n.Title + "\n\n> Generating...\n\n**Query:** " + n.Query + "\n"
@@ -284,7 +284,7 @@ func (s *Store) writeFile(n *Note) error {
 }
 
 func (s *Store) removeFile(n *Note) error {
-	path := filepath.Join(n.Directory, ".ogcode", "notes", n.ID+".md")
+	path := n.FilePath()
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}

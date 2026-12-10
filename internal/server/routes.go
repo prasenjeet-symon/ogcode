@@ -165,9 +165,14 @@ func (s *Server) routes() http.Handler {
 			})
 		})
 
-		// The notes routes are always registered; every handler answers as a plain
-		// 404 while the notes feature flag is off (see notesUnavailable), so a
-		// request to them looks like any other unknown endpoint.
+		// The notes routes and the Wiki — their read surface: a merged listing of
+		// stored notes and bare .ogcode/notes/*.md files, plus a guarded reader
+		// for disk-only pages — are always served.
+		r.Route("/wiki", func(r chi.Router) {
+			r.Get("/", s.handleListWiki)
+			r.Get("/file", s.handleGetWikiFile)
+		})
+
 		r.Route("/notes", func(r chi.Router) {
 			r.Get("/", s.handleListNotes)
 			r.Post("/", s.handleCreateNote)

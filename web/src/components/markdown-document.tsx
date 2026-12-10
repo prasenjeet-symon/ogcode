@@ -6,7 +6,21 @@ import mermaid from 'mermaid';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { hljsLanguage } from './code-viewer';
+import { highlightInlineCode } from '../lib/inline-code';
 import { revealWithin, scrollParent } from '../lib/reveal';
+import { renderRoughDiagram, type RoughSpec } from './rough-renderer';
+
+// Plotly is ~1MB minified — lazy-load it only when a rich document actually
+// contains a chart, mirroring markdown-content.tsx (the chat renderer).
+type PlotlyModule = typeof import('plotly.js-dist-min');
+let plotlyModule: PlotlyModule['default'] | null = null;
+function loadPlotly(): Promise<PlotlyModule> {
+  if (plotlyModule) return Promise.resolve({ default: plotlyModule } as unknown as PlotlyModule);
+  return import('plotly.js-dist-min').then((m) => {
+    plotlyModule = m.default;
+    return m;
+  });
+}
 
 /**
  * Renders a Markdown file from the workspace the way a reader expects to see it
@@ -26,6 +40,15 @@ import { revealWithin, scrollParent } from '../lib/reveal';
  * links to other files opened in the viewer), heading anchors that in-page links
  * and the outline can jump to, front matter shown as a table, and GitHub's
  * `> [!NOTE]` alerts.
+ *
+ * The exception is `richBlocks` (the Wiki): a saved note's ```plotly,
+ * ```rough and ```html fences are not code samples — they are the NoteAgent's
+ * output, written to be rendered. With the flag on, those three fences
+ * render the way chat renders them (Plotly chart, Rough diagram, sandboxed
+ * HTML iframe) while everything else about document rendering — links,
+ * anchors, front matter, alerts, paragraph joining — stays document-shaped.
+ * The ```latex document fence stays a code block either way: compiling it
+ * needs the chat's server round-trip, and a saved file keeps its source.
  */
 
 export interface DocHeading {
@@ -48,6 +71,8 @@ export interface MarkdownDocumentProps {
   onRendered?: (article: HTMLElement, headings: DocHeading[]) => void;
   /** Heading to bring into view once rendered (a link's #fragment). */
   anchor?: string;
+  /** Render ```plotly / ```rough / ```html fences like chat (the Wiki). */
+  richBlocks?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +104,32 @@ function slugify(text: string): string {
 // module-level collector reset before each parse is safe.
 let headings: DocHeading[] = [];
 let slugCounts = new Map<string, number>();
+// Per-render rich-blocks flag (see MarkdownDocumentProps.richBlocks) and the
+// raw HTML fences it collects, indexed exactly as chat collects them: the
+// fence body rides here, never through DOMPurify, and a placeholder div
+// carries its index into the sanitized fragment.
+let richBlocksOn = false;
+let richHtmlBlocks: string[] = [];
+
+// Base64 over UTF-8 bytes (chunked, surrogate-safe) — the same codec chat
+// uses for its srcdoc blocks (markdown-content.tsx), so a fence body
+// survives the round trip byte-for-byte.
+function encodeRichHtml(html: string): string {
+  const bytes = new TextEncoder().encode(html);
+  let bin = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
+  }
+  return btoa(bin);
+}
+
+function decodeRichHtml(encoded: string): string {
+  const bin = atob(encoded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
 
 function uniqueSlug(text: string): string {
   const base = slugify(text) || 'section';
@@ -136,10 +187,26 @@ md.use({
       headings.push({ id, text, level: depth });
       return `<h${depth} id="md-${id}">${html}</h${depth}>\n`;
     },
+    codespan({ text }: Tokens.Codespan) {
+      // Inline code gets chat's shape tokenizer (lib/inline-code.ts), so a
+      // backticked path or identifier reads the same in a document as in
+      // chat; the .ic-* inks are shared in styles/index.css.
+      return `<code>${highlightInlineCode(text)}</code>`;
+    },
     code({ text, lang }: Tokens.Code) {
       const language = (lang || '').trim().split(/\s+/)[0].toLowerCase();
       if (language === 'mermaid') return `<pre class="mermaid">${escapeHtml(text)}</pre>\n`;
       if (language === 'math') return `<div class="math-block">${renderMath(text, true)}</div>\n`;
+      // Rich fences (the Wiki only): same placeholder shapes chat produces,
+      // so the post-render pass below can draw them identically. Without the
+      // flag they fall through to highlighted code, as in any README.
+      if (richBlocksOn && language === 'plotly') return `<div class="plotly-chart" style="min-height:300px">${escapeHtml(text)}</div>\n`;
+      if (richBlocksOn && language === 'rough') return `<div class="rough-diagram" style="min-height:200px">${escapeHtml(text)}</div>\n`;
+      if (richBlocksOn && language === 'html') {
+        const idx = richHtmlBlocks.length;
+        richHtmlBlocks.push(encodeRichHtml(text));
+        return `<div class="html-render" data-srcdoc-idx="${idx}"></div>\n`;
+      }
       const grammar = hljsLanguage(language);
       let body = escapeHtml(text);
       if (grammar && text.length <= MAX_HIGHLIGHT) {
@@ -382,18 +449,21 @@ function decorateCodeBlocks(root: DocumentFragment) {
   });
 }
 
-function renderDocument(text: string, path: string, root: string, assetURL: (p: string) => string) {
+function renderDocument(text: string, path: string, root: string, assetURL: (p: string) => string, richBlocks = false) {
   headings = [];
   slugCounts = new Map();
+  richBlocksOn = richBlocks;
+  richHtmlBlocks = [];
   const { html: front, body } = frontMatter(text);
   const html = front + (md.parse(body, { async: false }) as string);
+  const htmlBlocks = richHtmlBlocks.slice();
 
   refContext = { fileDir: dirname(path), root, assetURL };
   let fragment: DocumentFragment;
   try {
     fragment = purify.sanitize(html, {
       USE_PROFILES: { html: true, svg: true },
-      ADD_ATTR: ['target'],
+      ADD_ATTR: ['target', 'style', 'data-srcdoc-idx'],
       RETURN_DOM_FRAGMENT: true,
     });
   } finally {
@@ -401,7 +471,7 @@ function renderDocument(text: string, path: string, root: string, assetURL: (p: 
   }
   decorateAlerts(fragment);
   decorateCodeBlocks(fragment);
-  return { fragment, headings: headings.slice() };
+  return { fragment, headings: headings.slice(), htmlBlocks };
 }
 
 // ---------------------------------------------------------------------------
@@ -427,15 +497,29 @@ export function revealHeading(article: HTMLElement, id: string, smooth = true): 
 export default function MarkdownDocument(props: MarkdownDocumentProps) {
   let article!: HTMLElement;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copyTimer));
+  // Window listeners for the latest render's HTML iframes, and the Plotly
+  // hosts to purge — both rebuilt per render, detached before the DOM is
+  // replaced and on teardown, exactly as chat (markdown-content.tsx) does.
+  const detachFrameListeners: Array<() => void> = [];
+  const plotHosts: HTMLElement[] = [];
+  const teardownRich = () => {
+    for (const detach of detachFrameListeners.splice(0)) detach();
+    for (const el of plotHosts.splice(0)) {
+      try { plotlyModule?.purge(el); } catch { /* already discarded */ }
+    }
+  };
+  onCleanup(() => { clearTimeout(copyTimer); teardownRich(); });
 
   createEffect(on(
     () => [props.text, props.path, props.root] as const,
     ([text, path, root]) => {
+      teardownRich();
       let outline: DocHeading[] = [];
+      let htmlBlocks: string[] = [];
       try {
-        const rendered = renderDocument(text, path, root, props.assetURL);
+        const rendered = renderDocument(text, path, root, props.assetURL, props.richBlocks);
         outline = rendered.headings;
+        htmlBlocks = rendered.htmlBlocks;
         article.replaceChildren(rendered.fragment);
       } catch (err) {
         // A document the renderer chokes on still gets read, as plain text.
@@ -459,6 +543,106 @@ export default function MarkdownDocument(props: MarkdownDocumentProps) {
               node.textContent = 'Invalid Mermaid diagram: ' + message;
             });
           });
+        });
+      }
+      // Rich blocks (richBlocks only): draw Plotly charts, Rough diagrams
+      // and sandboxed HTML iframes the way chat draws them
+      // (markdown-content.tsx). A document has no streaming, so a malformed
+      // spec is shown as invalid immediately rather than left to re-render.
+      if (props.richBlocks) {
+        const plotIsLight = document.documentElement?.dataset?.theme === 'light' ||
+          (!document.documentElement?.dataset?.theme && window.matchMedia?.('(prefers-color-scheme: light)').matches);
+        article.querySelectorAll<HTMLElement>('.plotly-chart').forEach((el) => {
+          let spec: unknown;
+          try { spec = JSON.parse(el.textContent || '{}'); } catch {
+            el.textContent = 'Invalid Plotly spec';
+            return;
+          }
+          if (typeof spec !== 'object' || spec === null || Array.isArray(spec) || !Array.isArray((spec as { data?: unknown }).data)) {
+            el.textContent = 'Invalid Plotly spec';
+            return;
+          }
+          const s = spec as { data: unknown[]; layout?: Record<string, unknown> };
+          const layout = {
+            paper_bgcolor: 'rgba(0,0,0,0)',
+            plot_bgcolor: 'rgba(0,0,0,0)',
+            font: { color: plotIsLight ? '#1a1a1e' : '#ededef' },
+            ...(s.layout ?? {}),
+          } as Record<string, unknown>;
+          el.textContent = '';
+          plotHosts.push(el);
+          void loadPlotly()
+            .then((m) => m.default.react(el, s.data, layout, { responsive: true, displayModeBar: false }))
+            .catch(() => { el.textContent = 'Invalid Plotly spec'; });
+          if (window.ResizeObserver) {
+            const ro = new ResizeObserver(() => {
+              try { plotlyModule?.Plots.resize(el); } catch { /* not plotted yet */ }
+            });
+            ro.observe(el);
+            detachFrameListeners.push(() => ro.disconnect());
+          }
+        });
+        article.querySelectorAll<HTMLElement>('.rough-diagram').forEach((el) => {
+          try {
+            const spec = JSON.parse(el.textContent || '{}') as RoughSpec;
+            el.textContent = '';
+            renderRoughDiagram(el, spec);
+          } catch {
+            el.textContent = 'Invalid Rough diagram spec';
+          }
+        });
+        article.querySelectorAll<HTMLElement>('.html-render').forEach((el) => {
+          const idx = parseInt(el.getAttribute('data-srcdoc-idx') || '-1', 10);
+          if (idx < 0 || idx >= htmlBlocks.length) {
+            el.textContent = 'Invalid HTML block';
+            return;
+          }
+          const rawHtml = decodeRichHtml(htmlBlocks[idx]);
+          const iframe = document.createElement('iframe');
+          iframe.style.cssText = 'width:100%;border:none;overflow:hidden;background:transparent;';
+          iframe.sandbox.add('allow-scripts');
+          const htmlIsLight = document.documentElement?.dataset?.theme === 'light' ||
+            (!document.documentElement?.dataset?.theme && window.matchMedia?.('(prefers-color-scheme: light)').matches);
+          const htmlScheme = htmlIsLight ? 'light' : 'dark';
+          const htmlFg = htmlIsLight ? '#1a1a1e' : '#ededef';
+          const htmlLink = htmlIsLight ? '#0b57d0' : (getComputedStyle(document.documentElement).getPropertyValue('--link').trim() || '#ffb38a');
+          const htmlBorder = htmlIsLight ? '#d5d5da' : '#2a2a30';
+          const htmlThBg = htmlIsLight ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.05)';
+          const frameDoc = `<!DOCTYPE html><html style="color-scheme:${htmlScheme};"><head><meta charset="utf-8"><style>
+body { margin: 0; padding: 0; background: transparent; color: ${htmlFg}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color-scheme: ${htmlScheme}; }
+a { color: ${htmlLink}; }
+table { border-collapse: collapse; margin: 0.75em 0; }
+th, td { border: 1px solid ${htmlBorder}; padding: 6px 12px; text-align: left; }
+th { background: ${htmlThBg}; }
+img { max-width: 100%; height: auto; }
+</style></head><body>${rawHtml}<script>
+(function () {
+  function post() {
+    var h = Math.max(
+      document.body ? document.body.scrollHeight : 0,
+      document.documentElement ? document.documentElement.scrollHeight : 0
+    );
+    parent.postMessage({ type: 'ogcode-html-height', height: h }, '*');
+  }
+  window.addEventListener('load', function () { post(); setTimeout(post, 200); setTimeout(post, 1000); });
+  if (window.ResizeObserver) { new ResizeObserver(post).observe(document.documentElement); }
+})();
+</script></body></html>`;
+          const onFrameMessage = (e: MessageEvent) => {
+            if (e.source !== iframe.contentWindow) return;
+            // Sandboxed without allow-same-origin: the frame posts from an
+            // opaque origin, nested frames included — require it before
+            // trusting a height (same guard as chat).
+            if (e.origin !== 'null' && e.origin !== '') return;
+            const d = e.data as { type?: string; height?: number } | null;
+            if (d?.type !== 'ogcode-html-height' || typeof d.height !== 'number' || d.height <= 0) return;
+            iframe.style.height = `${Math.min(d.height, 4000)}px`;
+          };
+          window.addEventListener('message', onFrameMessage);
+          detachFrameListeners.push(() => window.removeEventListener('message', onFrameMessage));
+          iframe.srcdoc = frameDoc;
+          el.textContent = '';
+          el.appendChild(iframe);
         });
       }
       props.onRendered?.(article, outline);

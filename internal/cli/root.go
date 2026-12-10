@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"sync/atomic"
 
 	"github.com/joho/godotenv"
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
@@ -142,12 +141,6 @@ func runIndex(cmd *cobra.Command, args []string) error {
 		slog.Warn("apply provider concurrency", "err", err)
 	}
 
-	// Match the server: notes off means no notes text reaches an agent prompt.
-	// The decision is read once at startup — the whole life of a one-shot run —
-	// with a short timeout so a slow PostHog cannot stall the run.
-	installID, _ := server.EnsureInstallID(home)
-	notesEnabled := server.NotesEnabled(installID, server.NotesFlagCLITimeout)
-
 	b := bus.New(256)
 	sessionStore := session.NewStore(database)
 	docindexStore := docindex.NewStore(database)
@@ -166,6 +159,10 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	}
 	if key := os.Getenv("OPENROUTER_API_KEY"); key != "" {
 		p, _ := provider.NewProviderWithConfig("openrouter", key, "")
+		registry.Register(p)
+	}
+	if key := os.Getenv("XAI_API_KEY"); key != "" {
+		p, _ := provider.NewProviderWithConfig(provider.XAIProviderID, key, os.Getenv("XAI_BASE_URL"))
 		registry.Register(p)
 	}
 	ollamaKey := os.Getenv("OLLAMA_API_KEY")
@@ -246,8 +243,6 @@ func runIndex(cmd *cobra.Command, args []string) error {
 		Dir:             dir,
 		MaxSteps:        50,
 	}
-	lr.NotesEnabled = new(atomic.Bool)
-	lr.NotesEnabled.Store(notesEnabled)
 
 	// Seed and apply the shipped default excludes, exactly as the server's
 	// index paths do. Without this the same project would index different files

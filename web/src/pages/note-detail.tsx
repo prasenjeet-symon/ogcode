@@ -390,7 +390,7 @@ export default function NoteDetailPage() {
               <div class="max-w-3xl mx-auto flex flex-col min-h-full">
                 <Show when={!currentNote()}>
                   <div class="flex items-center justify-center h-32">
-                    <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                    <div class="w-5 h-5 border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin" />
                   </div>
                 </Show>
 
@@ -422,7 +422,7 @@ export default function NoteDetailPage() {
                       Viewing v{previewVersion()!.version} — {formatDate(previewVersion()!.createdAt)}
                       <button
                         onClick={() => setPreviewVersion(null)}
-                        class="ml-auto text-amber-400/60 hover:text-amber-400 transition"
+                        class="ml-auto text-amber-400 hover:text-amber-200 transition"
                       >
                         Back to current
                       </button>
@@ -479,7 +479,7 @@ export default function NoteDetailPage() {
                 <div class="flex-1 overflow-y-auto py-2">
                   <Show when={loadingVersions()}>
                     <div class="flex justify-center py-8">
-                      <div class="w-4 h-4 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                      <div class="w-4 h-4 border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin" />
                     </div>
                   </Show>
 

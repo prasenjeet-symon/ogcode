@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,21 +19,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
-// notesUnavailable writes a 404 and reports true when the notes feature flag is
-// off. Handlers call it as their first statement so a gated route answers as if
-// it did not exist — the same body an unknown endpoint gets.
-func (s *Server) notesUnavailable(w http.ResponseWriter, r *http.Request) bool {
-	if s.notesEnabled.Load() {
-		return false
-	}
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API endpoint: " + r.URL.Path})
-	return true
-}
-
 func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	directory := r.URL.Query().Get("directory")
 	if directory == "" {
 		directory = s.dir
@@ -47,10 +36,137 @@ func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, notes)
 }
 
-func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
+// wikiPage is one entry in the Wiki listing: either a stored note (with its
+// status/version lifecycle) or a markdown file found on disk under
+// .ogcode/notes/ with no store row (OnDisk). Both shapes ride one payload so
+// the Wiki page renders a single list; stored notes link to their detail
+// page, disk pages open in the Wiki reader.
+type wikiPage struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Query     string `json:"query,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Version   int    `json:"version"`
+	WordCount int    `json:"wordCount"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
+	Path      string `json:"path"`
+	OnDisk    bool   `json:"onDisk"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// handleListWiki serves the workspace Wiki: every stored note for the
+// directory plus every markdown file under its .ogcode/notes/ that has no
+// row, merged newest-first. The on-disk file is the durable artifact (the
+// NoteAgent's output verbatim), so a page written by hand or by a headless
+// run is listed exactly like a server-created one.
+func (s *Server) handleListWiki(w http.ResponseWriter, r *http.Request) {
+	directory := r.URL.Query().Get("directory")
+	if directory == "" {
+		directory = s.dir
+	}
+	pages := []wikiPage{}
+	seen := map[string]bool{}
+	if s.noteStore != nil {
+		notes, err := s.noteStore.List(directory)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "list wiki notes", "err", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		for _, n := range notes {
+			seen[n.ID] = true
+			pages = append(pages, wikiPage{
+				ID:        n.ID,
+				Title:     n.Title,
+				Query:     n.Query,
+				Status:    n.Status,
+				Source:    n.Source,
+				Version:   n.Version,
+				WordCount: len(strings.Fields(n.Content)),
+				SizeBytes: int64(len(n.Content)),
+				Path:      n.FilePath(),
+				UpdatedAt: n.UpdatedAt,
+			})
+		}
+	}
+	disk, err := note.ListDisk(directory)
+	if err != nil {
+		slog.WarnContext(r.Context(), "list wiki disk pages", "err", err)
+	} else {
+		for _, d := range disk {
+			base := strings.TrimSuffix(filepath.Base(d.Path), filepath.Ext(d.Path))
+			if seen[base] {
+				continue // the stored row for this file is already listed
+			}
+			pages = append(pages, wikiPage{
+				ID:        base,
+				Title:     d.Title,
+				WordCount: d.WordCount,
+				SizeBytes: d.SizeBytes,
+				Path:      d.Path,
+				OnDisk:    true,
+				UpdatedAt: d.UpdatedAt,
+			})
+		}
+	}
+	sort.Slice(pages, func(i, j int) bool { return pages[i].UpdatedAt > pages[j].UpdatedAt })
+	writeJSON(w, http.StatusOK, pages)
+}
+
+// handleGetWikiFile reads one page's markdown for the Wiki reader. The file
+// parameter must resolve inside <directory>/.ogcode/notes/ — the same
+// escape guard the doc viewer applies — so the route can never be used to
+// read arbitrary workspace files.
+func (s *Server) handleGetWikiFile(w http.ResponseWriter, r *http.Request) {
+	directory := r.URL.Query().Get("directory")
+	if directory == "" {
+		directory = s.dir
+	}
+	file := r.URL.Query().Get("file")
+	if file == "" {
+		http.Error(w, "file is required", http.StatusBadRequest)
 		return
 	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(directory, file)
+	}
+	file = filepath.Clean(file)
+	root := filepath.Join(directory, ".ogcode", "notes")
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(file); err == nil {
+		file = resolved
+	} else if !os.IsNotExist(err) {
+		http.Error(w, "note not found", http.StatusNotFound)
+		return
+	}
+	if file != root && !strings.HasPrefix(file, root+string(filepath.Separator)) {
+		http.Error(w, "outside the notes directory", http.StatusForbidden)
+		return
+	}
+	if !strings.HasSuffix(strings.ToLower(file), ".md") {
+		http.Error(w, "only markdown notes can be read", http.StatusBadRequest)
+		return
+	}
+	body, err := os.ReadFile(file)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, "note not found", http.StatusNotFound)
+			return
+		}
+		slog.ErrorContext(r.Context(), "read wiki file", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":    file,
+		"content": string(body),
+	})
+}
+
+func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Query          string `json:"query"`
 		Directory      string `json:"directory"`
@@ -208,9 +324,6 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	noteID := chi.URLParam(r, "noteID")
 	var input struct {
 		Title   string `json:"title"`
@@ -265,9 +378,6 @@ func noteTitle(title, content, fallback string) string {
 }
 
 func (s *Server) handleTransformText(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	var input struct {
 		Text        string `json:"text"`
 		Instruction string `json:"instruction"`
@@ -478,9 +588,6 @@ func (s *Server) rewriteNoteQuery(sourceSessionID, originalQuery, model, provide
 }
 
 func (s *Server) handleGetNote(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	noteID := chi.URLParam(r, "noteID")
 	n, err := s.noteStore.Get(noteID)
 	if err != nil {
@@ -496,9 +603,6 @@ func (s *Server) handleGetNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListNoteVersions(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	noteID := chi.URLParam(r, "noteID")
 	versions, err := s.noteStore.ListVersions(noteID)
 	if err != nil {
@@ -513,9 +617,6 @@ func (s *Server) handleListNoteVersions(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleExportNote(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	noteID := chi.URLParam(r, "noteID")
 	n, err := s.noteStore.Get(noteID)
 	if err != nil {
@@ -549,9 +650,6 @@ func (s *Server) handleExportNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
-	if s.notesUnavailable(w, r) {
-		return
-	}
 	noteID := chi.URLParam(r, "noteID")
 	if err := s.noteStore.Delete(noteID); err != nil {
 		slog.ErrorContext(r.Context(), "delete note", "err", err)

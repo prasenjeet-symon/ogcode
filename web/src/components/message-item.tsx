@@ -121,7 +121,7 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
   const askMeta = createMemo(() => (tool() === 'ask_user' ? askUserMeta(state().metadata) : null));
 
   // Agent housekeeping tools (codebase_map, file_map, compact_context,
-  // update_intent, deep_search): the maps' dense labeled tree/outline output is
+  // update_intent, deep_search, create_note): the maps' dense labeled tree/outline output is
   // how the agent orients itself in the codebase, compact_context's is the
   // agent's note to itself about what it condensed, update_intent's is the
   // echoed plan + closing nudge, and deep_search's is the research answer the
@@ -136,7 +136,8 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
     tool() === 'file_map' ||
     tool() === 'compact_context' ||
     tool() === 'update_intent' ||
-    tool() === 'deep_search';
+    tool() === 'deep_search' ||
+    tool() === 'create_note';
 
   // Every row starts shut, running or not: the transcript opens with nothing
   // expanded, and a disclosure only opens when the user clicks it. A running
@@ -163,8 +164,12 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
   const hasOutput = () => !!state().output;
   const outputLineCount = () => (state().output || '').split('\n').length;
 
-  // deep_search is the one tool that is slow by design, so its flat row keeps
-  // the exact total once it finishes (see showDuration) and says so on hover.
+  // deep_search is slow by design (a research pipeline), so its flat row
+  // keeps the exact total once it finishes (see showDuration) and says so
+  // on hover. create_note is deliberately NOT here: it is asynchronous, so
+  // the call's own duration is just the launch — the note loop keeps
+  // writing in the background and its progress belongs to the Wiki, not to
+  // this row.
   const isDeepSearch = () => tool() === 'deep_search';
 
   // File-editing tools render a GitHub-style before/after diff instead of raw input.
@@ -386,7 +391,7 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
           {title()}
         </span>
         <Show when={isCancelled()}>
-          <span class="text-micro text-amber-400/80 font-medium shrink-0">cancelled</span>
+          <span class="text-micro text-amber-400 font-medium shrink-0">cancelled</span>
         </Show>
         <Show when={status() === 'denied'}>
           <span class="text-micro text-amber-400 font-medium shrink-0">denied</span>
@@ -773,7 +778,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
         tabindex="0"
         aria-label={`${props.label} block`}
         class={`text-micro text-[color:var(--text-secondary)] font-mono leading-[1.6] p-2.5 overflow-y-auto
-          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--accent)]
+          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--accent-ring)]
           ${wrap() ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'whitespace-pre overflow-x-auto'}`}
         style={{ 'max-height': expanded() ? '70vh' : `${props.maxHeight}px` }}
       >
@@ -930,7 +935,6 @@ function UserBubble(props: { msg: MessageWithParts }) {
   const [copied, setCopied] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout>;
   const noteCtx = useNote();
-  const notesOn = () => useServer().notesEnabled();
   const sessionCtx = useSession();
   let contentRef: HTMLDivElement | undefined;
 
@@ -1063,7 +1067,7 @@ function UserBubble(props: { msg: MessageWithParts }) {
               </Show>
             </button>
           </Show>
-          <Show when={userText() && notesOn()}>
+          <Show when={userText()}>
             <button
               type="button"
               onClick={handleSendToNotes}
@@ -1444,7 +1448,7 @@ function ResumeBanner(props: { interruption: Interruption }) {
         <div class="min-w-0 flex-1">
           <div class="font-medium">{INTERRUPT_LABEL[props.interruption.reason] || 'The turn was interrupted'}</div>
           <Show when={props.interruption.detail}>
-            <div class="mt-0.5 text-amber-200/70 break-words">{props.interruption.detail}</div>
+            <div class="mt-0.5 text-amber-200 break-words">{props.interruption.detail}</div>
           </Show>
           <Show when={props.interruption.resumable}>
             <div class="mt-2 flex items-center gap-2">
@@ -1457,12 +1461,12 @@ function ResumeBanner(props: { interruption: Interruption }) {
                 {busy() ? 'Resuming…' : 'Resume'}
               </button>
               <Show when={wait()}>
-                <span class="text-amber-200/60">provider asked to wait {wait()}</span>
+                <span class="text-amber-200">provider asked to wait {wait()}</span>
               </Show>
             </div>
           </Show>
           <Show when={note()}>
-            <div class="mt-1.5 text-amber-200/70">{note()}</div>
+            <div class="mt-1.5 text-amber-200">{note()}</div>
           </Show>
         </div>
       </div>

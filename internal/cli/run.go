@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
 	"github.com/prasenjeet-symon/ogcode/internal/bus"
@@ -21,6 +20,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/logging"
 	"github.com/prasenjeet-symon/ogcode/internal/mcp"
 	"github.com/prasenjeet-symon/ogcode/internal/modelcatalog"
+	"github.com/prasenjeet-symon/ogcode/internal/note"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/search"
 	"github.com/prasenjeet-symon/ogcode/internal/server"
@@ -49,7 +49,7 @@ var runCmd = &cobra.Command{
 }
 
 func init() {
-	runCmd.Flags().StringVarP(&runAgentName, "agent", "a", "build", "Agent type: build, note, index, search, subagent or memory-recall (unknown names default to build)")
+	runCmd.Flags().StringVarP(&runAgentName, "agent", "a", "build", "Agent type: build, note, index, subagent or memory-recall (unknown names default to build)")
 	runCmd.Flags().StringVarP(&runOutputFormat, "output-format", "o", "text", "Output format: text or json")
 	runCmd.Flags().IntVar(&runMaxTurns, "max-turns", 0, "Maximum agent loop iterations; 0 means no limit")
 	runCmd.Flags().StringVar(&runModel, "model", "", "Model ID override (e.g. claude-sonnet-4-5)")
@@ -125,12 +125,6 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		slog.Warn("apply provider concurrency", "err", err)
 	}
 
-	// Match the server: notes off means no notes text reaches an agent prompt.
-	// The decision is read once at startup — the whole life of a one-shot run —
-	// with a short timeout so a slow PostHog cannot stall the run.
-	installID, _ := server.EnsureInstallID(home)
-	notesEnabled := server.NotesEnabled(installID, server.NotesFlagCLITimeout)
-
 	// Build provider registry — env vars take precedence over DB-stored keys
 	dbProviderCfgs, _ := session.GetAllProviderConfigs(globalDatabase)
 	dbProviderMap := make(map[string]*session.ProviderConfig)
@@ -174,6 +168,12 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	}
 	if key := resolveKey(os.Getenv("OPENROUTER_API_KEY"), "openrouter"); key != "" {
 		if p, e := provider.NewProviderWithConfig("openrouter", key, ""); e == nil {
+			registry.Register(p)
+		}
+	}
+	if key := resolveKey(os.Getenv("XAI_API_KEY"), provider.XAIProviderID); key != "" {
+		baseURL := resolveBaseURL(os.Getenv("XAI_BASE_URL"), provider.XAIProviderID)
+		if p, e := provider.NewProviderWithConfig(provider.XAIProviderID, key, baseURL); e == nil {
 			registry.Register(p)
 		}
 	}
@@ -230,7 +230,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 
 	defaultProvider := registry.DefaultUsable()
 	if defaultProvider == nil {
-		return fmt.Errorf("no provider configured — set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or OLLAMA_BASE_URL")
+		return fmt.Errorf("no provider configured — set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, XAI_API_KEY, or OLLAMA_BASE_URL")
 	}
 
 	// Tool registry. The core set is shared with the server (see
@@ -334,12 +334,11 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	searchCfg, err := session.GetSearchConfig(globalDatabase)
 	if err != nil {
 		slog.Warn("failed to read search config from DB; leaving web search enabled on the native engine", "err", err)
-		searchCfg = &session.SearchConfig{Enabled: true, Provider: session.SearchProviderNative}
+		searchCfg = session.DefaultSearchConfig()
 	}
-	searchEnabled := searchCfg.Enabled
-	if v := os.Getenv("OGCODE_SEARCH_ENABLED"); v != "" {
-		searchEnabled = strings.EqualFold(v, "true")
-	}
+	// Same EnvBool terms as the server: a recognised value wins, an unset or
+	// unrecognised one leaves the stored toggle in force.
+	searchEnabled := session.EnvBool("OGCODE_SEARCH_ENABLED", searchCfg.Enabled)
 	// The same persistent cache the server opens, resolved by the same helper, so
 	// a headless run reuses what the server (or an earlier run) already fetched
 	// rather than paying for the same page twice. globalDatabase is already open
@@ -353,6 +352,12 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	var searchBridge search.Backend
 	if searchEnabled {
 		searchBridge = search.WithCache(search.BuildBackend(searchCfg.Provider, searchCfg.TavilyAPIKey, searchCfg.Browser), webCache)
+		// Close the bridge when the run ends so a Chromium backend releases
+		// its temporary profile directories instead of leaking them per run.
+		// Registered after webCache's defer, so it runs first (LIFO).
+		if closer, ok := searchBridge.(io.Closer); ok {
+			defer closer.Close()
+		}
 		toolRegistry.Register(tool.WebSearchTool{Bridge: searchBridge})
 		toolRegistry.Register(tool.FetchPageTool{Bridge: searchBridge})
 	} else {
@@ -418,14 +423,22 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 			return pref.Model, pref.ProviderID
 		},
 	}
-	lr.NotesEnabled = new(atomic.Bool)
-	lr.NotesEnabled.Store(notesEnabled)
+	// The note store rides the project DB the run already opened, so a
+	// create_note delegation lands in the same .ogcode/notes/ the server's
+	// Wiki reads — and the loop's note finalizer has somewhere to write.
+	lr.NoteStore = note.NewStore(database)
 
 	// Register the tools that close over the runner now that it exists (the
 	// build agent advertises both, so they must resolve to avoid an "unknown
 	// tool" result). deep_search is skipped when there is no bridge behind it —
 	// registering it would offer the model a call that can only fail.
 	toolRegistry.Register(tool.TaskTool{Run: lr.RunTaskSession})
+	// create_note is asynchronous even headless: it starts the note detached
+	// and returns at once. runPrompt drains pending notes before printing
+	// its result, so process exit never orphans a half-written page.
+	toolRegistry.Register(tool.CreateNoteTool{
+		Run: lr.StartNoteSession,
+	})
 	if searchBridge != nil {
 		toolRegistry.Register(tool.DeepSearchTool{Run: lr.RunSearchSession, Cache: webCache})
 	}
@@ -465,6 +478,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		select {
 		case evt, ok := <-events:
 			if !ok {
+				lr.WaitPendingNotes()
 				return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
 			}
 			switch evt.Type {
@@ -500,6 +514,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				if props.SessionID == string(sess.ID) {
+					lr.WaitPendingNotes()
 					return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
 				}
 			}
@@ -507,6 +522,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return err
 			}
+			lr.WaitPendingNotes()
 			return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
 		}
 	}

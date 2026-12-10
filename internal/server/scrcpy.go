@@ -99,10 +99,10 @@ func (s *Server) serveScrcpy(r chiRouter) {
 }
 
 // devicePanelUnavailable writes a 404 and reports true when the device-panel
-// feature flag is off. It mirrors notesUnavailable: handlers call it as their
-// first statement so a gated route answers as if it did not exist — the same
-// body an unknown endpoint gets — and a live Android stream never reaches a
-// caller that has not been opted in.
+// feature flag is off. Handlers call it as their first statement so a gated
+// route answers as if it did not exist — the same body an unknown endpoint
+// gets — and a live Android stream never reaches a caller that has not been
+// opted in.
 func (s *Server) devicePanelUnavailable(w http.ResponseWriter, r *http.Request) bool {
 	if s.devicePanelEnabled.Load() {
 		return false

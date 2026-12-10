@@ -111,7 +111,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
       {/* Content preview — raw markdown lines like a gist */}
       <div class="px-4 py-3 min-h-[80px]">
         <Show when={n().status === 'generating' && !n().content}>
-          <div class="flex items-center gap-2 text-[12px] text-amber-400/80 italic py-2">
+          <div class="flex items-center gap-2 text-[12px] text-amber-400 italic py-2">
             <div class="w-3 h-3 border border-amber-400 border-t-transparent rounded-full animate-spin" />
             Generating note…
           </div>
@@ -152,7 +152,7 @@ function NoteCard(props: { note: Note; onDelete: (e: MouseEvent) => void; onClic
         </Show>
 
         <Show when={n().status === 'error' && !n().content}>
-          <p class="text-[12px] text-red-400/70 italic py-2">Generation failed</p>
+          <p class="text-[12px] text-red-400 italic py-2">Generation failed</p>
         </Show>
       </div>
 

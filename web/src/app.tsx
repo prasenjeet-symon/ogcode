@@ -19,6 +19,7 @@ import Home from './pages/home';
 import Chat from './pages/session';
 import NotesPage from './pages/notes';
 import NoteDetailPage from './pages/note-detail';
+import WikiPage from './pages/wiki';
 import DocIndexPage from './pages/docindex';
 import DevicePage from './pages/device';
 import AgentsPage from './pages/agents';
@@ -36,19 +37,15 @@ import Onboarding from './pages/onboarding';
 import NotFound from './pages/not-found';
 
 export default function App() {
-  const notesOn = () => useServer().notesEnabled();
   const deviceOn = () => useServer().devicePanelEnabled();
   return (
     <Router root={AppWrapper}>
       <Route path="/onboarding" component={Onboarding} />
       <Route path="/" component={Home} />
       <Route path="/session/:id" component={Chat} />
-      {/* Notes routes exist only while the notes flag is on; otherwise the
-          wildcard below renders the 404 page for these paths. */}
-      <Show when={notesOn()}>
-        <Route path="/notes" component={NotesPage} />
-        <Route path="/notes/:id" component={NoteDetailPage} />
-      </Show>
+      <Route path="/notes" component={NotesPage} />
+      <Route path="/notes/:id" component={NoteDetailPage} />
+      <Route path="/wiki" component={WikiPage} />
       <Route path="/docindex" component={DocIndexPage} />
       {/* The device panel (scrcpy screen + input) is gated behind its flag;
           otherwise the wildcard renders the 404 page for /device. */}

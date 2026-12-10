@@ -563,8 +563,6 @@ export interface ConfigInfo {
   port: number;
   /** PostHog id the website stamped into the install command, when there is one. */
   installId?: string;
-  /** Whether the server found the notes feature flag on for this install. */
-  notesEnabled?: boolean;
   /** Whether the server found the device-panel feature flag on for this install. */
   devicePanelEnabled?: boolean;
   /**
@@ -940,6 +938,12 @@ export interface ModelInfo {
   // standard multipliers still answer).
   cacheReadPricePerM?: number;
   cacheWritePricePerM?: number;
+  // Long-context tier (xAI): rates applying once a request's prompt reaches
+  // longContextThreshold tokens; absent/0 = no tier published for that side.
+  longContextThreshold?: number;
+  inputPricePerMLong?: number;
+  outputPricePerMLong?: number;
+  cacheReadPricePerMLong?: number;
   // Whether the model takes image input — a catalogue fact, or what the user
   // said when adding a custom model. False when unknown.
   supportsImages: boolean;
@@ -1296,6 +1300,35 @@ export interface Note {
   version: number;
   createdAt: number;
   updatedAt: number;
+}
+
+// Wiki API — the merged read surface over stored notes and bare
+// .ogcode/notes/*.md files. A stored note carries its status/version;
+// a disk-only page (onDisk) has neither and opens in the Wiki reader
+// instead of the note detail page.
+export interface WikiPage {
+  id: string;
+  title: string;
+  query?: string;
+  status?: 'generating' | 'done' | 'error';
+  source?: 'ai' | 'manual';
+  version: number;
+  wordCount: number;
+  sizeBytes?: number;
+  path: string;
+  onDisk: boolean;
+  updatedAt: number;
+}
+
+export function listWiki(directory?: string): Promise<WikiPage[]> {
+  const dir = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+  return fetchAPI(`/wiki${dir}`);
+}
+
+export function getWikiFile(file: string, directory?: string): Promise<{ path: string; content: string }> {
+  const params = new URLSearchParams({ file });
+  if (directory) params.set('directory', directory);
+  return fetchAPI(`/wiki/file?${params}`);
 }
 
 export interface NoteVersion {

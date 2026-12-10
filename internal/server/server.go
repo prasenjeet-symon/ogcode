@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -130,13 +131,6 @@ type Server struct {
 	// that EnsureInstallID saves. Always non-empty, so the web UI and the
 	// install's own events share one person. Exposed via /api/config.
 	installID string
-
-	// notesEnabled is the notes feature-flag decision for this install. It is
-	// refreshed in the background (startFeatureFlagRefresh); the loop runner
-	// reads this same flag through a pointer, so every turn's system prompt
-	// reflects it, and /api/config reports it too. atomic so readers and the
-	// refresh goroutine never race.
-	notesEnabled atomic.Bool
 
 	// devicePanelEnabled is the device-panel (scrcpy) feature-flag decision for
 	// this install, refreshed by the same background goroutine. It gates the
@@ -516,12 +510,12 @@ func (s *Server) serve(ctx context.Context) error {
 	searchCfg, err := session.GetSearchConfig(globalDatabase)
 	if err != nil {
 		slog.Warn("failed to read search config from DB; leaving web search enabled on the native engine", "err", err)
-		searchCfg = &session.SearchConfig{Enabled: true, Provider: session.SearchProviderNative}
+		searchCfg = session.DefaultSearchConfig()
 	}
-	searchEnabled := searchCfg.Enabled
-	if v := os.Getenv("OGCODE_SEARCH_ENABLED"); v != "" {
-		searchEnabled = strings.EqualFold(v, "true")
-	}
+	// EnvBool gives the environment precedence only for a recognised boolean
+	// (1/true/yes/on, 0/false/no/off); an unset or unrecognised value leaves
+	// the stored toggle in force rather than silently disabling search.
+	searchEnabled := session.EnvBool("OGCODE_SEARCH_ENABLED", searchCfg.Enabled)
 
 	// The web cache, opened here so the backend below can be wrapped in it.
 	// A failure to open costs speed, never the server: OpenWebCache warns and
@@ -620,10 +614,7 @@ func (s *Server) serve(ctx context.Context) error {
 		TurnMemory:     memfile.TurnMemoryEnabled(),
 		TurnSummary:    memfile.TurnSummaryEnabled(),
 		NoteStore:      s.noteStore,
-		// The runner reads the server's own flag, so the refresher's one store
-		// reaches every turn (and every sub-agent runner copied from this one).
-		NotesEnabled: &s.notesEnabled,
-		SearchBridge: searchBackend,
+		SearchBridge:   searchBackend,
 		// The native engine's fetch budget, read from config so the settings
 		// screen can tune it; 0 leaves the package default in place and the
 		// OGCODE_SEARCH_* env vars still override both.
@@ -818,6 +809,16 @@ func (s *Server) serve(ctx context.Context) error {
 	// regardless of the search bridge — the sub-agent is a read-only codebase
 	// investigator that only optionally uses deep_search.
 	toolRegistry.Register(tool.TaskTool{Run: s.loopRunner.RunTaskSession, Spawn: s.spawnBackgroundTask})
+
+	// Register create_note: the main agent's door to the NoteAgent. Wired to
+	// the ASYNCHRONOUS starter — the call returns the generating note at
+	// once and the loop runs detached in the background; the synchronous
+	// RunNoteSession twin exists only for tests/embedders that must hold the
+	// finished page.
+	toolRegistry.Register(tool.CreateNoteTool{
+		Run: s.loopRunner.StartNoteSession,
+	})
+	slog.Info("create_note tool registered")
 
 	// Register ask_user (needs AskUser). It is offered only in an interactive,
 	// permission-gated turn — the agent loop decides that per turn — so
@@ -1199,6 +1200,18 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 		providers["openrouter"] = p
 		slog.Info("registered openrouter provider")
 	}
+	// xAI's own slot: XAI_API_KEY (env) or the DB row the settings page saved
+	// for it. Registered before the vendor-slot pass below, which skips ids
+	// already claimed — so a pre-existing xai vendor tab keeps its saved
+	// endpoint/key and this slot only takes the id when nothing else holds it.
+	// The base URL resolves like the key: XAI_BASE_URL / DB row, else the
+	// xAI default the constructor ships.
+	if key := resolveKey(os.Getenv("XAI_API_KEY"), provider.XAIProviderID); key != "" {
+		baseURL := resolveBaseURL(os.Getenv("XAI_BASE_URL"), provider.XAIProviderID)
+		p, _ := provider.NewProviderWithConfig(provider.XAIProviderID, key, baseURL)
+		providers[provider.XAIProviderID] = p
+		slog.Info("registered xai provider")
+	}
 	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
 	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
 	// Detect a running/installed local Ollama instance. Registration is
@@ -1283,6 +1296,9 @@ func (s *Server) loadProviderMap() map[string]provider.Provider {
 	sort.Strings(customIDs)
 	for _, id := range customIDs {
 		pc := customs[id]
+		if _, taken := providers[id]; taken {
+			continue // the first-party xai slot above already claimed this id
+		}
 		p, err := provider.NewOpenAICompatibleProvider(id, pc.APIKey, pc.BaseURL, pc.Model, pc.Label)
 		if err != nil {
 			slog.Warn("skipped custom provider", "id", id, "err", err)
@@ -1483,8 +1499,7 @@ func resolveWebCacheOptions(cfg *session.SearchConfig) webcache.Options {
 	}
 	// Only an explicit falsey value turns the cache off; unset (or anything
 	// else) leaves the stored toggle in force.
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("OGCODE_SEARCH_CACHE"))) {
-	case "off", "0", "false":
+	if off, ok := session.ParseEnvBool(os.Getenv("OGCODE_SEARCH_CACHE")); ok && !off {
 		opts.Enabled = false
 	}
 	for _, o := range []struct {
@@ -1500,9 +1515,31 @@ func resolveWebCacheOptions(cfg *session.SearchConfig) webcache.Options {
 			continue
 		}
 		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
+		if err != nil {
+			// A bare number is read as minutes, matching the stored column's
+			// unit, instead of being silently ignored.
+			if mins, merr := strconv.Atoi(v); merr == nil {
+				d = time.Duration(mins) * time.Minute
+			} else {
+				slog.Warn("web cache: ignoring unusable TTL from environment", "env", o.env, "value", v)
+				continue
+			}
+		}
+		if d <= 0 {
 			slog.Warn("web cache: ignoring unusable TTL from environment", "env", o.env, "value", v)
 			continue
+		}
+		// Clamp to the same bounds the stored settings enforce, so an env
+		// override cannot pin a 1ns (always-expired) or post-7d (effectively
+		// permanent) lifetime the UI would never allow.
+		minTTL := time.Duration(session.MinCacheTTLMinutes) * time.Minute
+		maxTTL := time.Duration(session.MaxCacheTTLMinutes) * time.Minute
+		if d < minTTL {
+			slog.Warn("web cache: TTL from environment below minimum, clamping", "env", o.env, "value", v)
+			d = minTTL
+		} else if d > maxTTL {
+			slog.Warn("web cache: TTL from environment above maximum, clamping", "env", o.env, "value", v)
+			d = maxTTL
 		}
 		opts.TTL[o.kind] = d
 	}

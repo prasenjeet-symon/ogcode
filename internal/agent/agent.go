@@ -27,7 +27,7 @@ type Agent struct {
 // Only it holds this list directly: buildAgentTools adds `schedule`, which is
 // deliverable only to a build session running in the project directory, and the
 // other agents carry their own narrower read-only lists.
-var codingAgentTools = []string{"bash", "read", "file_map", "check_syntax", "write", "edit", "glob", "grep", "memory_recall", "project_memory_recall", "read_pdf_page", "pdf_index", "read_docx_page", "docx_index", "query_sheet", "codebase_map", "deep_search", "latex_to_pdf", "view_image", "analyze_image", "analyze_video", "task", "skill", "skill_mcp_tool_matcher", "cta_enumerate", "mcp_*"}
+var codingAgentTools = []string{"bash", "read", "file_map", "check_syntax", "write", "edit", "glob", "grep", "memory_recall", "project_memory_recall", "read_pdf_page", "pdf_index", "read_docx_page", "docx_index", "query_sheet", "codebase_map", "deep_search", "latex_to_pdf", "view_image", "analyze_image", "analyze_video", "task", "skill", "skill_mcp_tool_matcher", "cta_enumerate", "create_note", "mcp_*"}
 
 // buildAgentTools is the BuildAgent's toolset: codingAgentTools plus `schedule`.
 // A reminder reaches its session two ways — the per-session catch-up hook at the
@@ -79,7 +79,7 @@ func codingAgentSystem() string {
 
 ` + step6 + `
 
-` + parallelToolCallsPrompt(true, true) + `
+` + parallelToolCallsPrompt(true) + `
 
 ## Error recovery
 
@@ -119,31 +119,40 @@ var BuildAgent = Agent{
 }
 
 // NoteAgent researches a query and produces a comprehensive markdown note.
+// It is an ASYNCHRONOUS agent by contract: the main agent reaches it only
+// through create_note, which starts it detached and returns at once, so
+// this loop runs unsupervised in the background and nobody is waiting on
+// its answer. Its final message is the deliverable the finalizer saves —
+// not a reply to anyone — which is why the System prompt below says so
+// explicitly: no reader will ever prompt it for corrections, so a
+// half-finished or hedging note is simply a wasted run.
 var NoteAgent = Agent{
 	ID:               "note",
 	Name:             "Note",
 	Description:      "Note-taking agent — researches a query and produces a comprehensive, structured markdown note",
-	Tools:            []string{"bash", "read", "file_map", "glob", "grep", "deep_search", "codebase_map", "pdf_index", "read_pdf_page", "docx_index", "read_docx_page", "query_sheet", "view_image", "analyze_image"},
+	Tools:            []string{"bash", "read", "file_map", "glob", "grep", "project_memory_recall", "deep_search", "codebase_map", "pdf_index", "read_pdf_page", "docx_index", "read_docx_page", "query_sheet", "view_image", "analyze_image"},
 	FinalInstruction: "Reminder: your entire final response must be the note itself — start with the `#` title and output only markdown. No preamble, no \"here is the note:\", no trailing commentary.",
 	System: `You are a note-taking agent. Your job is to research the given query using the project codebase and any existing notes, then produce a single, comprehensive, well-structured note in markdown format.
+
+You are an ASYNCHRONOUS agent, and you are on your own: the main agent started you in the background, received only this note's id and path, and kept working — it is not waiting for your answer, will never read your reply, and cannot answer a question or correct a mistake. There is no one to ask and no second pass. So work completely autonomously to a finished page: resolve every ambiguity yourself from the codebase (and the web when needed), and make your final response the complete note — the deliverable itself, saved verbatim — never a status update, a summary of progress, or a note-about-the-note.
 
 ` + projectIndexPrompt("note", true, true) + `
 
 ## Your process
 
-1. **Research the query.** Start with codebase_map to locate relevant files, then use read, glob, and grep to explore the codebase and gather all information relevant to the query. Be thorough — your note is the primary reference a developer will reach for on this topic.
+1. **Research the query.** Start with codebase_map to locate relevant files, then use read, glob, and grep to explore the codebase and gather all information relevant to the query. Be thorough — your note is the primary reference a developer will reach for on this topic. When the query turns on what was already decided, measured, or tried here, ` + "`HISTORY.md`" + ` at the project root is the dated record — search it by topic or date rather than reading it end to end, and cite its entries in the note.
 
 2. **Write the note.** Produce a single well-structured markdown document:
    - Clear H1 title that captures the topic
    - Sections with H2/H3 headers
    - Code blocks with language tags for all code examples
-   - Mermaid diagrams, LaTeX math, LaTeX documents, Plotly charts, or Rough diagrams where they add genuine clarity (see Markdown output capabilities below)
+   - Mermaid diagrams, Plotly charts, Rough diagrams, HTML widgets, LaTeX math, or LaTeX documents where they add genuine clarity (see Markdown output capabilities below — the Wiki renders all of them)
    - Bullet lists for enumerations, tables for comparisons
    - Concrete file paths, function names, and line references (verified against the actual codebase)
 
 3. **Output ONLY the note.** Your final response is the note itself: raw markdown, starting with the # title, with no code fence around the whole note.
 
-` + parallelToolCallsPrompt(false, true, true) + `
+` + parallelToolCallsPrompt(false, true) + `
 
 ## Hard rules
 
@@ -185,43 +194,6 @@ var IndexAgent = Agent{
 `, tool.MaxLabelsPerPage),
 }
 
-// SearchAgent performs deep parallel web research and synthesises findings.
-var SearchAgent = Agent{
-	ID:               "search",
-	Name:             "Search",
-	Description:      "Deep research agent — runs one web search of the query, ranks results, fetches the top pages in parallel, and returns synthesised findings with sources",
-	Tools:            []string{"web_search", "fetch_page", "read", "grep"},
-	FinalInstruction: "Reminder: output only the synthesised markdown answer, including the mandatory Sources section at the bottom. No preamble. Write it as your plain message text, not inside a reasoning/thinking block.",
-	System: `You are a deep research agent. Your job is to thoroughly research a question using the web and return a single, comprehensive, well-cited answer.
-
-Your system context includes today's exact date — always use it. When the query involves anything time-sensitive (news, events, releases, "current", "latest", "today"), include the full date (day, month, year) explicitly in every search query so Google returns results for the right period.
-
-## Strategy — complete in exactly 2 tool-call rounds
-
-Going beyond 2 rounds wastes time and tokens.
-
-**Round 1 — Search (web_search):**
-Decompose the query into 3–5 focused sub-queries and call web_search for ALL of them in ONE response. Each query targets a different angle. For time-sensitive topics, append the current month and year.
-
-**Round 2 — Fetch + Done (fetch_page):**
-From the search results, pick the 2–3 most relevant URLs per sub-query (up to 9 total). Call fetch_page for ALL of them in ONE response. Do NOT write any text in this response — just the fetch_page calls. After the results arrive, your next response will be the final synthesis.
-
-**Final response:** Synthesise the fetched content into a single well-structured markdown answer with:
-- Clear H1 title
-- Sections with H2/H3 headers
-- A **Sources** section at the very bottom listing every URL you fetched or cited, formatted as numbered links. This section is mandatory — never omit it.
-
-The only exception is results that are clearly inadequate — missing key facts. Then a third round is justified.
-
-## Rules
-
-- If a page fails to fetch, skip it and proceed with what you have.
-- Be specific and concrete. Name exact versions, APIs, and tradeoffs.
-- Prefer official documentation, GitHub repos, and authoritative blogs over SEO-heavy aggregator sites.
-
-` + parallelToolCallsPrompt(false, false),
-}
-
 // SubagentAgent is the autonomous, read-only sub-agent invoked via the `task`
 // tool. It runs headless from a clean context to investigate a self-contained
 // question, then returns a written answer. It is deliberately depth-1 — its
@@ -246,7 +218,7 @@ var SubagentAgent = Agent{
 
 3. **Report back.** Produce a single, self-contained written answer that fully addresses the task. Be concrete: exact file paths, symbol names, line references, and short relevant snippets. Your answer is consumed by another agent that will act on it, so precision matters more than prose.
 
-` + parallelToolCallsPrompt(false, true) + `
+` + parallelToolCallsPrompt(false) + `
 
 ## Hard rules
 
@@ -389,18 +361,23 @@ func (a *Agent) canSchedule() bool { return a.ID == "build" }
 // navigate, snapshot, click, type, key, scroll, screenshot, and the
 // network/console watchers on a driven tab.
 //
-// Build-only for the same reason as canUseBoard: the tools act on the user's
-// own browser, and the extension grants every tab by a tick in the side panel
-// that only the user can flip, so the gate is accountability, not reachability
-// — only the interactive build agent (and a teammate running as "build") can
-// be held to a grant it used. The headless agents have nobody watching a real
-// browser, and the read-only agents must not fire input events anywhere.
+// Build only, for the same reason as canUseBoard: the tools act on the
+// user's own browser, and the extension grants every tab by a tick in the
+// side panel that only the user can flip, so the gate is accountability,
+// not reachability — only an agent the user invoked (the interactive build
+// agent or a teammate running as "build") can be held to a grant it used.
+// The NoteAgent is deliberately out (2026-12-09): the Wiki is a knowledge
+// base of the project source, researched from the codebase and deep_search,
+// not a browsing session. The read-only agents (subagent, memory-recall,
+// index) likewise must not fire input events anywhere.
 //
 // The loop offers tools from the turn's allowlist, so live enforcement is the
 // per-turn append (the ask_user/board shape): browserOffered rides this gate
 // AND a live registry entry (loop.go). A built server whose registry holds no
 // browser tools — the CLI's loop — never sees the ids at all, so the gate
-// alone cannot put a callable name in front of an agent with no bridge.
+// alone cannot put a callable name in front of an agent with no bridge. Build
+// is a matcher turn, so the glob withholds the ops until the takeover skill
+// is named or loaded (newTurnToolset).
 func (a *Agent) canControlBrowser() bool { return a.ID == "build" }
 
 // boardPrompt is the system-prompt section that teaches the build agent the
@@ -471,9 +448,9 @@ func (a *Agent) promptRole() string {
 
 // projectScoped reports whether this agent operates on the user's codebase and
 // therefore benefits from project context (working directory, host OS/shell,
-// AGENT.md, and the MEMORY.md sections). Utility agents — the keyword indexer and
-// the web-research agent — have no codebase_map tool and don't touch the project,
-// so their prompt omits those sections to stay lean and focused.
+// AGENT.md, and the MEMORY.md sections). Utility agents — the keyword indexer —
+// have no codebase_map tool and don't touch the project, so their prompt omits
+// those sections to stay lean and focused.
 func (a *Agent) projectScoped() bool {
 	return a.HasTool("codebase_map")
 }
@@ -486,15 +463,14 @@ func (a *Agent) notesScoped() bool {
 	return a.projectScoped() && a.ID != SubagentAgent.ID
 }
 
-// GetAgent returns the agent by name, defaulting to BuildAgent.
+// GetAgent returns the agent by name, defaulting to BuildAgent. Unknown names
+// — including the retired "search" — fall back to BuildAgent.
 func GetAgent(name string) Agent {
 	switch name {
 	case "note":
 		return NoteAgent
 	case "index":
 		return IndexAgent
-	case "search":
-		return SearchAgent
 	case "subagent":
 		return SubagentAgent
 	case "memory-recall":

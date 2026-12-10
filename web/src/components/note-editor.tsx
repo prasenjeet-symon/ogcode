@@ -3,6 +3,8 @@ import { createStore } from 'solid-js/store';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { transformText as apiTransformText } from '../api/client';
+import hljs from 'highlight.js';
+import { hljsLanguage } from './code-viewer';
 
 // ── Commands ──────────────────────────────────────────────────────────────────
 
@@ -78,6 +80,20 @@ function parse(md: string): Block[] {
 
 function serialize(blocks: Block[]): string { return blocks.map(b => b.raw).join('\n'); }
 function safeInline(text: string): string { return DOMPurify.sanitize(marked.parseInline(text) as string); }
+
+function escapeCodeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Fenced blocks in the editor's read view highlight like chat/wiki do;
+// an unknown or missing language (and any hljs failure) stays plain text.
+function highlightCodeBlock(code: string, lang: string): string {
+  const grammar = hljsLanguage((lang || '').trim().split(/\s+/)[0].toLowerCase());
+  if (grammar) {
+    try { return hljs.highlight(code, { language: grammar }).value; } catch { /* fall through */ }
+  }
+  return escapeCodeHtml(code);
+}
 
 function stripPrefix(raw: string, type: BlockType): string {
   switch (type) {
@@ -568,7 +584,7 @@ export default function NoteEditor(props: NoteEditorProps) {
   // ── Textarea class ────────────────────────────────────────────────────────
 
   function taClass(type: BlockType): string {
-    const base = 'w-full resize-none bg-transparent focus:outline-none leading-relaxed caret-[color:var(--accent)]';
+    const base = 'w-full resize-none bg-transparent focus:outline-none leading-relaxed caret-[color:var(--accent-fg)]';
     if (type === 'h1')   return `${base} text-[26px] font-bold text-zinc-100`;
     if (type === 'h2')   return `${base} text-[20px] font-semibold text-zinc-100`;
     if (type === 'h3')   return `${base} text-[16px] font-medium text-zinc-200`;
@@ -581,7 +597,7 @@ export default function NoteEditor(props: NoteEditorProps) {
   return (
     <div
       ref={editorRef}
-      class={`flex-1 flex flex-col min-h-0 cursor-text select-text relative transition-colors ${fileDragOver() ? 'ring-2 ring-[color:var(--accent)] ring-inset rounded-md' : ''}`}
+      class={`flex-1 flex flex-col min-h-0 cursor-text select-text relative transition-colors ${fileDragOver() ? 'ring-2 ring-[color:var(--accent-fg)] ring-inset rounded-md' : ''}`}
       onPaste={onPaste}
       onDragOver={onFileDragOver}
       onDragLeave={onFileDragLeave}
@@ -647,7 +663,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                     class="flex-1 min-w-0 text-[12px] pointer-coarse:text-[16px] text-zinc-400 bg-transparent focus:outline-none placeholder-zinc-700" />
                   <button onClick={replace} class="shrink-0 text-[11px] pointer-coarse:py-2 text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">Replace</button>
                   <button onClick={() => { const fid = deleteBlock(block.id); notify(); if (fid) focusBlock(fid, 'end'); }}
-                    class="shrink-0 text-[11px] pointer-coarse:py-2 text-red-400/70 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
+                    class="shrink-0 text-[11px] pointer-coarse:py-2 text-red-400 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
                 </div>
               </div>
             );
@@ -686,13 +702,13 @@ export default function NoteEditor(props: NoteEditorProps) {
               case 'todo': {
                 const done = () => /^[-*+] \[[xX]\] /.test(block.raw);
                 return <div class="flex items-center gap-2.5 py-0.5">
-                  <input type="checkbox" checked={done()} class="shrink-0 w-4 h-4 pointer-coarse:w-5 pointer-coarse:h-5 accent-[color:var(--accent)] cursor-pointer mt-[1px]"
+                  <input type="checkbox" checked={done()} class="shrink-0 w-4 h-4 pointer-coarse:w-5 pointer-coarse:h-5 accent-[color:var(--accent-fg)] cursor-pointer mt-[1px]"
                     onClick={e => { e.stopPropagation(); const nr = done() ? block.raw.replace(/^([-*+] )\[[xX]\] /,'$1[ ] ') : block.raw.replace(/^([-*+] )\[ \] /,'$1[x] '); const i = idxOf(block.id); if (i !== -1) setBlocks(i,'raw',nr); notify(); }} />
                   <span onClick={() => activate()} class={`text-[14px] leading-relaxed cursor-text flex-1 ${done() ? 'line-through text-zinc-600' : 'text-zinc-300'}`} innerHTML={safeInline(stripPrefix(block.raw,'todo'))} />
                 </div>;
               }
               case 'code': { const cl = () => block.raw.split('\n'); const lang = () => cl()[0].slice(3).trim(); const code = () => cl().slice(1,cl().length-1).join('\n');
-                return <div onClick={() => activate()} class="cursor-text my-1"><pre class="bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md px-4 py-3 overflow-x-auto"><Show when={lang()}><div class="text-[10px] text-zinc-600 font-mono mb-2 -mt-0.5 select-none">{lang()}</div></Show><code class="text-[13px] font-mono text-zinc-300 leading-relaxed whitespace-pre">{code()}</code></pre></div>; }
+                return <div onClick={() => activate()} class="cursor-text my-1"><pre class="note-code-block bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md px-4 py-3 overflow-x-auto"><Show when={lang()}><div class="text-[10px] text-zinc-600 font-mono mb-2 -mt-0.5 select-none">{lang()}</div></Show><code class="hljs text-[13px] font-mono leading-relaxed whitespace-pre" innerHTML={highlightCodeBlock(code(), lang())} /></pre></div>; }
               case 'quote': return <blockquote onClick={() => activate()} class="border-l-2 border-zinc-600 pl-4 py-0.5 cursor-text my-0.5"><span class="text-[14px] text-zinc-400 italic leading-relaxed" innerHTML={safeInline(stripPrefix(block.raw,'quote'))} /></blockquote>;
               case 'divider': return <div onClick={() => activate()} class="py-3 cursor-text"><hr class="border-[color:var(--border-subtle)]" /></div>;
               case 'image': {
@@ -808,13 +824,13 @@ export default function NoteEditor(props: NoteEditorProps) {
             ))}
 
             <Show when={transformLoading()}>
-              <div class="w-4 h-4 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin mx-1" />
+              <div class="w-4 h-4 border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin mx-1" />
             </Show>
           </div>
 
           {/* Result panel */}
           <Show when={transformResult() !== null}>
-            <div class="w-80 max-w-[calc(100vw-32px)] bg-[color:var(--bg-elevated)] border border-[color:var(--accent)]/30 rounded-lg shadow-xl overflow-hidden">
+            <div class="w-80 max-w-[calc(100vw-32px)] bg-[color:var(--bg-elevated)] border border-[color:var(--accent-fg)]/40 rounded-lg shadow-xl overflow-hidden">
               <div class="px-3 py-2 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
                 <span class="text-[10px] font-medium text-[color:var(--accent-ink)] uppercase tracking-wider">Result</span>
                 <button
