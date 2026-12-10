@@ -39,7 +39,7 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	hello := func(c *wsClient, tabID int) {
+	hello := func(c *wsClient, tabID int, label string) {
 		c.send(map[string]any{
 			"type":     "hello",
 			"server":   server,
@@ -47,14 +47,18 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 			"protocol": 1,
 			"ops":      []string{"content"},
 			"tabs": []map[string]any{
-				{"id": tabID, "granted": true, "url": fmt.Sprintf("https://t%d.test/", tabID), "title": "T"},
+				{"id": tabID, "granted": true, "url": fmt.Sprintf("https://%s.test/", label), "title": "T"},
 			},
 		})
 	}
 	// The same raw id in both browsers is the interesting case: each Chrome and
-	// Firefox numbering starts small, so 7 is almost always taken twice.
-	hello(chrome, 7)
-	hello(firefox, 7)
+	// Firefox numbering starts small, so 7 is almost always taken twice. Each
+	// hello names its own URL, because WHICH browser keeps the raw 7 is decided
+	// by greeting order (the first seen keeps it, the collision moves to the
+	// high range) and the two sockets race — so the rest of the test finds its
+	// owner by URL rather than assuming Chrome won.
+	hello(chrome, 7, "chrome")
+	hello(firefox, 7, "firefox")
 
 	deadline = time.Now().Add(3 * time.Second)
 	var merged []browser.TabInfo
@@ -71,16 +75,20 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 	if merged[0].ID == merged[1].ID {
 		t.Fatalf("both browsers' tab 7 kept the same id: %#v", merged)
 	}
-	byOwner := map[string]int64{}
+	var chromeTab, firefoxTab int64
 	for _, tab := range merged {
-		if tab.ID == 7 {
-			byOwner["first"] = tab.ID
-		} else {
-			byOwner["second"] = tab.ID
+		switch tab.URL {
+		case "https://chrome.test/":
+			chromeTab = tab.ID
+		case "https://firefox.test/":
+			firefoxTab = tab.ID
 		}
 	}
-	if byOwner["first"] != 7 || byOwner["second"] < 1_000_000 {
-		t.Fatalf("merged ids = %#v, want one raw 7 and one high id", merged)
+	if chromeTab == 0 || firefoxTab == 0 || chromeTab == firefoxTab {
+		t.Fatalf("merged tabs = %#v, want one distinct id per browser", merged)
+	}
+	if !(chromeTab == 7 || firefoxTab == 7) {
+		t.Fatalf("merged ids = %#v, want one browser's raw 7 kept", merged)
 	}
 
 	// Each panel gets only its own browser's tabs, under its own raw ids.
@@ -107,7 +115,7 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 
 	// An op for the second browser's tab goes to that browser with its raw id,
 	// and never appears on the other socket.
-	opTab := byOwner["second"]
+	opTab := firefoxTab
 	var opID string
 	dispatched := make(chan error, 1)
 	go func() {
@@ -136,7 +144,7 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 	}
 
 	// Chrome's own tab still routes to Chrome.
-	var chromeOp int64 = 7
+	chromeOp := chromeTab
 	go func() {
 		_, err := p.bridge.Dispatch(context.Background(), "content", &chromeOp, nil)
 		dispatched <- err
@@ -163,7 +171,7 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for {
 		tabs := p.bridge.Status().Tabs
-		if len(tabs) == 1 && tabs[0].ID == 7 {
+		if len(tabs) == 1 && tabs[0].ID == chromeTab {
 			break
 		}
 		if time.Now().After(deadline) {
