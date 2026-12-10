@@ -76,6 +76,10 @@ func (p *OpenAIProvider) effortHost() effortHost {
 		return hostQwen
 	case strings.Contains(u, "api.x.ai"):
 		return hostXAI
+	case p.id == XAIProviderID:
+		// The first-party xai slot repointed at a proxy still speaks xAI's
+		// dialect (reasoning_content, its effort ladders); the id names it.
+		return hostXAI
 	case strings.Contains(u, "groq.com"):
 		return hostGroq
 	case strings.Contains(u, "cerebras.ai"):
@@ -469,7 +473,9 @@ func xaiEffortPlan(p *OpenAIProvider, model string) (EffortSpec, effortWriter) {
 	case norm == "grok-4-6" || strings.HasPrefix(norm, "grok-4-6-") ||
 		norm == "grok-4-7" || strings.HasPrefix(norm, "grok-4-7-"):
 		return EffortSpec{Levels: slices.Clone(lowToXHighEfforts), Default: EffortHigh}, writeReasoningEffort
-	case strings.HasPrefix(norm, "grok-4-20") && !strings.Contains(norm, "non-reasoning"):
+	case (strings.HasPrefix(norm, "grok-4-20") || strings.HasPrefix(norm, "grok-420")) && !strings.Contains(norm, "non-reasoning"):
+		// "grok-420-reasoning" normalises to grok-420-reasoning (no dot to
+		// fold), which the grok-4-20 prefix misses; xAI lists both spellings.
 		return EffortSpec{Levels: slices.Clone(lowToXHighEfforts), Default: EffortHigh}, writeReasoningEffort
 	}
 	return EffortSpec{}, nil

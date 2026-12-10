@@ -229,6 +229,42 @@ func TestModelPriceCostPricesEachKind(t *testing.T) {
 	}
 }
 
+// A long-context tier applies whole-request once the prompt (input + cache
+// traffic) reaches the threshold, and never below it. A side with no long
+// rate (xAI publishes none for cache reads on some models) keeps its standard
+// rate; a derived cache price follows the tier's input price.
+func TestModelPriceCostLongContextTier(t *testing.T) {
+	p := ModelPrice{Input: 2, Output: 6, CacheRead: 0.5,
+		LongThreshold: 200_000, InputLong: 4, OutputLong: 12, CacheReadLong: 1}
+	// Below threshold: standard rates. 100K in, 10K out, 50K read:
+	// 0.1*2 + 0.01*6 + 0.05*0.5 = 0.285.
+	if got, want := p.Cost(100_000, 10_000, 50_000, 0), 0.285; !near(got, want) {
+		t.Errorf("short Cost = %v, want %v", got, want)
+	}
+	// At threshold (150K fresh + 50K cached = 200K): long rates whole-request.
+	// 0.15*4 + 0.01*12 + 0.05*1 = 0.77.
+	if got, want := p.Cost(150_000, 10_000, 50_000, 0), 0.77; !near(got, want) {
+		t.Errorf("long Cost = %v, want %v", got, want)
+	}
+	// Cache reads alone can cross it: 0 fresh + 200K cached bills long.
+	if got, want := p.Cost(0, 0, 200_000, 0), 0.2; !near(got, want) {
+		t.Errorf("cache-crossed Cost = %v, want %v", got, want)
+	}
+	// No long cache-read rate: the standard read price stands past threshold,
+	// while input/output still take the long rates.
+	q := ModelPrice{Input: 2, Output: 8, CacheRead: 0.2,
+		LongThreshold: 128_000, InputLong: 4, OutputLong: 16}
+	// 0.128*4 + 0.128*0.2 = 0.512 + 0.0256.
+	if got, want := q.Cost(128_000, 0, 128_000, 0), 0.5376; !near(got, want) {
+		t.Errorf("fallback-read Cost = %v, want %v", got, want)
+	}
+	// No tier at all (threshold 0): long fields never engage.
+	r := ModelPrice{Input: 2, Output: 6, LongThreshold: 0, InputLong: 99}
+	if got, want := r.Cost(10_000_000, 0, 0, 0), 20.0; !near(got, want) {
+		t.Errorf("tierless Cost = %v, want %v", got, want)
+	}
+}
+
 // ListPrice is the catalogue's price whatever serves the model — the yardstick
 // for a flat plan — and nothing for a model the catalogue does not price.
 func TestListPriceIgnoresTheProvider(t *testing.T) {

@@ -102,6 +102,31 @@ func TestRegistryResolveProviderForFallsThroughAnUnregisteredProvider(t *testing
 	}
 }
 
+// TestRegistryResolveProviderForFallsThroughAProviderThatDoesNotServeTheModel
+// pins the recorded-provider gate: a still-registered provider that no longer
+// lists the recorded model must not be returned blindly — resolution falls
+// through to the provider that does serve it. (The serving case stays pinned
+// by TestRegistryResolveProviderForHonoursTheExplicitProvider.)
+func TestRegistryResolveProviderForFallsThroughAProviderThatDoesNotServeTheModel(t *testing.T) {
+	r := NewRegistry()
+	r.Register(newFake("openai", "other-model"))
+	r.Register(newFakeActive("ogx", "glm-5.3-flash"))
+	got := r.ResolveProviderFor("glm-5.3-flash", "openai")
+	if got == nil || got.ID() != "ogx" {
+		t.Fatalf("ResolveProviderFor(model served only by ogx, recorded openai) = %v, want ogx", got)
+	}
+	// No serving provider anywhere: step 4's priority fallback takes over
+	// (openai), never a provider chosen for a model it cannot run.
+	got = r.ResolveProviderFor("unknown-model-xyz", "ogx")
+	if got == nil || got.ID() != "openai" {
+		t.Fatalf("ResolveProviderFor(unknown model, recorded ogx) = %v, want the openai priority fallback", got)
+	}
+	// Empty model still honours the recorded provider outright.
+	if got := r.ResolveProviderFor("", "ogx"); got == nil || got.ID() != "ogx" {
+		t.Fatalf("ResolveProviderFor(empty model, recorded ogx) = %v, want ogx", got)
+	}
+}
+
 // TestRegistryModelLookupAgreesAcrossCapabilityReaders pins that the three
 // capability readers return the SAME provider's values, so image support, the
 // context window and the output ceiling cannot disagree about which provider a

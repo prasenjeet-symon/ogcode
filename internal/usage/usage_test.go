@@ -263,6 +263,43 @@ func TestForSessionPricesEachStepAtItsModel(t *testing.T) {
 	}
 }
 
+// A long-context tier prices per request, not per bucket: one call past the
+// threshold bills at the long rates while a short call on the same model,
+// project and day bills at the standard ones. grok-4.7's catalogue tier:
+// $2/$6 in/out, $0.50 cached, doubling past a 200K prompt.
+func TestSummarizePricesLongContextPerRequest(t *testing.T) {
+	d := openDB(t)
+	now := time.Now().UnixMilli()
+	led := NewLedger(d, "/work/app")
+	// Short request: 100K in, 10K out, 50K cached — all under 200K prompt.
+	led.RecordStep("s1", "m-short", "xai", "grok-4.7", session.TokenCounts{Input: 100_000, Output: 10_000, CacheRead: 50_000}, now)
+	// Long request: 250K in, 10K out — prompt past the 200K threshold.
+	led.RecordStep("s2", "m-long", "xai", "grok-4.7", session.TokenCounts{Input: 250_000, Output: 10_000}, now)
+
+	sum, err := Summarize(d, provider.NewRegistry(), 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Models) != 1 {
+		t.Fatalf("models = %+v, want the one grok-4.7 bucket", sum.Models)
+	}
+	m := sum.Models[0]
+	if m.Billing != BillingMetered || m.CostUSD == nil {
+		t.Fatalf("model = %+v, want metered with a cost", m)
+	}
+	short := 0.285 // 0.1*2 + 0.01*6 + 0.05*0.5
+	long := 1.12   // 0.25*4 + 0.01*12
+	if want := short + long; !near(*m.CostUSD, want) {
+		t.Errorf("cost = %v, want %v (short %v + long %v, per-request tiers)", *m.CostUSD, want, short, long)
+	}
+	if !near(sum.Totals.CostUSD, short+long) {
+		t.Errorf("totals cost = %v, want %v", sum.Totals.CostUSD, short+long)
+	}
+	if len(sum.Projects) != 1 || !near(sum.Projects[0].CostUSD, short+long) {
+		t.Errorf("projects = %+v, want the per-request total", sum.Projects)
+	}
+}
+
 // A project summary holds that project's rows and its task worktrees' and
 // nothing from a neighbour whose path merely starts the same; the all-projects
 // summary folds each worktree into the project it belongs to.

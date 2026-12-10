@@ -295,11 +295,17 @@ func checkUpstreamEntry(m CatalogModel) string {
 	if m.MaxOutputTokens < 0 {
 		return fmt.Sprintf("negative max output tokens %d", m.MaxOutputTokens)
 	}
+	if m.LongContextThreshold < 0 {
+		return fmt.Sprintf("negative long-context threshold %d", m.LongContextThreshold)
+	}
 	for name, price := range map[string]float64{
-		"output":      m.OutputPricePerM,
-		"input":       m.InputPricePerM,
-		"cache read":  m.CacheReadPricePerM,
-		"cache write": m.CacheWritePricePerM,
+		"output":          m.OutputPricePerM,
+		"input":           m.InputPricePerM,
+		"cache read":      m.CacheReadPricePerM,
+		"cache write":     m.CacheWritePricePerM,
+		"long input":      m.InputPricePerMLong,
+		"long output":     m.OutputPricePerMLong,
+		"long cache read": m.CacheReadPricePerMLong,
 	} {
 		if price < 0 {
 			return fmt.Sprintf("negative %s price", name)
@@ -322,8 +328,8 @@ var (
 // collection (extras being the lookup-only pool every other collection lands
 // in).
 type mergedCatalog struct {
-	anthropic, openai, google, open, legacy []CatalogModel
-	extras                                  []CatalogModel
+	anthropic, openai, google, open, legacy, xai []CatalogModel
+	extras                                       []CatalogModel
 }
 
 func cloneCatalogList(list []CatalogModel) []CatalogModel {
@@ -373,7 +379,7 @@ func applyUpstream(parsed upstreamParsed) UpstreamSyncResult {
 	}
 
 	//
-	for li, list := range [][]CatalogModel{AnthropicModels, OpenAIModels, GoogleModels, OpenModels, LegacyModels} {
+	for li, list := range [][]CatalogModel{AnthropicModels, OpenAIModels, GoogleModels, OpenModels, LegacyModels, XGrokModels} {
 		for ri := range list {
 			claim(li, ri, list[ri])
 		}
@@ -386,6 +392,7 @@ func applyUpstream(parsed upstreamParsed) UpstreamSyncResult {
 		google:    cloneCatalogList(GoogleModels),
 		open:      cloneCatalogList(OpenModels),
 		legacy:    cloneCatalogList(LegacyModels),
+		xai:       cloneCatalogList(XGrokModels),
 	}
 
 	slot := func(r rowRef) *CatalogModel {
@@ -400,6 +407,8 @@ func applyUpstream(parsed upstreamParsed) UpstreamSyncResult {
 			return &merged.open[r.row]
 		case 4:
 			return &merged.legacy[r.row]
+		case 5:
+			return &merged.xai[r.row]
 		}
 		return nil
 	}
@@ -501,18 +510,21 @@ func catalogHasAliasKey(aliases []string, key string) bool {
 	return false
 }
 
-// catalogLists returns the five lists the global catalogue is built from:
-// the merged layer when one is installed, the compiled-in tables otherwise.
+// catalogLists returns the lists the global catalogue is built from: the
+// merged layer when one is installed, the compiled-in tables otherwise. The
+// xAI table rides along purely as lookup facts (no provider lists it on its
+// own — the xai slot renders it via xaiCatalog), so it sits last and never
+// shadows a first-party claim.
 func catalogLists() [][]CatalogModel {
 	upstreamMu.RLock()
 	defer upstreamMu.RUnlock()
 	if l := upstreamLists; l != nil {
 		return [][]CatalogModel{
-			l.anthropic, l.openai, l.google, l.open, l.legacy, l.extras,
+			l.anthropic, l.openai, l.google, l.open, l.legacy, l.extras, l.xai,
 		}
 	}
 	return [][]CatalogModel{
-		AnthropicModels, OpenAIModels, GoogleModels, OpenModels, LegacyModels,
+		AnthropicModels, OpenAIModels, GoogleModels, OpenModels, LegacyModels, XGrokModels,
 	}
 }
 

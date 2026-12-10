@@ -104,6 +104,30 @@ func NewOpenAIProvider() *OpenAIProvider {
 	return &OpenAIProvider{id: "openai", apiKey: apiKey, model: model, baseURL: baseURL, collection: collectionFromBaseURL(baseURL)}
 }
 
+// xAICollection is the picker grouping the xAI slot's models carry.
+const xAICollection = "xAI"
+
+// NewXAIProvider creates an OpenAIProvider for xAI's own API (api.x.ai/v1)
+// from the XAI_* env vars. The model defaults to the catalogue's flagship
+// (grok-4.7); XAI_MODEL overrides it, XAI_BASE_URL repoints the slot (a
+// proxy, say) while the collection stays xAI's.
+func NewXAIProvider() *OpenAIProvider {
+	apiKey := os.Getenv("XAI_API_KEY")
+	model := os.Getenv("XAI_MODEL")
+	if model == "" {
+		model = "grok-4.7"
+	}
+	baseURL := os.Getenv("XAI_BASE_URL")
+	if baseURL == "" {
+		baseURL = "https://api.x.ai/v1"
+	}
+	coll := collectionFromBaseURL(baseURL)
+	if coll == "" {
+		coll = xAICollection
+	}
+	return &OpenAIProvider{id: XAIProviderID, apiKey: apiKey, model: model, baseURL: baseURL, collection: coll}
+}
+
 // NewOpenRouterProvider creates an OpenAI-compatible provider for OpenRouter.
 func NewOpenRouterProvider() *OpenAIProvider {
 	apiKey := os.Getenv("OPENROUTER_API_KEY")
@@ -338,14 +362,21 @@ type oaiModelEntry struct {
 	// prompt_image_token_price > 0 marks an image-input (vision) model;
 	// image_price > 0 marks a per-image generation model, never a chat
 	// model, so such rows are not offered.
-	PromptTextTokenPrice         any `json:"prompt_text_token_price,omitempty"`
-	CachedPromptTextTokenPrice   any `json:"cached_prompt_text_token_price,omitempty"`
-	PromptImageTokenPrice        any `json:"prompt_image_token_price,omitempty"`
-	CompletionTextTokenPrice     any `json:"completion_text_token_price,omitempty"`
-	ImagePrice                   any `json:"image_price,omitempty"`
-	LongContextThreshold         any `json:"long_context_threshold,omitempty"`
-	PromptTextTokenPriceLong     any `json:"prompt_text_token_price_long_context,omitempty"`
-	CompletionTextTokenPriceLong any `json:"completion_text_token_price_long_context,omitempty"`
+	PromptTextTokenPrice       any `json:"prompt_text_token_price,omitempty"`
+	CachedPromptTextTokenPrice any `json:"cached_prompt_text_token_price,omitempty"`
+	// CachedPromptTextTokenPriceLong is xAI's long-context cached-input rate
+	// (0 falls back to the standard cached rate, per the listing docs).
+	CachedPromptTextTokenPriceLong any `json:"cached_prompt_text_token_price_long_context,omitempty"`
+	// InputModalities is xAI's /v1/language-models input list (["text",
+	// "image"]). The /v1/models listing ogcode fetches does not carry it, but
+	// a mirror that does is believed over the name hint.
+	InputModalities              []string `json:"input_modalities,omitempty"`
+	PromptImageTokenPrice        any      `json:"prompt_image_token_price,omitempty"`
+	CompletionTextTokenPrice     any      `json:"completion_text_token_price,omitempty"`
+	ImagePrice                   any      `json:"image_price,omitempty"`
+	LongContextThreshold         any      `json:"long_context_threshold,omitempty"`
+	PromptTextTokenPriceLong     any      `json:"prompt_text_token_price_long_context,omitempty"`
+	CompletionTextTokenPriceLong any      `json:"completion_text_token_price_long_context,omitempty"`
 }
 
 // oaiModelReasoning is the reasoning object of an OpenRouter model listing.
@@ -646,8 +677,27 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		}
 		images := modelNameSuggestsVision(m.ID)
 		// xAI prices image input tokens only on models that read images
-		// (prompt_image_token_price > 0); a text-only model's is 0.
-		if xaiPricePerM(m.PromptImageTokenPrice) > 0 {
+		// (prompt_image_token_price > 0); a text-only model's is 0. On xAI's
+		// own endpoint that figure — or the catalogue's explicit text-only
+		// Grok rows — is authoritative, so the name hint ("grok-4" matches
+		// every Grok) never promotes a text-only model to vision there. Off
+		// xAI the hint stands, as it does for every other endpoint.
+		if isXAIEndpoint(p.baseURL) {
+			images = false
+			if cm, ok := LookupCatalogModel(m.ID); ok && isCataloguedTextOnlyGrok(cm) {
+				images = false
+			} else if xaiPricePerM(m.PromptImageTokenPrice) > 0 {
+				images = true
+			} else if cm, ok := LookupCatalogModel(m.ID); ok && cm.SupportsImages {
+				images = true
+			}
+			for _, mod := range m.InputModalities {
+				if strings.EqualFold(strings.TrimSpace(mod), "image") {
+					images = true
+					break
+				}
+			}
+		} else if xaiPricePerM(m.PromptImageTokenPrice) > 0 {
 			images = true
 		}
 		// The gateway's modalities name what the model reads; an image input
@@ -695,9 +745,11 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 				info.OutputPricePerM = ocPricePerM(oc.Text.Output.Price)
 			}
 		}
-		// xAI's own listing prices (cents per 100M tokens): the short-context
-		// rate is the quoted one; the long-context rate (prompt at or past
-		// long_context_threshold) is not modelled per request.
+		// xAI's own listing prices (cents per 100M tokens), short- and
+		// long-context alike: ModelPrice.Cost applies the long tier whole-
+		// request once the prompt reaches the threshold (xAI's docs: "Token
+		// count at or above which the long context prices apply"; a 0 long
+		// rate falls back to the standard rate for that side).
 		if isXAIEndpoint(p.baseURL) {
 			if v := xaiPricePerM(m.PromptTextTokenPrice); v > 0 {
 				info.InputPricePerM = v
@@ -707,6 +759,12 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			}
 			if v := xaiPricePerM(m.CachedPromptTextTokenPrice); v > 0 {
 				info.CacheReadPricePerM = v
+			}
+			if th := int(oaiContextFloat(m.LongContextThreshold)); th > 0 {
+				info.LongContextThreshold = th
+				info.InputPricePerMLong = xaiPricePerM(m.PromptTextTokenPriceLong)
+				info.OutputPricePerMLong = xaiPricePerM(m.CompletionTextTokenPriceLong)
+				info.CacheReadPricePerMLong = xaiPricePerM(m.CachedPromptTextTokenPriceLong)
 			}
 		}
 		if info.InputPricePerM == 0 && info.OutputPricePerM == 0 && m.Pricing != nil {
@@ -824,6 +882,8 @@ func (p *OpenAIProvider) Models() []ModelInfo {
 // worse than an empty list.
 func (p *OpenAIProvider) staticFallback() []ModelInfo {
 	switch p.id {
+	case XAIProviderID:
+		return xaiCatalog()
 	case "openrouter":
 		return openRouterStaticCatalog
 	case "ollama":
@@ -850,6 +910,38 @@ func (p *OpenAIProvider) staticFallback() []ModelInfo {
 		}}
 	}
 	return nil
+}
+
+// xaiCatalog renders the compiled-in Grok list for the xAI slot (and for a
+// vendor tab pointed at api.x.ai, whose id is the same): every XGrokModels
+// row, with the slot's own provider id and collection. Rows carry their
+// catalogue prices, windows, long tiers and effort ladders, so the picker is
+// useful — and prices are quotable — before the first fetch lands. The fetch
+// replaces this wholesale whenever the endpoint answers.
+func xaiCatalog() []ModelInfo {
+	list := make([]ModelInfo, 0, len(XGrokModels))
+	for _, m := range XGrokModels {
+		list = append(list, ModelInfo{
+			ID:                     m.ID,
+			Name:                   m.Name,
+			ProviderID:             XAIProviderID,
+			ActiveByDefault:        m.ActiveByDefault,
+			InputPricePerM:         m.InputPricePerM,
+			OutputPricePerM:        m.OutputPricePerM,
+			CacheReadPricePerM:     m.CacheReadPricePerM,
+			CacheWritePricePerM:    m.CacheWritePricePerM,
+			SupportsImages:         m.SupportsImages,
+			ContextWindow:          m.ContextWindow,
+			MaxOutputTokens:        m.MaxOutputTokens,
+			LongContextThreshold:   m.LongContextThreshold,
+			InputPricePerMLong:     m.InputPricePerMLong,
+			OutputPricePerMLong:    m.OutputPricePerMLong,
+			CacheReadPricePerMLong: m.CacheReadPricePerMLong,
+			Efforts:                m.Efforts,
+			DefaultEffort:          m.DefaultEffort,
+		})
+	}
+	return list
 }
 
 // openAICatalog renders the compiled-in OpenAI model list, minus the models

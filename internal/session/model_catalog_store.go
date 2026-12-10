@@ -26,6 +26,12 @@ type CatalogModel struct {
 	// none.
 	CacheReadPricePerM  float64 `json:"cacheReadPricePerM"`
 	CacheWritePricePerM float64 `json:"cacheWritePricePerM"`
+	// Long-context tier rates (0 = not published) and the prompt size at or
+	// past which they apply. See provider.ModelPrice.
+	LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
+	InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
+	OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
+	CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
 	// Efforts and DefaultEffort are the reasoning levels the host reported for
 	// the model (empty when it reported none).
 	Efforts       []string `json:"efforts,omitempty"`
@@ -39,6 +45,8 @@ func GetModelCatalog(database *db.DB) ([]CatalogModel, error) {
 		        context_window, max_output_tokens, collection,
 		        input_price_per_m, output_price_per_m,
 		        cache_read_price_per_m, cache_write_price_per_m,
+		        long_context_threshold, input_price_per_m_long,
+		        output_price_per_m_long, cache_read_price_per_m_long,
 		        efforts, default_effort
 		 FROM model_catalog`,
 	)
@@ -56,7 +64,9 @@ func GetModelCatalog(database *db.DB) ([]CatalogModel, error) {
 			&m.ProviderID, &m.ID, &m.Name, &active, &images,
 			&m.ContextWindow, &m.MaxOutputTokens, &m.Collection,
 			&m.InputPricePerM, &m.OutputPricePerM,
-			&m.CacheReadPricePerM, &m.CacheWritePricePerM, &efforts, &m.DefaultEffort,
+			&m.CacheReadPricePerM, &m.CacheWritePricePerM,
+			&m.LongContextThreshold, &m.InputPricePerMLong,
+			&m.OutputPricePerMLong, &m.CacheReadPricePerMLong, &efforts, &m.DefaultEffort,
 		); err != nil {
 			return nil, err
 		}
@@ -99,12 +109,16 @@ func SetModelCatalog(database *db.DB, providerID string, models []CatalogModel) 
 			    context_window, max_output_tokens, collection,
 			    input_price_per_m, output_price_per_m,
 			    cache_read_price_per_m, cache_write_price_per_m,
+			    long_context_threshold, input_price_per_m_long,
+			    output_price_per_m_long, cache_read_price_per_m_long,
 			    efforts, default_effort, fetched_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			providerID, m.ID, m.Name, active, images,
 			m.ContextWindow, m.MaxOutputTokens, m.Collection,
 			m.InputPricePerM, m.OutputPricePerM,
 			m.CacheReadPricePerM, m.CacheWritePricePerM,
+			m.LongContextThreshold, m.InputPricePerMLong,
+			m.OutputPricePerMLong, m.CacheReadPricePerMLong,
 			strings.Join(m.Efforts, ","), m.DefaultEffort, now,
 		); err != nil {
 			return err

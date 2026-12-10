@@ -171,6 +171,7 @@ var envNames = map[string]struct{ Key, BaseURL string }{
 	"anthropic":    {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
 	"openai":       {"OPENAI_API_KEY", "OPENAI_BASE_URL"},
 	"openrouter":   {"OPENROUTER_API_KEY", ""},
+	"xai":          {"XAI_API_KEY", "XAI_BASE_URL"},
 	"ollama":       {"OLLAMA_API_KEY", "OLLAMA_BASE_URL"},
 	"opencode-go":  {"OPENCODE_GO_API_KEY", "OPENCODE_GO_GATEWAY_URL"},
 	"opencode-zen": {"OPENCODE_ZEN_API_KEY", "OPENCODE_ZEN_GATEWAY_URL"},
@@ -359,6 +360,7 @@ const projectFileTemplate = `{
     "anthropic": { "baseUrl": "", "apiKey": "" },
     "openai": { "baseUrl": "", "apiKey": "" },
     "openrouter": { "apiKey": "" },
+    "xai": { "baseUrl": "", "apiKey": "" },
     "ollama": { "baseUrl": "", "apiKey": "" }
   },
   "skills": {

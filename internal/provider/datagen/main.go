@@ -32,6 +32,7 @@ func main() {
 		{"google", provider.GoogleModels},
 		{"open", provider.OpenModels},
 		{"legacy", provider.LegacyModels},
+		{"xai", provider.XGrokModels},
 	}
 
 	models := make([]provider.CatalogModel, 0)

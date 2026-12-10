@@ -69,6 +69,15 @@ type CatalogModel struct {
 	CacheReadPricePerM  float64 `json:"cacheReadPricePerM"`
 	CacheWritePricePerM float64 `json:"cacheWritePricePerM"`
 	SupportsImages      bool    `json:"supportsImages,omitempty"` // whether the model accepts image input
+	// Long-context pricing tier (xAI): the rates that apply to a request whose
+	// prompt is at or past LongContextThreshold tokens. 0 = no long tier for
+	// that side; LongContextThreshold 0 = the model has no tier at all. See
+	// ModelPrice.Cost. Populated from xAI's /v1/models listing or the compiled
+	// xAI catalogue; every other vendor leaves these unset.
+	LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
+	InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
+	OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
+	CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
 	// ContextWindow is the most a request can hold, in tokens (0 = unknown →
 	// byte-size fallback). Where a vendor caps input below the total window —
 	// OpenAI's 1.05M models take at most 922K in, its 400K models 272K — the
@@ -381,6 +390,43 @@ var GoogleModels = []CatalogModel{
 // "unknown", not "free".
 func CatalogModelByID(id string) (CatalogModel, bool) {
 	return LookupCatalogModel(id)
+}
+
+// XGrokModels are the language models xAI serves on its own API (api.x.ai/v1).
+// Graded like the Gemini table above: no provider lists them on its own, so
+// they are catalogue facts whichever slot reaches them — the first-party xai
+// slot, a vendor tab, an ogcode.json custom provider, OpenRouter — and the
+// xai provider's compiled-in fallback renders them before the first fetch.
+//
+// Source: docs.grok.com model pages + openapi.json (LanguageModel), verified
+// 2026-12-10. Prices are USD per 1M tokens (the listing's cents-per-100M ticks
+// divided by 10,000); the Long rates apply at or past the 200K long-context
+// threshold (grok-420-* per the listing example: 128K). Every model here reads
+// images (prompt_image_token_price > 0 / input_modalities [text, image])
+// EXCEPT the grok-420 text-only pair, which prices image input at 0 — the
+// catalogue records that, so a text-only Grok never claims vision wherever it
+// is served. Effort ladders are the model facts; on xAI's own endpoint the
+// listing's capabilities are authoritative and this table only fills the
+// pre-fetch gap (see xaiEffortPlan). MaxOutputTokens is unpublished, so it
+// stays 0 (unknown) rather than guessed.
+//
+// grok-4.3 is the only Grok that accepts reasoning_effort "none"; 4.5 stops at
+// high; 4.6/4.7 and the 4.20 reasoning/multi-agent ids take xhigh; the 4.20
+// non-reasoning id takes no effort at all. The "latest" spelling is an alias
+// of its snapshot id, so dated snapshots resolve through it.
+var XGrokModels = []CatalogModel{
+	{ID: "grok-4.7", Aliases: []string{"grok-4.7-latest"}, Name: "Grok 4.7", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 6, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 500_000, LongContextThreshold: 200_000, InputPricePerMLong: 4, OutputPricePerMLong: 12, CacheReadPricePerMLong: 1, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "grok-4.6", Aliases: []string{"grok-4.6-latest"}, Name: "Grok 4.6", InputPricePerM: 2, OutputPricePerM: 6, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 500_000, LongContextThreshold: 200_000, InputPricePerMLong: 4, OutputPricePerMLong: 12, CacheReadPricePerMLong: 1, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "grok-4.5", Aliases: []string{"grok-4.5-latest", "grok-build-latest"}, Name: "Grok 4.5", InputPricePerM: 2, OutputPricePerM: 6, CacheReadPricePerM: 0.3, SupportsImages: true, ContextWindow: 500_000, LongContextThreshold: 200_000, InputPricePerMLong: 4, OutputPricePerMLong: 12, CacheReadPricePerMLong: 0.6, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	// The flagship 4.20 reasoning model; "grok-4.20" itself is this id's alias.
+	{ID: "grok-4.20-0309-reasoning", Aliases: []string{"grok-4.20-reasoning", "grok-4.20", "grok-4.20-0309", "grok-4.20-reasoning-latest"}, Name: "Grok 4.20 Reasoning", InputPricePerM: 1.25, OutputPricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, LongContextThreshold: 200_000, InputPricePerMLong: 2.5, OutputPricePerMLong: 5, CacheReadPricePerMLong: 0.4, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "grok-4.20-multi-agent-0309", Aliases: []string{"grok-4.20-multi-agent", "grok-4.20-multi-agent-latest"}, Name: "Grok 4.20 Multi-Agent", InputPricePerM: 1.25, OutputPricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, LongContextThreshold: 200_000, InputPricePerMLong: 2.5, OutputPricePerMLong: 5, CacheReadPricePerMLong: 0.4, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	// Text-only (prompt_image_token_price 0, input_modalities [text]); the
+	// spelling without the dot ("grok-420-reasoning") normalises to this id.
+	{ID: "grok-420-reasoning", Name: "Grok 420 Reasoning", InputPricePerM: 2, OutputPricePerM: 8, CacheReadPricePerM: 0.2, SupportsImages: false, ContextWindow: 1_000_000, LongContextThreshold: 128_000, InputPricePerMLong: 4, OutputPricePerMLong: 16, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "grok-4.20-0309-non-reasoning", Aliases: []string{"grok-4.20-non-reasoning"}, Name: "Grok 4.20 Non-Reasoning", InputPricePerM: 1.25, OutputPricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, LongContextThreshold: 200_000, InputPricePerMLong: 2.5, OutputPricePerMLong: 5, CacheReadPricePerMLong: 0.4},
+	{ID: "grok-420-non-reasoning", Name: "Grok 420 Non-Reasoning", InputPricePerM: 2, OutputPricePerM: 8, CacheReadPricePerM: 0.2, SupportsImages: false, ContextWindow: 1_000_000, LongContextThreshold: 128_000, InputPricePerMLong: 4, OutputPricePerMLong: 16},
+	{ID: "grok-4.3", Aliases: []string{"grok-4.3-latest"}, Name: "Grok 4.3", InputPricePerM: 1.25, OutputPricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, LongContextThreshold: 200_000, InputPricePerMLong: 2.5, OutputPricePerMLong: 5, CacheReadPricePerMLong: 0.4, Efforts: noneToHighEfforts, DefaultEffort: EffortLow},
 }
 
 // OpenModels is the catalogue of major open-weight model families. No provider

@@ -46,6 +46,8 @@ func TestXAIEffortSpecs(t *testing.T) {
 		{"grok-4.3 dated snapshot", effortProvider("xai", "https://api.x.ai/v1"), "grok-4.3-0309", noneToHighEfforts, EffortLow},
 		{"the -latest alias resolves like its base", effortProvider("xai", "https://api.x.ai/v1"), "grok-4.7-latest", lowToXHighEfforts, EffortHigh},
 		{"the 4.20 reasoning id takes low..xhigh", effortProvider("xai", "https://api.x.ai/v1"), "grok-4.20-0309-reasoning", lowToXHighEfforts, EffortHigh},
+		{"the dotless grok-420 reasoning id takes low..xhigh", effortProvider("xai", "https://api.x.ai/v1"), "grok-420-reasoning", lowToXHighEfforts, EffortHigh},
+		{"the dotless grok-420 non-reasoning id takes nothing", effortProvider("xai", "https://api.x.ai/v1"), "grok-420-non-reasoning", nil, ""},
 		{"the 4.20 non-reasoning id takes nothing", effortProvider("xai", "https://api.x.ai/v1"), "grok-4.20-0309-non-reasoning", nil, ""},
 		{"an unknown grok id gets no guessed ladder", effortProvider("xai", "https://api.x.ai/v1"), "grok-9.9", nil, ""},
 		{"another vendor's model on xAI gets nothing", effortProvider("xai", "https://api.x.ai/v1"), "gpt-5.2", nil, ""},
@@ -132,10 +134,15 @@ func TestXAIReasoningEcho(t *testing.T) {
 }
 
 func TestXAIVendorSlotAndCustomProvider(t *testing.T) {
-	// The Settings vendor slot: id "xai" derived from the preset collection,
-	// pointed at api.x.ai — the collection must come back as xAI so the
-	// picker groups Grok models under their own vendor.
-	p, err := NewOpenAICompatibleProvider("xai", "xai-key", "https://api.x.ai/v1", "", "")
+	// The id "xai" is now the first-party slot (ProviderPriority reserves
+	// it), so a user-saved vendor tab under that id is refused by the
+	// compatible constructor — the slot owns it. The vendor *path* still
+	// works under any other id pointed at api.x.ai: the collection must
+	// come back as xAI so the picker groups Grok models under their vendor.
+	if _, err := NewOpenAICompatibleProvider("xai", "xai-key", "https://api.x.ai/v1", "", ""); err == nil {
+		t.Fatal("NewOpenAICompatibleProvider(xai) = nil error, want reserved-slot refusal")
+	}
+	p, err := NewOpenAICompatibleProvider("xai-work", "xai-key", "https://api.x.ai/v1", "", "")
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleProvider: %v", err)
 	}
@@ -148,6 +155,55 @@ func TestXAIVendorSlotAndCustomProvider(t *testing.T) {
 	}
 }
 
+// TestXAIFirstPartySlot pins the first-party xai slot: XAI_API_KEY env,
+// NewXAIProvider/NewProviderWithConfig wiring, the compiled-in XGrokModels
+// fallback before any fetch, and the text-only Grok rows reading text-only.
+func TestXAIFirstPartySlot(t *testing.T) {
+	t.Setenv("XAI_API_KEY", "xai-env-key")
+	p := NewXAIProvider()
+	if p.id != XAIProviderID || p.apiKey != "xai-env-key" || p.baseURL != "https://api.x.ai/v1" || p.collection != "xAI" {
+		t.Fatalf("NewXAIProvider = id %q key %q base %q collection %q", p.id, p.apiKey, p.baseURL, p.collection)
+	}
+	if got := p.effortHost(); got != hostXAI {
+		t.Errorf("effortHost() = %v, want hostXAI", got)
+	}
+	p2, err := NewProviderWithConfig(XAIProviderID, "saved-key", "")
+	if err != nil {
+		t.Fatalf("NewProviderWithConfig(xai): %v", err)
+	}
+	if op := p2.(*OpenAIProvider); op.apiKey != "saved-key" || op.baseURL != "https://api.x.ai/v1" {
+		t.Errorf("slot wiring = key %q base %q, want saved-key / api.x.ai default", op.apiKey, op.baseURL)
+	}
+	// Before any fetch the slot serves the compiled catalogue, flagship first.
+	models := p.Models()
+	if len(models) != len(XGrokModels) {
+		t.Fatalf("fallback = %d models, want %d (XGrokModels)", len(models), len(XGrokModels))
+	}
+	if models[0].ID != "grok-4.7" || !models[0].ActiveByDefault || models[0].ProviderID != XAIProviderID {
+		t.Errorf("fallback head = %+v, want active grok-4.7 on the xai slot", models[0])
+	}
+	byID := map[string]ModelInfo{}
+	for _, m := range models {
+		byID[m.ID] = m
+	}
+	if m := byID["grok-420-reasoning"]; m.SupportsImages {
+		t.Error("grok-420-reasoning is text-only (image price 0) but the fallback claims vision")
+	}
+	if m := byID["grok-4.7"]; !m.SupportsImages || m.LongContextThreshold != 200_000 || m.InputPricePerMLong != 4 {
+		t.Errorf("grok-4.7 fallback = %+v, want vision + 200K long tier at $4 in", m)
+	}
+	// The slot is reserved like every other first-party id.
+	found := false
+	for _, id := range ProviderPriority {
+		if id == XAIProviderID {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("xai missing from ProviderPriority (custom-provider reservations iterate it)")
+	}
+}
+
 // TestXAIFetchDynamicModels pins the listing translation against xAI's
 // documented /v1/models shape: capabilities.reasoning_effort ladders,
 // cents-per-100M prices, image-token price marking vision, and
@@ -156,8 +212,11 @@ func TestXAIFetchDynamicModels(t *testing.T) {
 	listing := `{"object":"list","data":[
 		{"id":"grok-4.7","aliases":["grok-4.7-latest"],"context_length":500000,"created":1776556800,"object":"model","owned_by":"xai",
 		 "prompt_text_token_price":20000,"cached_prompt_text_token_price":5000,"prompt_image_token_price":20000,"completion_text_token_price":60000,
-		 "prompt_text_token_price_long_context":40000,"completion_text_token_price_long_context":120000,"long_context_threshold":200000,
+		 "prompt_text_token_price_long_context":40000,"completion_text_token_price_long_context":120000,"cached_prompt_text_token_price_long_context":10000,"long_context_threshold":200000,
 		 "capabilities":{"reasoning_effort":["low","medium","high","xhigh"],"default_reasoning_effort":"high"}},
+		{"id":"grok-420-reasoning","context_length":1000000,"object":"model","owned_by":"xai",
+		 "prompt_text_token_price":20000,"cached_prompt_text_token_price":2000,"prompt_image_token_price":0,"completion_text_token_price":80000,
+		 "prompt_text_token_price_long_context":40000,"completion_text_token_price_long_context":160000,"cached_prompt_text_token_price_long_context":0,"long_context_threshold":128000},
 		{"id":"grok-4.20-0309-non-reasoning","context_length":1000000,"object":"model","owned_by":"xai",
 		 "prompt_text_token_price":12500,"cached_prompt_text_token_price":2000,"prompt_image_token_price":0,"completion_text_token_price":25000},
 		{"id":"grok-imagine-image","context_length":1024,"object":"model","owned_by":"xai",
@@ -234,5 +293,85 @@ func TestXAIFetchDynamicModels(t *testing.T) {
 	levels, def := xaiEfforts(entry.Capabilities)
 	if !slices.Equal(levels, lowToXHighEfforts) || def != EffortHigh {
 		t.Errorf("xaiEfforts = %v/%q, want low..xhigh/high sorted", levels, def)
+	}
+}
+
+// xaiHostTransport rewrites api.x.ai requests onto a loopback stub, so a test
+// can run fetchDynamicModels with the production base URL (the host gate the
+// vision and price rules key on) against a local server.
+type xaiHostTransport struct {
+	target string
+	next   http.RoundTripper
+}
+
+func (t xaiHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req2 := req.Clone(req.Context())
+	req2.URL.Scheme = "http"
+	req2.URL.Host = t.target
+	req2.Host = ""
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return next.RoundTrip(req2)
+}
+
+// TestXAIFetchTextOnlyAndLongContext pins the two listing translations that
+// only fire on api.x.ai itself: a text-only Grok (prompt_image_token_price 0)
+// must NOT gain vision from the grok-4 name hint, and the long-context tier
+// must land on the row so Cost() can apply it past the threshold.
+func TestXAIFetchTextOnlyAndLongContext(t *testing.T) {
+	listing := `{"object":"list","data":[
+		{"id":"grok-420-reasoning","context_length":1000000,"object":"model","owned_by":"xai",
+		 "prompt_text_token_price":20000,"cached_prompt_text_token_price":2000,"prompt_image_token_price":0,"completion_text_token_price":80000,
+		 "prompt_text_token_price_long_context":40000,"completion_text_token_price_long_context":160000,"cached_prompt_text_token_price_long_context":0,"long_context_threshold":128000},
+		{"id":"grok-4.7","context_length":500000,"object":"model","owned_by":"xai",
+		 "prompt_text_token_price":20000,"cached_prompt_text_token_price":5000,"prompt_image_token_price":20000,"completion_text_token_price":60000,
+		 "prompt_text_token_price_long_context":40000,"completion_text_token_price_long_context":120000,"cached_prompt_text_token_price_long_context":10000,"long_context_threshold":200000}
+	]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(listing))
+	}))
+	defer srv.Close()
+	target := strings.TrimPrefix(srv.URL, "http://")
+	old := http.DefaultTransport
+	http.DefaultTransport = xaiHostTransport{target: target, next: old}
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	p := &OpenAIProvider{id: "xai", apiKey: "xai-key", baseURL: "https://api.x.ai/v1", collection: "xAI"}
+	models := p.fetchDynamicModels(context.Background())
+	byID := map[string]ModelInfo{}
+	for _, m := range models {
+		byID[m.ID] = m
+	}
+	textOnly, ok := byID["grok-420-reasoning"]
+	if !ok {
+		t.Fatalf("grok-420-reasoning missing from fetched models: %v", models)
+	}
+	if textOnly.SupportsImages {
+		t.Error("grok-420-reasoning: prompt_image_token_price 0 must override the grok-4 name hint (text-only)")
+	}
+	if textOnly.LongContextThreshold != 128_000 || textOnly.InputPricePerMLong != 4 || textOnly.OutputPricePerMLong != 16 {
+		t.Errorf("grok-420-reasoning long tier = %d/%v/%v, want 128000/4/16", textOnly.LongContextThreshold, textOnly.InputPricePerMLong, textOnly.OutputPricePerMLong)
+	}
+	if textOnly.CacheReadPricePerMLong != 0 {
+		t.Errorf("grok-420-reasoning cache-read long = %v, want 0 (listing 0 = standard rate stands)", textOnly.CacheReadPricePerMLong)
+	}
+	vision, ok := byID["grok-4.7"]
+	if !ok {
+		t.Fatalf("grok-4.7 missing from fetched models: %v", models)
+	}
+	if !vision.SupportsImages {
+		t.Error("grok-4.7: prompt_image_token_price > 0 must mark vision")
+	}
+	if vision.LongContextThreshold != 200_000 || vision.InputPricePerMLong != 4 || vision.OutputPricePerMLong != 12 || vision.CacheReadPricePerMLong != 1 {
+		t.Errorf("grok-4.7 long tier = %d/%v/%v/%v, want 200000/4/12/1", vision.LongContextThreshold, vision.InputPricePerMLong, vision.OutputPricePerMLong, vision.CacheReadPricePerMLong)
+	}
+	// The registry read agrees: catalogue text-only Grok stays text-only on xai.
+	reg := NewRegistry()
+	reg.Register(p)
+	if reg.ModelSupportsImagesOn(XAIProviderID, "grok-420-reasoning") {
+		t.Error("ModelSupportsImagesOn(xai, grok-420-reasoning) = true, want false (text-only)")
 	}
 }

@@ -805,6 +805,13 @@ type ModelInfo struct {
 	CacheReadPricePerM  float64 `json:"cacheReadPricePerM,omitempty"`
 	CacheWritePricePerM float64 `json:"cacheWritePricePerM,omitempty"`
 	SupportsImages      bool    `json:"supportsImages"`
+	// Long-context tier (xAI): rates applying when a request's prompt reaches
+	// LongContextThreshold tokens. 0 = not published (the short-context rate
+	// stands); threshold 0 = no tier. See ModelPrice.Cost.
+	LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
+	InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
+	OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
+	CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
 	// ContextWindow is the model's total context length in tokens (0 = unknown).
 	// Used to size the compaction trigger; when 0 the loop falls back to a fixed
 	// byte-size heuristic.
@@ -1057,6 +1064,44 @@ func (r *Registry) ModelSupportsImages(modelID string) bool {
 	return ok && m.SupportsImages
 }
 
+// ModelSupportsImagesOn reports image support for modelID AS SERVED BY
+// providerID. It differs from ModelSupportsImages only for xAI: xAI's own
+// listing is authoritative there (prompt_image_token_price > 0 / the
+// catalogue's grok rows), so a text-only Grok served by xAI never reports
+// vision even though the id-based name hint matches "grok-4". A user
+// force-ON still wins, and a probed/listed false on xAI outranks the
+// catalogue's true for a variant the catalogue has not split out.
+func (r *Registry) ModelSupportsImagesOn(providerID, modelID string) bool {
+	if info, ok := r.userModelInfo(modelID); ok && info.SupportsImages {
+		return true
+	}
+	if p := r.Get(providerID); p != nil {
+		if op, ok := p.(*OpenAIProvider); ok && op.effortHost() == hostXAI {
+			if cm, ok := r.CatalogModel(modelID); ok && isCataloguedTextOnlyGrok(cm) {
+				return false
+			}
+			for _, m := range p.Models() {
+				if m.ID == modelID {
+					return m.SupportsImages
+				}
+			}
+		}
+	}
+	return r.ModelSupportsImages(modelID)
+}
+
+// isCataloguedTextOnlyGrok reports whether a catalogue row is a Grok recorded
+// text-only (SupportsImages false with a priced row). CatalogModel rows for
+// models the catalogue has never priced also carry false, so the grok prefix
+// is what makes the row a deliberate text-only record rather than silence.
+func isCataloguedTextOnlyGrok(cm CatalogModel) bool {
+	if cm.SupportsImages {
+		return false
+	}
+	norm := normalizeModelID(cm.ID)
+	return strings.HasPrefix(norm, "grok-") && (cm.InputPricePerM > 0 || cm.OutputPricePerM > 0)
+}
+
 // ContextWindow returns the most a request to the model can hold, in tokens,
 // or 0 when unknown. Three sources know it: the window the user configured for
 // the model (one they added by hand or a built-in/fetched row they edited), the
@@ -1251,10 +1296,14 @@ func (r *Registry) ResolveProvider(modelID string) Provider {
 //
 //  1. A custom-model registration for the id, which is an explicit user routing
 //     decision and therefore wins outright.
-//  2. The stored providerID, when a session, plan or task recorded one and it
-//     is still registered. A recorded provider is what a user chose for this
-//     work, so it beats any inference from the model id — and it is the fix for
-//     a model served by two providers, where the id alone is ambiguous.
+//  2. The stored providerID, when a session, plan or task recorded one, it
+//     is still registered, and it actually serves the model (or no model was
+//     recorded). A recorded provider is what a user chose for this work, so
+//     it beats any inference from the model id — and it is the fix for
+//     a model served by two providers, where the id alone is ambiguous. A
+//     registered provider that does not serve the recorded model (its provider
+//     was removed and re-added without it, or the model was switched) falls
+//     through to step 3 rather than running the model on the wrong provider.
 //  3. The model id itself, preferring a provider that marks it ActiveByDefault
 //     and otherwise the highest-priority provider that lists it (see
 //     lookupModel).
@@ -1273,9 +1322,11 @@ func (r *Registry) ResolveProviderFor(modelID, providerID string) Provider {
 			return p
 		}
 	}
-	// An explicitly recorded provider wins over any inference from the id.
+	// An explicitly recorded provider wins over any inference from the id —
+	// but only when it can actually serve the recorded model. A provider that
+	// no longer lists it must fall through to the model-id walk below.
 	if providerID != "" {
-		if p := r.Get(providerID); p != nil {
+		if p := r.Get(providerID); p != nil && (modelID == "" || r.ModelAvailable(modelID, providerID)) {
 			return p
 		}
 	}
@@ -1336,6 +1387,14 @@ func (r *Registry) ModelAvailable(modelID, providerID string) bool {
 // providerID must be "anthropic", "openai", "openrouter", "ollama",
 // "opencode-go", or "opencode-zen".
 // Env-var values are used as the base; apiKey and baseURL override them when non-empty.
+// XAIProviderID is the first-party slot for xAI's own API (api.x.ai/v1):
+// its key comes from XAI_API_KEY, its compiled-in catalogue is XGrokModels,
+// and its effort/vision/pricing rules are hostXAI's. A user who saved the
+// older vendor tab (id "xai" pointed at api.x.ai) keeps working: this slot
+// takes the id over only when no vendor/custom row already claims it — see
+// loadProviderMap.
+const XAIProviderID = "xai"
+
 func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error) {
 	switch providerID {
 	case "anthropic":
@@ -1363,6 +1422,19 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 			p.apiKey = apiKey
 		}
 		return p, nil
+	case XAIProviderID:
+		p := NewXAIProvider()
+		if apiKey != "" {
+			p.apiKey = apiKey
+		}
+		if baseURL != "" {
+			p.baseURL = baseURL
+			p.collection = collectionFromBaseURL(baseURL)
+			if p.collection == "" {
+				p.collection = xAICollection
+			}
+		}
+		return p, nil
 	case "ollama":
 		p := NewOllamaProvider()
 		if apiKey != "" {
@@ -1386,7 +1458,7 @@ func NewProviderWithConfig(providerID, apiKey, baseURL string) (Provider, error)
 		}
 		return p, nil
 	default:
-		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, ollama, opencode-go, or opencode-zen", providerID)
+		return nil, fmt.Errorf("unknown provider %q; must be anthropic, openai, openrouter, ollama, xai, opencode-go, or opencode-zen", providerID)
 	}
 }
 
@@ -1460,7 +1532,7 @@ func (r *Registry) RefreshCatalogs(ctx context.Context) map[string][]ModelInfo {
 // deliberate user choice. It ranks below ollama because a local daemon costs the
 // user nothing per token, while OGX draws on a metered plan.
 var ProviderPriority = []string{
-	"anthropic", "openai", "openrouter", "ollama", "opencode-go", "opencode-zen", "ogx",
+	"anthropic", "openai", "openrouter", "ollama", "xai", "opencode-go", "opencode-zen", "ogx",
 }
 
 // Default returns the highest-priority registered provider, or nil if the

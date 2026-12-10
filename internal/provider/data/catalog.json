@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-17T16:07:59.724106Z",
+  "generatedAt": "2026-12-10T10:19:42.894802Z",
   "models": [
     {
       "id": "claude-fable-5-2",
@@ -3257,6 +3257,229 @@
       "contextWindow": 272000,
       "maxOutputTokens": 0,
       "collection": "legacy"
+    },
+    {
+      "id": "grok-4.7",
+      "aliases": [
+        "grok-4.7-latest"
+      ],
+      "name": "Grok 4.7",
+      "activeByDefault": true,
+      "inputPricePerM": 2,
+      "outputPricePerM": 6,
+      "cacheReadPricePerM": 0.5,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 4,
+      "outputPricePerMLong": 12,
+      "cacheReadPricePerMLong": 1,
+      "contextWindow": 500000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.6",
+      "aliases": [
+        "grok-4.6-latest"
+      ],
+      "name": "Grok 4.6",
+      "activeByDefault": false,
+      "inputPricePerM": 2,
+      "outputPricePerM": 6,
+      "cacheReadPricePerM": 0.5,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 4,
+      "outputPricePerMLong": 12,
+      "cacheReadPricePerMLong": 1,
+      "contextWindow": 500000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.5",
+      "aliases": [
+        "grok-4.5-latest",
+        "grok-build-latest"
+      ],
+      "name": "Grok 4.5",
+      "activeByDefault": false,
+      "inputPricePerM": 2,
+      "outputPricePerM": 6,
+      "cacheReadPricePerM": 0.3,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 4,
+      "outputPricePerMLong": 12,
+      "cacheReadPricePerMLong": 0.6,
+      "contextWindow": 500000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.20-0309-reasoning",
+      "aliases": [
+        "grok-4.20-reasoning",
+        "grok-4.20",
+        "grok-4.20-0309",
+        "grok-4.20-reasoning-latest"
+      ],
+      "name": "Grok 4.20 Reasoning",
+      "activeByDefault": false,
+      "inputPricePerM": 1.25,
+      "outputPricePerM": 2.5,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 2.5,
+      "outputPricePerMLong": 5,
+      "cacheReadPricePerMLong": 0.4,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.20-multi-agent-0309",
+      "aliases": [
+        "grok-4.20-multi-agent",
+        "grok-4.20-multi-agent-latest"
+      ],
+      "name": "Grok 4.20 Multi-Agent",
+      "activeByDefault": false,
+      "inputPricePerM": 1.25,
+      "outputPricePerM": 2.5,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 2.5,
+      "outputPricePerMLong": 5,
+      "cacheReadPricePerMLong": 0.4,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-420-reasoning",
+      "name": "Grok 420 Reasoning",
+      "activeByDefault": false,
+      "inputPricePerM": 2,
+      "outputPricePerM": 8,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "longContextThreshold": 128000,
+      "inputPricePerMLong": 4,
+      "outputPricePerMLong": 16,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.20-0309-non-reasoning",
+      "aliases": [
+        "grok-4.20-non-reasoning"
+      ],
+      "name": "Grok 4.20 Non-Reasoning",
+      "activeByDefault": false,
+      "inputPricePerM": 1.25,
+      "outputPricePerM": 2.5,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 2.5,
+      "outputPricePerMLong": 5,
+      "cacheReadPricePerMLong": 0.4,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "collection": "xai"
+    },
+    {
+      "id": "grok-420-non-reasoning",
+      "name": "Grok 420 Non-Reasoning",
+      "activeByDefault": false,
+      "inputPricePerM": 2,
+      "outputPricePerM": 8,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "longContextThreshold": 128000,
+      "inputPricePerMLong": 4,
+      "outputPricePerMLong": 16,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "collection": "xai"
+    },
+    {
+      "id": "grok-4.3",
+      "aliases": [
+        "grok-4.3-latest"
+      ],
+      "name": "Grok 4.3",
+      "activeByDefault": false,
+      "inputPricePerM": 1.25,
+      "outputPricePerM": 2.5,
+      "cacheReadPricePerM": 0.2,
+      "cacheWritePricePerM": 0,
+      "supportsImages": true,
+      "longContextThreshold": 200000,
+      "inputPricePerMLong": 2.5,
+      "outputPricePerMLong": 5,
+      "cacheReadPricePerMLong": 0.4,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "low",
+      "collection": "xai"
     }
   ]
 }

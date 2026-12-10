@@ -13,18 +13,19 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
-var knownProviders = []string{"anthropic", "openai", "openrouter", "ollama", "opencode-go", "opencode-zen"}
+var knownProviders = []string{"anthropic", "openai", "openrouter", "ollama", provider.XAIProviderID, "opencode-go", "opencode-zen"}
 
 // providerEnvVars maps each provider ID to the environment variables that
 // configure its key and base URL. These are checked at runtime so the UI
 // can show the correct "configured via env" state even when the DB is empty.
 var providerEnvVars = map[string]struct{ key, baseURL string }{
-	"anthropic":    {key: "ANTHROPIC_API_KEY", baseURL: "ANTHROPIC_BASE_URL"},
-	"openai":       {key: "OPENAI_API_KEY", baseURL: "OPENAI_BASE_URL"},
-	"openrouter":   {key: "OPENROUTER_API_KEY"},
-	"ollama":       {key: "OLLAMA_API_KEY", baseURL: "OLLAMA_BASE_URL"},
-	"opencode-go":  {key: "OPENCODE_GO_API_KEY", baseURL: "OPENCODE_GO_GATEWAY_URL"},
-	"opencode-zen": {key: "OPENCODE_ZEN_API_KEY", baseURL: "OPENCODE_ZEN_GATEWAY_URL"},
+	"anthropic":            {key: "ANTHROPIC_API_KEY", baseURL: "ANTHROPIC_BASE_URL"},
+	"openai":               {key: "OPENAI_API_KEY", baseURL: "OPENAI_BASE_URL"},
+	"openrouter":           {key: "OPENROUTER_API_KEY"},
+	provider.XAIProviderID: {key: "XAI_API_KEY", baseURL: "XAI_BASE_URL"},
+	"ollama":               {key: "OLLAMA_API_KEY", baseURL: "OLLAMA_BASE_URL"},
+	"opencode-go":          {key: "OPENCODE_GO_API_KEY", baseURL: "OPENCODE_GO_GATEWAY_URL"},
+	"opencode-zen":         {key: "OPENCODE_ZEN_API_KEY", baseURL: "OPENCODE_ZEN_GATEWAY_URL"},
 }
 
 // providerConfigResponse extends ProviderConfig with env-sourced status flags.

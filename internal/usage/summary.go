@@ -292,6 +292,25 @@ func (p *pricer) costs(providerID, modelID string, t Tokens) (cost, list float64
 	return cost, list
 }
 
+// costsFor prices one ledger row's tokens at that row's own prompt size, so a
+// long-context price tier applies per request rather than per bucket: a
+// 250K-prompt call and a 2K-prompt call are different bills even when they
+// share a model, a project and a day. The grouped rows Summarize already
+// prices here carry their summed tokens only for the project/day rollups;
+// each row's cost is its own.
+func (p *pricer) costsFor(providerID, modelID string, t Tokens) (cost, list float64) {
+	pr := p.lookup(providerID, modelID)
+	switch pr.billing {
+	case BillingMetered:
+		cost = pr.price.Cost(t.Input, t.Output, t.CacheRead, t.CacheWrite)
+	case BillingIncluded:
+		if pr.hasList {
+			list = pr.list.Cost(t.Input, t.Output, t.CacheRead, t.CacheWrite)
+		}
+	}
+	return cost, list
+}
+
 // sortModels puts the costliest first — billed cost, then list value — and
 // breaks ties by tokens, so the model doing the most work leads either way.
 func sortModels(ms []ModelUsage) {
@@ -342,15 +361,17 @@ func Summarize(global *db.DB, reg *provider.Registry, from, to int64, project st
 	period := `time_created >= ? AND time_created < ?` + inProject
 	periodArgs := append([]any{from, upper}, projectArgs...)
 
-	// One row per model, project and day: enough to build all three views, and
-	// small however long the ledger grows.
+	// One row per ledger event: Summarize prices each request at its own
+	// prompt size (a long-context tier applies per request, not per bucket),
+	// so the by-model/project/day views are summed from per-request costs.
+	// The ledger is one row per agent step/utility call, so this stays
+	// proportional to calls in the period rather than to history overall.
 	rows, err := global.Query(`
 		SELECT provider, host, model, project,
 		       strftime('%Y-%m-%d', time_created / 1000, 'unixepoch', 'localtime') AS day,
-		       COUNT(*), SUM(input), SUM(output), SUM(reasoning), SUM(cache_read), SUM(cache_write)
+		       input, output, reasoning, cache_read, cache_write
 		FROM usage_event
-		WHERE `+period+`
-		GROUP BY provider, host, model, project, day`, periodArgs...)
+		WHERE `+period, periodArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("summarize ledger: %w", err)
 	}
@@ -360,11 +381,16 @@ func Summarize(global *db.DB, reg *provider.Registry, from, to int64, project st
 	models := map[modelKey]*ModelUsage{}
 	projects := map[string]*ProjectUsage{}
 	days := map[string]*Day{}
+	// bucketCost accumulates each by-model bucket's per-request cost beside
+	// its summed tokens: the bucket's CostUSD is the sum of what its calls
+	// actually billed, which pr.price() on summed tokens would misstate
+	// whenever a price tier turns on prompt size.
+	type bucketCost struct{ cost, list float64 }
+	bucketCosts := map[modelKey]*bucketCost{}
 	for rows.Next() {
 		var providerID, host, modelID, project, day string
-		var calls int
 		var tc session.TokenCounts
-		if err := rows.Scan(&providerID, &host, &modelID, &project, &day, &calls,
+		if err := rows.Scan(&providerID, &host, &modelID, &project, &day,
 			&tc.Input, &tc.Output, &tc.Reasoning, &tc.CacheRead, &tc.CacheWrite); err != nil {
 			return nil, err
 		}
@@ -376,11 +402,14 @@ func Summarize(global *db.DB, reg *provider.Registry, from, to int64, project st
 		if m == nil {
 			m = &ModelUsage{Provider: providerID, Host: key.host, Model: modelID}
 			models[key] = m
+			bucketCosts[key] = &bucketCost{}
 		}
-		m.Calls += calls
+		m.Calls++
 		m.Tokens.addTokens(t)
 
-		cost, list := pr.costs(providerID, modelID, t)
+		cost, list := pr.costsFor(providerID, modelID, t)
+		bucketCosts[key].cost += cost
+		bucketCosts[key].list += list
 		root := projectRoot(project)
 		p := projects[root]
 		if p == nil {
@@ -442,8 +471,20 @@ func Summarize(global *db.DB, reg *provider.Registry, from, to int64, project st
 		return nil, fmt.Errorf("count sessions: %w", err)
 	}
 
-	for _, m := range models {
+	for key, m := range models {
+		// Price the bucket's billing/name from its summed tokens, then set
+		// its cost to the per-request sum: with a prompt-size tier the two
+		// differ, and the per-request sum is what was billed.
 		pr.price(m)
+		bc := bucketCosts[key]
+		switch {
+		case m.Billing == BillingMetered:
+			c := bc.cost
+			m.CostUSD = &c
+		case m.Billing == BillingIncluded && bc != nil && bc.list > 0:
+			l := bc.list
+			m.ListUSD = &l
+		}
 		sum.Totals.addModel(*m)
 		sum.Models = append(sum.Models, *m)
 	}

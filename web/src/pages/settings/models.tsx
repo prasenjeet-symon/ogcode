@@ -918,7 +918,7 @@ function OGXSection(props: {
               <span
                 class="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[10px] font-semibold tracking-[0.02em]"
                 style={{
-                  background: 'color-mix(in srgb, var(--accent) 16%, transparent)',
+                  background: 'color-mix(in srgb, var(--accent-fg) 16%, transparent)',
                   color: 'var(--accent-ink)',
                 }}
               >
@@ -1819,7 +1819,7 @@ function ModelItem(props: {
         onClick={props.onToggle}
         class={`w-[15px] h-[15px] relative shrink-0 rounded-[3px] border flex items-center justify-center transition-colors after:content-[''] after:absolute after:-inset-2 pointer-coarse:after:-inset-x-2.5 pointer-coarse:after:-inset-y-3
           ${props.model.enabled
-            ? 'bg-[color:var(--accent)] border-[color:var(--accent)] text-[color:var(--on-primary)]'
+            ? 'bg-[color:var(--accent)] border-[color:var(--accent-edge)] text-[color:var(--on-primary)]'
             : 'bg-[color:var(--bg-elevated)] border-[color:var(--border-strong)] text-transparent hover:border-[color:var(--text-tertiary)]'
           }`}
       >
@@ -1874,10 +1874,15 @@ function ModelItem(props: {
 
       <span
         class={`shrink-0 max-sm:order-2 max-sm:ml-auto max-sm:w-auto w-[7rem] whitespace-nowrap text-micro font-mono tabular-nums text-right ${numColor()}`}
-        title={props.included && !hasPrice() ? 'Covered by your plan' : 'Input / output price per 1M tokens'}
+        title={props.model.longContextThreshold
+          ? `Input / output per 1M tokens; past ${fmtWindow(props.model.longContextThreshold)} prompt tokens: $${fmtPrice(props.model.inputPricePerMLong ?? 0)} / $${fmtPrice(props.model.outputPricePerMLong ?? 0)} (long-context tier)`
+          : (props.included && !hasPrice() ? 'Covered by your plan' : 'Input / output price per 1M tokens')}
       >
         <Show when={hasPrice()} fallback={<span class="text-[color:var(--text-muted)]">{props.included || '—'}</span>}>
           ${fmtPrice(props.model.inputPricePerM)} / ${fmtPrice(props.model.outputPricePerM)}
+          <Show when={props.model.longContextThreshold}>
+            <span class="text-[color:var(--text-tertiary)]"> ·long</span>
+          </Show>
         </Show>
       </span>
 
@@ -2030,7 +2035,7 @@ function MetaFields(props: {
           type="checkbox"
           checked={props.form.images}
           onChange={(e) => props.onChange({ images: e.currentTarget.checked })}
-          class="shrink-0 accent-[color:var(--accent)] cursor-pointer"
+          class="shrink-0 accent-[color:var(--accent-fg)] cursor-pointer"
         />
         Takes images
       </label>

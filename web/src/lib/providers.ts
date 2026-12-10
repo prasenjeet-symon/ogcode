@@ -21,6 +21,7 @@ export const PROVIDER_DEFS: ProviderDef[] = [
   { id: 'openai',     label: 'OpenAI',     dot: 'bg-emerald-400', bg: 'bg-emerald-500/10', ring: 'ring-emerald-400/20', hasBaseURL: true,  firstParty: true,  keyOptional: false },
   { id: 'openrouter', label: 'OpenRouter', dot: 'bg-violet-400',  bg: 'bg-violet-500/10',  ring: 'ring-violet-400/20', hasBaseURL: false, firstParty: false, keyOptional: false },
   { id: 'ollama',     label: 'Ollama',     dot: 'bg-sky-400',     bg: 'bg-sky-500/10',     ring: 'ring-sky-400/20',    hasBaseURL: true,  firstParty: false, keyOptional: true  },
+  { id: 'xai',        label: 'xAI (Grok)', dot: 'bg-zinc-300',    bg: 'bg-zinc-400/10',    ring: 'ring-zinc-400/20',   hasBaseURL: true,  firstParty: true,  keyOptional: false },
   { id: 'opencode-go',  label: 'OpenCode Go',  dot: 'bg-teal-400', bg: 'bg-teal-500/10',  ring: 'ring-teal-400/20',  hasBaseURL: false, firstParty: false, keyOptional: false },
   { id: 'opencode-zen', label: 'OpenCode Zen', dot: 'bg-cyan-400', bg: 'bg-cyan-500/10',  ring: 'ring-cyan-400/20',  hasBaseURL: false, firstParty: false, keyOptional: false },
 ];
@@ -89,6 +90,17 @@ export const PROVIDER_GUIDE: Record<string, ProviderGuide> = {
     keysURL: 'https://openrouter.ai/keys',
     keysLabel: 'openrouter.ai/keys',
     keyHint: 'sk-or-…',
+  },
+  xai: {
+    tagline: 'Grok models, direct from xAI.',
+    useWhen: 'You hold an xAI API key and want Grok (4.7, 4.20, …) billed per token from xAI itself, with its long-context pricing and per-model effort ladders.',
+    tradeoff: 'Pay-as-you-go per token; needs an xAI account with billing. A Base URL here repoints the slot (e.g. a proxy) — the vendor tab stays available for a second xAI-shaped endpoint.',
+    envKey: 'XAI_API_KEY',
+    envBaseURL: 'XAI_BASE_URL',
+    keysURL: 'https://console.x.ai/team/default/api-keys',
+    keysLabel: 'console.x.ai',
+    keyHint: 'xai-…',
+    defaultBaseURL: 'https://api.x.ai/v1',
   },
   ollama: {
     tagline: 'Models running on your own machine.',
@@ -202,7 +214,7 @@ export function collectionForBaseURL(baseURL: string): string {
 // ---------------------------------------------------------------------------
 
 // The ids the builtin slots own. A vendor id must never pass for one of these.
-const RESERVED_PROVIDER_IDS = ['anthropic', 'openai', 'openrouter', 'ollama', 'ogx', 'opencode-go', 'opencode-zen', 'opencode'];
+const RESERVED_PROVIDER_IDS = ['anthropic', 'openai', 'openrouter', 'ollama', 'xai', 'ogx', 'opencode-go', 'opencode-zen', 'opencode'];
 
 // Lowercase ascii, single dashes, nothing else. Capped, so a pathological
 // hostname cannot grow the tab strip forever.
@@ -223,7 +235,9 @@ export function isVendorSlotId(id: string): boolean {
 
 /** The vendor id a preset connects as: its collection name lowercased with
  *  spaces to dashes. Gemini → "gemini", Together AI → "together",
- *  Ollama Cloud → "ollama-cloud". */
+ *  Ollama Cloud → "ollama-cloud". The xAI preset resolves to the first-party
+ *  slot's id ("xai"), so its chip opens that tab instead of minting a second
+ *  vendor tab for the same endpoint. */
 export function vendorIdForPreset(preset: CompatiblePreset): string {
   return slugify(preset.collection);
 }
