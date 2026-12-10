@@ -55,7 +55,10 @@ func (rs Ruleset) Evaluate(toolName, path string) Action {
 // DefaultRuleset returns the default permission rules for the build agent. The
 // trailing catch-all Allow means only the explicitly-gated mutating tools
 // (bash, write, edit) prompt; every other tool (read, search, memory, etc.)
-// runs without interruption.
+// runs without interruption. That includes deep_search, web_search and
+// fetch_page: they intentionally Allow via the catch-all despite deep_search's
+// cost (a full search→rank→fetch→synthesise pipeline) — a documented decision
+// pinned by TestDefaultRulesetGatesMutatorsAllowsRest in permission_test.go.
 func DefaultRuleset() Ruleset {
 	return Ruleset{
 		{Permission: "read", Pattern: "*", Action: Allow},

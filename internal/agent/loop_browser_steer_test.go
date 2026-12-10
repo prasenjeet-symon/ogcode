@@ -67,8 +67,17 @@ func (p *steerRecordingProvider) StreamChat(_ context.Context, req provider.Stre
 }
 
 // runSteerTurn boots a one-call build turn against the recording provider and
-// returns the joined system prompt of the first request.
+// returns the joined system prompt of the first request. runSteerTurnForAgent
+// is the same rig for the note agent; the only other difference is the
+// pre-seeded toolset (the note agent never calls tools in these turns, so
+// runSteerTurn's minimal registry suffices for both — the wire narrowing a
+// note turn does NOT do is pinned by the gate test and the allowlist seam
+// in loop.go, not here).
 func runSteerTurn(t *testing.T, status func() (bool, int)) string {
+	return runSteerTurnForAgent(t, "build", status)
+}
+
+func runSteerTurnForAgent(t *testing.T, agentName string, status func() (bool, int)) string {
 	t.Helper()
 
 	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
@@ -106,12 +115,16 @@ func runSteerTurn(t *testing.T, status func() (bool, int)) string {
 		lr.BrowserStatus = status
 	}
 
+	sessType := agentName
+	if agentName == "note" {
+		sessType = "note"
+	}
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
 		Directory:   t.TempDir(),
 		Title:       "t",
 		Model:       "mock-model",
-		SessionType: "build",
+		SessionType: sessType,
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
@@ -128,7 +141,7 @@ func runSteerTurn(t *testing.T, status func() (bool, int)) string {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- lr.RunLoop(context.Background(), sess.ID, "build", 0, 0) }()
+	go func() { done <- lr.RunLoop(context.Background(), sess.ID, agentName, 0, 0) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -194,17 +207,39 @@ func TestRunLoop_BrowserSteerAbsentWithoutAStatusSource(t *testing.T) {
 	}
 }
 
+// TestRunLoop_NoteTurnGetsNoBrowserSteerOrTools pins the exclusion end to
+// end (2026-12-09, developer decision): even over a live bridge with a
+// granted tab, a note turn carries no takeover steer and no browser_* tool
+// on the wire — canControlBrowser is build-only, so browserOffered is
+// false and the whole seam (allowlist append, steer) never fires. The Wiki
+// is researched from the codebase and deep_search, never by driving Chrome.
+func TestRunLoop_NoteTurnGetsNoBrowserSteerOrTools(t *testing.T) {
+	got := runSteerTurnForAgent(t, "note", func() (bool, int) { return true, 1 })
+
+	if strings.Contains(got, "## Browser at hand") {
+		t.Errorf("note turn got a takeover steer although the browser seam is build-only:\n%s", got)
+	}
+	for _, id := range []string{"browser_navigate", "browser_snapshot", "browser_status"} {
+		if strings.Contains(got, `"name":"`+id+`"`) || strings.Contains(got, `"name": "`+id+`"`) {
+			t.Errorf("note turn prompt/wire advertises %q:\n%s", id, got)
+		}
+	}
+	if !strings.Contains(got, "deep_search") {
+		t.Errorf("note turn lost deep_search, its web-research path:\n%s", got)
+	}
+}
+
 // TestBrowserSteerPromptVariants pins the two steer wordings at the unit
 // level, so an edit that drops the deep_search fallback language from either
 // fails locally.
 func TestBrowserSteerPromptVariants(t *testing.T) {
 	// The browser.md pointer rides only when a file was discovered; with
 	// none, both wordings stay byte-identical to the pre-pointer steer.
-	plain := browserSteerPrompt(2)
+	plain := browserSteerPrompt("build", 2)
 	if strings.Contains(plain, "browser.md") {
 		t.Errorf("steer with no discovered browser.md still points at one: %s", plain)
 	}
-	withFile := browserSteerPrompt(2, []string{"/tmp/proj/browser.md"})
+	withFile := browserSteerPrompt("build", 2, []string{"/tmp/proj/browser.md"})
 	if !strings.Contains(withFile, "browser.md") || !strings.Contains(withFile, "/tmp/proj/browser.md") {
 		t.Errorf("steer lost the browser.md pointer: %s", withFile)
 	}
@@ -212,7 +247,7 @@ func TestBrowserSteerPromptVariants(t *testing.T) {
 		t.Errorf("steer lost the closest-wins / skill-section rule: %s", withFile)
 	}
 
-	granted := browserSteerPrompt(2)
+	granted := browserSteerPrompt("build", 2)
 	if !strings.Contains(granted, "2 tab(s)") {
 		t.Errorf("granted steer lost the count: %s", granted)
 	}
@@ -220,11 +255,16 @@ func TestBrowserSteerPromptVariants(t *testing.T) {
 		t.Errorf("granted steer lost the deep_search carve-out: %s", granted)
 	}
 
-	none := browserSteerPrompt(0)
+	none := browserSteerPrompt("build", 0)
 	if !strings.Contains(none, "newTab") {
 		t.Errorf("no-grant steer lost the newTab auto-grant: %s", none)
 	}
 	if strings.Contains(none, "tab(s) are granted") {
 		t.Errorf("no-grant steer still claims tabs are granted: %s", none)
 	}
+
+	// There is no note wording any more: canControlBrowser is build-only, so
+	// the NoteAgent never receives this steer (pinned end to end by
+	// TestRunLoop_NoteTurnGetsNoBrowserSteerOrTools). The build wording
+	// above is the only wording, in both grant states.
 }

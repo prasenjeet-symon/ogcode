@@ -81,6 +81,7 @@ func (m *compactionScriptProvider) StreamChat(ctx context.Context, req provider.
 }
 
 func TestRunLoop_CompactContextNarrowsTheNextRequest(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	reqs, toolLists := runCompactionScript(t)
 
 	if len(reqs) != 4 {
@@ -146,6 +147,7 @@ func TestRunLoop_CompactContextNarrowsTheNextRequest(t *testing.T) {
 }
 
 func TestRunLoop_RejectedSummaryLeavesContextIntact(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	// A summary the tool refuses must not move the watermark. Dropping history
 	// for a compaction that never happened would truncate the agent mid-turn
 	// while it believes nothing changed.
@@ -309,6 +311,7 @@ func toolResultText(msgs []provider.ModelMessage, callID string) string {
 }
 
 func TestRunLoop_WatermarkRequiresTheToolToHaveActuallyRun(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	// The summary here is perfectly valid, so the loop's own parse of the tool
 	// arguments succeeds. What fails is the execution: compact_context is offered
 	// but not registered, so executeTool errors and the call never runs.
@@ -333,6 +336,7 @@ func TestRunLoop_WatermarkRequiresTheToolToHaveActuallyRun(t *testing.T) {
 }
 
 func TestRunLoop_CompactContextGuidanceShipsWithTheTool(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	// The tool and its guidance must travel together. A tool offered with no
 	// explanation of when to use it, or guidance describing a tool the agent was
 	// never given, are both worse than shipping neither.
@@ -381,13 +385,19 @@ func TestRunLoop_CompactContextEnvWithholdsTheTool(t *testing.T) {
 	}
 }
 
-// The default — no OGCODE_COMPACT_CONTEXT in the environment — must keep
-// offering the tool. Only an explicit falsey value turns it off.
-func TestCompactContextEnabledDefaultsToOn(t *testing.T) {
-	for _, env := range []string{"", " ", "1", "true", "yes"} {
+// The default — no OGCODE_COMPACT_CONTEXT in the environment — is off. Only
+// an explicit truthy value turns the tool on.
+func TestCompactContextEnabledDefaultsToOff(t *testing.T) {
+	for _, env := range []string{"", " ", "garbage"} {
+		t.Setenv(compactContextEnv, env)
+		if compactContextEnabled() {
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should leave compaction off by default", env)
+		}
+	}
+	for _, env := range []string{"1", "true", "yes", "on"} {
 		t.Setenv(compactContextEnv, env)
 		if !compactContextEnabled() {
-			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should leave compaction on", env)
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should turn compaction on", env)
 		}
 	}
 	for _, env := range []string{"0", "false", "no", "off", "FALSE", " Off "} {
@@ -407,6 +417,7 @@ func TestCompactContextEnabledDefaultsToOn(t *testing.T) {
 // The array must also carry no MCP tool: those are registered and reachable in
 // principle, yet offered only once the matcher names one for a plan step.
 func TestRunLoop_ToolsetIsIdenticalAcrossStepsWhenRegistryIsUnchanged(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	_, toolLists := runCompactionScriptFull(t, e2eSummary, true, func(lr *LoopRunner) {
 		// Several glob-matched tools, so any per-step expansion would be visible.
 		for i := 0; i < 12; i++ {
@@ -448,6 +459,7 @@ func TestRunLoop_ToolsetIsIdenticalAcrossStepsWhenRegistryIsUnchanged(t *testing
 // the wire only through turnToolset.offer, when the matcher names them for a plan
 // step.
 func TestRunLoop_ToolsetPicksUpARegistryChangeMidTurn(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	const lateTool = "deep_search"
 
 	_, toolLists := runCompactionScriptFull(t, e2eSummary, true, func(lr *LoopRunner) {

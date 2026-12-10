@@ -463,6 +463,7 @@ func (bigGrepTool) Execute(ctx context.Context, args json.RawMessage, tctx tool.
 // every step, so a reminder that was not written into the stored tool output
 // would be silently dropped — invisible to every unit test above.
 func TestRunLoop_ReadPressureReminderReachesTheModel(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	reqs := runReadPressureScript(t, 8)
 	hits := countReminders(reqs[len(reqs)-1])
 	if hits == 0 {
@@ -510,6 +511,7 @@ func countMarker(msgs []provider.ModelMessage, marker string) int {
 // usage count the loop reports each step is actually folded into the tracker and
 // the cost reminder survives into the model-facing history.
 func TestRunLoop_CostReminderReachesTheModel(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	reqs := runResendCostScript(t, 12)
 	final := reqs[len(reqs)-1]
 	if got := countMarker(final, resendCostMarker); got == 0 {

@@ -143,7 +143,9 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model, p
 	tune := lr.tuning()
 	today := time.Now().Format("Monday, 2 January 2006")
 	searchQuery, fullQuery := splitSearchQuery(query)
-	slog.Info("deep search: start", "query", truncateText(searchQuery, 80), "model", model,
+	// The query text itself stays out of the logs (it can carry anything the
+	// calling agent chose to ask); its length is enough to debug a run.
+	slog.Debug("deep search: start", "queryLen", len(searchQuery), "model", model,
 		"fetchTopK", tune.fetchTopK, "pageChars", tune.pageChars)
 
 	// Stage 1 — search the query (without trailing LLM-only context) and collect unique results.
@@ -179,8 +181,20 @@ func (lr *LoopRunner) RunSearchSession(ctx context.Context, query, dir, model, p
 // resolveRunModel: prefer the model's provider, fall back to the registry
 // default and then the immutable startup default. When model is empty it adopts
 // the default provider's first model so the pipeline always has something to run.
+// A nil Registry (tests, partial wiring) skips the registry entirely: the
+// immutable startup default is the answer, with its first model when the
+// caller named none — DefaultUsable/ResolveProviderFor are not nil-safe.
 func (lr *LoopRunner) resolveSearchProvider(model, providerID string) (provider.Provider, string) {
 	model, providerID = lr.resolveBackgroundModel(model, providerID)
+	if lr.Registry == nil {
+		p := lr.DefaultProvider
+		if p != nil && model == "" {
+			if models := p.Models(); len(models) > 0 {
+				model = models[0].ID
+			}
+		}
+		return p, model
+	}
 	if model == "" {
 		dp := lr.Registry.DefaultUsable()
 		if dp == nil {
@@ -226,7 +240,7 @@ func splitSearchQuery(raw string) (searchQuery, fullQuery string) {
 func (lr *LoopRunner) searchGather(ctx context.Context, query string) []search.SearchResult {
 	items, err := lr.SearchBridge.Search(ctx, query, searchResultCount)
 	if err != nil {
-		slog.Warn("deep search: search failed", "query", query, "err", err)
+		slog.Warn("deep search: search failed", "queryLen", len(query), "err", err)
 		return nil
 	}
 
@@ -282,33 +296,39 @@ func neutralizeSourceFrame(s string) string {
 }
 
 // webText prepares a string that came off the network for interpolation: one
-// line where the caller needs one, no forgeable separators, and a cut that lands
-// on a rune boundary. limit <= 0 means no length cap.
+// line where the caller needs one, no forgeable separators, and a cut by rune
+// count. limit counts RUNES, not bytes — pageChars is a character budget, and
+// a byte cut would shrink a multi-byte page to half its intended size.
+// limit <= 0 means no length cap.
 func webText(s string, limit int, collapse bool) string {
 	if collapse {
 		s = oneLine(s)
 	}
 	s = neutralizeSourceFrame(s)
-	if limit > 0 && len(s) > limit {
+	if limit > 0 {
 		s = trimToRunes(s, limit)
 	}
 	return s
 }
 
-// trimToRunes returns the longest prefix of s that is at most n bytes and ends
-// on a rune boundary. The result goes straight into a JSON request body: a byte
-// slice through a multi-byte character leaves invalid UTF-8, which json.Marshal
-// does not reject — it substitutes U+FFFD — so the damage surfaces as mojibake
-// in the model's view of the text rather than as an error anywhere.
+// trimToRunes returns the longest prefix of s containing at most n runes. The
+// cut lands on the n-th rune's start index (range yields rune starts only), so
+// the prefix always ends on a rune boundary: a slice through a multi-byte
+// character would leave invalid UTF-8, which json.Marshal does not reject —
+// it substitutes U+FFFD — so the damage would surface as mojibake in the
+// model's view of the text rather than as an error anywhere.
 func trimToRunes(s string, n int) string {
-	if n >= len(s) {
-		return s
+	if n <= 0 {
+		return ""
 	}
-	// Walk back off any continuation bytes (0b10xxxxxx) the cut landed inside.
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i]
+		}
+		count++
 	}
-	return s[:n]
+	return s
 }
 
 // searchRankSystem is the selector's system prompt. rankBoundary tells it that
@@ -354,7 +374,7 @@ func (lr *LoopRunner) searchRank(ctx context.Context, p provider.Provider, model
 		// Title as well as snippet: a title carrying a newline could otherwise
 		// forge an extra numbered line in this very list.
 		fmt.Fprintf(&sb, "%d. %s — %s\n   %s\n", i+1,
-			webText(c.Title, 0, true), domainOf(c.URL), webText(c.Snippet, 160, true))
+			webText(c.Title, 200, true), domainOf(c.URL), webText(c.Snippet, 160, true))
 	}
 	system := searchRankSystem
 	user := fmt.Sprintf(`Research question:
@@ -401,7 +421,9 @@ Pick the %d best sources to read in full to answer the question. Prefer official
 
 // pickFromLine resolves one line of ranker output to a candidate. It prefers an
 // explicit URL (accepted only if it matches a candidate — rejecting hallucinated
-// URLs); otherwise it reads the line's first integer as a 1-based candidate index.
+// URLs); otherwise the line must be nothing but a pick (parsePickIndex's strict
+// shape), so reasoning prose like "Source 3 is the 2024 report" cannot be
+// misread as picking candidate 3.
 func pickFromLine(line string, candidates []search.SearchResult, byURL map[string]search.SearchResult) (search.SearchResult, bool) {
 	if u := extractFirstURL(line); u != "" {
 		if c, ok := byURL[urlKey(u)]; ok {
@@ -409,25 +431,70 @@ func pickFromLine(line string, candidates []search.SearchResult, byURL map[strin
 		}
 		return search.SearchResult{}, false
 	}
-	if n, ok := firstInt(line); ok && n >= 1 && n <= len(candidates) {
+	if n, ok := parsePickIndex(line); ok && n >= 1 && n <= len(candidates) {
 		return candidates[n-1], true
 	}
 	return search.SearchResult{}, false
 }
 
-// firstInt returns the first run of decimal digits in s as an int.
-func firstInt(s string) (int, bool) {
-	i := 0
-	for i < len(s) && (s[i] < '0' || s[i] > '9') {
-		i++
+// parsePickIndex parses a line that is only a 1-based candidate pick: an
+// optional list marker (-, * or •), then digits, then an optional ./)/:
+// suffix, then an optional single trailing ., or ; — spaces allowed between
+// the marker and the digits, nothing else. Prose that merely contains a
+// number is rejected.
+func parsePickIndex(line string) (int, bool) {
+	s := strings.TrimSpace(line)
+	switch {
+	case strings.HasPrefix(s, "•"):
+		s = strings.TrimSpace(s[len("•"):])
+	case len(s) > 0 && (s[0] == '-' || s[0] == '*'):
+		s = strings.TrimSpace(s[1:])
 	}
-	if i >= len(s) {
+	start := 0
+	for start < len(s) && s[start] >= '0' && s[start] <= '9' {
+		start++
+	}
+	if start == 0 {
 		return 0, false
 	}
+	digits, rest := s[:start], s[start:]
+	if len(rest) > 0 && (rest[0] == '.' || rest[0] == ')' || rest[0] == ':') {
+		rest = rest[1:]
+	}
+	rest = strings.TrimSpace(rest)
+	if len(rest) > 1 || (len(rest) == 1 && rest[0] != '.' && rest[0] != ',' && rest[0] != ';') {
+		return 0, false
+	}
+	return atoiCapped(digits)
+}
+
+// firstInt returns the first run of decimal digits in s as an int. It is kept
+// for its callers/tests; pickFromLine uses the stricter parsePickIndex.
+func firstInt(s string) (int, bool) {
+	start := 0
+	for start < len(s) && (s[start] < '0' || s[start] > '9') {
+		start++
+	}
+	if start >= len(s) {
+		return 0, false
+	}
+	end := start
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	return atoiCapped(s[start:end])
+}
+
+// atoiCapped parses a decimal digit run, reporting false as soon as the value
+// exceeds 1_000_000 so a hallucinated digit run can never overflow int and
+// wrap into a plausible-looking index.
+func atoiCapped(digits string) (int, bool) {
 	n := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		n = n*10 + int(s[i]-'0')
-		i++
+	for i := 0; i < len(digits); i++ {
+		n = n*10 + int(digits[i]-'0')
+		if n > 1_000_000 {
+			return 0, false
+		}
 	}
 	return n, true
 }
@@ -574,19 +641,19 @@ Write the final answer now as plain markdown.`, today, query, sb)
 // Every field it interpolates came off the network — body, title and snippet
 // alike — so each goes through webText: the separator shape is defused so a page
 // cannot invent a source, titles are collapsed to one line so they cannot open a
-// new frame, and the body is cut on a rune boundary rather than mid-character.
+// new frame, and the body is cut by rune count rather than mid-character.
 func buildSourceMaterial(picks []search.SearchResult, pages []search.PageContent, tune searchTuning) string {
 	var sb strings.Builder
 	if len(pages) > 0 {
 		for i, pg := range pages {
 			fmt.Fprintf(&sb, "\n--- Source %d: %s (%s) ---\n%s\n", i+1,
-				webText(pg.Title, 0, true), pg.URL, webText(pg.Text, tune.pageChars, false))
+				webText(pg.Title, 200, true), pg.URL, webText(pg.Text, tune.pageChars, false))
 		}
 		return sb.String()
 	}
 	for i, c := range topResults(picks, tune.fetchTopK) {
 		fmt.Fprintf(&sb, "\n--- Result %d: %s (%s) ---\n%s\n", i+1,
-			webText(c.Title, 0, true), c.URL, webText(c.Snippet, 0, true))
+			webText(c.Title, 200, true), c.URL, webText(c.Snippet, 1000, true))
 	}
 	return sb.String()
 }

@@ -99,6 +99,7 @@ func (m *budgetScriptProvider) StreamChat(ctx context.Context, req provider.Stre
 // enough turn, triggering an LLM-driven compaction of an already-tiny request:
 // the exact expense compact_context exists to avoid on these endpoints.
 func TestRunLoop_CompactContextClearsTheReportedInputCount(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
 	budgets, llmCompactions := runBudgetScript(t)
 
 	if len(budgets) != 4 {

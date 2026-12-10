@@ -3,10 +3,7 @@ package agent
 import (
 	"os/exec"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestMemoryMDPrompt_CanWrite(t *testing.T) {
@@ -295,7 +292,7 @@ func TestBuildSystemPrompt_NoCurrentDate(t *testing.T) {
 	// cache_control — must NOT contain the current date. It is injected as a
 	// separate system-reminder entry so the cached prefix stays byte-for-byte
 	// identical across turns.
-	prompt := buildSystemPromptEntries(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, "", -1, true, true)[0]
+	prompt := buildSystemPromptEntries(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, "", -1, true)[0]
 	if strings.Contains(prompt, "Current date:") {
 		t.Error("did not expect 'Current date:' in the base system prompt (it should be in a separate system-reminder entry)")
 	}
@@ -324,8 +321,8 @@ func TestBuildSystemPrompt_OSEnvStaticAcrossAgents(t *testing.T) {
 	// gets the same cacheable prefix lines, so the prompt stays cache-stable
 	// regardless of which agent runs.
 	detectedOSEnv = nil // force re-detection
-	buildPrompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 0, 0, true)
-	notePrompt := buildSystemPrompt(NoteAgent, "/tmp/test", false, memoryFiles{}, 0, 0, true)
+	buildPrompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 0, 0)
+	notePrompt := buildSystemPrompt(NoteAgent, "/tmp/test", false, memoryFiles{}, 0, 0)
 
 	for name, p := range map[string]string{"build": buildPrompt, "note": notePrompt} {
 		if !strings.Contains(p, "OS:") {
@@ -416,7 +413,7 @@ func TestViewportPrompt(t *testing.T) {
 }
 
 func TestParallelToolCallsPrompt(t *testing.T) {
-	prompt := parallelToolCallsPrompt(true, true)
+	prompt := parallelToolCallsPrompt(true)
 	if !strings.Contains(prompt, "Parallel tool calls") {
 		t.Error("expected 'Parallel tool calls' heading")
 	}
@@ -431,7 +428,7 @@ func TestParallelToolCallsPrompt(t *testing.T) {
 // before it has decided anything, and name the case where batching corrupts
 // work rather than merely wasting a round trip.
 func TestParallelToolCallsPrompt_PushesBatchingAsTheDefault(t *testing.T) {
-	prompt := parallelToolCallsPrompt(true, true)
+	prompt := parallelToolCallsPrompt(true)
 
 	for _, want := range []string{
 		"Batching is the default", // the framing, not a permission
@@ -451,7 +448,7 @@ func TestParallelToolCallsPrompt_PushesBatchingAsTheDefault(t *testing.T) {
 // and to stop when nothing is owed — the code-facing wording names the tools
 // that make each of those concrete.
 func TestParallelToolCallsPrompt_SpendsRoundTripsOnTheWork(t *testing.T) {
-	writer := parallelToolCallsPrompt(true, true)
+	writer := parallelToolCallsPrompt(true)
 	for _, want := range []string{
 		"Widen the call before you reach for another one",
 		"Spend round trips on the work",
@@ -465,22 +462,13 @@ func TestParallelToolCallsPrompt_SpendsRoundTripsOnTheWork(t *testing.T) {
 
 	// The read-only variant gets the same economy in its own terms, and must
 	// still not name a tool it cannot call.
-	readOnly := parallelToolCallsPrompt(false, true)
+	readOnly := parallelToolCallsPrompt(false)
 	for _, want := range []string{"Widen the call", "Spend round trips on the work"} {
 		if !strings.Contains(readOnly, want) {
 			t.Errorf("read-only prompt missing %q", want)
 		}
 	}
 
-	// The web variant cannot grep a package, so its economy has to come without
-	// the code-facing examples the SearchAgent loop does not offer it.
-	web := parallelToolCallsPrompt(false, false)
-	if !strings.Contains(web, "Widen the query before you reach for another one") {
-		t.Error("web variant lost the widen-the-query guidance")
-	}
-	if !strings.Contains(web, "Spend round trips on the work") {
-		t.Error("web variant lost the step-economy guidance")
-	}
 }
 
 // A post-grep fan-out across several files is the shape the files array exists
@@ -488,7 +476,7 @@ func TestParallelToolCallsPrompt_SpendsRoundTripsOnTheWork(t *testing.T) {
 // batches them into one block.
 func TestParallelToolCallsPrompt_NamesTheMultiFileRead(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
-		p := parallelToolCallsPrompt(canWrite, true)
+		p := parallelToolCallsPrompt(canWrite)
 		for _, want := range []string{"Reading several files", `files=[{"path"`} {
 			if !strings.Contains(p, want) {
 				t.Errorf("code-facing prompt (canWriteFiles=%v) missing %q", canWrite, want)
@@ -510,12 +498,10 @@ func TestParallelToolCallsPrompt_NamesTheMultiFileRead(t *testing.T) {
 // Array parameters are a native form in every tool call: a model that
 // stringifies an array turns it into text the runtime must guess about, and
 // weak models do it habitually. The prompt teaches the distinction with a
-// concrete wrong-vs-right example on the code-facing side — and the web
-// variant stays free of it, since its tools take no code-shaped arrays and
-// the reachability tests hold it to that.
+// concrete wrong-vs-right example on the code-facing side.
 func TestParallelToolCallsPrompt_TeachesNativeArrays(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
-		p := parallelToolCallsPrompt(canWrite, true)
+		p := parallelToolCallsPrompt(canWrite)
 		for _, want := range []string{"Array parameters are native arrays"} {
 			if !strings.Contains(p, want) {
 				t.Errorf("code-facing prompt (canWriteFiles=%v) missing %q", canWrite, want)
@@ -528,15 +514,9 @@ func TestParallelToolCallsPrompt_TeachesNativeArrays(t *testing.T) {
 			t.Errorf("code-facing prompt (canWriteFiles=%v) lost the wrong-form example", canWrite)
 		}
 	}
-	web := parallelToolCallsPrompt(false, false)
-	for _, unwanted := range []string{"Array parameters", `"files":`, "native array"} {
-		if strings.Contains(web, unwanted) {
-			t.Errorf("web prompt names %q, which its tools cannot use", unwanted)
-		}
-	}
 }
 func TestParallelToolCallsPrompt_SameFileEditGuidance(t *testing.T) {
-	prompt := parallelToolCallsPrompt(true, true)
+	prompt := parallelToolCallsPrompt(true)
 
 	for _, want := range []string{
 		"serializes mutations to the same path",       // the runtime contract the permission rests on
@@ -569,7 +549,7 @@ func TestParallelToolCallsPrompt_SameFileEditGuidance(t *testing.T) {
 // So the paragraph rides its own gate — on for bash holders and writers alike,
 // off for the agents with neither — and it never drags the edit half along.
 func TestParallelToolCallsPrompt_ShellBlockFollowsTheBashGate(t *testing.T) {
-	note := parallelToolCallsPrompt(false, true, true)
+	note := parallelToolCallsPrompt(false, true)
 	if !strings.Contains(note, "The shell is the one thing the runtime cannot order") {
 		t.Error("bash-holding read-only prompt lost the shell-ordering guidance")
 	}
@@ -578,10 +558,10 @@ func TestParallelToolCallsPrompt_ShellBlockFollowsTheBashGate(t *testing.T) {
 			t.Errorf("bash-holding read-only prompt names %q, which NoteAgent cannot use", unwanted)
 		}
 	}
-	if !strings.Contains(parallelToolCallsPrompt(true, true), "The shell is the one thing the runtime cannot order") {
+	if !strings.Contains(parallelToolCallsPrompt(true), "The shell is the one thing the runtime cannot order") {
 		t.Error("writer prompt lost the shell-ordering guidance")
 	}
-	if strings.Contains(parallelToolCallsPrompt(false, true), "The shell is the one thing") {
+	if strings.Contains(parallelToolCallsPrompt(false), "The shell is the one thing") {
 		t.Error("agent without bash got the shell-ordering guidance")
 	}
 }
@@ -592,7 +572,7 @@ func TestParallelToolCallsPrompt_ShellBlockFollowsTheBashGate(t *testing.T) {
 // code-facing agent actually holds — otherwise the guidance points at something
 // ForAgent never offers, which fails silently.
 func TestParallelToolCallsPrompt_ReadOnlyVariantOmitsEditAdvice(t *testing.T) {
-	readOnly := parallelToolCallsPrompt(false, true)
+	readOnly := parallelToolCallsPrompt(false)
 
 	for _, unwanted := range []string{"old_string", "check_syntax", "edits to the same file"} {
 		if strings.Contains(readOnly, unwanted) {
@@ -705,11 +685,17 @@ func TestNoteAgent_HasExpectedTools(t *testing.T) {
 	if NoteAgent.HasTool("edit") {
 		t.Error("NoteAgent should not have edit tool")
 	}
+	// Recall: project scope only (2026-12-09, developer decision). The note
+	// run is a one-loop delegation whose own session carries no earlier
+	// turns, so memory_recall would search an empty session; history still
+	// reaches the note through project_memory_recall, which searches every
+	// session. The loop only offers the id when registered (server,
+	// TurnMemory on), so a CLI note turn never sees it.
 	if NoteAgent.HasTool("memory_recall") {
-		t.Error("NoteAgent should not have memory_recall tool (single-iteration agent)")
+		t.Error("NoteAgent must not have memory_recall — session recall does not apply to a one-loop note")
 	}
-	if NoteAgent.HasTool("project_memory_recall") {
-		t.Error("NoteAgent should not have project_memory_recall tool (single-iteration agent)")
+	if !NoteAgent.HasTool("project_memory_recall") {
+		t.Error("NoteAgent should have project_memory_recall tool")
 	}
 	if !NoteAgent.HasTool("codebase_map") {
 		t.Error("NoteAgent should have codebase_map tool")
@@ -765,7 +751,7 @@ func TestCodingAgents_ReviewAndEndToEndVerification(t *testing.T) {
 // TestBuildAgent_SystemPrompt_ContainsPublicServing verifies writing agents are
 // told about the workspace public/ folder served over HTTP at /public.
 func TestBuildAgent_SystemPrompt_ContainsPublicServing(t *testing.T) {
-	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true, true)
+	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true)
 	if !strings.Contains(p, "Public file hosting") {
 		t.Error("BuildAgent prompt should include the public file hosting section")
 	}
@@ -785,7 +771,7 @@ func TestBuildAgent_SystemPrompt_ContainsPublicServing(t *testing.T) {
 // gated on writing ability: a read-only agent (no write/edit) must never be
 // told about a /public hosting capability it cannot use.
 func TestReadOnlyAgent_SystemPrompt_OmitsPublicServing(t *testing.T) {
-	p := staticSystemPrompt(NoteAgent, "/tmp/testproj", false, memoryFiles{}, "", true, true)
+	p := staticSystemPrompt(NoteAgent, "/tmp/testproj", false, memoryFiles{}, "", true)
 	if strings.Contains(p, "Public file hosting") {
 		t.Error("read-only agent must not be offered the public file hosting section")
 	}
@@ -795,7 +781,7 @@ func TestReadOnlyAgent_SystemPrompt_OmitsPublicServing(t *testing.T) {
 // Build session is told how to hand the user a URL for a service it started on
 // a loopback port.
 func TestBuildAgent_SystemPrompt_ContainsPreviewServing(t *testing.T) {
-	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true, true)
+	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true)
 	if !strings.Contains(p, "Live service preview") {
 		t.Error("BuildAgent prompt should include the live service preview section")
 	}
@@ -846,112 +832,40 @@ func TestPreviewServingPrompt_BrowserNoteOnlyForLocalhost(t *testing.T) {
 	}
 }
 
-// The project-notes section is withheld unless the notes feature is enabled for
-// the session, and it appears only in a project-scoped agent's prompt.
+// The project-notes section appears only in a project-scoped agent's prompt.
 func TestBuildSystemPrompt_NotesGate(t *testing.T) {
-	off := strings.Join(buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true, false), "\n\n")
-	if strings.Contains(off, "Project notes") {
-		t.Error("assembled prompt must omit project notes when the feature is disabled")
-	}
-	on := strings.Join(buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true, true), "\n\n")
+	on := strings.Join(buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true), "\n\n")
 	if !strings.Contains(on, "Project notes") {
-		t.Error("assembled prompt must carry project notes when the feature is enabled")
+		t.Error("assembled prompt must carry project notes")
 	}
 }
 
-// TestBuildSystemPrompt_NotesScope pins who carries the project-notes section
-// when the feature is on. It reaches every project-scoped agent except the
-// Subagent: the Subagent investigates from its delegated task alone and never
-// carried the section, so turning the flag on must not add it. Utility agents
-// (index, search, memory-recall) are not project-scoped and never see it either.
+// TestBuildSystemPrompt_NotesScope pins who carries the project-notes section.
+// It reaches every project-scoped agent except the Subagent: the Subagent
+// investigates from its delegated task alone and never carried the section.
+// Utility agents (index, search, memory-recall) are not project-scoped and
+// never see it either.
 func TestBuildSystemPrompt_NotesScope(t *testing.T) {
-	entries := func(a Agent, notes bool) string {
-		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true, notes), "\n\n")
+	entries := func(a Agent) string {
+		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
 	}
 
 	for _, a := range []Agent{BuildAgent, NoteAgent} {
-		on := entries(a, true)
-		if !strings.Contains(on, "Project notes") {
-			t.Errorf("%s should carry project notes when the feature is enabled", a.ID)
-		}
-		off := entries(a, false)
-		if strings.Contains(off, "Project notes") {
-			t.Errorf("%s should omit project notes when the feature is disabled", a.ID)
+		if got := entries(a); !strings.Contains(got, "Project notes") {
+			t.Errorf("%s should carry project notes", a.ID)
 		}
 	}
 
-	// The Subagent never had the section, so enabling the flag leaves it out.
-	if subOn := entries(SubagentAgent, true); strings.Contains(subOn, "Project notes") {
-		t.Error("Subagent must not gain project notes when the feature is enabled")
+	// The Subagent never had the section and must not gain it.
+	if sub := entries(SubagentAgent); strings.Contains(sub, "Project notes") {
+		t.Error("Subagent must not gain project notes")
 	}
 
-	// Utility agents are not project-scoped, so the flag is irrelevant to them.
-	for _, a := range []Agent{IndexAgent, SearchAgent, MemoryRecallAgent} {
-		if got := entries(a, true); strings.Contains(got, "Project notes") {
+	// Utility agents are not project-scoped, so they never see it.
+	for _, a := range []Agent{IndexAgent, MemoryRecallAgent} {
+		if got := entries(a); strings.Contains(got, "Project notes") {
 			t.Errorf("%s is not project-scoped and must not carry project notes", a.ID)
 		}
-	}
-}
-
-// TestBuildSystemPrompt_NotesFlagIsRaceFree flips the shared notes flag while
-// prompts are assembled on other goroutines, through runners copied the way a
-// sub-agent's runner is copied from its parent. The server's background
-// refresher writes the flag while turns read it, so it must stay an atomic
-// shared by pointer — this test fails under -race if either is ever downgraded.
-func TestBuildSystemPrompt_NotesFlagIsRaceFree(t *testing.T) {
-	lr := &LoopRunner{NotesEnabled: new(atomic.Bool)}
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				lr.NotesEnabled.Store(true)
-				lr.NotesEnabled.Store(false)
-			}
-		}
-	}()
-
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			child := *lr
-			for j := 0; j < 50; j++ {
-				_ = buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true, child.notesOn())
-			}
-		}()
-	}
-
-	// Let the flippers and assemblers overlap for a moment, then stop flipping
-	// and wait for every goroutine.
-	time.Sleep(20 * time.Millisecond)
-	close(stop)
-	wg.Wait()
-}
-
-// TestLoopRunner_ChildSharesNotesFlag pins that a runner copied for a sub-agent
-// or task reads its parent's live notes flag, not a snapshot taken at the copy,
-// and that a runner given no flag reads as off.
-func TestLoopRunner_ChildSharesNotesFlag(t *testing.T) {
-	parent := &LoopRunner{NotesEnabled: new(atomic.Bool)}
-	child := *parent
-
-	parent.NotesEnabled.Store(true)
-	if !child.notesOn() {
-		t.Error("child runner did not see the parent's flag turn on")
-	}
-	parent.NotesEnabled.Store(false)
-	if child.notesOn() {
-		t.Error("child runner did not see the parent's flag turn off")
-	}
-	if (&LoopRunner{}).notesOn() {
-		t.Error("a runner with no notes flag must read as off")
 	}
 }
 
@@ -964,14 +878,14 @@ func TestBuildSystemPrompt_FinalInstructionLast(t *testing.T) {
 	}
 	// Viewport dims are provided so a dynamic section is appended before the
 	// final instruction — proving it really is last.
-	p := buildSystemPrompt(NoteAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, true)
+	p := buildSystemPrompt(NoteAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080)
 	if !strings.HasSuffix(p, NoteAgent.FinalInstruction) {
 		t.Error("NoteAgent FinalInstruction should be the final content of the assembled prompt")
 	}
 	if BuildAgent.FinalInstruction != "" {
 		t.Error("BuildAgent should not define a FinalInstruction")
 	}
-	bp := buildSystemPrompt(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, true)
+	bp := buildSystemPrompt(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0)
 	if strings.HasSuffix(bp, "Reminder:") {
 		t.Error("BuildAgent prompt should not gain a stray final reminder")
 	}
@@ -1041,6 +955,12 @@ func TestNoteAgent_SystemPrompt_ContainsProjectIndex(t *testing.T) {
 	if !strings.Contains(NoteAgent.System, "codebase_map") {
 		t.Error("NoteAgent system prompt should reference codebase_map tool")
 	}
+	// The research step names HISTORY.md as the dated-evidence source: the
+	// note run gets the HISTORY pointer section via staticSystemPrompt, but
+	// its own process is what tells it the file answers "what was decided".
+	if !strings.Contains(NoteAgent.System, "HISTORY.md") || !strings.Contains(NoteAgent.System, "dated record") {
+		t.Error("NoteAgent research step should name HISTORY.md as the dated record")
+	}
 }
 
 func TestLatexInfoPrompt_WithLatex(t *testing.T) {
@@ -1094,14 +1014,14 @@ func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 
 	// BuildAgent has latex_to_pdf tool — should get LaTeX info injected
 	if _, err := exec.LookPath("pdflatex"); err == nil {
-		prompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, true)
+		prompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080)
 		if !strings.Contains(prompt, "LaTeX environment") {
 			t.Error("expected LaTeX environment section in BuildAgent prompt when pdflatex is available")
 		}
 	}
 
 	// NoteAgent does NOT have latex_to_pdf tool — should NOT get LaTeX info
-	prompt := buildSystemPrompt(NoteAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, true)
+	prompt := buildSystemPrompt(NoteAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080)
 	if strings.Contains(prompt, "LaTeX environment") {
 		t.Error("did NOT expect LaTeX environment section in NoteAgent prompt (no latex_to_pdf tool)")
 	}
@@ -1115,9 +1035,9 @@ func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 // entry [0] is the only block providers mark cacheable, and the browser resends
 // its window size with every prompt, so a resize must not change [0] by one byte.
 func TestBuildSystemPromptEntries_CacheablePrefixIsViewportInvariant(t *testing.T) {
-	desktop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, true)
-	laptop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1280, 720, "", -1, true, true)
-	none := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 0, 0, "", -1, true, true)
+	desktop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true)
+	laptop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1280, 720, "", -1, true)
+	none := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 0, 0, "", -1, true)
 
 	if desktop[0] != laptop[0] {
 		t.Error("resizing the window changed the cacheable prefix — the tools+system cache is invalidated on every resize")
@@ -1146,12 +1066,12 @@ func TestBuildSystemPromptEntries_CacheablePrefixIsViewportInvariant(t *testing.
 // that moving the viewport could have broken: an output-only agent's format
 // constraint must stay the last thing the model reads.
 func TestBuildSystemPromptEntries_FinalInstructionIsLastEntry(t *testing.T) {
-	entries := buildSystemPromptEntries(NoteAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, true)
+	entries := buildSystemPromptEntries(NoteAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true)
 	if got := entries[len(entries)-1]; got != NoteAgent.FinalInstruction {
 		t.Errorf("last entry = %q, want the agent's FinalInstruction", got)
 	}
 	// An agent without one must not gain an empty trailing entry.
-	for _, e := range buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, true) {
+	for _, e := range buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true) {
 		if strings.TrimSpace(e) == "" {
 			t.Error("assembled entries contain an empty block")
 		}
@@ -1261,7 +1181,7 @@ func TestMarkdownCapabilities_DoesNotPointAtAnAbsentViewport(t *testing.T) {
 	}
 
 	// End to end: a client that reports no viewport gets neither.
-	bare := strings.Join(buildSystemPromptEntries(BuildAgent, "/proj", false, memoryFiles{}, 0, 0, "", -1, true, true), "\n\n")
+	bare := strings.Join(buildSystemPromptEntries(BuildAgent, "/proj", false, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
 	if strings.Contains(bare, "viewport dimensions provided below") {
 		t.Error("assembled prompt references viewport dimensions that were never supplied")
 	}
@@ -1299,9 +1219,8 @@ func TestProjectIndexPrompt_ShellRuleMatchesWhetherTheAgentMayWrite(t *testing.T
 // After the slim, the MEMORY.md section no longer carries the recall-tool
 // comparison — that guidance lives in its own block, gated on the agent actually
 // holding the recall tools. So the MEMORY.md section must never name a recall
-// tool: the note agent is project-scoped (it receives the MEMORY.md
-// section) but holds neither tool, and naming one would send the model after a
-// call it will never be offered.
+// tool, even for an agent that holds one: the name belongs in the recall block,
+// not duplicated into the pointer section above it.
 func TestMemoryMDPrompt_DoesNotNameRecallTools(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
 		s := memoryMDPrompt(canWrite, "/tmp/proj", nil)
@@ -1312,35 +1231,26 @@ func TestMemoryMDPrompt_DoesNotNameRecallTools(t *testing.T) {
 		}
 	}
 
-	// End to end: Note is project-scoped and holds neither tool.
-	note := strings.Join(buildSystemPromptEntries(NoteAgent, "/proj", true, memoryFiles{}, 0, 0, "", -1, true, true), "\n\n")
-	if strings.Contains(note, "memory_recall") {
-		t.Error("assembled Note prompt names a recall tool it does not have")
+	// End to end: Note holds project_memory_recall only (2026-12-09), so its
+	// assembled prompt names that tool — in the recall block, gated on
+	// holding it, not in the MEMORY.md section above — and never names
+	// memory_recall, which it does not hold.
+	note := strings.Join(buildSystemPromptEntries(NoteAgent, "/proj", true, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
+	if !strings.Contains(note, "project_memory_recall") {
+		t.Error("assembled Note prompt should name project_memory_recall, which it holds")
+	}
+	if strings.Contains(note, "memory_recall for THIS conversation") {
+		t.Error("assembled Note prompt advertises session-scoped memory_recall, which it does not hold")
 	}
 }
 
 // The batching examples were written from file_map and glob, which every agent
-// exploring a codebase holds. SearchAgent explores the web — web_search,
-// fetch_page, read, grep — so those two bullets named calls it will never be
-// offered.
+// exploring a codebase holds.
 func TestParallelToolCallsPrompt_ExamplesMatchTheAgentsTools(t *testing.T) {
-	web := parallelToolCallsPrompt(false, false)
-	for _, unwanted := range []string{"file_map", "glob"} {
-		if strings.Contains(web, unwanted) {
-			t.Errorf("web-facing variant names %q, which SearchAgent does not have", unwanted)
-		}
-	}
-	for _, want := range []string{"web_search", "fetch_page", "Batching is the default"} {
-		if !strings.Contains(web, want) {
-			t.Errorf("web-facing variant missing %q", want)
-		}
-	}
-
-	// End to end, against the agent that actually takes this branch.
-	assembled := strings.Join(buildSystemPromptEntries(SearchAgent, "/proj", true, memoryFiles{}, 0, 0, "", -1, true, true), "\n\n")
-	for _, unwanted := range []string{"file_map", `"glob"`} {
-		if strings.Contains(assembled, unwanted) {
-			t.Errorf("assembled Search prompt names %q, which it cannot call", unwanted)
+	prompt := parallelToolCallsPrompt(false)
+	for _, want := range []string{"file_map", `"glob"`, "Batching is the default"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q", want)
 		}
 	}
 }
@@ -1478,7 +1388,7 @@ func TestProcessStepTwoPointsAtTheBatchingRules(t *testing.T) {
 	}
 
 	// The rules it points at must keep the shape those words promise.
-	rules := projectIndexPrompt("build", true, true) + parallelToolCallsPrompt(true, true)
+	rules := projectIndexPrompt("build", true, true) + parallelToolCallsPrompt(true)
 	for _, want := range []string{
 		`every "file_map" call, one per file you expect to touch`,
 		`files=[{"path"`,
@@ -1569,7 +1479,7 @@ func TestCompactContextPrompt_CarriesTheUserAnswersVerbatim(t *testing.T) {
 // The prompt must not send the agent to re-check files write and edit already
 // checked: that is a round trip per touched file that finds nothing new.
 func TestPromptDoesNotAskToRecheckEveryTouchedFile(t *testing.T) {
-	prompt := parallelToolCallsPrompt(true, true)
+	prompt := parallelToolCallsPrompt(true)
 	if strings.Contains(prompt, "on every file you touched") {
 		t.Error("prompt still asks for check_syntax on every touched file")
 	}
@@ -1603,8 +1513,108 @@ func TestMemoryPointersAreRoleAwareWhenTheFileIsMissing(t *testing.T) {
 // The change description has to be asked for in the prompt as well as the
 // schema: it is the only "why" a stale read shows the next agent, and an agent
 // left to its own judgement writes a paragraph where three lines would do.
+// The writable branch is the only place the write/edit rules reach the
+// agent: it must carry the whole convention — the .ogcode/plans/ path, the
+// session-keyed filename, the front-matter fields, the heading template and
+// the update-in-place rule — because this prose is the mechanism (there is
+// no save_plan tool; the agent writes with the ordinary tools).
+func TestPlanDocumentsPrompt_WritableTeachesTheConvention(t *testing.T) {
+	p := planDocumentsPrompt(true, "ses123")
+
+	for _, want := range []string{
+		"## Plan documents — save the plan, not just the reply",
+		".ogcode/plans/",
+		"ses123-<slug>.md",
+		"ses123-auth-redesign.md",
+		"title:",
+		"session:",
+		"status: active",
+		"created:",
+		"updated:",
+		"## Goal & context",
+		"## Approach",
+		"## Decisions & why",
+		"## Risks / open questions",
+		"## Next steps",
+		"update it in place",
+		"Never a second copy",
+		"status: superseded",
+		"naming the saved or updated plan path",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("writable plan-documents section missing %q", want)
+		}
+	}
+}
+
+// A read-only agent cannot create or edit a plan file, so it must not be
+// handed write instructions it cannot follow — the same role-awareness the
+// memory pointers keep. It still learns where plans live, so it can build
+// on an existing one.
+func TestPlanDocumentsPrompt_ReadOnlyForbidsWriting(t *testing.T) {
+	p := planDocumentsPrompt(false, "ses123")
+
+	if !strings.Contains(p, ".ogcode/plans/") {
+		t.Error("read-only branch must still name the plans folder")
+	}
+	if !strings.Contains(p, "Do not create or modify plan documents") {
+		t.Errorf("read-only branch must forbid writing:\n%s", p)
+	}
+	for _, banned := range []string{"update it in place", "Front-matter"} {
+		if strings.Contains(p, banned) {
+			t.Errorf("read-only branch carries write rule %q:\n%s", banned, p)
+		}
+	}
+}
+
+// The session key is what makes a plan traceable to its conversation. With
+// no key (a prompt built outside a session) the section degrades to the
+// placeholder form rather than naming a session the turn does not have.
+func TestPlanDocumentsPrompt_NoSessionKeyUsesPlaceholder(t *testing.T) {
+	p := planDocumentsPrompt(true, "")
+	if !strings.Contains(p, "<session-key>-<slug>.md") {
+		t.Errorf("no-key branch must name the placeholder form:\n%s", p)
+	}
+}
+
+// TestBuildSystemPrompt_PlanDocumentsScope pins who carries the plan-
+// documents section. It rides inside the project-scoped block, like the
+// memory pointers: Build and Note get it (Note read-only — it holds no
+// write tool), the other code-facing Subagent gets the read-only branch,
+// and utility agents that never see project context never see it.
+func TestBuildSystemPrompt_PlanDocumentsScope(t *testing.T) {
+	entries := func(a Agent) string {
+		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, discoverMemoryFiles("/tmp/proj", "ses_scope"), 0, 0, "", -1, true), "\n\n")
+	}
+
+	build := entries(BuildAgent)
+	if !strings.Contains(build, "## Plan documents") {
+		t.Error("Build must carry the plan-documents section")
+	}
+	if !strings.Contains(build, "ses_scope-<slug>.md") {
+		t.Error("Build's section must name files by the root session key")
+	}
+
+	for _, a := range []Agent{NoteAgent, SubagentAgent} {
+		p := entries(a)
+		if !strings.Contains(p, "## Plan documents") {
+			t.Errorf("%s should carry the read-only plan-documents section", a.ID)
+			continue
+		}
+		if strings.Contains(p, "update it in place") {
+			t.Errorf("%s holds no write tool but got write rules", a.ID)
+		}
+	}
+
+	for _, a := range []Agent{IndexAgent, MemoryRecallAgent} {
+		if p := entries(a); strings.Contains(p, "Plan documents") {
+			t.Errorf("%s is not project-scoped and must not carry plan documents", a.ID)
+		}
+	}
+}
+
 func TestParallelToolCallsPrompt_AsksForAShortChangeDescription(t *testing.T) {
-	writer := parallelToolCallsPrompt(true, true)
+	writer := parallelToolCallsPrompt(true)
 	for _, want := range []string{`"description"`, "three or four lines at most", "stale read"} {
 		if !strings.Contains(writer, want) {
 			t.Errorf("writer prompt missing %q", want)
@@ -1612,7 +1622,7 @@ func TestParallelToolCallsPrompt_AsksForAShortChangeDescription(t *testing.T) {
 	}
 	// Read-only agents have no write or edit, so they must not be told to send
 	// a field no tool they hold accepts.
-	if strings.Contains(parallelToolCallsPrompt(false, true), "three or four lines at most") {
+	if strings.Contains(parallelToolCallsPrompt(false), "three or four lines at most") {
 		t.Error("read-only prompt asks for a change description it cannot send")
 	}
 }

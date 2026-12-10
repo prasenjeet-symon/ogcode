@@ -1,5 +1,5 @@
-// Package agent: the lazy tools (the document tools and schedule) ride the wire
-// only once the intent matcher names them for a plan step. These tests pin the
+// Package agent: the lazy tools (the document tools, schedule and create_note)
+// ride the wire only once the intent matcher names them for a plan step. These tests pin the
 // three seams that make that work — the per-tool catalogue entry, the turn
 // toolset that withholds and then offers a named tool, and the end-to-end loop
 // where a real update_intent call puts exactly the named tools on the NEXT
@@ -23,11 +23,11 @@ import (
 )
 
 // TestTurnToolsetWithholdsLazyTools pins the wire side: on a matcher turn the
-// document and schedule ids are not offered at step one, each is offered mid-turn
+// document, schedule and create_note ids are not offered at step one, each is offered mid-turn
 // when the matcher names it, and an agent without the matcher keeps the whole
 // allowlist exactly as it always did.
 func TestTurnToolsetWithholdsLazyTools(t *testing.T) {
-	allow := append([]string{"grep", "update_intent", "schedule", "analyze_video"}, documentToolIDs()...)
+	allow := append([]string{"grep", "update_intent", "schedule", "analyze_video", "create_note"}, documentToolIDs()...)
 
 	matcher := newTurnToolset(allow, true)
 	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent" {
@@ -37,13 +37,14 @@ func TestTurnToolsetWithholdsLazyTools(t *testing.T) {
 	matcher.offer("pdf_index")
 	matcher.offer("schedule")
 	matcher.offer("analyze_video")
+	matcher.offer("create_note")
 	matcher.offer("pdf_index") // duplicate: no-op
 	matcher.offer("read")      // outside every offered family: refused
-	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent,analyze_video,pdf_index,schedule" {
+	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent,analyze_video,create_note,pdf_index,schedule" {
 		t.Errorf("offered lazy ids must land after the base, got %q", got)
 	}
-	if matcher.version != v0+3 {
-		t.Errorf("three distinct offers must bump the version three times, got %d", matcher.version)
+	if matcher.version != v0+4 {
+		t.Errorf("four distinct offers must bump the version four times, got %d", matcher.version)
 	}
 
 	// Only the agent that runs the matcher narrows the wire.
@@ -168,6 +169,7 @@ func TestLazyToolDescriptionsNameTheirArtifacts(t *testing.T) {
 		"latex_to_pdf":   {".tex", "LaTeX", "PDF"},
 		"query_sheet":    {".csv", ".tsv", ".xlsx", ".xlsm", "Excel", "SQL"},
 		"schedule":       {"reminder"},
+		"create_note":    {"wiki", "NoteAgent", "markdown note"},
 		"analyze_video":  {".mp4", "video", "screencast"},
 	}
 	if len(want) != len(lazyTools) {

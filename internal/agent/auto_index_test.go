@@ -148,7 +148,7 @@ func TestRunLoop_AutoIndexesAfterACompletedTurn(t *testing.T) {
 // own turns through this loop under the "index" agent, so indexing on those
 // would recurse into an index of the index, without bound.
 func TestRunLoop_AutoIndexSkipsNonBuildAgents(t *testing.T) {
-	for _, agentName := range []string{"index", "note", "search"} {
+	for _, agentName := range []string{"index", "note"} {
 		t.Run(agentName, func(t *testing.T) {
 			called := make(chan string, 4)
 			lr, sessionID, _ := autoIndexFixture(t, autoIndexCase{sessionType: agentName}, func(d, _, _ string) { called <- d })

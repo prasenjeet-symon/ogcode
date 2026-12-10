@@ -15,7 +15,7 @@ func TestScheduleIsOnlyTheBuildAgent(t *testing.T) {
 	if !build.canSchedule() {
 		t.Error("BuildAgent.canSchedule() = false; the gate must pass for the build agent")
 	}
-	for _, name := range []string{"subagent", "memory-recall", "note", "index", "search"} {
+	for _, name := range []string{"subagent", "memory-recall", "note", "index"} {
 		a := GetAgent(name)
 		if a.HasTool("schedule") {
 			t.Errorf("agent %q carries schedule, but neither reminder path reaches its session; the tool must not be offered to it", name)

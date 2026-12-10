@@ -78,12 +78,12 @@ func TestTurnContinuityReplayCost(t *testing.T) {
 
 	window := session.RecentTurnSummariesWindow // 2, the production default
 	var (
-		n                   int
-		aToks, bToks        []int
-		aBytes, bBytes      []int
-		aWins, bWins, ties  int
-		skippedNoFinal      int
-		sessionLines        []string
+		n                  int
+		aToks, bToks       []int
+		aBytes, bBytes     []int
+		aWins, bWins, ties int
+		skippedNoFinal     int
+		sessionLines       []string
 	)
 	const tailLimit = 2000
 	// Deterministic order: sort session ids.

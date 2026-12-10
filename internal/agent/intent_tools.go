@@ -113,6 +113,9 @@ var lazyTools = append(append([]lazyTool{}, documentTools...), lazyTool{
 }, lazyTool{
 	ID:          "analyze_video",
 	Description: "Read a screen recording or screencast — an .mp4, .mov, .m4v, .webm, .mkv or .avi file, a screen capture, demo, tutorial, walkthrough or slide-deck recording — and return a timestamped timeline of what happens on screen, the text it shows, or an answer about the footage. Use it when a step needs what a recording shows, or when the video itself is the thing being inspected, summarized or reviewed; writing code that handles a video format is not a match. It can also focus on one stretch of the recording — a dialog, menu or error that flashes by — by sampling that window more densely than the rest.",
+}, lazyTool{
+	ID:          "create_note",
+	Description: "Delegate a topic to the NoteAgent to write a durable wiki page about it — a markdown note in the project's Wiki (.ogcode/notes/) that future sessions and the user read as a lasting reference. Use it when a step says to write a wiki page, document how something works, or summarize or explain a topic in depth as a note; the NoteAgent researches and writes it asynchronously in the background and its contents are never handed back, so it does not fit a step that needs findings returned to the caller (an investigation) or a one-off web-researched answer.",
 })
 
 // documentToolIDs lists the document tools' ids in catalogue order, for tests
@@ -622,8 +625,9 @@ func resolveCapabilityMatches(catalogue []intentCandidate, names, browserTools [
 const browserTakeoverSkillName = "browser-takeover"
 
 // browserTakeoverOfferIDs reports the takeover tool ids the agent may put on
-// the wire: nil unless this is the interactive build agent whose registry
-// actually holds the family (the same gate the loop uses to attach the glob).
+// the wire: nil unless this is an agent that may control the browser (build
+// only — see canControlBrowser) whose registry actually holds the family
+// (the same gate the loop uses to attach the glob).
 func browserTakeoverOfferIDs(lr *LoopRunner, agent Agent) []string {
 	if !agent.canControlBrowser() || lr.Tools == nil || lr.Tools.Get("browser_status") == nil {
 		return nil
@@ -815,7 +819,7 @@ type turnToolset struct {
 // whose expansion would be upfront knowledge (the "mcp_*" glob, which ForAgent
 // would expand to every MCP tool the registry happens to hold, and the
 // "browser_*" glob, whose ops ride the wire only once the family is offered),
-// and every lazy tool (the document tools, schedule) — a turn that never
+// and every lazy tool (the document tools, schedule, create_note) — a turn that never
 // mentions a document or a reminder should not pay their definitions on every
 // request.
 // browser_status and the doc tools are concrete ids in the allowlist, so the

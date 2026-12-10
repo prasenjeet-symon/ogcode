@@ -25,6 +25,10 @@ type memoryFiles struct {
 	memoryMD  []string
 	browserMD []string
 	sessionMD string
+	// sessionKey is the ROOT session's key the sessionMD path was built
+	// from. planDocumentsPrompt names plan files by it, so it rides along
+	// with the path it produced rather than being re-derived.
+	sessionKey string
 }
 
 // discoverMemoryFiles resolves the three kinds of memory file for dir.
@@ -35,7 +39,8 @@ func discoverMemoryFiles(dir, sessionKey string) memoryFiles {
 		agentMD:   agentMDPaths(dir),
 		memoryMD:  memoryMDPaths(dir),
 		browserMD: browserMDPaths(dir),
-		sessionMD: memfile.SessionMemoryRelPath(dir, sessionKey),
+		sessionMD:  memfile.SessionMemoryRelPath(dir, sessionKey),
+		sessionKey: sessionKey,
 	}
 }
 

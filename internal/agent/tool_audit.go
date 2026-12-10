@@ -112,7 +112,7 @@ func toolAuditPath(workDir string) string {
 }
 
 // toolAuditEnabled reads the kill switch. On unless the env names a falsey
-// value, the same convention compactContextEnabled uses.
+// value. (Unlike compactContextEnabled, which is opt-in and off by default.)
 func toolAuditEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(toolAuditEnv))) {
 	case "0", "false", "no", "off":

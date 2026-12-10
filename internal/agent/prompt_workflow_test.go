@@ -104,7 +104,7 @@ func TestHardRulesStateAtomicEditsOnce(t *testing.T) {
 // the calls that can always run together, are pushed toward one block for
 // every code-facing agent.
 func TestParallelCallsPromptStatesTheSameFileOrder(t *testing.T) {
-	writer := parallelToolCallsPrompt(true, true)
+	writer := parallelToolCallsPrompt(true)
 	for _, want := range []string{
 		"Calls on the same file run in the order you write them",
 		"sees the edit",
@@ -127,7 +127,7 @@ func TestParallelCallsPromptStatesTheSameFileOrder(t *testing.T) {
 		}
 	}
 
-	readOnly := parallelToolCallsPrompt(false, true)
+	readOnly := parallelToolCallsPrompt(false)
 	if !strings.Contains(readOnly, "Reading several parts of one file") {
 		t.Error("read-only prompt lost the push to batch reads")
 	}
@@ -268,7 +268,7 @@ func TestProjectIndexPromptBridgesThePlanAndCarriesRevealedMaps(t *testing.T) {
 	}
 
 	// The parallel-batching bullet teaches the same wave to the writer's list.
-	if !strings.Contains(parallelToolCallsPrompt(true, true), "read wave may carry \"file_map\" calls") {
+	if !strings.Contains(parallelToolCallsPrompt(true), "read wave may carry \"file_map\" calls") {
 		t.Error("batching bullet does not allow file_map calls riding a read wave")
 	}
 }

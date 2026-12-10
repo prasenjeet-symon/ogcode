@@ -18,7 +18,7 @@ func TestBuildSystemPrompt_MemoryMDSectionIsAPointer(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "MEMORY.md"), "## SentinelMemoryHeading\n\nSENTINEL-MEMORY-BODY\n")
 	files := discoverMemoryFiles(dir, "ses_test")
 
-	prompt := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0, true)
+	prompt := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0)
 	for _, want := range []string{
 		"## MEMORY.md — Project Long-Term Memory",
 		"Check it again whenever a task touches something it may already cover",
@@ -37,7 +37,7 @@ func TestBuildSystemPrompt_MemoryMDSectionIsAPointer(t *testing.T) {
 }
 
 func TestBuildSystemPrompt_HistoryMDSectionIsAPointer(t *testing.T) {
-	prompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 0, 0, true)
+	prompt := buildSystemPrompt(BuildAgent, "/tmp/test", false, memoryFiles{}, 0, 0)
 	for _, want := range []string{
 		"## HISTORY.md — Project History",
 		"### Adding an entry",
@@ -50,7 +50,7 @@ func TestBuildSystemPrompt_HistoryMDSectionIsAPointer(t *testing.T) {
 }
 
 func TestBuildSystemPrompt_MemoryMDSectionNamesItsPurpose(t *testing.T) {
-	prompt := buildSystemPrompt(BuildAgent, "/tmp/test", true, memoryFiles{}, 0, 0, true)
+	prompt := buildSystemPrompt(BuildAgent, "/tmp/test", true, memoryFiles{}, 0, 0)
 	for _, want := range []string{
 		"## MEMORY.md — Project Long-Term Memory",
 		"Check it again whenever a task touches something it may already cover",
@@ -74,7 +74,7 @@ func TestBuildSystemPrompt_ChecksMemoryBeforeTheTask(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "MEMORY.md"), "SENTINEL-MEMORY-BODY\n")
 	files := discoverMemoryFiles(dir, "ses_task")
 
-	prompt := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0, true)
+	prompt := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0)
 
 	check := "## Before you start — check what is already written down"
 	at := strings.Index(prompt, check)
@@ -111,8 +111,8 @@ func TestBuildSystemPrompt_ChecksMemoryBeforeTheTask(t *testing.T) {
 // Utility agents have no project memory to check and no codebase_map to check
 // it with, so the section stays out of their prompt.
 func TestBuildSystemPrompt_UtilityAgentsSkipPreTaskCheck(t *testing.T) {
-	for _, a := range []Agent{IndexAgent, SearchAgent} {
-		p := staticSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, "", true, true)
+	for _, a := range []Agent{IndexAgent} {
+		p := staticSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, "", true)
 		if strings.Contains(p, "## Before you start") {
 			t.Errorf("%s prompt carries the project memory check", a.ID)
 		}
@@ -123,7 +123,7 @@ func TestBuildSystemPrompt_MemoryMDSectionRoleAware(t *testing.T) {
 	dir := "/tmp/test"
 
 	// BuildAgent has write and edit tools — it is told how to write the file.
-	buildPrompt := buildSystemPrompt(BuildAgent, dir, true, memoryFiles{}, 0, 0, true)
+	buildPrompt := buildSystemPrompt(BuildAgent, dir, true, memoryFiles{}, 0, 0)
 	if !strings.Contains(buildPrompt, "### How to maintain MEMORY.md") {
 		t.Error("expected 'How to maintain' heading for BuildAgent (has write tools)")
 	}
@@ -135,7 +135,7 @@ func TestBuildSystemPrompt_MemoryMDSectionRoleAware(t *testing.T) {
 	}
 
 	// NoteAgent has no write/edit tools — it gets the read-only variant.
-	notePrompt := buildSystemPrompt(NoteAgent, dir, true, memoryFiles{}, 0, 0, true)
+	notePrompt := buildSystemPrompt(NoteAgent, dir, true, memoryFiles{}, 0, 0)
 	if !strings.Contains(notePrompt, "### How to use MEMORY.md") {
 		t.Error("expected 'How to use' heading for NoteAgent (read-only)")
 	}
@@ -146,7 +146,7 @@ func TestBuildSystemPrompt_MemoryMDSectionRoleAware(t *testing.T) {
 
 // TestBuildSystemPrompt_UtilityAgentsSkipProjectContext verifies that the
 // codebase agents get project context (working dir, AGENTS.md/AGENT.md,
-// MEMORY.md) while the utility agents (Index, Search) omit it, and that the
+// MEMORY.md) while the utility agent (Index) omits it, and that the
 // agentic-memory block only appears for agents that actually have the
 // memory_recall tool. Neither instruction file is ever loaded: the prompt
 // carries the discovered path, not the body.
@@ -156,7 +156,7 @@ func TestBuildSystemPrompt_UtilityAgentsSkipProjectContext(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "MEMORY.md"), "SENTINEL-MEMORY-BODY\n")
 	files := discoverMemoryFiles(dir, "ses_test")
 
-	build := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0, true)
+	build := buildSystemPrompt(BuildAgent, dir, true, files, 0, 0)
 	for _, want := range []string{
 		"Working directory:",
 		"AGENTS.md / AGENT.md — Project Instructions",
@@ -177,8 +177,8 @@ func TestBuildSystemPrompt_UtilityAgentsSkipProjectContext(t *testing.T) {
 
 	// Utility agents omit project context — even with memory enabled — because
 	// they don't operate on the codebase and lack memory_recall.
-	for _, a := range []Agent{IndexAgent, SearchAgent} {
-		p := buildSystemPrompt(a, dir, true, files, 0, 0, true)
+	for _, a := range []Agent{IndexAgent} {
+		p := buildSystemPrompt(a, dir, true, files, 0, 0)
 		for _, s := range []string{
 			"Working directory:",
 			"AGENTS.md / AGENT.md — Project Instructions",
@@ -832,33 +832,48 @@ func TestEstimateRequestTokensReasoningParts(t *testing.T) {
 }
 
 // TestBuildSystemPrompt_ProjectMemoryScopeGuidance verifies that every agent
-// holding project_memory_recall is actually told when to prefer it over
-// memory_recall. The guidance is nested inside the memory_recall block, so an
-// agent granted project_memory_recall *without* memory_recall would silently
-// get the tool and no instructions on when to use it.
+// holding project_memory_recall is actually told it searches all sessions.
+// The guidance renders per held tool (staticSystemPrompt, loop.go): an agent
+// holding both tools gets the project sentence nested behind the session one
+// (build, subagent); an agent holding project_memory_recall WITHOUT
+// memory_recall — the NoteAgent, a one-loop delegation with no earlier turns
+// of its own — gets it standalone. The failure this pins is the silent one:
+// the tool on the wire with no instructions, which is what nesting the block
+// behind memory_recall used to produce.
 func TestBuildSystemPrompt_ProjectMemoryScopeGuidance(t *testing.T) {
-	all := []Agent{BuildAgent, NoteAgent, IndexAgent, SearchAgent, SubagentAgent}
-	withTool := []Agent{}
+	all := []Agent{BuildAgent, NoteAgent, IndexAgent, SubagentAgent}
+	// Derived, not hardcoded: the sets below change when a grant changes, and
+	// a stale hardcoded list would either fail on the grant or silently stop
+	// covering the agents that still lack the tool.
+	both := []Agent{}
+	projectOnly := []Agent{}
+	withoutTool := []Agent{}
 	for _, a := range all {
-		if a.HasTool("project_memory_recall") {
-			withTool = append(withTool, a)
+		switch {
+		case a.HasTool("memory_recall") && a.HasTool("project_memory_recall"):
+			both = append(both, a)
+		case a.HasTool("project_memory_recall"):
+			projectOnly = append(projectOnly, a)
+		case !a.HasTool("project_memory_recall"):
+			withoutTool = append(withoutTool, a)
 		}
 	}
-	withoutTool := []Agent{NoteAgent, IndexAgent, SearchAgent}
+	if len(projectOnly) == 0 {
+		t.Fatal("no agent holds project_memory_recall without memory_recall — the standalone branch has no coverage (note held only project recall since 2026-12-09)")
+	}
 
-	// Recall is the per-turn markdown route only. Every agent holding
-	// project_memory_recall must be told it searches all sessions and takes
-	// only the question, with no lingering scope parameter or graph /
-	// <prior_context> wording. The third arg to buildSystemPrompt is "memory
-	// active" for the run.
+	// Recall is the per-turn markdown route only. Every holder must be told
+	// it searches all sessions and takes only the question, with no lingering
+	// scope parameter or graph / <prior_context> wording. The third arg to
+	// buildSystemPrompt is "memory active" for the run.
 	const sentinel = "project_memory_recall for anything reaching beyond this session"
-	for _, a := range withTool {
-		if !a.HasTool("memory_recall") {
-			t.Errorf("%s has project_memory_recall but not memory_recall; the scope guidance is gated on the latter and would never render", a.ID)
-		}
-		p := buildSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, 0, 0, true)
+	for _, a := range both {
+		p := buildSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, 0, 0)
 		if !strings.Contains(p, sentinel) {
 			t.Errorf("%s prompt is missing the project scope guidance", a.ID)
+		}
+		if !strings.Contains(p, "memory_recall for THIS conversation") {
+			t.Errorf("%s holds memory_recall but its prompt never explains the session scope", a.ID)
 		}
 		if strings.Contains(p, `scope: "session"`) || strings.Contains(p, "Set scope") {
 			t.Errorf("%s prompt still mentions the removed scope parameter", a.ID)
@@ -867,14 +882,30 @@ func TestBuildSystemPrompt_ProjectMemoryScopeGuidance(t *testing.T) {
 			t.Errorf("%s prompt still references the removed graph/prior_context", a.ID)
 		}
 	}
+	// Project-only holders (note): the block renders standalone — project
+	// guidance present, session-scoped wording absent.
+	for _, a := range projectOnly {
+		p := buildSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, 0, 0)
+		if !strings.Contains(p, sentinel) {
+			t.Errorf("%s (project-only recall) prompt is missing the standalone project scope guidance", a.ID)
+		}
+		if !strings.Contains(p, "## Recall past work") {
+			t.Errorf("%s (project-only recall) prompt has no recall block at all", a.ID)
+		}
+		if strings.Contains(p, "memory_recall for THIS conversation") {
+			t.Errorf("%s does not hold memory_recall but its prompt advertises the session scope", a.ID)
+		}
+	}
 
 	// Memory inactive: no recall guidance at all, whatever tools the agent holds.
-	if strings.Contains(buildSystemPrompt(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, true), sentinel) {
-		t.Error("scope guidance leaked into the prompt with memory inactive")
+	for _, a := range append(append([]Agent{}, both...), projectOnly...) {
+		if strings.Contains(buildSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, 0, 0), sentinel) {
+			t.Errorf("%s: scope guidance leaked into the prompt with memory inactive", a.ID)
+		}
 	}
 	// Agents without the tool must not be told to use it.
 	for _, a := range withoutTool {
-		if strings.Contains(buildSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, 0, 0, true), sentinel) {
+		if strings.Contains(buildSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, 0, 0), sentinel) {
 			t.Errorf("%s lacks project_memory_recall but its prompt advertises it", a.ID)
 		}
 	}

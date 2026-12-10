@@ -39,7 +39,7 @@ func TestDumpFullSystemPrompt(t *testing.T) {
 		}
 		b.WriteString("# agent: " + a.ID + "\n\n")
 		entries := buildSystemPromptEntries(a, dir, true,
-			discoverMemoryFiles(dir, os.Getenv("OGCODE_DUMP_SESSION")), 1710, 989, "anthropic", 1703, true, true)
+			discoverMemoryFiles(dir, os.Getenv("OGCODE_DUMP_SESSION")), 1710, 989, "anthropic", 1703, true)
 		for j, e := range entries {
 			if j > 0 {
 				b.WriteString(fmt.Sprintf("\n\n<!-- system entry %d -->\n\n", j))

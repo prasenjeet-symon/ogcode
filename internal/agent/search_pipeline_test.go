@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/search"
@@ -116,11 +118,53 @@ func TestFirstInt(t *testing.T) {
 		{"pick 7 please", 7, true},
 		{"none", 0, false},
 		{"", 0, false},
+		// Overflow-safe: a huge digit run must not wrap into a small index.
+		{"99999999999999999999", 0, false},
+		{"pick 99999999999999999999 please", 0, false},
+		{"1000001", 0, false},
+		{"1000000", 1000000, true},
 	}
 	for _, c := range cases {
 		got, ok := firstInt(c.in)
 		if got != c.want || ok != c.ok {
 			t.Errorf("firstInt(%q) = (%d,%v), want (%d,%v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestParsePickIndex(t *testing.T) {
+	picks := []struct {
+		in   string
+		want int
+	}{
+		{"2", 2},
+		{"2.", 2},
+		{"- 3", 3},
+		{"4)", 4},
+		{"  1  ", 1},
+		{"* 2", 2},
+		{"3:", 3},
+		{"2;", 2},
+		{"2,", 2},
+		{"12.", 12},
+	}
+	for _, c := range picks {
+		if got, ok := parsePickIndex(c.in); !ok || got != c.want {
+			t.Errorf("parsePickIndex(%q) = (%d,%v), want (%d,true)", c.in, got, ok, c.want)
+		}
+	}
+	rejects := []string{
+		"Source 3 says the 2024 numbers",
+		"the 2024 report",
+		"just some words 5 things",
+		"",
+		"-",
+		"2 3",
+		"99999999999999999999",
+	}
+	for _, in := range rejects {
+		if got, ok := parsePickIndex(in); ok {
+			t.Errorf("parsePickIndex(%q) = (%d,true), want rejection", in, got)
 		}
 	}
 }
@@ -199,6 +243,22 @@ func TestPickFromLine(t *testing.T) {
 	// no signal
 	if _, ok := pickFromLine("just some words", candidates, byURL); ok {
 		t.Errorf("line with no number/url should be rejected")
+	}
+	// Strict pick shapes pick; prose carrying a number does not.
+	for line, want := range map[string]string{"2.": "B", "- 3": "C", "1)": "A"} {
+		if c, ok := pickFromLine(line, candidates, byURL); !ok || c.Title != want {
+			t.Errorf("pickFromLine(%q) = %+v ok=%v, want candidate %s", line, c, ok, want)
+		}
+	}
+	for _, line := range []string{
+		"Source 3 says the 2024 numbers...",
+		"the 2024 report",
+		"just some words 5 things",
+		"99999999999999999999",
+	} {
+		if _, ok := pickFromLine(line, candidates, byURL); ok {
+			t.Errorf("pickFromLine(%q) should be rejected (prose/huge number)", line)
+		}
 	}
 }
 
@@ -407,6 +467,65 @@ func TestSearchRank_MissingFinishKeepsTheReasoningSubstitution(t *testing.T) {
 	}
 	if len(picks) != 2 || picks[0].Title != "Two" || picks[1].Title != "One" {
 		t.Fatalf("picks = %+v, want [Two, One] parsed from the reasoning stream", picks)
+	}
+}
+
+// The webText limit counts RUNES, not bytes: pageChars is a character
+// budget, so a multi-byte page gets its full character count rather than
+// half of it, and the cut still lands on a rune boundary.
+func TestWebTextLimitCountsRunes(t *testing.T) {
+	got := webText(strings.Repeat("é", 100), 10, true)
+	if n := utf8.RuneCountInString(got); n != 10 {
+		t.Errorf("webText limit 10 over 100 é runes: got %d runes (%q), want 10", n, got)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("webText produced invalid UTF-8: %q", got)
+	}
+	if got := trimToRunes("hello", 100); got != "hello" {
+		t.Errorf("trimToRunes over-long limit = %q, want untouched", got)
+	}
+	if got := trimToRunes("hello", 0); got != "" {
+		t.Errorf("trimToRunes limit 0 = %q, want empty", got)
+	}
+}
+
+// Titles are capped at 200 runes and the snippet fallback at 1000, on both the
+// fetched-page and the snippet-only renderings, so a hostile title/snippet
+// cannot bloat either prompt unbounded.
+func TestBuildSourceMaterial_CapsTitlesAndSnippetFallback(t *testing.T) {
+	longTitle := strings.Repeat("t", 300)
+	got := buildSourceMaterial(nil, []search.PageContent{{
+		Title: longTitle, URL: "https://x.example", Text: "body",
+	}}, searchTuning{fetchTopK: 4, pageChars: 6000})
+	if strings.Contains(got, strings.Repeat("t", 201)) {
+		t.Errorf("page title was not capped at 200 runes")
+	}
+	got = buildSourceMaterial([]search.SearchResult{{
+		Title: longTitle, URL: "https://x.example", Snippet: strings.Repeat("s", 1500),
+	}}, nil, searchTuning{fetchTopK: 4, pageChars: 6000})
+	if strings.Contains(got, strings.Repeat("t", 201)) {
+		t.Errorf("fallback title was not capped at 200 runes")
+	}
+	if strings.Contains(got, strings.Repeat("s", 1001)) {
+		t.Errorf("fallback snippet was not capped at 1000 runes")
+	}
+}
+
+// A nil Registry (tests, partial wiring) must not panic: the immutable
+// startup default answers, adopting its first model when none was named.
+func TestResolveSearchProvider_NilRegistryUsesDefaultProvider(t *testing.T) {
+	lr := &LoopRunner{DefaultProvider: scriptedSearchProvider{}}
+	p, model := lr.resolveSearchProvider("", "")
+	if p == nil || model != "test-model" {
+		t.Fatalf("nil Registry, no model: got (%v,%q), want the default provider and its first model", p, model)
+	}
+	p, model = lr.resolveSearchProvider("named-model", "")
+	if p == nil || model != "named-model" {
+		t.Fatalf("nil Registry, named model: got (%v,%q), want the default provider and the named model", p, model)
+	}
+	p, model = (&LoopRunner{}).resolveSearchProvider("", "")
+	if p != nil || model != "" {
+		t.Fatalf("nil Registry and nil default: got (%v,%q), want (nil,\"\")", p, model)
 	}
 }
 

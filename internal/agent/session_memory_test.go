@@ -66,8 +66,9 @@ func TestSessionMemoryPrompt_TeachesTheProjectSessionSplit(t *testing.T) {
 				t.Errorf("sessionMemoryPrompt(canWrite=%v) must teach the split rule %q", canWrite, want)
 			}
 		}
-		// The note agent is project-scoped but holds no recall tool: the tool
-		// name stays in its own HasTool-gated block, never in this section.
+		// The tool name stays in its own HasTool-gated block, never in this
+		// section — the same separation MEMORY.md keeps (see
+		// TestMemoryMDPrompt_DoesNotNameRecallTools).
 		if strings.Contains(p, "memory_recall") {
 			t.Errorf("sessionMemoryPrompt names memory_recall, which the note agent does not hold:\n%s", p)
 		}
@@ -104,7 +105,7 @@ func TestStaticSystemPrompt_SessionMemoryIsAPointer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	build := staticSystemPrompt(BuildAgent, dir, false, discoverMemoryFiles(dir, id), "anthropic", true, true)
+	build := staticSystemPrompt(BuildAgent, dir, false, discoverMemoryFiles(dir, id), "anthropic", true)
 	if !strings.Contains(build, "## Session memory — this conversation") {
 		t.Error("a project-scoped agent must receive the session memory pointer")
 	}
@@ -115,7 +116,7 @@ func TestStaticSystemPrompt_SessionMemoryIsAPointer(t *testing.T) {
 		t.Error("static system prompt inlined the body of the session memory file")
 	}
 
-	utility := staticSystemPrompt(SearchAgent, dir, false, discoverMemoryFiles(dir, id), "", true, true)
+	utility := staticSystemPrompt(IndexAgent, dir, false, discoverMemoryFiles(dir, id), "", true)
 	if strings.Contains(utility, "Session memory") {
 		t.Error("a non-project-scoped utility agent must not receive session memory")
 	}

@@ -14,8 +14,7 @@ import (
 )
 
 // codeFacingAgents are the agents that read a user's source tree. The Index
-// agent (no read tools) and the Search agent (reads fetched web pages, not the
-// repo) are deliberately excluded.
+// agent (no read tools) is deliberately excluded.
 func codeFacingAgents() []Agent {
 	return []Agent{BuildAgent, NoteAgent, SubagentAgent}
 }
@@ -133,7 +132,7 @@ func TestDeepSearchGuidanceTracksAvailability(t *testing.T) {
 			continue
 		}
 
-		with := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", true, true)
+		with := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", true)
 		if !strings.Contains(with, "deep_search") {
 			t.Errorf("%s: search is available but the prompt never names deep_search", a.Name)
 		}
@@ -141,7 +140,7 @@ func TestDeepSearchGuidanceTracksAvailability(t *testing.T) {
 			t.Errorf("%s: search is available but the external-knowledge section is missing", a.Name)
 		}
 
-		without := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false, true)
+		without := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false)
 		if strings.Contains(without, "deep_search") {
 			t.Errorf("%s: no search backend, but the prompt still names deep_search — "+
 				"the model is told to call something it will never be offered", a.Name)
@@ -153,16 +152,14 @@ func TestDeepSearchGuidanceTracksAvailability(t *testing.T) {
 }
 
 // An agent that does not hold deep_search must never receive the section, even
-// if the process has a search backend. The Search agent is the case that
-// matters: it researches the web through web_search and fetch_page, and
-// deep_search is the tool that drives *it*.
+// if the process has a search backend.
 func TestDeepSearchGuidanceSkipsAgentsWithoutTheTool(t *testing.T) {
-	for _, a := range []Agent{SearchAgent, IndexAgent, MemoryRecallAgent} {
+	for _, a := range []Agent{IndexAgent, MemoryRecallAgent} {
 		if slices.Contains(a.Tools, "deep_search") {
 			t.Errorf("%s: unexpectedly holds deep_search", a.Name)
 			continue
 		}
-		if p := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", true, true); strings.Contains(p, "deep_search") {
+		if p := staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", true); strings.Contains(p, "deep_search") {
 			t.Errorf("%s: does not hold deep_search but its prompt names it", a.Name)
 		}
 	}
@@ -177,10 +174,10 @@ func TestLivePreviewReachesOnlyTheBuildAgent(t *testing.T) {
 
 	all := []Agent{
 		BuildAgent,
-		NoteAgent, SubagentAgent, SearchAgent, IndexAgent, MemoryRecallAgent,
+		NoteAgent, SubagentAgent, IndexAgent, MemoryRecallAgent,
 	}
 	for _, a := range all {
-		got := strings.Contains(staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false, true), heading)
+		got := strings.Contains(staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false), heading)
 		want := a.ID == "build"
 		if got != want {
 			t.Errorf("%s: preview-hosting section = %v, want %v", a.Name, got, want)
@@ -200,10 +197,10 @@ func TestPublicFileHostingReachesOnlyTheBuildAgent(t *testing.T) {
 
 	all := []Agent{
 		BuildAgent,
-		NoteAgent, SubagentAgent, SearchAgent, IndexAgent, MemoryRecallAgent,
+		NoteAgent, SubagentAgent, IndexAgent, MemoryRecallAgent,
 	}
 	for _, a := range all {
-		got := strings.Contains(staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false, true), heading)
+		got := strings.Contains(staticSystemPrompt(a, "/tmp/proj", false, memoryFiles{}, "", false), heading)
 		want := a.ID == "build"
 		if got != want {
 			if want {
@@ -213,15 +210,6 @@ func TestPublicFileHostingReachesOnlyTheBuildAgent(t *testing.T) {
 					"session runs in the directory the server actually serves", a.Name)
 			}
 		}
-	}
-}
-
-// The Search agent reads fetched web pages rather than a source tree, so it is
-// intentionally left without file_map. Pinned so the exclusion stays a decision
-// rather than drifting into an oversight.
-func TestSearchAgent_ExcludedFromFileMap(t *testing.T) {
-	if slices.Contains(SearchAgent.Tools, "file_map") {
-		t.Error("SearchAgent has file_map; it works on web pages, not the repo")
 	}
 }
 
@@ -354,6 +342,20 @@ func TestMarkdownCapabilitiesPrompt_SavedToFileDropsInlineRendering(t *testing.T
 	if !strings.Contains(saved, "\\documentclass") {
 		t.Error("savedToFile variant dropped the complete-document guidance")
 	}
+	// The plotly/rough/html fences no longer split (2026-12-09): the Wiki
+	// reader renders them through MarkdownDocument's richBlocks path the way
+	// chat does, so a saved note advertises them exactly as chat does.
+	for _, phrase := range []string{"Plotly.js spec", "RoughJS style options", "sandboxed iframe"} {
+		if !strings.Contains(saved, phrase) {
+			t.Errorf("savedToFile variant must advertise %q — the Wiki renders it like chat", phrase)
+		}
+		if !strings.Contains(chat, phrase) {
+			t.Errorf("chat variant must keep %q — real rendering behaviour the chat honors", phrase)
+		}
+	}
+	if strings.Contains(saved, "Wiki's document viewer does not") {
+		t.Error("savedToFile variant still claims the Wiki viewer does not render the fences")
+	}
 }
 
 // An agent with no bash tool must not be told how its shell commands are run —
@@ -361,7 +363,7 @@ func TestMarkdownCapabilitiesPrompt_SavedToFileDropsInlineRendering(t *testing.T
 // cannot both sit in one prompt.
 func TestBuildSystemPrompt_ShellLineOnlyForShellAgents(t *testing.T) {
 	for _, a := range codeFacingAgents() {
-		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0, true)
+		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0)
 		hasShellLine := strings.Contains(prompt, "\nShell: ")
 		wantShellLine := slices.Contains(a.Tools, "bash")
 		if hasShellLine != wantShellLine {
@@ -380,7 +382,7 @@ func TestBuildSystemPrompt_ShellLineOnlyForShellAgents(t *testing.T) {
 // agent — not just the write-capable ones.
 func TestBuildSystemPrompt_NoDanglingMemoryMDReference(t *testing.T) {
 	for _, a := range codeFacingAgents() {
-		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0, true)
+		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0)
 		if strings.Contains(prompt, "<memory-md>") {
 			t.Errorf("%s: points at a <memory-md> tag that is not in the prompt", a.Name)
 		}
@@ -395,9 +397,9 @@ func TestBuildSystemPrompt_NoDanglingMemoryMDReference(t *testing.T) {
 // what instructs it and what is merely input, including the utility agents that
 // are not project-scoped.
 func TestBuildSystemPrompt_InstructionSourceBoundaryReachesEveryAgent(t *testing.T) {
-	all := append(codeFacingAgents(), IndexAgent, SearchAgent)
+	all := append(codeFacingAgents(), IndexAgent)
 	for _, a := range all {
-		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0, true)
+		prompt := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0)
 		if !strings.Contains(prompt, "## Where your instructions come from") {
 			t.Errorf("%s: no instruction-source boundary in the prompt", a.Name)
 			continue
@@ -423,7 +425,7 @@ func TestBuildSystemPrompt_InstructionSourceBoundaryReachesEveryAgent(t *testing
 // The boundary is the rule most likely to be tested by the next thing the agent
 // reads, so nothing in the cacheable block may sit after it and dilute it.
 func TestBuildSystemPrompt_BoundaryClosesTheStaticBlock(t *testing.T) {
-	prompt := staticSystemPrompt(BuildAgent, "/tmp/test", true, memoryFiles{}, "anthropic", true, true)
+	prompt := staticSystemPrompt(BuildAgent, "/tmp/test", true, memoryFiles{}, "anthropic", true)
 	idx := strings.Index(prompt, "## Where your instructions come from")
 	if idx < 0 {
 		t.Fatal("boundary section missing from the static block")
@@ -555,8 +557,8 @@ func TestIndexStatusPrompt(t *testing.T) {
 // outside it — otherwise indexing mid-session silently invalidates the cached
 // tools+system prefix for every remaining turn.
 func TestBuildSystemPromptEntries_IndexStatusStaysOutOfCachedPrefix(t *testing.T) {
-	unindexed := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", 0, true, true)
-	indexed := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", 900, true, true)
+	unindexed := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", 0, true)
+	indexed := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", 900, true)
 
 	if unindexed[0] != indexed[0] {
 		t.Error("index status leaked into entry [0]; building the index mid-session " +
@@ -571,14 +573,14 @@ func TestBuildSystemPromptEntries_IndexStatusStaysOutOfCachedPrefix(t *testing.T
 // reports on a tool they were never offered.
 func TestBuildSystemPromptEntries_IndexStatusOnlyForIndexAwareAgents(t *testing.T) {
 	for _, a := range codeFacingAgents() {
-		joined := strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", 7, true, true), "\n")
+		joined := strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", 7, true), "\n")
 		if !strings.Contains(joined, "7 files indexed") {
 			t.Errorf("%s: has codebase_map but never hears the index status", a.Name)
 		}
 	}
-	joined := strings.Join(buildSystemPromptEntries(SearchAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", 7, true, true), "\n")
+	joined := strings.Join(buildSystemPromptEntries(IndexAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", 7, true), "\n")
 	if strings.Contains(joined, "files indexed") {
-		t.Error("SearchAgent has no codebase_map but was told the index status")
+		t.Error("IndexAgent has no codebase_map but was told the index status")
 	}
 }
 
@@ -616,9 +618,9 @@ func TestBuildSystemPromptEntries_LatexInfoIsInCachedPrefix(t *testing.T) {
 	}
 
 	setLatexCache(true)
-	withLatex := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true, true)
+	withLatex := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true)
 	setLatexCache(false)
-	withoutLatex := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true, true)
+	withoutLatex := buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true)
 
 	// The LaTeX environment lives in the cached base (entry [0]), not a per-turn
 	// entry: detection is process-cached (getLatexEnv), so the block is
@@ -645,7 +647,7 @@ func TestBuildSystemPromptEntries_LatexInfoIsInCachedPrefix(t *testing.T) {
 // one of the two lists that has to agree.
 func TestAgents_SkillToolReachesTheIntendedAgents(t *testing.T) {
 	want := map[string]bool{"build": true}
-	all := []Agent{BuildAgent, NoteAgent, SubagentAgent, IndexAgent, SearchAgent}
+	all := []Agent{BuildAgent, NoteAgent, SubagentAgent, IndexAgent}
 	for _, a := range all {
 		has := slices.Contains(a.Tools, "skill")
 		if has != want[a.ID] {
@@ -704,7 +706,7 @@ func TestSkillGuidancePrompt_EscapesSkillText(t *testing.T) {
 // it must never appear in the entries buildSystemPromptEntries produces.
 func TestBuildSystemPromptEntries_SkillGuidanceStaysOutOfTheCachedPrefix(t *testing.T) {
 	for _, a := range []Agent{BuildAgent} {
-		entries := buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true, true)
+		entries := buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true)
 		for i, e := range entries {
 			if strings.Contains(e, "<available_skills>") {
 				t.Errorf("%s: skill guidance is in entry [%d]; it changes mid-session and must be appended by the loop", a.Name, i)
@@ -780,7 +782,7 @@ func TestStaticSystemPromptNeverInlinesHowToMD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prompt := staticSystemPrompt(BuildAgent, dir, true, memoryFiles{}, "anthropic", true, true)
+	prompt := staticSystemPrompt(BuildAgent, dir, true, memoryFiles{}, "anthropic", true)
 	if strings.Contains(prompt, "SENTINEL-HOWTO-BODY") {
 		t.Error("static system prompt inlined the body of HOWTO.md")
 	}
@@ -800,7 +802,7 @@ func TestStaticSystemPromptNeverInlinesMEMORYMDOrAGENTSMD(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "MEMORY.md"), "## SentinelMemoryHeading\n\nSENTINEL-MEMORY-BODY\n")
 	mustWrite(t, filepath.Join(dir, "AGENTS.md"), "## SentinelAgentsHeading\n\nSENTINEL-AGENTS-BODY\n")
 
-	prompt := staticSystemPrompt(BuildAgent, dir, true, discoverMemoryFiles(dir, "ses_test"), "anthropic", true, true)
+	prompt := staticSystemPrompt(BuildAgent, dir, true, discoverMemoryFiles(dir, "ses_test"), "anthropic", true)
 	for _, unwanted := range []string{"SENTINEL-MEMORY-BODY", "SentinelMemoryHeading", "SENTINEL-AGENTS-BODY", "SentinelAgentsHeading"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("static system prompt inlined %q", unwanted)
@@ -823,12 +825,12 @@ func TestStaticSystemPromptNeverInlinesMEMORYMDOrAGENTSMD(t *testing.T) {
 // never see a section about a project file they cannot reach.
 func TestBuildSystemPrompt_HowToMDReachesOnlyProjectScopedAgents(t *testing.T) {
 	for _, a := range codeFacingAgents() {
-		if p := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0, true); !strings.Contains(p, "## HOWTO.md — Project Procedures") {
+		if p := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0); !strings.Contains(p, "## HOWTO.md — Project Procedures") {
 			t.Errorf("%s: project-scoped prompt is missing the HOWTO.md section", a.Name)
 		}
 	}
-	for _, a := range []Agent{IndexAgent, SearchAgent} {
-		if p := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0, true); strings.Contains(p, "## HOWTO.md") {
+	for _, a := range []Agent{IndexAgent} {
+		if p := buildSystemPrompt(a, "/tmp/test", true, memoryFiles{}, 0, 0); strings.Contains(p, "## HOWTO.md") {
 			t.Errorf("%s: utility prompt carries the project HOWTO.md section", a.Name)
 		}
 	}

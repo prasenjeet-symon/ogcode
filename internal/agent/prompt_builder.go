@@ -207,7 +207,7 @@ func deepSearchPrompt(role string) string {
 	case "note":
 		return `## External knowledge
 
-If the query requires current information from the web — library docs, changelogs, external APIs, best practices — call "deep_search" to fetch and synthesise it rather than writing from memory.`
+If the query requires current information from the web — library docs, changelogs, external APIs, best practices — call "deep_search" to fetch and synthesise it rather than writing from memory. Carry what it returns into the note as your own short synthesis — the conclusions that settle the claim, with the sources it names — never a pasted restatement of the pipeline's full answer.`
 
 	case "subagent":
 		return `## External knowledge
@@ -228,7 +228,7 @@ If the task requires current external knowledge — library docs, APIs, versions
 
 Never guess about APIs, versions, or behaviour — search first.
 
-After calling "deep_search", report the findings as your own SHORT synthesis — the conclusions in a few sentences, carrying whatever settles your decision — not a restatement of the sub-agent's full answer. Never return the result silently.`
+After calling "deep_search", report the findings as your own SHORT synthesis — the conclusions in a few sentences, carrying whatever settles your decision — not a restatement of the pipeline's full answer. Never return the result silently.`
 	}
 }
 
@@ -237,20 +237,26 @@ After calling "deep_search", report the findings as your own SHORT synthesis —
 // discovered browser.md files (outermost first, closest last) and are
 // rendered by browserMDPointer when non-empty; the prompt itself is a pure
 // function of granted and paths, so it stays byte-identical within a turn.
-// It is the complement
-// deepSearchPrompt assumes: the search agent answers from sources that can be
-// stale, and a granted tab in the user's own Chrome is ground truth for live
-// state — their logged-in session, JavaScript-rendered pages, sites that block
-// robots. The steer names deep_search rather than claiming to replace it: the
-// fallback must survive an extension that disconnects mid-session, so the
-// section says where each tool is the right spend instead of hiding one.
+// It is the complement deepSearchPrompt assumes: the search agent answers
+// from sources that can be stale, and a granted tab in the user's own Chrome
+// is ground truth for live state — their logged-in session,
+// JavaScript-rendered pages, sites that block robots. The steer names
+// deep_search rather than claiming to replace it: the fallback must survive
+// an extension that disconnects mid-session, so the section says where each
+// tool is the right spend instead of hiding one.
 //
 // RunLoop calls it only when the bridge reports connected; not-connected yawns
 // and no section is emitted, leaving deepSearchPrompt standing alone.
 // granted is the number of tabs the extension has granted; 0 is still worth
 // saying, because browser_navigate with newTab opens a tab granted
-// automatically.
-func browserSteerPrompt(granted int, paths ...[]string) string {
+// automatically. The NoteAgent never receives it: canControlBrowser is
+// build-only (the Wiki is a source-code knowledge base, not a browsing
+// session), so the loop never offers it the family or this steer.
+//
+// role is the agent id, carried only for the call-site symmetry with
+// deepSearchPrompt; every caller passes a browser-capable agent, and the one
+// such agent today is build, so the wording is the build wording.
+func browserSteerPrompt(role string, granted int, paths ...[]string) string {
 	pointer := ""
 	if len(paths) > 0 {
 		pointer = browserMDPointer(paths[0])
@@ -285,7 +291,7 @@ func browserMDPointer(paths []string) string {
 	for _, p := range paths {
 		b.WriteString("- `" + p + "`\n")
 	}
-	b.WriteString("Closest file wins per site; the full read/write discipline is in the browser-takeover skill (section 5).")
+	b.WriteString("Closest file wins per site; the full read/write discipline is in the browser-takeover skill (section 5).");
 	return b.String()
 }
 
@@ -538,6 +544,45 @@ Touches: <paths or services the steps write to>
 Done when: <the check that says it worked>`
 }
 
+// planDocumentsPrompt returns the plan-documents section: when a turn involves
+// planning worth keeping, the plan is also saved as a Markdown document under
+// .ogcode/plans/, named by the ROOT session key (the same key session memory
+// uses, so teammates share the conversation's plans) plus a topic slug.
+// sessionKey may be empty (tests that build a prompt with no session): the
+// section then names the placeholder form instead of a concrete prefix, so
+// nothing in the prompt depends on a session the turn does not have.
+//
+// The prompt couples the save to the reply rather than naming a separate
+// planning mode: the agent reasons and answers as usual, and the file is the
+// durable, revisable copy of that reasoning — the update_intent chip is the
+// in-turn progress view, session memory holds recall pointers, and neither is
+// a document a human can open and edit. The writable branch is the only place
+// the write/edit rules reach the agent, mirroring sessionMemoryPrompt.
+func planDocumentsPrompt(canWriteFiles bool, sessionKey string) string {
+	base := "## Plan documents — save the plan, not just the reply\n\n"
+	base += "When a turn involves planning — designing an approach, weighing trade-offs, scoping multi-step or phased work — reason it through in your reply as usual, and also save the substance as a proper Markdown plan document in `.ogcode/plans/` beside this project's other ogcode state, so the plan survives the conversation and can be reopened, amended and ticked off later. The in-turn plan chip is the progress view; this file is the durable artefact. Trivial turns — a lookup, a one-line answer, a single obvious change — save nothing.\n\n"
+
+	if sessionKey != "" {
+		base += "Name the file by this conversation's session key plus a topic slug: `" + sessionKey + "-<slug>.md`, for example `" + sessionKey + "-auth-redesign.md`. The session key keeps every plan traceable to the conversation that produced it; the slug says what it is about.\n\n"
+	} else {
+		base += "Name the file by this conversation's session key plus a topic slug: `<session-key>-<slug>.md` — the session memory section above names this conversation's key. \n\n"
+	}
+
+	if !canWriteFiles {
+		base += "### How to use plan documents\n- Before planning work in an area, check `.ogcode/plans/` for an existing plan on the topic (`glob .ogcode/plans/*.md`, then `file_map`/`read` the match) so you build on what was already decided instead of re-deriving it.\n- Do not create or modify plan documents — you have no write or edit tools; a turn with write access records the plan."
+		return base
+	}
+
+	base += "### How to write a plan document\n"
+	base += "- **Check first.** Before writing, look in `.ogcode/plans/` (`glob .ogcode/plans/*.md`) for a file on the same topic — same session prefix, or a matching slug. If one exists, update it in place with `edit`: tick steps off, revise decisions, refresh the `updated` date. Never a second copy of the same plan. A genuinely new topic gets a new file.\n"
+	base += "- **Front-matter.** Open the file with YAML front-matter carrying the title, this conversation's session key, the status and the dates:\n\n"
+	base += "```\n---\ntitle: <short plan title>\nsession: <session key>\nstatus: active\ncreated: <YYYY-MM-DD>\nupdated: <YYYY-MM-DD>\n---\n```\n\n"
+	base += "- **Headings.** Shape the body for " + "`file_map`" + ", one " + "`##`" + " per part, headings carrying the claim: " + "`## Goal & context`, `## Approach`" + " (numbered steps — tick them off as they land), " + "`## Decisions & why`" + " (including the alternatives ruled out and what ruled them out, so a later session does not retry them), " + "`## Risks / open questions`, `## Next steps`" + " (what \"done\" looks like). An H1 title first.\n"
+	base += "- **Superseding.** When a plan is replaced, set its `status: superseded` and name its replacement in the file; start the replacement as its own file.\n"
+	base += "- **Reply.** Answer as usual, and end with one line naming the saved or updated plan path whenever you write one — the user should never have to go looking for it."
+	return base
+}
+
 // markdownCapabilitiesPrompt returns the markdown output section that agents
 // with rendering capabilities should include.
 //
@@ -553,18 +598,29 @@ Done when: <the check that says it worked>`
 // a tool, and advertising it to an agent whose toolset omits it sends the model
 // looking for a call it will never be offered.
 //
-// savedToFile adjusts the LaTeX-documents bullet for agents whose output is
-// written verbatim to a markdown file (NoteAgent). The chat compiles ```latex
-// fences into inline page images with a PDF download, but a saved .md file keeps
-// them as raw fences; promising the inline-rendering behaviour there describes a
-// render path the file itself can never honor.
+// savedToFile adjusts the rendering bullets for agents whose output is
+// written verbatim to a markdown file and read back in the Wiki (NoteAgent),
+// whose viewer now renders the same fences as chat: mermaid, math, plotly,
+// rough and sandboxed html (the reader delegates those blocks to the chat
+// renderer). The one honest split left is the ```latex document fence: the
+// chat compiles it to inline page images with a PDF download when the agent
+// answers live, but a saved .md keeps the raw source — the Wiki shows the
+// fence as a code block, so the saved variant must not promise the inline
+// compile or the download button, only the fence as a render target when the
+// note is later viewed in chat.
 func markdownCapabilitiesPrompt(hasLatexTool, savedToFile bool) string {
 	latexTool := ""
 	if hasLatexTool {
 		latexTool = " The latex_to_pdf tool is also available for programmatic PDF generation when a step calls for one."
 	}
 	latexDocs := "- **LaTeX documents** (triple-backtick latex blocks) — complete documents (\\documentclass … \\end{document}), compiled and rendered inline as page images, with a PDF download button and a source code toggle. Use for reports, papers, resumes, letters, and anything needing professional typesetting."
+	extraBlocks := `
+- **Plotly charts** (triple-backtick plotly blocks) — a JSON object with a "data" array and optional "layout" (Plotly.js spec): bar, line, scatter, pie, heatmap, etc.; an optional "config" object is honored, merged over the defaults ({responsive: true, displayModeBar: false}).
+- **Rough diagrams** (triple-backtick rough blocks) — hand-drawn-style 2D diagrams: JSON with an "elements" array (types: rectangle, circle, ellipse, line, arrow, path, polygon, text) plus optional RoughJS style options.
+- **HTML/CSS/JS** (triple-backtick html blocks) — full interactive content in a sandboxed iframe (JS has no access to the parent page). Use for rich visualizations, dashboards, widgets, styled tables. The iframe is transparent and borderless — **do NOT add a background color, gradient, or card-like container**; use subtle borders or spacing so it blends into the chat.`
 	if savedToFile {
+		// The Wiki reads saved notes back through the chat renderer for these
+		// fences, so the saved variant advertises them exactly as chat does.
 		latexDocs = "- **LaTeX documents** (triple-backtick latex blocks) — complete documents (\\documentclass … \\end{document}) for reports, papers, resumes, letters. In a saved .md the fence is a recognized render target only when the note is later viewed in chat; the file itself does not render or offer a PDF download."
 	}
 	return `## Markdown output capabilities
@@ -573,10 +629,7 @@ The chat interface natively renders the following — use them when they add gen
 
 - **Mermaid diagrams** (triple-backtick mermaid blocks) — flows, architectures, sequences, entity relationships.
 - **LaTeX math** — inline $...$ and display $$...$$ — for formulas and equations; $...$ must hug its content ($x^2$ not $ x^2 $), $$...$$ is single-line display only (not mid-sentence), and $ inside code spans stays literal.
-` + latexDocs + latexTool + `
-- **Plotly charts** (triple-backtick plotly blocks) — a JSON object with a "data" array and optional "layout" (Plotly.js spec): bar, line, scatter, pie, heatmap, etc.; an optional "config" object is honored, merged over the defaults ({responsive: true, displayModeBar: false}).
-- **Rough diagrams** (triple-backtick rough blocks) — hand-drawn-style 2D diagrams: JSON with an "elements" array (types: rectangle, circle, ellipse, line, arrow, path, polygon, text) plus optional RoughJS style options.
-- **HTML/CSS/JS** (triple-backtick html blocks) — full interactive content in a sandboxed iframe (JS has no access to the parent page). Use for rich visualizations, dashboards, widgets, styled tables. The iframe is transparent and borderless — **do NOT add a background color, gradient, or card-like container**; use subtle borders or spacing so it blends into the chat.`
+` + latexDocs + latexTool + extraBlocks
 }
 
 // decisionSummaryPrompt asks the interactive agent to state its rationale in its
@@ -1016,11 +1069,8 @@ You cannot run commands or change files, so the risk here is a corrupted answer:
 // something ForAgent never offers them — a failure with no error attached to
 // it, just an instruction the model cannot follow.
 //
-// codeFacing does the same job for the examples. The file_map and glob calls
-// they were built from are held by every agent that explores a codebase, but
-// SearchAgent explores the web: its toolset is web_search, fetch_page, read and
-// grep, so those two bullets named calls it will never be offered. It gets the
-// same principle worked through its own tools instead.
+// Every agent that carries this section explores a codebase, so the examples
+// name the file_map/glob/read/grep calls they all hold.
 //
 // The shell-ordering paragraph rides a third gate. It is not a writer's advice:
 // bash is the one call the runtime cannot order at all, so the paragraph has to
@@ -1028,7 +1078,7 @@ You cannot run commands or change files, so the risk here is a corrupted answer:
 // or edit) as well as the ones that write. It is variadic so the existing calls
 // keep their shape: omitted, it follows canWriteFiles, because every
 // write-holding agent in this package also holds bash.
-func parallelToolCallsPrompt(canWriteFiles, codeFacing bool, hasShell ...bool) string {
+func parallelToolCallsPrompt(canWriteFiles bool, hasShell ...bool) string {
 	shell := canWriteFiles
 	if len(hasShell) > 0 {
 		shell = hasShell[0]
@@ -1039,8 +1089,7 @@ func parallelToolCallsPrompt(canWriteFiles, codeFacing bool, hasShell ...bool) s
 
 `
 
-	if codeFacing {
-		prompt += `**The test:** does this call's input contain something only another call's output can give you? If no, they belong in the same block. Two files you already know the paths of are independent. A grep for one pattern and a grep for another are independent. Reading a file and mapping a different file are independent. Independence is the common case — dependency is the exception, and you have to be able to name it.
+	prompt += `**The test:** does this call's input contain something only another call's output can give you? If no, they belong in the same block. Two files you already know the paths of are independent. A grep for one pattern and a grep for another are independent. Reading a file and mapping a different file are independent. Independence is the common case — dependency is the exception, and you have to be able to name it.
 
 Batch aggressively:
 
@@ -1058,21 +1107,6 @@ Batch aggressively:
 **Spend round trips on the work, not on the searching.** The turn is done when the request is answered and the answer is verified — not when every corner has been looked at, every plausible file opened, or every finding restated. Ask what the next call would still change about your answer; when the honest answer is nothing, stop exploring and reply. A step taken only to feel sure is a round trip you did not need.
 
 **The exception:** a genuine data dependency — you need a path from a grep before you can read it. That is a real reason to take two blocks. "It feels tidier one at a time" is not.`
-	} else {
-		prompt += `**The test:** does this call's input contain something only another call's output can give you? If no, they belong in the same block. Two questions about different angles of the same topic are independent. Two pages you have already picked out are independent. Independence is the common case — dependency is the exception, and you have to be able to name it.
-
-Batch aggressively:
-
-- Decomposing a question → every "web_search" for it in one block, not one query then the next
-- Reading what you found → every "fetch_page" you selected in one block
-- Cross-checking a claim → one search per source, all at once
-
-**Widen the query before you reach for another one.** One "web_search" asking every angle at once costs a round trip; two narrow queries cost two. Cross-check the claims that could change the answer, not every claim you can state.
-
-**Spend round trips on the work, not on the searching.** The turn is done when the question is answered, not when every source has been opened. When the next query would not change your answer, stop and write it. A search taken only to feel sure is a round trip you did not need.
-
-**The exception:** a genuine data dependency — you need a URL from a search before you can fetch it. That is a real reason to take two blocks. "It feels tidier one at a time" is not.`
-	}
 
 	if canWriteFiles {
 		prompt += `
@@ -1176,6 +1210,13 @@ func systemReminderPrompt() string {
 // for the .ogcode/notes/ directory (notes are managed exclusively by the NoteAgent
 // through its backend flow). Read-only agents get the basic notes guidance.
 func projectNotesPrompt(canWriteFiles bool) string {
+	return projectNotesPromptFor(canWriteFiles, false)
+}
+
+// projectNotesPromptFor is projectNotesPrompt with the create_note door
+// named for agents that hold the tool: the directory stays off-limits to
+// direct writes, and create_note is the sanctioned way to add a page.
+func projectNotesPromptFor(canWriteFiles, canCreateNote bool) string {
 	prompt := `## Project notes
 
 Project notes are saved in ` + "`.ogcode/notes/`" + ` as markdown files. Before starting, ` + "`glob .ogcode/notes/*.md`" + `, ` + "`file_map`" + ` any note whose name suggests it bears on the task, and ` + "`read`" + ` the ranges that do — so you do not repeat what is already documented.`
@@ -1184,6 +1225,9 @@ Project notes are saved in ` + "`.ogcode/notes/`" + ` as markdown files. Before 
 		prompt += `
 
 The .ogcode/notes/ directory is managed exclusively by the NoteAgent. You may only read notes there — never create, modify or delete one.`
+		if canCreateNote {
+			prompt += ` To add a page — when the user asks for documentation, a wiki entry, or a durable summary of a topic — call ` + "`create_note`" + ` with a complete, standalone statement of what the page must cover. ` + "`create_note`" + ` arrives on the wire on demand the way the document tools do: it is offered once a plan step or a ` + "`skill_mcp_tool_matcher`" + ` query describes writing a note or wiki page, so state that step or ask the matcher first rather than giving up because the tool is not offered yet. The NoteAgent is ASYNCHRONOUS: the call starts the note in the background and returns at once with its id and path while the note is still being written, and the page's contents are never handed back to you. So start the note, tell the user it is being written and will appear in the Wiki, and keep working — never wait for it, poll for it, or block your turn on it.`
+		}
 	}
 
 	return prompt
