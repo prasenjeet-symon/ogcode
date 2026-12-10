@@ -16,6 +16,9 @@ package provider
 //   - Z.ai wants GLM's reasoning_content returned with the tool results.
 //   - Qwen Cloud reads it wherever preserve_thinking is on — by default on some
 //     of its models — and documents it on the assistant message.
+//   - xAI's Chat Completions carries it: the streamed delta and the
+//     assistant message both name reasoning_content (docs.grok.com
+//     openapi.json, Delta / Message; verified 2026-12-10).
 //   - Ollama reads it as `reasoning` and hands it to the model's template as
 //     the message's thinking — gpt-oss's harmony format expects its chain of
 //     thought back between tool calls. A daemon too old to know the field
@@ -49,7 +52,7 @@ const (
 // reasoningEcho names the field this endpoint reads reasoning back from.
 func (p *OpenAIProvider) reasoningEcho() reasoningEcho {
 	switch p.effortHost() {
-	case hostDeepSeek, hostZAI, hostMoonshot, hostQwen:
+	case hostDeepSeek, hostZAI, hostMoonshot, hostQwen, hostXAI:
 		return echoReasoningContent
 	case hostOllama:
 		return echoReasoning

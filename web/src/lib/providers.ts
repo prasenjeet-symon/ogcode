@@ -160,6 +160,7 @@ export const COMPATIBLE_PRESETS: CompatiblePreset[] = [
   { collection: 'SambaNova', label: 'SambaNova',    baseURL: 'https://api.sambanova.ai/v1',        keyHint: '…',      dot: 'bg-fuchsia-400' },
   { collection: 'NVIDIA',   label: 'NVIDIA NIM',    baseURL: 'https://integrate.api.nvidia.com/v1', keyHint: 'nvapi-…', dot: 'bg-lime-400' },
   { collection: 'Ollama Cloud', label: 'Ollama Cloud', baseURL: 'https://ollama.com/v1', keyHint: 'sk-…', dot: 'bg-sky-400', keysURL: 'https://ollama.com/settings/keys' },
+  { collection: 'xAI',        label: 'xAI (Grok)',    baseURL: 'https://api.x.ai/v1',             keyHint: 'xai-…',    dot: 'bg-zinc-300',   keysURL: 'https://console.x.ai/team/default/api-keys' },
 ];
 
 // Client-side mirror of collectionFromBaseURL (internal/provider/openai.go):

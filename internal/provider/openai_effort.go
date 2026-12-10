@@ -38,6 +38,7 @@ const (
 	hostQwen
 	// Inference hosts serving open models.
 	hostGroq
+	hostXAI
 	hostCerebras
 	hostTogether
 	hostFireworks
@@ -73,6 +74,8 @@ func (p *OpenAIProvider) effortHost() effortHost {
 		return hostMiniMax
 	case strings.Contains(u, "dashscope"), strings.Contains(u, "qwencloud"):
 		return hostQwen
+	case strings.Contains(u, "api.x.ai"):
+		return hostXAI
 	case strings.Contains(u, "groq.com"):
 		return hostGroq
 	case strings.Contains(u, "cerebras.ai"):
@@ -314,6 +317,9 @@ func (p *OpenAIProvider) effortPlan(model string) (EffortSpec, effortWriter) {
 	case hostDeepSeek, hostZAI, hostMoonshot, hostMiniMax, hostQwen:
 		return vendorEffortPlan(host, model)
 
+	case hostXAI:
+		return xaiEffortPlan(p, model)
+
 	case hostGroq, hostCerebras, hostTogether, hostFireworks, hostSambaNova, hostNVIDIA:
 		return inferenceHostEffortPlan(host, model)
 	}
@@ -413,6 +419,60 @@ var inferenceHostRules = map[effortHost][]hostEffortRule{
 		{models: []string{"kimi-k3"}, levels: lowHighMaxEfforts, def: EffortMax},
 		{models: []string{"glm-5-3"}, levels: lowHighMaxEfforts, def: EffortMax},
 	},
+}
+
+// xaiEfforts translates xAI's listing capabilities (reasoning_effort
+// values + default_reasoning_effort) into ogcode's vocabulary: the levels
+// the model accepts, lowest first, and its default snapped into the list.
+// Fewer than two levels offers no choice.
+func xaiEfforts(c *oaiXAICapabilities) (levels []string, def string) {
+	if c == nil {
+		return nil, ""
+	}
+	for _, l := range c.ReasoningEffort {
+		if IsEffort(l) && !slices.Contains(levels, l) {
+			levels = append(levels, l)
+		}
+	}
+	slices.SortFunc(levels, func(a, b string) int {
+		return slices.Index(effortOrder, a) - slices.Index(effortOrder, b)
+	})
+	if len(levels) < 2 {
+		return nil, ""
+	}
+	if slices.Contains(levels, c.DefaultReasoningEffort) {
+		def = c.DefaultReasoningEffort
+	}
+	return levels, def
+}
+
+// xaiEffortPlan is the effort plan for xAI's own API. The listing is
+// authoritative per model (capabilities.reasoning_effort): xAI documents
+// different ladders per model — "none" only on grok-4.3, "xhigh" from
+// grok-4.6 — so a static rule would send refused levels. With no fetched
+// listing yet, the ladder is inferred from the model id generation (docs
+// verified 2026-12-10): grok-4.3 takes none..high, grok-4.5 and later take
+// low..xhigh, the grok-4.20 reasoning/multi-agent ids take low..xhigh with
+// a high default, and a -latest alias resolves like its base. Anything
+// else gets no picker rather than a guessed ladder.
+func xaiEffortPlan(p *OpenAIProvider, model string) (EffortSpec, effortWriter) {
+	if info, ok := p.listedModel(model); ok && len(info.Efforts) >= 2 {
+		return EffortSpec{Levels: slices.Clone(info.Efforts), Default: info.DefaultEffort}, writeReasoningEffort
+	}
+	norm := normalizeModelID(model)
+	norm = strings.TrimSuffix(norm, "-latest")
+	switch {
+	case norm == "grok-4-3" || strings.HasPrefix(norm, "grok-4-3-"):
+		return EffortSpec{Levels: slices.Clone(noneToHighEfforts), Default: EffortLow}, writeReasoningEffort
+	case norm == "grok-4-5" || strings.HasPrefix(norm, "grok-4-5-"):
+		return EffortSpec{Levels: slices.Clone(lowToHighEfforts), Default: EffortHigh}, writeReasoningEffort
+	case norm == "grok-4-6" || strings.HasPrefix(norm, "grok-4-6-") ||
+		norm == "grok-4-7" || strings.HasPrefix(norm, "grok-4-7-"):
+		return EffortSpec{Levels: slices.Clone(lowToXHighEfforts), Default: EffortHigh}, writeReasoningEffort
+	case strings.HasPrefix(norm, "grok-4-20") && !strings.Contains(norm, "non-reasoning"):
+		return EffortSpec{Levels: slices.Clone(lowToXHighEfforts), Default: EffortHigh}, writeReasoningEffort
+	}
+	return EffortSpec{}, nil
 }
 
 // inferenceHostEffortPlan looks the model up in its host's rules.

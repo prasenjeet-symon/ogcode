@@ -288,6 +288,15 @@ type oaiModelsResponse struct {
 	Data []oaiModelEntry `json:"data"`
 }
 
+// oaiXAICapabilities is xAI's per-model capabilities object on GET
+// /v1/models: the reasoning_effort values the model accepts and its
+// default (docs.grok.com openapi.json, ModelCapabilities; verified
+// 2026-12-10). Absent on models that do not reason.
+type oaiXAICapabilities struct {
+	ReasoningEffort        []string `json:"reasoning_effort"`
+	DefaultReasoningEffort string   `json:"default_reasoning_effort"`
+}
+
 type oaiModelEntry struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"` // populated by OpenRouter and the OpenCode gateways, empty for Ollama
@@ -307,9 +316,11 @@ type oaiModelEntry struct {
 	// level: {"input": ["text", "image/jpeg", ...]}. An image input there
 	// marks vision in the picker.
 	OpenCodeModalities *oaiOpenCodeModalities `json:"modalities,omitempty"`
-	// OpenCodeCapabilities is kept for shape tolerance; the gateway nests
-	// tool/reasoning flags here, not modalities.
-	OpenCodeCapabilities *oaiOpenCodeCapabilities `json:"capabilities,omitempty"`
+	// Capabilities is kept for shape tolerance; the gateway nests
+	// tool/reasoning flags here, not modalities. The same JSON field carries
+	// xAI's effort capabilities (oaiXAICapabilities), so one field serves
+	// both shapes: the gateway's flags stay undecoded, xAI's are read.
+	Capabilities *oaiXAICapabilities `json:"capabilities,omitempty"`
 	// ContextLength is populated by OpenRouter's /models (and any other
 	// OpenAI-compatible endpoint that mirrors the field); Ollama leaves it out.
 	// Parsed leniently below — some mirrors send it as a string — and 0 means
@@ -322,6 +333,19 @@ type oaiModelEntry struct {
 	// it takes, its default, whether reasoning can be turned off. Absent for a
 	// model that does not reason, and on every other endpoint.
 	Reasoning *oaiModelReasoning `json:"reasoning,omitempty"`
+	// xAI prices a /v1/models row in USD cents per 100M tokens, integer
+	// fields beside the listing (docs.grok.com openapi.json, Model).
+	// prompt_image_token_price > 0 marks an image-input (vision) model;
+	// image_price > 0 marks a per-image generation model, never a chat
+	// model, so such rows are not offered.
+	PromptTextTokenPrice         any `json:"prompt_text_token_price,omitempty"`
+	CachedPromptTextTokenPrice   any `json:"cached_prompt_text_token_price,omitempty"`
+	PromptImageTokenPrice        any `json:"prompt_image_token_price,omitempty"`
+	CompletionTextTokenPrice     any `json:"completion_text_token_price,omitempty"`
+	ImagePrice                   any `json:"image_price,omitempty"`
+	LongContextThreshold         any `json:"long_context_threshold,omitempty"`
+	PromptTextTokenPriceLong     any `json:"prompt_text_token_price_long_context,omitempty"`
+	CompletionTextTokenPriceLong any `json:"completion_text_token_price_long_context,omitempty"`
 }
 
 // oaiModelReasoning is the reasoning object of an OpenRouter model listing.
@@ -428,12 +452,13 @@ type oaiOpenCodeModalities struct {
 	Input []string `json:"input,omitempty"`
 }
 
-// oaiOpenCodeCapabilities mirrors the gateway's capabilities object (tool
-// and reasoning flags). Kept so the listing still decodes; nothing is read
-// from it today.
+// oaiOpenCodeCapabilities was kept for shape tolerance; superseded by
+// oaiXAICapabilities, which now decodes the capabilities field.
 type oaiOpenCodeCapabilities struct {
 	Raw map[string]any `json:"-"`
 }
+
+var _ = oaiOpenCodeCapabilities{}
 
 // ocPricePerM reads the gateway's own metered price, already quoted in USD
 // per 1M tokens (unlike OpenRouter's per-token strings, which oaiPricePerM
@@ -491,6 +516,46 @@ func oaiPricePerM(v any) float64 {
 		return 0
 	}
 	return math.Round(f*1e12) / 1e6
+}
+
+// isXAIEndpoint reports whether the base URL points at xAI's own API
+// (api.x.ai). xAI is a vendor of its own models, so — like DeepSeek or
+// Groq — only its own models are trusted with its effort ladder, its
+// reasoning_content echo and its listing prices.
+func isXAIEndpoint(baseURL string) bool {
+	return strings.Contains(strings.ToLower(baseURL), "api.x.ai")
+}
+
+// xaiPricePerM converts an xAI /v1/models price — USD cents per 100M
+// tokens, as an integer tick count (e.g. 12500 = $1.25/1M) — to USD per
+// 1M tokens. Anything non-positive or unparsable is 0 (unknown).
+func xaiPricePerM(v any) float64 {
+	f := oaiContextFloat(v)
+	if !(f > 0) || math.IsInf(f, 0) {
+		return 0
+	}
+	return f / 10000
+}
+
+// oaiContextFloat reads a JSON number (or its string spelling) leniently.
+func oaiContextFloat(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case json.Number:
+		f, _ := n.Float64()
+		return f
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f
+	}
+	return 0
 }
 
 // oaiContextWindow coerces a models-list context_length into an int. OpenRouter
@@ -553,6 +618,12 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		// image, ...). Only chat models take the session header and ride the
 		// completions endpoint below — the rest are never offered. Endpoints
 		// without the field (everyone else) list chat models only.
+		// xAI lists its image/video generation models beside the chat ones
+		// (image_price > 0, no token prices); they ride other endpoints and
+		// are never offered as chat models.
+		if xaiPricePerM(m.ImagePrice) > 0 && xaiPricePerM(m.PromptTextTokenPrice) == 0 && xaiPricePerM(m.CompletionTextTokenPrice) == 0 {
+			continue
+		}
 		if m.Type != "" && !strings.EqualFold(m.Type, "chat") {
 			continue
 		}
@@ -574,6 +645,11 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			name = m.ID
 		}
 		images := modelNameSuggestsVision(m.ID)
+		// xAI prices image input tokens only on models that read images
+		// (prompt_image_token_price > 0); a text-only model's is 0.
+		if xaiPricePerM(m.PromptImageTokenPrice) > 0 {
+			images = true
+		}
 		// The gateway's modalities name what the model reads; an image input
 		// there means vision even when the id hints at nothing.
 		if mods := m.OpenCodeModalities; mods != nil {
@@ -619,6 +695,20 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 				info.OutputPricePerM = ocPricePerM(oc.Text.Output.Price)
 			}
 		}
+		// xAI's own listing prices (cents per 100M tokens): the short-context
+		// rate is the quoted one; the long-context rate (prompt at or past
+		// long_context_threshold) is not modelled per request.
+		if isXAIEndpoint(p.baseURL) {
+			if v := xaiPricePerM(m.PromptTextTokenPrice); v > 0 {
+				info.InputPricePerM = v
+			}
+			if v := xaiPricePerM(m.CompletionTextTokenPrice); v > 0 {
+				info.OutputPricePerM = v
+			}
+			if v := xaiPricePerM(m.CachedPromptTextTokenPrice); v > 0 {
+				info.CacheReadPricePerM = v
+			}
+		}
 		if info.InputPricePerM == 0 && info.OutputPricePerM == 0 && m.Pricing != nil {
 			info.InputPricePerM = oaiPricePerM(m.Pricing.Prompt)
 			info.OutputPricePerM = oaiPricePerM(m.Pricing.Completion)
@@ -626,6 +716,11 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			info.CacheWritePricePerM = oaiPricePerM(m.Pricing.InputCacheWrite)
 		}
 		info.Efforts, info.DefaultEffort = openRouterEfforts(m.Reasoning)
+		// xAI's per-model ladder, straight from its listing: the values the
+		// model accepts, lowest first (capabilities.reasoning_effort).
+		if isXAIEndpoint(p.baseURL) && m.Capabilities != nil {
+			info.Efforts, info.DefaultEffort = xaiEfforts(m.Capabilities)
+		}
 		models = append(models, info)
 	}
 	slog.Info("dynamically fetched models from endpoint", "provider", p.id, "count", len(models))
@@ -671,7 +766,7 @@ var openRouterStaticCatalog = []ModelInfo{
 // stay text-only.
 var visionModelHints = []string{
 	"gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4",
-	"claude", "gemini", "grok-vision", "pixtral",
+	"claude", "gemini", "grok-vision", "pixtral", "grok-4", "grok-imagine",
 	"llava", "bakllava", "moondream", "minicpm-v",
 	"-vision", "vision-", "qwen2-vl", "qwen2.5-vl", "llama-3.2-11b", "llama-3.2-90b",
 }
@@ -870,6 +965,8 @@ func collectionFromBaseURL(baseURL string) string {
 		return "Mistral"
 	case strings.Contains(u, "ollama.com"):
 		return "Ollama Cloud"
+	case strings.Contains(u, "api.x.ai"):
+		return "xAI"
 	}
 	return ""
 }
@@ -962,6 +1059,7 @@ func (p *OpenAIProvider) sendsPromptCacheKey() bool {
 	}
 	u := strings.ToLower(p.baseURL)
 	return strings.Contains(u, "api.openai.com") ||
+		strings.Contains(u, "api.x.ai") ||
 		strings.Contains(u, "openrouter.ai") ||
 		strings.Contains(u, "ollama.com") ||
 		strings.Contains(u, "ogx.ogcode.in") ||
@@ -980,6 +1078,7 @@ func (p *OpenAIProvider) sendsParallelToolCalls() bool {
 	}
 	u := strings.ToLower(p.baseURL)
 	return strings.Contains(u, "api.openai.com") ||
+		strings.Contains(u, "api.x.ai") ||
 		strings.Contains(u, "openrouter.ai")
 }
 
@@ -994,6 +1093,7 @@ func (p *OpenAIProvider) sendsJSONResponseFormat() bool {
 	}
 	u := strings.ToLower(p.baseURL)
 	return strings.Contains(u, "api.openai.com") ||
+		strings.Contains(u, "api.x.ai") ||
 		strings.Contains(u, "openrouter.ai") ||
 		strings.Contains(u, "ollama.com") ||
 		strings.Contains(u, "api.deepseek.com") ||
