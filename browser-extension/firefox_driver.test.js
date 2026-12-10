@@ -66,6 +66,9 @@ function makeWorld(storage, opts) {
     scriptCalls_: [],       // every chrome.scripting.registerContentScripts call
     scriptResults: [],      // FIFO of canned page-eval answers: {value}|{error}|{transport}
     webRequest: { onBeforeRequest: [], onHeadersReceived: [], onCompleted: [], onErrorOccurred: [] },
+    downloads: { calls: [], items: new Map(), nextId: 61 }, // chrome.downloads stub state (Firefox has the API, no interceptor/UI)
+    nativeFileData: [], // chrome.runtime.sendNativeMessage filedata requests
+    nativeFileDataReply: null, // canned {type:"filedata"} reply; null = host unreachable
     tabsById: {},
     tabUpdates: [],         // {tabId, props} in call order
     captureVisible: [],     // {windowId, opts}
@@ -88,6 +91,21 @@ function makeWorld(storage, opts) {
       sendMessage(msg, cb) {
         world.runtimeMessages.push(msg);
         if (typeof cb === "function") cb();
+      },
+      sendNativeMessage(app, msg, cb) {
+        if (msg && msg.type === "filedata") {
+          world.nativeFileData.push({ app: app, msg: JSON.parse(JSON.stringify(msg)) });
+          if (world.nativeFileDataReply === null) {
+            chrome.runtime.lastError = { message: "Specified native messaging host not found" };
+            if (typeof cb === "function") cb(undefined);
+            chrome.runtime.lastError = undefined;
+            return undefined;
+          }
+          if (typeof cb === "function") cb(JSON.parse(JSON.stringify(world.nativeFileDataReply)));
+          return undefined;
+        }
+        if (typeof cb === "function") cb(undefined);
+        return undefined;
       },
       connectNative() {
         return {
@@ -199,6 +217,28 @@ function makeWorld(storage, opts) {
         world.scriptCalls_.push(defs);
         if (typeof cb === "function") cb();
       },
+    },
+    downloads: {
+      // Firefox shape: download/search exist; NO onDeterminingFilename and
+      // NO setUiOptions (background.js must feature-detect both).
+      download(options, cb) {
+        world.downloads.calls.push(Object.assign({}, options));
+        const id = world.downloads.nextId++;
+        world.downloads.items.set(id, {
+          id: id, url: options.url, finalUrl: options.url,
+          filename: "/home/u/Downloads/" + (options.filename || "download.bin"),
+          state: "complete", danger: "safe", error: "",
+          bytesReceived: 42, fileSize: 42, mime: "text/plain",
+        });
+        cb(id);
+      },
+      search(query, cb) {
+        const item = world.downloads.items.get(query && query.id);
+        cb(item ? [Object.assign({}, item)] : []);
+      },
+      cancel(id, cb) { if (typeof cb === "function") cb(); },
+      onCreated: { addListener() {} },
+      onChanged: { addListener() {} },
     },
     webRequest: {
       onBeforeRequest: { addListener(fn) { world.webRequest.onBeforeRequest.push(fn); } },
@@ -419,13 +459,75 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- 5 ---
+  // Firefox upload bytes path: Runtime.evaluate returnByValue:false hands
+  // opUpload a dummy objectId; DOM.setFileInputFiles fetches bytes from
+  // the native host ({type:"filedata"}) and attaches them in-page via
+  // DataTransfer. Without host bytes it refuses with the filedata sentence.
+  {
+    const world = makeWorld();
+    await settle();
+    const objExpr = "(() => {function q(s){return null}return q(\"#f\"); })()";
+    const res = await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: objExpr, returnByValue: false });
+    check("Runtime.evaluate returnByValue:false returns the dummy ogfx-file-input objectId",
+      res && res.result && res.result.objectId === "ogfx-file-input", res);
+    world.nativeFileDataReply = {
+      ok: true,
+      files: [{ name: "a.txt", type: "text/plain", dataB64: Buffer.from("hello").toString("base64") }],
+    };
+    world.scriptResults.push({ value: { found: true, isFile: true, count: 1, names: ["a.txt"] } });
+    const up = await caught(world.context.dbgSend(TAB, "DOM.setFileInputFiles", { files: ["/tmp/a.txt"], objectId: "ogfx-file-input" }));
+    check("DOM.setFileInputFiles fetches bytes via sendNativeMessage filedata",
+      up.ok && world.nativeFileData.length === 1
+      && world.nativeFileData[0].app === "com.ogcode"
+      && world.nativeFileData[0].msg.type === "filedata"
+      && JSON.stringify(world.nativeFileData[0].msg.paths) === JSON.stringify(["/tmp/a.txt"]), world.nativeFileData);
+    const expr = lastExpression(world);
+    check("DOM.setFileInputFiles attaches in-page via DataTransfer (File + input/change dispatch)",
+      up.ok && expr.indexOf("DataTransfer") !== -1 && expr.indexOf("new File") !== -1
+      && expr.indexOf("atob") !== -1 && expr.indexOf("\"#f\"") !== -1
+      && expr.indexOf("'input'") !== -1 && expr.indexOf("'change'") !== -1, expr.slice(0, 200));
+    check("DOM.setFileInputFiles returns the in-page attach result",
+      up.ok && up.data && up.data.count === 1 && up.data.names && up.data.names[0] === "a.txt", up);
+    // No host bytes: the honest refusal, not a silent no-op.
+    world.nativeFileDataReply = null;
+    await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: objExpr, returnByValue: false });
+    const refused = await caught(world.context.dbgSend(TAB, "DOM.setFileInputFiles", { files: ["/tmp/a.txt"], objectId: "ogfx-file-input" }));
+    check("DOM.setFileInputFiles without host bytes refuses with the filedata sentence",
+      refused.ok === false && refused.message.indexOf("upload needs file bytes from the native host") !== -1, refused);
+    world.nativeFileDataReply = { ok: true, files: [{ error: "cannot read /tmp/a.txt: permission denied" }] };
+    await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: objExpr, returnByValue: false });
+    const badFile = await caught(world.context.dbgSend(TAB, "DOM.setFileInputFiles", { files: ["/tmp/a.txt"], objectId: "ogfx-file-input" }));
+    check("DOM.setFileInputFiles with a per-file host error refuses honestly",
+      badFile.ok === false && badFile.message.indexOf("upload needs file bytes from the native host") !== -1
+      && badFile.message.indexOf("permission denied") !== -1, badFile);
+  }
+
+  // ---------------------------------------------------------------- 5b --
+  // The download op in the Firefox build: chrome.downloads exists but
+  // there is no onDeterminingFilename / setUiOptions — the op runs without
+  // them and says so in its notes.
+  {
+    const world = makeWorld();
+    await settle();
+    const r = await caught(runOp(world, "download", { url: "https://example.com/f.txt", filename: "f.txt", waitMs: 0 }));
+    check("download (Firefox): calls chrome.downloads.download with saveAs:false",
+      r.ok && world.downloads.calls.length === 1
+      && world.downloads.calls[0].filename === "f.txt" && world.downloads.calls[0].saveAs === false, world.downloads.calls);
+    check("download (Firefox): replies the landed item with the no-interceptor note",
+      r.ok && r.data.state === "complete" && r.data.filename === "/home/u/Downloads/f.txt"
+      && Array.isArray(r.data.notes)
+      && r.data.notes.some((n) => n.indexOf("Firefox") !== -1 && n.indexOf("onDeterminingFilename") !== -1), r.data);
+  }
+
+  // ---------------------------------------------------------------- 5c --
   // Documented rejections and the no-emulation / enable resolves.
   {
     const world = makeWorld();
     await settle();
-    const up = await caught(world.context.dbgSend(TAB, "DOM.setFileInputFiles", { files: ["/tmp/a"], objectId: "1" }));
-    check("DOM.setFileInputFiles rejects with the documented message",
-      up.ok === false && up.message === "upload is not supported in the Firefox build (no equivalent to DOM.setFileInputFiles)", up);
+    await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: "q(\"#f\")", returnByValue: false });
+    const up = await caught(world.context.dbgSend(TAB, "DOM.setFileInputFiles", { files: ["/tmp/a"], objectId: "ogfx-file-input" }));
+    check("DOM.setFileInputFiles without host bytes rejects with the filedata sentence",
+      up.ok === false && up.message.indexOf("upload needs file bytes from the native host") !== -1, up);
     const body = await caught(world.context.dbgSend(TAB, "Network.getResponseBody", { requestId: "r1" }));
     check("Network.getResponseBody rejects with the documented message",
       body.ok === false && body.message === "response bodies are not available in the Firefox build", body);
@@ -455,9 +557,9 @@ async function main() {
     const bad = await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: "x", returnByValue: true });
     check("Runtime.evaluate reports a page error as exceptionDetails",
       bad.exceptionDetails && /page evaluation failed|Uncaught/.test(bad.exceptionDetails.text), bad);
-    const upload = await caught(world.context.dbgSend(TAB, "Runtime.evaluate", { expression: "el", returnByValue: false }));
-    check("Runtime.evaluate returnByValue:false surfaces the upload gap",
-      upload.ok === false && /upload is not supported in the Firefox build/.test(upload.message), upload);
+    const upload = await world.context.dbgSend(TAB, "Runtime.evaluate", { expression: "el", returnByValue: false });
+    check("Runtime.evaluate returnByValue:false hands back the dummy objectId (upload proceeds)",
+      upload && upload.result && upload.result.objectId === "ogfx-file-input", upload);
   }
 
   // ---------------------------------------------------------------- 7 ---

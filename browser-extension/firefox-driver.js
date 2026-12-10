@@ -19,7 +19,10 @@
 //     default actions beyond the text insertion done here (backspace, arrow
 //     movement, form submit, focus traversal) are not performed.
 //   * screenshots are viewport-only (tabs.captureVisibleTab).
-//   * uploads and response bodies have no Firefox equivalent.
+//   * response bodies have no Firefox equivalent. File upload works by
+//     fetching the files' bytes from the native host ({type:"filedata"})
+//     and assigning them in-page via DataTransfer (see the
+//     DOM.setFileInputFiles case below).
 //   * dialogs are auto-answered in the MAIN world and only tracked while
 //     capture is enabled (that is when the page scripts are registered).
 //   * whether an async `func` passed to chrome.scripting.executeScript is
@@ -273,6 +276,96 @@ function ogfxKeyExpression(p) {
     press +
     "return { dispatched: true };" +
   "})()";
+}
+
+// ---------------------------------------------------------------------------
+// Firefox file upload (DOM.setFileInputFiles has no Firefox equivalent).
+// opUpload's dbgSend receives only {files, objectId}; the objectId is a
+// CDP RemoteObject id this driver cannot mint a real one for, so the
+// Runtime.evaluate returnByValue:false branch hands back a dummy truthy
+// id and the DOM.setFileInputFiles case below does the real work: bytes
+// come from the native host, then one in-page expression resolves the
+// input by the SAME selector opUpload resolved (its expression is never
+// handed to us — only the resolved object id was — so the case reuses
+// evalIn with a selector the caller stashed via ogfxLastUploadSelector),
+// builds File objects from the base64 payloads, fills a DataTransfer,
+// assigns el.files and dispatches bubbling input + change events.
+// ---------------------------------------------------------------------------
+let ogfxLastUploadSelector = new Map(); // tabId -> selector from the last returnByValue:false evaluate
+
+function ogfxUploadError(detail) {
+  return new Error("upload needs file bytes from the native host ({type:filedata}) — " + detail);
+}
+
+// Guarded chrome.runtime.sendNativeMessage, callback style with lastError
+// read exactly once. Rejects with the upload gap sentence so a missing or
+// unresponsive host surfaces honestly instead of a misleading resolve miss.
+function ogfxNativeFileData(paths) {
+  return new Promise((resolve, reject) => {
+    const rt = (typeof chrome !== "undefined" && chrome.runtime) ? chrome.runtime : null;
+    if (!rt || typeof rt.sendNativeMessage !== "function") {
+      reject(ogfxUploadError("the native messaging API is unavailable in this build"));
+      return;
+    }
+    let done = false;
+    const finish = (err, reply) => {
+      if (done) return;
+      done = true;
+      if (err) reject(err);
+      else resolve(reply);
+    };
+    try {
+      const ret = rt.sendNativeMessage("com.ogcode", { type: "filedata", paths: paths.slice() }, (reply) => {
+        const err = rt.lastError;
+        if (err) { finish(ogfxUploadError("the native host refused the filedata request: " + (err.message || String(err)))); return; }
+        finish(null, reply);
+      });
+      // Firefox's chrome.runtime.sendNativeMessage returns a promise and
+      // takes no callback; handle whichever shape the browser offers.
+      if (ret && typeof ret.then === "function") {
+        ret.then(
+          (reply) => finish(null, reply),
+          (e) => finish(ogfxUploadError("the native host refused the filedata request: " + String((e && e.message) || e)))
+        );
+      }
+    } catch (e) {
+      finish(ogfxUploadError("the native host refused the filedata request: " + String((e && e.message) || e)));
+    }
+  });
+}
+
+// One in-page expression: resolve the input with the shared q() helper
+// (embedded via Q_SOURCE, the same resolver uploadProbe uses), decode each
+// base64 payload, build File objects, assign through DataTransfer, then
+// dispatch bubbling input + change — the sequence a real picker produces.
+function ogfxUploadAttachExpression(selector, files) {
+  const payload = JSON.stringify((files || []).map((f) => ({
+    name: String((f && f.name) || ""),
+    type: String((f && f.type) || "application/octet-stream"),
+    dataB64: String((f && f.dataB64) || ""),
+  })));
+  return ("(() => {" + Q_SOURCE +
+    "const el = q(" + JSON.stringify(String(selector || "")) + ");" +
+    "if (!el) return { found: false };" +
+    "const tn = el.tagName ? el.tagName.toLowerCase() : '';" +
+    "const type = tn === 'input' ? String(el.type || 'text').toLowerCase() : '';" +
+    "if (!(tn === 'input' && type === 'file')) return { found: true, isFile: false };" +
+    "const payload = " + payload + ";" +
+    "const dt = new DataTransfer();" +
+    "const names = [];" +
+    "for (const f of payload) {" +
+    "  const bin = atob(f.dataB64);" +
+    "  const bytes = new Uint8Array(bin.length);" +
+    "  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);" +
+    "  const file = new File([bytes], f.name, { type: f.type });" +
+    "  dt.items.add(file);" +
+    "  names.push(f.name);" +
+    "}" +
+    "el.files = dt.files;" +
+    "el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));" +
+    "el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));" +
+    "return { found: true, isFile: true, count: dt.files.length, names: names };" +
+  "})()");
 }
 
 // ---------------------------------------------------------------------------
@@ -700,11 +793,17 @@ dbgSend = async function (tabId, method, params) {
 
     case "Runtime.evaluate": {
       if (p.returnByValue === false) {
-        // opUpload is the only caller: it wants a live CDP objectId to hand to
-        // DOM.setFileInputFiles. scripting cannot hand back an objectId, so
-        // surface the documented upload gap here instead of failing later with
-        // a misleading "could not resolve the file input".
-        throw new Error("upload is not supported in the Firefox build (no equivalent to DOM.setFileInputFiles)");
+        // opUpload's resolve-to-object step. scripting cannot hand back a
+        // live CDP objectId, but opUpload only needs a truthy objectId to
+        // proceed to DOM.setFileInputFiles — which this driver implements
+        // for real below (native-host bytes + in-page DataTransfer). Stash
+        // the selector this expression resolved so the attach step can
+        // resolve the same element in-page; hand back a dummy id.
+        const m = /q\(("(?:[^"\\]|\\.)*")\)/.exec(String(p.expression || ""));
+        let sel = "";
+        if (m) { try { sel = JSON.parse(m[1]); } catch (e) { sel = ""; } }
+        ogfxLastUploadSelector.set(tabId, sel);
+        return { result: { objectId: "ogfx-file-input" } };
       }
       const res = await ogfxExec(tabId, p.expression, { awaitPromise: p.awaitPromise === true });
       if (!res.ok) {
@@ -754,8 +853,37 @@ dbgSend = async function (tabId, method, params) {
       return { handled: true, accepted: actual };
     }
 
-    case "DOM.setFileInputFiles":
-      throw new Error("upload is not supported in the Firefox build (no equivalent to DOM.setFileInputFiles)");
+    case "DOM.setFileInputFiles": {
+      // Firefox has no DOM.setFileInputFiles. opUpload sends only
+      // {files, objectId} — the objectId is useless here — so the bytes
+      // come from the native host ({type:"filedata"}) and the attach runs
+      // in-page (see ogfxUploadAttachExpression). The selector is the one
+      // stashed by the preceding returnByValue:false resolve; without it
+      // there is no safe way to know which input to fill.
+      const files = Array.isArray(p.files) ? p.files.slice() : [];
+      if (!files.length) throw ogfxUploadError("no files were given to attach");
+      const selector = ogfxLastUploadSelector.get(tabId) || "";
+      if (!selector) throw ogfxUploadError("could not remember which file input to fill (upload needs a preceding resolve)");
+      let reply;
+      try {
+        reply = await ogfxNativeFileData(files);
+      } catch (e) {
+        throw e;
+      }
+      if (!reply || typeof reply !== "object" || reply.ok === false || !Array.isArray(reply.files) || !reply.files.length) {
+        const detail = reply && typeof reply.error === "string" && reply.error ? reply.error : "the native host sent no file bytes";
+        throw ogfxUploadError(detail);
+      }
+      const bad = reply.files.find((f) => !f || typeof f !== "object" || typeof f.error === "string");
+      if (bad) {
+        throw ogfxUploadError("the native host could not read a file: " + String(bad.error || "unreadable file"));
+      }
+      const res = await evalIn(tabId, ogfxUploadAttachExpression(selector, reply.files));
+      if (!res || res.found !== true) throw new Error("could not resolve the file input: " + selector);
+      if (res.isFile !== true) throw new Error("element is not a file input: " + selector);
+      ogfxLastUploadSelector.delete(tabId);
+      return res;
+    }
 
     case "Network.getResponseBody":
       throw new Error("response bodies are not available in the Firefox build");

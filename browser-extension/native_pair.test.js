@@ -53,6 +53,7 @@ function makeWorld(storage) {
     tabs: [], // tab inventory the chrome.tabs.query stub answers (hello tests)
     logs: [],
     alarms: { created: [], cleared: [], handlers: [] }, // chrome.alarms reconnect fallback
+    downloads: { listeners: 0, uiOptions: [] }, // chrome.downloads stub state (loads must not throw)
   };
 
   // fake native messaging host; the test drives it after the worker loaded
@@ -189,6 +190,18 @@ function makeWorld(storage) {
     debugger: {
       onEvent: { addListener() {} },
       onDetach: { addListener() {} },
+    },
+    // Minimal downloads surface: background.js registers tracking +
+    // interceptor listeners and hides the downloads UI at load; every
+    // method must exist so the guarded registration runs (and no-ops).
+    downloads: {
+      onCreated: { addListener() { world.downloads.listeners++; } },
+      onChanged: { addListener() { world.downloads.listeners++; } },
+      onDeterminingFilename: { addListener() { world.downloads.listeners++; } },
+      setUiOptions(o, cb) { world.downloads.uiOptions.push(Object.assign({}, o)); if (typeof cb === "function") cb(); },
+      download(o, cb) { cb(1); },
+      search(q, cb) { cb([]); },
+      cancel(id, cb) { if (typeof cb === "function") cb(); },
     },
   };
 
@@ -644,6 +657,20 @@ async function main() {
       valid({ origin: "http://127.0.0.1:7800", key: "k" }) !== null
       && valid({ origin: "ws://127.0.0.1:7800", key: "k" }) === null
       && valid({ origin: "http://127.0.0.1:7800" }) === null);
+  }
+
+  // ---------------------------------------------------- downloads boot ---
+  {
+    const w = makeWorld({ hub: HUB });
+    await settle();
+    check("downloads: tracking + interceptor listeners register at load (guarded)",
+      w.downloads.listeners === 3, w.downloads.listeners);
+    check("downloads: startup hides the downloads UI (setUiOptions enabled:false)",
+      w.downloads.uiOptions.length === 1 && w.downloads.uiOptions[0].enabled === false,
+      w.downloads.uiOptions);
+    check("download op is advertised in hello ops",
+      (() => { try { return vm.runInContext("Object.prototype.hasOwnProperty.call(OP_HANDLERS, 'download')", w.context) === true; } catch (e) { return false; } })(),
+      "OP_HANDLERS lookup");
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed" + (failures ? ", " + failures + " FAILED" : " — all green"));

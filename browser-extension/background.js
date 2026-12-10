@@ -108,6 +108,9 @@ const consoleRings = new Map();    // tabId -> capped console entries (see captu
 const dialogTabs = new Map();      // tabId -> {type,message,defaultPrompt,url} while a JS dialog is open
 const ringTimers = new Map();      // tabId -> pending capture-ring persistence timer
 const sessionFallback = new Map(); // storage.session stand-in when the API is absent (harness/old Chrome)
+const downloadState = new Map();   // download id -> last seen chrome.downloads item (capped, see opDownload)
+const ownDownloadIds = new Set();  // ids THIS extension started via downloads.download — the interceptor must never cancel its own re-download
+let downloadInterceptArmed = null; // {url, filename, resolve, timer} while a download op waits for a page download to intercept
 
 // Grants are per hub server: {serverId: Set<tabId>}. The union is what a single
 // debugger watch and the toolbar badge need — Chrome has one session per tab.
@@ -3106,6 +3109,327 @@ async function opConsole(tab, args) {
   return { watching: watchedTabs.has(tab), entries: matched.slice(-max).map((e) => entryOut(CONSOLE_ENTRY_FIELDS, e)) };
 }
 
+// ---------------------------------------------------------------------------
+// Downloads (chrome.downloads). The save-as picker for a PAGE-initiated
+// download cannot be suppressed by any extension API (Browser.setDownload-
+// Behavior needs a browser-level CDP connection the chrome.debugger allow-
+// list does not offer), so the honest surface is: (a) extension-initiated
+// downloads with saveAs:false never show a picker, (b) a persistent
+// onDeterminingFilename listener can — only when a download op explicitly
+// arms it with interceptPageDownloads:true — cancel the page download and
+// re-download the same URL into a chosen Downloads-relative filename, and
+// (c) every download is tracked so the caller learns where the file landed.
+// A dangerous-file interstitial needs a visible UI context to accept
+// (acceptDanger cannot run in a service worker), so it is reported, never
+// silently accepted. Every chrome.downloads touch is guarded: a build or
+// harness without the API degrades to a clear error, never a load crash.
+// ---------------------------------------------------------------------------
+const DOWNLOAD_TRACK_CAP = 50;
+const DOWNLOAD_INTERCEPT_TTL_MS = 60000;
+const DOWNLOAD_POLL_MS = 250;
+const DOWNLOAD_WAIT_DEFAULT_MS = 30000;
+const DOWNLOAD_WAIT_MAX_MS = 120000;
+
+function downloadsApi() {
+  try {
+    if (typeof chrome === "undefined" || typeof chrome.downloads === "undefined" || !chrome.downloads) return null;
+    return chrome.downloads;
+  } catch (e) { return null; }
+}
+
+function downloadsAvailableError() {
+  return new Error("downloads API unavailable — the browser build has no chrome.downloads (permission \"downloads\" missing?)");
+}
+
+function trackDownload(item) {
+  if (!item || typeof item !== "object" || typeof item.id !== "number") return;
+  downloadState.set(item.id, item);
+  while (downloadState.size > DOWNLOAD_TRACK_CAP) {
+    downloadState.delete(downloadState.keys().next().value);
+  }
+}
+
+// chrome.downloads.* promise wrappers: callback style with lastError read
+// exactly once, matching the storage/tabs wrappers above. Firefox returns
+// promises from these APIs; the callback form works in both.
+function downloadsDownload(options) {
+  return new Promise((resolve, reject) => {
+    const api = downloadsApi();
+    if (!api || typeof api.download !== "function") { reject(downloadsAvailableError()); return; }
+    try {
+      api.download(options, (id) => {
+        const err = chrome.runtime.lastError;
+        if (err) reject(new Error("downloads.download failed: " + (err.message || String(err))));
+        else resolve(id);
+      });
+    } catch (e) { reject(new Error("downloads.download failed: " + asMsg(e))); }
+  });
+}
+
+function downloadsSearch(query) {
+  return new Promise((resolve, reject) => {
+    const api = downloadsApi();
+    if (!api || typeof api.search !== "function") { reject(downloadsAvailableError()); return; }
+    try {
+      api.search(query, (items) => {
+        const err = chrome.runtime.lastError;
+        if (err) reject(new Error("downloads.search failed: " + (err.message || String(err))));
+        else resolve(Array.isArray(items) ? items : []);
+      });
+    } catch (e) { reject(new Error("downloads.search failed: " + asMsg(e))); }
+  });
+}
+
+function downloadsCancel(id) {
+  return new Promise((resolve) => {
+    const api = downloadsApi();
+    if (!api || typeof api.cancel !== "function") { resolve(); return; }
+    try {
+      api.cancel(id, () => { void chrome.runtime.lastError; resolve(); });
+    } catch (e) { resolve(); } // best effort: the re-download is what matters
+  });
+}
+
+// Filename must be relative to the Downloads directory: no leading slash,
+// no drive letter, no ".." segment. Refused outright (never silently
+// sanitized): the caller must name a safe relative path.
+function validDownloadFilename(p) {
+  if (typeof p !== "string" || !p) return false;
+  if (p.charAt(0) === "/" || p.charAt(0) === "\\") return false;
+  if (/^[A-Za-z]:/.test(p)) return false;
+  const segs = p.split(/[\\/]+/);
+  for (const seg of segs) if (seg === "..") return false;
+  return true;
+}
+
+function disarmDownloadIntercept() {
+  const armed = downloadInterceptArmed;
+  if (!armed) return;
+  downloadInterceptArmed = null;
+  if (armed.timer) { try { clearTimeout(armed.timer); } catch (e) { /* already gone */ } armed.timer = null; }
+}
+
+// Arm the page-download interceptor for one download op: the persistent
+// onDeterminingFilename listener matches urls, cancels the page download,
+// re-downloads the url into the armed filename, and resolves the op with
+// the new download id. Cleared after use or after DOWNLOAD_INTERCEPT_TTL_MS.
+function armDownloadIntercept(url, filename) {
+  disarmDownloadIntercept();
+  return new Promise((resolve) => {
+    const armed = { url: url, filename: filename, resolve: resolve, timer: null };
+    armed.timer = setTimeout(() => {
+      if (downloadInterceptArmed === armed) disarmDownloadIntercept();
+      resolve(null);
+    }, DOWNLOAD_INTERCEPT_TTL_MS);
+    downloadInterceptArmed = armed;
+  });
+}
+
+function downloadResultOut(item, waitedMs, notes) {
+  const it = item && typeof item === "object" ? item : {};
+  const out = {
+    id: typeof it.id === "number" ? it.id : null,
+    filename: typeof it.filename === "string" ? it.filename : "",
+    url: typeof it.url === "string" ? it.url : "",
+    state: typeof it.state === "string" ? it.state : "unknown",
+    bytesReceived: typeof it.bytesReceived === "number" ? it.bytesReceived : 0,
+    fileSize: typeof it.fileSize === "number" ? it.fileSize : 0,
+    mime: typeof it.mime === "string" ? it.mime : "",
+    waitedMs: waitedMs,
+    notes: notes || [],
+  };
+  if (typeof it.finalUrl === "string" && it.finalUrl) out.finalUrl = it.finalUrl;
+  if (typeof it.danger === "string" && it.danger) out.danger = it.danger;
+  if (typeof it.error === "string" && it.error) out.error = it.error;
+  return out;
+}
+
+// Poll one download until it reaches a terminal state (complete /
+// interrupted), the caller stops caring (waitFor "started": the first
+// in-progress sighting), or waitMs elapses. The carried id can change when
+// the interceptor adopts a re-downloaded item — check `adopt()` each poll.
+async function pollDownload(getId, waitMs, waitFor, adopt) {
+  const t0 = Date.now();
+  let item = null;
+  let lastId = null;
+  let lastSearchAt = 0;
+  for (;;) {
+    const id = getId();
+    // Search on first sight of an id and re-search on a slow cadence while
+    // it is non-terminal: the tracked map only sees onChanged deltas, and a
+    // delta path that merges imperfectly would otherwise hide the terminal
+    // state until waitMs. Terminal state breaks right after its search.
+    const needSearch = id !== null && id !== undefined &&
+      (id !== lastId || (!item || (item.state !== "complete" && item.state !== "interrupted")) && Date.now() - lastSearchAt >= DOWNLOAD_POLL_MS);
+    if (needSearch) {
+      lastId = id;
+      lastSearchAt = Date.now();
+      try {
+        const items = await downloadsSearch({ id: id });
+        if (items && items[0]) { item = items[0]; trackDownload(item); }
+      } catch (e) { /* a transient search failure must not fail a started download */ }
+    }
+    if (item) {
+      if (waitFor === "started" && item.state === "in_progress") break;
+      if (item.state === "complete" || item.state === "interrupted") break;
+    }
+    const elapsed = Date.now() - t0;
+    if (elapsed >= waitMs) break;
+    await sleep(Math.min(DOWNLOAD_POLL_MS, Math.max(1, waitMs - elapsed)));
+    if (adopt) adopt();
+  }
+  return { item: item, waitedMs: Date.now() - t0 };
+}
+
+async function opDownload(tab, args) {
+  const a = args && typeof args === "object" ? args : {};
+  if (a.clear === true) {
+    downloadState.clear();
+    disarmDownloadIntercept();
+    return { cleared: true };
+  }
+  const api = downloadsApi();
+  if (!api || typeof api.download !== "function") throw downloadsAvailableError();
+  const url = typeof a.url === "string" ? a.url.trim() : "";
+  if (!url || !(/^(https?|data):/i.test(url))) {
+    throw new Error("download requires url (http(s) or data:)");
+  }
+  let filename = null;
+  if (a.filename !== undefined && a.filename !== null && a.filename !== "") {
+    if (!validDownloadFilename(a.filename)) {
+      throw new Error("download filename must be relative to the Downloads directory (no leading /, drive letter, or .. segment): " + JSON.stringify(String(a.filename)));
+    }
+    filename = String(a.filename);
+  }
+  const rawWait = a.waitMs === undefined || a.waitMs === null ? DOWNLOAD_WAIT_DEFAULT_MS : Number(a.waitMs);
+  const waitMs = Math.min(DOWNLOAD_WAIT_MAX_MS, Math.max(0, Number.isFinite(rawWait) ? Math.round(rawWait) : DOWNLOAD_WAIT_DEFAULT_MS));
+  const waitFor = a.waitFor === "started" ? "started" : "complete";
+  const intercept = a.interceptPageDownloads === true;
+  const notes = [];
+  let armedPromise = null;
+  if (intercept) {
+    armedPromise = armDownloadIntercept(url, filename || "");
+    notes.push("interceptor armed");
+  }
+  const options = { url: url, saveAs: false, conflictAction: "uniquify" };
+  if (filename) options.filename = filename;
+  let id = null;
+  try {
+    id = await downloadsDownload(options);
+    if (typeof id === "number") ownDownloadIds.add(id);
+  } catch (e) {
+    if (armedPromise) disarmDownloadIntercept();
+    throw e;
+  }
+  let adoptedId = null;
+  const adopt = () => {
+    if (adoptedId !== null && adoptedId !== undefined) id = adoptedId;
+  };
+  const polled = await pollDownload(
+    () => id,
+    waitMs,
+    waitFor,
+    armedPromise ? () => {
+      // Adopt an intercepted re-download as soon as the listener resolves.
+      armedPromise.then((nid) => { if (nid !== null && nid !== undefined) adoptedId = nid; }).catch(() => {});
+      adopt();
+    } : null
+  );
+  if (armedPromise) {
+    const nid = adoptedId !== null && adoptedId !== undefined ? adoptedId : null;
+    if (nid !== null && nid !== undefined) {
+      id = nid;
+      try {
+        const items = await downloadsSearch({ id: id });
+        if (items && items[0]) trackDownload(items[0]);
+      } catch (e) { /* keep the polled item */ }
+      notes.push("page download intercepted and re-downloaded");
+    } else {
+      notes.push("no page download intercepted");
+    }
+    disarmDownloadIntercept();
+  }
+  const item = (id !== null && downloadState.get(id)) || polled.item || {};
+  const it = item && typeof item === "object" ? item : {};
+  if (typeof it.danger === "string" && it.danger && it.danger !== "safe" && it.danger !== "accepted") {
+    notes.push("dangerous download pending user acceptance in Chrome UI — cannot be auto-accepted from a service worker");
+  }
+  if (!api.onDeterminingFilename) {
+    notes.push("Firefox: no onDeterminingFilename interceptor or download-UI control — page-initiated downloads keep the browser's own behaviour");
+  }
+  return downloadResultOut(it, polled.waitedMs, notes);
+}
+
+// Persistent download tracking + (Chrome-only) page-download interception.
+// Registration is fully guarded: a build without the downloads API (or
+// without onDeterminingFilename, i.e. Firefox) must still load.
+(function registerDownloads() {
+  try {
+    const api = downloadsApi();
+    if (!api) return;
+    if (typeof api.onCreated === "object" && api.onCreated && typeof api.onCreated.addListener === "function") {
+      api.onCreated.addListener((item) => { try { trackDownload(item); } catch (e) { /* tracking never throws */ } });
+    }
+    if (typeof api.onChanged === "object" && api.onChanged && typeof api.onChanged.addListener === "function") {
+      api.onChanged.addListener((delta) => {
+        try {
+          if (!delta || typeof delta.id !== "number") return;
+          const cur = downloadState.get(delta.id) || { id: delta.id };
+          for (const k of Object.keys(delta)) {
+            if (k === "id") continue;
+            const change = delta[k];
+            if (change && typeof change === "object" && "current" in change) cur[k] = change.current;
+            else cur[k] = change;
+          }
+          trackDownload(cur);
+        } catch (e) { /* tracking never throws */ }
+      });
+    }
+    // Chrome only: synchronous suggest() decides the page download's fate.
+    // Unarmed calls pass through untouched (bare suggest() proposes the
+    // default filename and shows the picker when the browser wants one);
+    // an armed, url-matching download is cancelled and re-downloaded into
+    // the armed filename with saveAs:false, so no picker ever appears.
+    if (typeof api.onDeterminingFilename === "object" && api.onDeterminingFilename && typeof api.onDeterminingFilename.addListener === "function") {
+      api.onDeterminingFilename.addListener((item, suggest) => {
+        try {
+          // Never intercept our OWN downloads (the op's download() or the
+          // re-download below): they already carry saveAs:false, and a
+          // self-match would cancel the very download the op is polling.
+          if (item && typeof item.id === "number" && ownDownloadIds.has(item.id)) { suggest(); return; }
+          const armed = downloadInterceptArmed;
+          const matches = armed && item && typeof item.url === "string" && item.url === armed.url;
+          if (!matches) { suggest(); return; }
+          const filename = armed.filename || item.filename || "";
+          suggest({ filename: filename, conflictAction: "uniquify" });
+          disarmDownloadIntercept();
+          const itemId = item.id;
+          const itemUrl = item.url;
+          (async () => {
+            await downloadsCancel(itemId);
+            const options = { url: itemUrl, saveAs: false, conflictAction: "uniquify" };
+            if (filename) options.filename = filename;
+            const newId = await downloadsDownload(options);
+            if (typeof newId === "number") ownDownloadIds.add(newId);
+            armed.resolve(newId);
+          })().catch((e) => { try { armed.resolve(null); } catch (err) { /* op already settled */ } });
+        } catch (e) {
+          try { suggest(); } catch (err) { /* the page download proceeds */ }
+        }
+      });
+    }
+    // Hide the downloads UI so page downloads that do run stay quiet.
+    // Chrome only (downloads.ui permission); Firefox has no setUiOptions —
+    // feature-detect and never let this break load.
+    if (typeof api.setUiOptions === "function") {
+      try {
+        const p = api.setUiOptions({ enabled: false });
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (e) { /* no downloads.ui permission: page downloads keep their UI */ }
+    }
+  } catch (e) { /* no downloads API: the op degrades to a clear error */ }
+})();
+
 const OP_HANDLERS = {
   navigate: opNavigate,
   tab: opTab,
@@ -3127,6 +3451,7 @@ const OP_HANDLERS = {
   screenshot: opScreenshot,
   network: opNetwork,
   console: opConsole,
+  download: opDownload,
 };
 
 function requireString(v, label) {

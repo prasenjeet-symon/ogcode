@@ -115,6 +115,7 @@ function makeWorld(storage, tabInfo, img, opts) {
     tabsError: {},       // per-API chrome.runtime.lastError text to surface
     tabUpdated: [],      // tabs.onUpdated listeners (navigate load wait)
     startupHandlers: [], // runtime.onStartup listeners (grant clear)
+    downloads: { calls: [], items: new Map(), nextId: 41, created: [], changed: [], determining: [], uiOptions: [], cancels: [], error: null, holdNext: false, dangerNext: false }, // chrome.downloads stub state; holdNext/dangerNext shape the next download()
   };
   world.tab = Object.assign(
     { id: TAB, url: "http://a/", title: "A", status: "complete" },
@@ -290,6 +291,59 @@ function makeWorld(storage, tabInfo, img, opts) {
       },
     },
   };
+  // chrome.downloads stub: successful download()s hand out ids from nextId
+  // and store a completed item; opts.downloadsError makes download() fail
+  // with lastError; opts.noDownloads omits the API entirely (the op must
+  // degrade to "downloads API unavailable").
+  if (!opts.noDownloads) {
+    chrome.downloads = {
+      onCreated: { addListener(fn) { world.downloads.created.push(fn); } },
+      onChanged: { addListener(fn) { world.downloads.changed.push(fn); } },
+      onDeterminingFilename: { addListener(fn) { world.downloads.determining.push(fn); } },
+      setUiOptions(o, cb) {
+        world.downloads.uiOptions.push(Object.assign({}, o));
+        if (typeof cb === "function") cb();
+      },
+      download(options, cb) {
+        world.downloads.calls.push(Object.assign({}, options));
+        if (opts.downloadsError) {
+          chrome.runtime.lastError = { message: opts.downloadsError };
+          cb(undefined);
+          chrome.runtime.lastError = undefined;
+          return;
+        }
+        const id = world.downloads.nextId++;
+        const hold = world.downloads.holdNext === true; world.downloads.holdNext = false;
+        const danger = world.downloads.dangerNext === true; world.downloads.dangerNext = false;
+        world.downloads.items.set(id, {
+          id: id,
+          url: options.url,
+          finalUrl: options.url,
+          filename: "/home/u/Downloads/" + (options.filename || "download.bin"),
+          state: (hold || danger) ? "in_progress" : "complete",
+          danger: danger ? "dangerous" : "safe",
+          error: "",
+          bytesReceived: 1234,
+          fileSize: 1234,
+          mime: "application/octet-stream",
+          startedAt: "2026-12-09T00:00:00.000Z",
+        });
+        for (const fn of world.downloads.created) fn(world.downloads.items.get(id));
+        cb(id);
+      },
+      search(query, cb) {
+        const id = query && query.id;
+        const item = world.downloads.items.get(id);
+        cb(item ? [Object.assign({}, item)] : []);
+      },
+      cancel(id, cb) {
+        world.downloads.cancels.push(id);
+        const item = world.downloads.items.get(id);
+        if (item) item.state = "interrupted";
+        if (typeof cb === "function") cb();
+      },
+    };
+  }
 
   const sandbox = {
     chrome: chrome,
@@ -442,6 +496,11 @@ function fireDebugger(world, method, params) {
 }
 
 function inWorld(world, expr) { return vm.runInContext(expr, world.context); }
+
+function worldDownloadsPush(w, item) {
+  // Feed a canned item through the onCreated listener so downloadState sees it.
+  for (const fn of w.downloads.created) fn(item);
+}
 
 // ---------------------------------------------------------------------------
 async function main() {
@@ -2732,6 +2791,98 @@ async function main() {
       && moves[moves.length - 1].at - moves[0].at >= 5,
       times.map((t) => [t.type, t.at]));
     await settle();
+  }
+
+  // --------------------------------------------------------------- 42 ---
+  // Download op: guarded chrome.downloads, relative filename only,
+  // saveAs:false + uniquify, tracking map, intercept arming.
+  {
+    const w = makeWorld();
+    await settle();
+    check("download: startup hides the downloads UI (setUiOptions enabled:false)",
+      w.downloads.uiOptions.length === 1 && w.downloads.uiOptions[0].enabled === false, w.downloads.uiOptions);
+    check("download: the op is advertised in OP_HANDLERS",
+      vm.runInContext("Object.prototype.hasOwnProperty.call(OP_HANDLERS, 'download')", w.context) === true,
+      vm.runInContext("Object.keys(OP_HANDLERS).join(',')", w.context));
+    const r = await caught(runOp(w, "download", { url: "https://example.com/a.bin", filename: "sub/a.bin", waitMs: 0 }));
+    check("download: happy path calls chrome.downloads.download with saveAs:false + uniquify + filename",
+      r.ok && w.downloads.calls.length === 1
+      && w.downloads.calls[0].url === "https://example.com/a.bin"
+      && w.downloads.calls[0].filename === "sub/a.bin"
+      && w.downloads.calls[0].saveAs === false
+      && w.downloads.calls[0].conflictAction === "uniquify", w.downloads.calls);
+    check("download: replies the landed item shape (id/filename/url/state/bytes/mime/waitedMs/notes)",
+      r.ok && typeof r.data.id === "number" && r.data.filename === "/home/u/Downloads/sub/a.bin"
+      && r.data.url === "https://example.com/a.bin" && r.data.state === "complete"
+      && r.data.bytesReceived === 1234 && r.data.fileSize === 1234
+      && r.data.mime === "application/octet-stream" && typeof r.data.waitedMs === "number"
+      && Array.isArray(r.data.notes), r.data);
+    const bare = await caught(runOp(w, "download", { url: "https://example.com/b.bin", waitMs: 0 }));
+    check("download: an absent filename is omitted from the download() options",
+      bare.ok && w.downloads.calls.length === 2 && !("filename" in w.downloads.calls[1]), w.downloads.calls);
+    const clr = await caught(runOp(w, "download", { clear: true }));
+    check("download: clear:true empties tracking and replies {cleared:true}",
+      clr.ok && clr.data.cleared === true
+      && vm.runInContext("downloadState.size", w.context) === 0, clr.data);
+    const badUrl = await caught(runOp(w, "download", { url: "ftp://x/y" }));
+    check("download: a non-http(s)/data url is refused before any download()",
+      !badUrl.ok && badUrl.message.indexOf("download requires url") !== -1
+      && w.downloads.calls.length === 2, badUrl.message);
+    const badFn = await caught(runOp(w, "download", { url: "https://e/f", filename: "/abs/f" }));
+    check("download: an absolute filename is refused (never silently sanitized)",
+      !badFn.ok && badFn.message.indexOf("must be relative") !== -1, badFn.message);
+    const dotdot = await caught(runOp(w, "download", { url: "https://e/f", filename: "../escape" }));
+    check("download: a .. segment in the filename is refused",
+      !dotdot.ok && dotdot.message.indexOf("must be relative") !== -1, dotdot.message);
+    const drive = await caught(runOp(w, "download", { url: "https://e/f", filename: "C:\\tmp\\f" }));
+    check("download: a drive-letter filename is refused",
+      !drive.ok && drive.message.indexOf("must be relative") !== -1, drive.message);
+    w.downloads.dangerNext = true;
+    const dw = await caught(runOp(w, "download", { url: "https://e/evil.exe", waitMs: 0 }));
+    check("download: a dangerous state is reported with the cannot-auto-accept note",
+      dw.ok && dw.data.danger === "dangerous"
+      && dw.data.notes.some((n) => n.indexOf("cannot be auto-accepted") !== -1), dw.data);
+  }
+  {
+    const w = makeWorld(null, null, null, { noDownloads: true });
+    await settle();
+    const r = await caught(runOp(w, "download", { url: "https://e/f" }));
+    check("download: without chrome.downloads the op errors clearly (never a load crash)",
+      !r.ok && r.message.indexOf("downloads API unavailable") !== -1, r.message);
+    const w2 = makeWorld(null, null, null, { downloadsError: "Username/password required" });
+    await settle();
+    const r2 = await caught(runOp(w2, "download", { url: "https://e/f", waitMs: 0 }));
+    check("download: a download() lastError surfaces as the op error",
+      !r2.ok && r2.message.indexOf("downloads.download failed") !== -1, r2.message);
+  }
+  {
+    // Interceptor: unarmed onDeterminingFilename passes through with a bare
+    // suggest(); an armed matching url is cancelled and re-downloaded.
+    const w = makeWorld();
+    await settle();
+    check("download: onDeterminingFilename listener is registered at load",
+      w.downloads.determining.length === 1, w.downloads.determining.length);
+    const bareSuggests = [];
+    w.downloads.determining[0]({ id: 7, url: "https://e/page.bin", filename: "page.bin" }, (o) => bareSuggests.push(o));
+    check("download: an unarmed determining-filename passes through (bare suggest)",
+      bareSuggests.length === 1 && bareSuggests[0] === undefined, bareSuggests);
+    w.downloads.holdNext = true; // keep the op polling so the listener can fire mid-op
+    const suggests = [];
+    const pageItem = { id: 555, url: "https://e/page.bin", filename: "page.bin" };
+    const armedNow = () => vm.runInContext("downloadInterceptArmed !== null", w.context);
+    const p = runOp(w, "download", { url: "https://e/page.bin", filename: "picked.bin", waitMs: 2000, interceptPageDownloads: true });
+    for (let i = 0; i < 50 && !armedNow(); i++) await settle();
+    w.downloads.determining[0](pageItem, (o) => suggests.push(o));
+    const r = await caught(p);
+    await settle();
+    check("download: interceptPageDownloads arms the interceptor (note says so)",
+      r.ok && r.data.notes.indexOf("interceptor armed") !== -1, r.data && r.data.notes);
+    check("download: an armed matching url suggests the armed filename + uniquify",
+      suggests.length === 1 && suggests[0].filename === "picked.bin" && suggests[0].conflictAction === "uniquify", suggests);
+    check("download: the page download is cancelled and re-downloaded with saveAs:false",
+      w.downloads.cancels.indexOf(555) !== -1
+      && w.downloads.calls.some((c) => c.url === "https://e/page.bin" && c.filename === "picked.bin" && c.saveAs === false),
+      { cancels: w.downloads.cancels, calls: w.downloads.calls });
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed"

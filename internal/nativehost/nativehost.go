@@ -19,6 +19,7 @@ package nativehost
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -94,6 +96,63 @@ type hubReplyBody struct {
 	Key     string `json:"key,omitempty"`
 	Version string `json:"version"`
 	Error   string `json:"error,omitempty"`
+}
+
+// fileDataRequest is the shape of a filedata request: the extension names
+// local files (for example a Firefox file-input upload, where the driver
+// layer cannot set files itself) and the host reads them back as bytes.
+type fileDataRequest struct {
+	Paths []string `json:"paths"`
+}
+
+// fileDataEntry is one file in a filedata reply: either its decoded bytes
+// (dataB64) with its MIME type, or the error that kept it unreadable. A
+// per-file failure never fails the whole reply.
+type fileDataEntry struct {
+	Name    string `json:"name"`
+	Type    string `json:"type,omitempty"`
+	DataB64 string `json:"dataB64,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// fileDataReplyBody is the top-level shape of a filedata reply.
+type fileDataReplyBody struct {
+	OK    bool            `json:"ok"`
+	Files []fileDataEntry `json:"files,omitempty"`
+	Error string          `json:"error,omitempty"`
+}
+
+// Caps on a filedata request: at most ten files, each at most 8 MiB, and at
+// most 16 MiB across the whole reply. The reply rides the native-messaging
+// pipe to the browser, so these bounds keep one request from wedging the
+// extension's host connection.
+const (
+	maxFileDataFiles      = 10
+	maxFileDataFileBytes  = 8 << 20
+	maxFileDataTotalBytes = 16 << 20
+)
+
+// fileDataMIME maps a file extension to the media type the extension stamps
+// on the File objects it builds; anything unlisted reads as octet-stream.
+var fileDataMIME = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".svg":  "image/svg+xml",
+	".ico":  "image/x-icon",
+	".pdf":  "application/pdf",
+	".txt":  "text/plain",
+	".md":   "text/markdown",
+	".json": "application/json",
+	".zip":  "application/zip",
+	".mp4":  "video/mp4",
+	".mp3":  "audio/mpeg",
+	".wav":  "audio/wav",
+	".html": "text/html",
+	".css":  "text/css",
+	".js":   "text/javascript",
 }
 
 // prober turns a recorded port into the pairing material the server on that
@@ -243,6 +302,8 @@ func dispatch(body []byte, probe prober) any {
 		return buildPairReply(probe)
 	case "hub":
 		return buildHubReply(context.Background())
+	case "filedata":
+		return buildFileDataReply(body)
 	default:
 		slog.Warn("native host: unknown request type", "type", typ)
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown request type %q", typ)}
@@ -260,6 +321,80 @@ func buildHubReply(ctx context.Context) any {
 		return hubReplyBody{OK: false, Version: version.Version, Error: err.Error()}
 	}
 	return hubReplyBody{OK: true, Port: info.Port, Key: info.Key, Version: version.Version}
+}
+
+// isAbsoluteFileDataPath mirrors the extension's upload-path rule: a
+// leading "/" or a drive-letter prefix (C:\\ or C:/) counts as absolute.
+func isAbsoluteFileDataPath(p string) bool {
+	if strings.HasPrefix(p, "/") {
+		return true
+	}
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+		((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
+// fileDataBasename splits on both separators so a Windows path still names
+// its file on a POSIX host.
+func fileDataBasename(p string) string {
+	trimmed := strings.TrimRight(p, "/\\")
+	if i := strings.LastIndexAny(trimmed, "/\\"); i >= 0 {
+		return trimmed[i+1:]
+	}
+	return trimmed
+}
+
+// fileDataMIMEFor names the media type for a path's extension.
+func fileDataMIMEFor(p string) string {
+	name := strings.ToLower(fileDataBasename(p))
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		if mime, ok := fileDataMIME[name[i:]]; ok {
+			return mime
+		}
+	}
+	return "application/octet-stream"
+}
+
+// buildFileDataReply answers a filedata request: it reads the named local
+// files and hands their bytes back base64-encoded so the extension can
+// build File objects (the Firefox upload path). A request whose SHAPE is
+// wrong — the wrong number of paths, or a relative one — is refused whole
+// with ok:false; a file that merely cannot be read (missing, over the
+// per-file or total cap) becomes that entry's error and the reply stays
+// ok:true, so one bad path never wedges the host or loses the others.
+func buildFileDataReply(body []byte) any {
+	var req fileDataRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		slog.Warn("native host: undecodable filedata request", "err", err)
+		return fileDataReplyBody{OK: false, Error: "undecodable filedata request"}
+	}
+	if len(req.Paths) < 1 || len(req.Paths) > maxFileDataFiles {
+		return fileDataReplyBody{OK: false, Error: fmt.Sprintf("filedata requires 1..%d paths, got %d", maxFileDataFiles, len(req.Paths))}
+	}
+	for _, p := range req.Paths {
+		if !isAbsoluteFileDataPath(p) {
+			return fileDataReplyBody{OK: false, Error: fmt.Sprintf("filedata paths must be absolute: %q", p)}
+		}
+	}
+	reply := fileDataReplyBody{OK: true, Files: make([]fileDataEntry, 0, len(req.Paths))}
+	total := 0
+	for _, p := range req.Paths {
+		entry := fileDataEntry{Name: fileDataBasename(p)}
+		data, err := os.ReadFile(p)
+		switch {
+		case err != nil:
+			entry.Error = err.Error()
+		case len(data) > maxFileDataFileBytes:
+			entry.Error = fmt.Sprintf("file is %d bytes, over the %d byte per-file cap", len(data), maxFileDataFileBytes)
+		case total+len(data) > maxFileDataTotalBytes:
+			entry.Error = fmt.Sprintf("reply total would pass the %d byte cap", maxFileDataTotalBytes)
+		default:
+			entry.Type = fileDataMIMEFor(p)
+			entry.DataB64 = base64.StdEncoding.EncodeToString(data)
+			total += len(data)
+		}
+		reply.Files = append(reply.Files, entry)
+	}
+	return reply
 }
 
 // buildPairReply answers a pair request with every local server the port

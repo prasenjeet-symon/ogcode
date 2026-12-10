@@ -512,6 +512,7 @@ func TestBrowserToolsRefuseWithoutADispatcher(t *testing.T) {
 		{"browser_network", BrowserNetworkTool{}, nil, browserTctx()},
 		{"browser_tab", BrowserTabTool{}, map[string]any{"action": "close"}, browserTctx()},
 		{"browser_console", BrowserConsoleTool{}, nil, browserTctx()},
+		{"browser_download", BrowserDownloadTool{}, map[string]any{"url": "https://example.test/file.zip"}, browserTctx()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,7 +570,7 @@ func TestBrowserScreenshotTreatsADroppedBridgeAsUnpaired(t *testing.T) {
 	assertUnpaired(t, res, err, "dropped bridge")
 }
 
-func TestNewBrowserToolsNineteenUniqueIDs(t *testing.T) {
+func TestNewBrowserToolsTwentyUniqueIDs(t *testing.T) {
 	tools := NewBrowserTools(nil)
 	want := map[string]bool{
 		"browser_status":     true,
@@ -591,6 +592,7 @@ func TestNewBrowserToolsNineteenUniqueIDs(t *testing.T) {
 		"browser_screenshot": true,
 		"browser_network":    true,
 		"browser_console":    true,
+		"browser_download":   true,
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(tools), len(want))
@@ -627,7 +629,7 @@ func TestBrowserToolSchemasAreValidJSON(t *testing.T) {
 // name, so a registration order that drifts from the reported ids would put
 // the wrong family on the wire.
 func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
-	want := make([]string, 0, 19)
+	want := make([]string, 0, 20)
 	for _, tl := range NewBrowserTools(nil) {
 		want = append(want, tl.ID())
 	}
@@ -642,8 +644,8 @@ func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	if len(got) != 19 {
-		t.Errorf("got %d ids, want 19", len(got))
+	if len(got) != 20 {
+		t.Errorf("got %d ids, want 20", len(got))
 	}
 }
 
@@ -745,6 +747,75 @@ func TestBrowserTabForwardsAction(t *testing.T) {
 	}
 	if !strings.Contains(res.Output, "action must be close, reload, back, or forward") {
 		t.Errorf("malformed action output = %q, want the action refusal", res.Output)
+	}
+}
+
+// TestBrowserDownloadForwardsArgs pins browser_download: url, filename,
+// waitMs, waitFor and interceptPageDownloads ride the download op verbatim
+// (unset optionals stay out so the extension's defaults hold), an explicit
+// tab wins, and a call without one drives the last granted tab like every
+// other browser tool — the op itself is browser-global but still arrives
+// on a granted tab. A call with neither url nor clear refuses before
+// anything is dispatched.
+func TestBrowserDownloadForwardsArgs(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true}}
+	tab := int64(7)
+	if _, err := execBrowser(t, BrowserDownloadTool{Disp: fake}, map[string]any{
+		"url": "https://example.test/file.zip", "filename": "file.zip", "waitMs": 60000,
+		"waitFor": "started", "interceptPageDownloads": true, "tab": tab,
+	}); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0].op != browser.OpDownload {
+		t.Fatalf("calls = %#v, want one download op", fake.calls)
+	}
+	args := fake.calls[0].args
+	want := map[string]any{
+		"url": "https://example.test/file.zip", "filename": "file.zip", "waitMs": float64(60000),
+		"waitFor": "started", "interceptPageDownloads": true,
+	}
+	for k, v := range want {
+		if !reflect.DeepEqual(args[k], v) {
+			t.Errorf("arg %q = %#v, want %#v", k, args[k], v)
+		}
+	}
+	if _, ok := args["tab"]; ok {
+		t.Errorf("tab leaked into the op args: %#v", args)
+	}
+	if fake.calls[0].tab == nil || *fake.calls[0].tab != tab {
+		t.Errorf("tab = %v, want %d", fake.calls[0].tab, tab)
+	}
+
+	plain := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Tabs: []browser.TabInfo{
+			{ID: 3, Granted: false},
+			{ID: 1, Granted: true},
+			{ID: 4, Granted: true},
+		},
+	}}
+	if _, err := execBrowser(t, BrowserDownloadTool{Disp: plain}, map[string]any{"url": "https://example.test/a.txt"}); err != nil {
+		t.Fatalf("plain download: %v", err)
+	}
+	if plain.calls[0].tab == nil || *plain.calls[0].tab != 4 {
+		t.Errorf("tab = %v, want the last granted tab 4", plain.calls[0].tab)
+	}
+	for _, key := range []string{"filename", "waitMs", "waitFor", "interceptPageDownloads", "clear"} {
+		if _, ok := plain.calls[0].args[key]; ok {
+			t.Errorf("args = %#v, want no %s key on a plain download", plain.calls[0].args, key)
+		}
+	}
+
+	refused := &fakeDispatcher{status: browser.Status{Connected: true}}
+	res, err := execBrowser(t, BrowserDownloadTool{Disp: refused}, nil)
+	if err != nil {
+		t.Fatalf("missing url: %v", err)
+	}
+	if len(refused.calls) != 0 {
+		t.Errorf("a call without url dispatched anyway: %#v", refused.calls)
+	}
+	if !strings.Contains(res.Output, "url is required") {
+		t.Errorf("missing-url output = %q, want the url refusal", res.Output)
 	}
 }
 

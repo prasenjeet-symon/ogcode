@@ -36,6 +36,23 @@ Detailed description (listing body):
 > Requires ogcode running locally. Start it once (it brings the hub up), open the
 > panel from the toolbar icon, and grant the tabs to share in each project's card.
 
+## What's new in 2.1.0
+
+Downloads without the save picker. The agent can now start a download in the
+browser (`browser_download`): with `saveAs:false` Chrome never shows the
+"Ask where to save" prompt, the file lands in the Downloads folder, and the
+agent learns the exact path it landed at. An opt-in interceptor can take a
+download a page started and re-download it picker-free to a chosen name;
+by default the extension only hides the downloads shelf UI so page downloads
+complete quietly. A dangerous-file warning is reported, never auto-accepted.
+
+File upload in Firefox. Firefox has no `DOM.setFileInputFiles`, so the
+Firefox build now fetches the chosen files' bytes from the ogcode native
+host and assigns them in-page; uploads that previously refused now work.
+
+Requires ogcode with the hub and the downloads op (the current release).
+Update ogcode before this extension.
+
 ## What's new in 2.0.0
 
 > One hub for every project on your machine. ogcode now runs a local hub on
@@ -82,6 +99,19 @@ that one host on the user's own machine and carries no page data.
 an idle service worker, so the extension reconnects on its own instead of waiting for
 the user to reopen the side panel. The alarm carries no data and runs no work when the
 socket is already up.
+
+**downloads**: Lets the ogcode agent start a download in the user's browser on the
+user's instruction (`browser_download`), with `saveAs:false` so Chrome never shows
+a save picker, and lets the extension learn the absolute path, state and size of
+the file it landed at. Filenames are restricted to paths relative to the user's
+Downloads directory; absolute paths and `..` are refused. The opt-in page-download
+interceptor cancels a matching page-started download and re-downloads the same URL
+picker-free. New in 2.1.0.
+
+**downloads.ui**: Hides the Chrome downloads shelf/badge UI (`setUiOptions`) so
+downloads the agent starts, and page downloads it tracks, complete quietly instead
+of popping the shelf over the user's browsing. The Downloads page itself is
+unaffected. New in 2.1.0.
 
 **sidePanel**: The hub status, one card per project and the tab allowlist live in a side
 panel, which is the extension's only user interface.

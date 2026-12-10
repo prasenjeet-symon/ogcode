@@ -30,7 +30,7 @@ func unpaired(status browser.Status) Result {
 	}
 }
 
-// browserBase carries what the nineteen tools share: the dispatcher and the
+// browserBase carries what the twenty tools share: the dispatcher and the
 // args decode.
 type browserBase struct {
 	disp BrowserDispatcher
@@ -1064,6 +1064,58 @@ func (t BrowserConsoleTool) Execute(ctx context.Context, args json.RawMessage, t
 	return browserBase{t.Disp}.run(ctx, "Browser console", browser.OpConsole, callArgs, in.Tab)
 }
 
+// BrowserDownloadTool downloads a URL through the browser's own download
+// manager into the user's Downloads folder.
+type BrowserDownloadTool struct{ Disp BrowserDispatcher }
+
+func (BrowserDownloadTool) ID() string { return "browser_download" }
+
+func (BrowserDownloadTool) Description() string {
+	return "Download a URL through the user's browser into its Downloads folder and report where it landed: the reply carries the download id, the absolute filename it landed at, its state, its danger class when Chrome flags one, and notes with the honest caveats. filename is relative to the browser's Downloads folder — an absolute path or a path with a .. segment is refused, and the file lands in Downloads (uniquified on a name clash). waitFor complete (default) waits up to waitMs (0..120000, default 30000) for the download to finish; started returns as soon as it begins. interceptPageDownloads only helps when it is armed before the page's own download starts: Chrome's own Ask where to save dialog for a page-initiated download cannot be suppressed otherwise, and the dangerous-file interstitial cannot be auto-accepted — a danger state is reported, never silently accepted. clear empties the tracked-download list instead of downloading. Firefox has no interceptor and no UI hiding; the filename is still relative there."
+}
+
+func (BrowserDownloadTool) Parameters() json.RawMessage {
+	return browserParams(`"url":{"type":"string","description":"The http(s) or data: URL to download. Required unless clear is set."},"filename":{"type":"string","description":"Relative filename (no leading / or drive letter, no .. segment) under the browser's Downloads folder; the file lands in Downloads, uniquified on a clash. Absolute paths and .. segments are refused."},"waitMs":{"type":"integer","description":"How long to wait for the download to complete, in milliseconds (0..120000, default 30000)."},"waitFor":{"type":"string","enum":["complete","started"],"description":"complete (default) waits for the download to finish; started returns as soon as it begins."},"interceptPageDownloads":{"type":"boolean","description":"Arm the page-download interceptor so a page-initiated download of this URL is cancelled and re-downloaded to filename with no picker. Only helps when armed before the page download starts; Chrome's own Ask where to save dialog for a page-initiated download cannot be suppressed otherwise, and the dangerous-file interstitial cannot be auto-accepted."},"clear":{"type":"boolean","description":"Empty the tracked-download list and report {cleared:true} instead of downloading."},`+tabSchema, `"required":["url"]`)
+}
+
+func (t BrowserDownloadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	var in struct {
+		URL                    string `json:"url"`
+		Filename               string `json:"filename"`
+		WaitMs                 *int   `json:"waitMs"`
+		WaitFor                string `json:"waitFor"`
+		InterceptPageDownloads bool   `json:"interceptPageDownloads"`
+		Clear                  bool   `json:"clear"`
+		Tab                    *int64 `json:"tab"`
+	}
+	if err := DecodeArgs(args, &in); err != nil {
+		return browserBase{}.malformed("browser_download", err), nil
+	}
+	if strings.TrimSpace(in.URL) == "" && !in.Clear {
+		return Result{Title: "Browser download", Output: "url is required."}, nil
+	}
+	callArgs := map[string]any{}
+	if in.URL != "" {
+		callArgs["url"] = in.URL
+	}
+	if in.Filename != "" {
+		callArgs["filename"] = in.Filename
+	}
+	if in.WaitMs != nil {
+		callArgs["waitMs"] = *in.WaitMs
+	}
+	if in.WaitFor != "" {
+		callArgs["waitFor"] = in.WaitFor
+	}
+	if in.InterceptPageDownloads {
+		callArgs["interceptPageDownloads"] = true
+	}
+	if in.Clear {
+		callArgs["clear"] = true
+	}
+	return browserBase{t.Disp}.run(ctx, "Browser download", browser.OpDownload, callArgs, in.Tab)
+}
+
 // malformed shapes one arg-decode failure the way run shapes op failures.
 func (browserBase) malformed(name string, err error) Result {
 	return Result{Title: "Browser " + strings.TrimPrefix(name, "browser_"), Output: fmt.Sprintf("%s: bad arguments: %v", name, err)}
@@ -1091,6 +1143,7 @@ func NewBrowserTools(disp BrowserDispatcher) []ToolDef {
 		BrowserScreenshotTool{Disp: disp},
 		BrowserNetworkTool{Disp: disp},
 		BrowserConsoleTool{Disp: disp},
+		BrowserDownloadTool{Disp: disp},
 	}
 }
 
@@ -1120,5 +1173,6 @@ func BrowserToolIDs() []string {
 		"browser_screenshot",
 		"browser_network",
 		"browser_console",
+		"browser_download",
 	}
 }

@@ -88,6 +88,7 @@ const (
 	OpScreenshot = "screenshot"
 	OpNetwork    = "network"
 	OpConsole    = "console"
+	OpDownload   = "download"
 )
 
 // Dispatcher is what a browser tool calls: the live bridge, or a test double.
@@ -518,7 +519,25 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 	}
 
 	budget := opTimeout
-	if op == OpNavigate || op == OpScreenshot || op == OpWait || op == OpEvaluate {
+	if op == OpDownload {
+		// A download op waits up to its waitMs (the tool clamps it to
+		// 0..120000, default 30000) for the browser to finish, so the budget
+		// is that wait plus headroom for the reply to land — the extension's
+		// own terminal-state answer must beat this timer, not lose to it.
+		waitMs := 30000.0
+		if raw, ok := args["waitMs"]; ok {
+			if f, ok := raw.(float64); ok {
+				waitMs = f
+			}
+		}
+		if waitMs < 0 {
+			waitMs = 0
+		}
+		if waitMs > 120000 {
+			waitMs = 120000
+		}
+		budget = time.Duration(waitMs)*time.Millisecond + 15*time.Second
+	} else if op == OpNavigate || op == OpScreenshot || op == OpWait || op == OpEvaluate {
 		// wait and evaluate cap their own timeoutMs at 30s; the wide budget
 		// lets that answer (found:false / the evaluate timeout error) reach
 		// the caller instead of the server's timer firing first.

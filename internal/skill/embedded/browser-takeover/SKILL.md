@@ -59,6 +59,19 @@ Otherwise guide the user through pairing — never do it for them:
 | `browser_screenshot` | attach a JPEG of the tab (vision models only) |
 | `browser_network` | captured requests and one response body by requestId; clear empties the ring |
 | `browser_console` | console output, exceptions and browser-log entries; clear empties the ring |
+| `browser_download` | download a URL into the browser's Downloads folder (relative filename); reply carries the landed absolute path, state and danger |
+
+Downloads: `browser_download` saves a URL into the browser's Downloads
+folder — `filename` is relative to that folder (an absolute path or a
+`..` segment is refused; a name clash uniquifies), and the reply carries
+the absolute path it landed at, its state, and its `danger` class when
+Chrome flags one. A page-initiated download's Chrome "Ask where to
+save" dialog cannot be suppressed after the fact —
+`interceptPageDownloads: true` only helps when armed before the page
+download starts, and the dangerous-file interstitial cannot be
+auto-accepted (a `danger` state is reported, never silently accepted).
+Firefox has no interceptor and no UI hiding; the filename is still
+relative there.
 
 There is no browser video-recording tool: a screen recording of a live
 page is on the roadmap, not shipped — take screenshots (before/after)
