@@ -13,6 +13,11 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
+// defaultPrimaryColor is the accent a project gets until the user picks one:
+// solid black. deriveTheme keeps pure black truly black (see the l == 0
+// branch there), so the default really is #000000, not a lifted grey.
+const defaultPrimaryColor = "#000000"
+
 // Theme holds a per-directory color palette derived from a user-chosen primary color.
 type Theme struct {
 	Directory      string `json:"directory"`
@@ -270,8 +275,12 @@ func deriveTheme(primaryHex, directory string) Theme {
 	// Clamp near-black/near-white so accent is always visible on dark surfaces.
 	// Near-black (#000–#1e1e1e, L < 0.06) would be invisible against the app's
 	// dark backgrounds; near-white (L > 0.94) loses hover distinction on a light one.
+	// Pure black (L == 0) is the exception: it is the default accent and must
+	// stay solid black — its white label and walked ink carry legibility.
 	displayL := l
-	if l < 0.06 {
+	if l == 0 {
+		// keep 0: solid black, no lift
+	} else if l < 0.06 {
 		displayL = 0.35
 	} else if l > 0.94 {
 		displayL = 0.88
@@ -284,6 +293,9 @@ func deriveTheme(primaryHex, directory string) Theme {
 	}
 	hoverL := func(from float64) float64 {
 		hl := from - 0.08
+		if from == 0 {
+			return 0 // solid black: no lighter hover
+		}
 		if hl < 0.15 {
 			hl = 0.15
 		}
@@ -348,7 +360,7 @@ func (s *Server) handleGetTheme(w http.ResponseWriter, r *http.Request) {
 	).Scan(&t.Directory, &t.PrimaryColor, &t.Accent, &t.AccentHover, &t.AccentSoft, &t.AccentRing, &t.OnPrimary, &t.Glow, &t.Tint)
 	if err != nil {
 		// No theme saved yet — return defaults
-		t = deriveTheme("#ff5e1f", directory)
+		t = deriveTheme(defaultPrimaryColor, directory)
 	} else {
 		// Every derived column is cached from primary_color, and rows written under
 		// an older derivation rule would keep a failing label or ink. The derivation

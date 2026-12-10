@@ -533,7 +533,7 @@ export default function PromptInput() {
           <Show when={dragging()}>
             <div class="absolute inset-0 z-10 rounded-[13px] flex items-center justify-center gap-2
                         pointer-events-none animate-fade-in
-                        border-2 border-dashed border-[color:var(--accent)]
+                        border-2 border-dashed border-[color:var(--accent-fg)]
                         bg-[color:var(--bg-surface)]/92 text-[color:var(--accent-ink)] text-ui font-medium">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9m0 0L8.25 12.75M12 9l3.75 3.75M3 16.5v.75A2.25 2.25 0 005.25 19.5h13.5A2.25 2.25 0 0021 17.25v-.75" />
@@ -574,7 +574,7 @@ export default function PromptInput() {
 
           {/* Error message */}
           <Show when={imageError()}>
-            <div class="px-4 pt-2 text-micro text-amber-400/80 break-words">{imageError()}</div>
+            <div class="px-4 pt-2 text-micro text-amber-400 break-words">{imageError()}</div>
           </Show>
 
           {/* Guidance-in-flight indicator: queued until the loop picks the

@@ -61,7 +61,7 @@
 }
 
 .ah-tab:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-fg);
   outline-offset: 1px;
 }
 
@@ -162,12 +162,12 @@
 }
 
 .ah-cell:hover {
-  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent-fg) 55%, transparent);
   outline-offset: 1px;
 }
 
 .ah-cell:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-fg);
   outline-offset: 1px;
 }
 
@@ -180,22 +180,30 @@
 
 .ah-cell.l1,
 .ah-swatch.l1 {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 22%, transparent);
+}
+
+/* Light mode: the 22% wash is ~1.0:1 against the card surface, so a level-1
+   cell (and its legend swatch) vanishes. An inset ring in --border-control
+   keeps the "less" step perceivable without changing the ramp. */
+:root[data-theme="light"] .ah-cell.l1,
+:root[data-theme="light"] .ah-swatch.l1 {
+  box-shadow: inset 0 0 0 1px var(--border-control);
 }
 
 .ah-cell.l2,
 .ah-swatch.l2 {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 45%, transparent);
 }
 
 .ah-cell.l3,
 .ah-swatch.l3 {
-  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 70%, transparent);
 }
 
 .ah-cell.l4,
 .ah-swatch.l4 {
-  background: var(--accent);
+  background: var(--accent-fg);
 }
 
 /* ── Tooltip ──────────────────────────────────────────────────────── */

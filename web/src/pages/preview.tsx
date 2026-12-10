@@ -456,7 +456,7 @@ export default function PreviewPage() {
         onInput={(e) => set(e.currentTarget.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        class="w-full h-9 pointer-coarse:h-11 pl-9 pr-8 rounded-lg text-[13px] pointer-coarse:text-[16px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-label)] focus:outline-none focus:border-[color:var(--accent)] focus:bg-[color:var(--bg-surface)] transition-colors"
+        class="w-full h-9 pointer-coarse:h-11 pl-9 pr-8 rounded-lg text-[13px] pointer-coarse:text-[16px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-label)] focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-[color:var(--bg-surface)] transition-colors"
       />
       <Show when={get()}>
         <button
@@ -547,7 +547,7 @@ export default function PreviewPage() {
           fallback={
             <div class="flex-1 flex items-center justify-center">
               <div class="flex flex-col items-center gap-3">
-                <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                <div class="w-5 h-5 border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin" />
                 <p class="text-[12px] text-[color:var(--text-tertiary)]">Loading artifacts…</p>
               </div>
             </div>

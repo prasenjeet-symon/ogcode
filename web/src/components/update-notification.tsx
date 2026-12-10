@@ -178,7 +178,7 @@ export default function UpdateNotification() {
             href={versionInfo()?.releaseUrl}
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 pointer-coarse:py-2.5 text-[11px] font-medium text-[color:var(--accent-ink)] transition-colors hover:text-[color:var(--accent-hover)]"
+            class="inline-flex items-center gap-1 pointer-coarse:py-2.5 text-[11px] font-medium text-[color:var(--accent-ink)] transition-colors hover:text-[color:var(--accent-fg)]"
           >
             Release notes
             <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

@@ -207,24 +207,23 @@ export default function SettingsLayout(props: RouteSectionProps) {
         title={compact ? page.label : undefined}
         aria-label={compact ? page.label : undefined}
         class={compact
-          ? `w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150
+          ? `w-8 h-8 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg flex items-center justify-center shrink-0 transition-all active:scale-[0.92]
              ${active()
-               ? 'bg-[color:var(--bg-hover)] text-[color:var(--text-primary)]'
-               : 'text-[color:var(--text-label)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+               ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
+               : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
              }`
-          : `flex items-center gap-2 md:w-full h-8 pointer-coarse:h-11 px-2.5 rounded-lg text-left shrink-0
-             transition-colors duration-150 whitespace-nowrap
+          : `flex items-center gap-2 md:w-full h-8 pointer-coarse:h-11 px-3 rounded-lg text-left text-ui shrink-0
+             transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
              ${active()
                ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
                : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
              }`}
       >
-        {/* The accent marks the page you are on and nothing else, so the eye
-            lands on it without a filled pill shouting. */}
+        {/* The icon inherits the row's colour, exactly as the session
+            sidebar's rows do: primary when active, secondary at rest. */}
         <svg
-          class={`w-4 h-4 shrink-0 transition-colors duration-150
-            ${active() ? 'text-[color:var(--text-primary)]' : 'text-[color:var(--text-muted)]'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"
+          class="w-4 h-4 shrink-0"
+          fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"
         >
           <path stroke-linecap="round" stroke-linejoin="round" d={page.icon} />
         </svg>
@@ -294,7 +293,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 class="w-full h-8 pl-8 pr-8 rounded-[7px] bg-[color:var(--bg-elevated)]
                        border border-transparent text-meta text-[color:var(--text-primary)]
                        placeholder:text-[color:var(--text-muted)] focus:outline-none
-                       focus:border-[color:var(--accent)] transition-colors"
+                       focus:border-[color:var(--accent-fg)] transition-colors"
               />
               <Show when={query()}>
                 <button
@@ -320,7 +319,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
               horizontal tab strip pinned under the header: a rail there would
               cost more height than a seven-item nav is worth. */}
           <nav
-            class="relative border-b md:border-b-0 md:border-r md:rounded-r-[14px] md:overflow-hidden md:shrink-0 md:flex md:flex-col border-[color:var(--border-subtle)]"
+            class="relative border-b md:border-b-0 md:border-r md:overflow-hidden md:shrink-0 md:flex md:flex-col border-[color:var(--border-subtle)]"
             style={{ background: 'linear-gradient(var(--tint), var(--tint)) var(--bg-surface)' }}
             aria-label="Settings pages"
           >
@@ -332,13 +331,13 @@ export default function SettingsLayout(props: RouteSectionProps) {
 
             <Show when={!menuCollapsed()}>
               <div
-                class="hidden md:flex md:flex-col flex-1 min-h-0 md:py-2"
+                class="hidden md:flex md:flex-col flex-1 min-h-0"
                 style={{ width: `${menu.width()}px` }}
               >
                 {/* The fold control sits where the session sidebar keeps its
                     own — top right of the panel. */}
-                <div class="flex items-center justify-between pl-3 pr-2 pb-1">
-                  <span class="text-meta font-medium text-[color:var(--text-label)] select-none">
+                <div class="h-11 shrink-0 px-3 flex items-center gap-1">
+                  <span class="flex-1 min-w-0 truncate text-meta font-medium text-[color:var(--text-label)] select-none">
                     Settings
                   </span>
                   <button
@@ -346,41 +345,39 @@ export default function SettingsLayout(props: RouteSectionProps) {
                     onClick={() => setMenuCollapsed(true)}
                     title="Collapse menu"
                     aria-label="Collapse menu"
-                    class="icon-btn"
+                    class="icon-btn transition-colors"
                   >
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                      <path stroke-linecap="round" d="M9.5 4v16" />
                     </svg>
                   </button>
                 </div>
 
-                {/* A hair of space between rows, so an active or hovered row
-                    reads as its own shape rather than merging with its
-                    neighbour. */}
-                <div class="flex-1 min-h-0 px-2 flex flex-col gap-px overflow-y-auto hide-scrollbar">
+                {/* Rows flush, as in the session sidebar's scroll column:
+                    px-2.5 on the column, px-3 on each row. */}
+                <div class="flex-1 min-h-0 px-2.5 pb-2 flex flex-col overflow-y-auto hide-scrollbar">
                   <For each={PAGES}>{(page) => navRow(page)}</For>
                 </div>
 
-                {/* Which project these settings belong to. At the foot, where a
-                    status line belongs, rather than taking the top of the
-                    column from the navigation. */}
+                {/* Which project these settings belong to — the same single
+                    status line the session sidebar closes with: project
+                    (and branch) in mono, connection dot at the right. */}
                 <div
-                  class="mt-2 pt-2 mx-2 border-t border-[color:var(--border-subtle)]"
+                  class="border-t border-[color:var(--border-subtle)] h-11 px-2.5 flex items-center gap-1"
                   title={server.directory() || 'No workspace open'}
                 >
-                  <div class="flex items-center gap-1.5 px-2">
-                    <span
-                      class="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ background: server.connected() ? 'var(--success)' : 'var(--text-muted)' }}
-                    />
-                    <span class="text-micro font-medium text-[color:var(--text-secondary)] truncate">
-                      {projectName(server.directory())}
-                    </span>
-                  </div>
-                  <div class="px-2 mt-px text-micro text-[color:var(--text-muted)] truncate">
-                    {server.connected() ? 'Connected' : 'Offline'}
+                  <span class="text-micro text-[color:var(--text-label)] truncate flex-1 font-mono">
+                    {projectName(server.directory())}
                     <Show when={server.branch()}>{` · ${server.branch()}`}</Show>
-                  </div>
+                  </span>
+                  <span
+                    role="img"
+                    title={server.connected() ? 'Connected' : 'Offline'}
+                    aria-label={server.connected() ? 'Connected' : 'Offline'}
+                    class="w-1.5 h-1.5 rounded-full shrink-0 mr-1"
+                    style={{ background: server.connected() ? 'var(--success)' : 'var(--text-muted)' }}
+                  />
                 </div>
               </div>
             </Show>
@@ -393,7 +390,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                   onClick={() => setMenuCollapsed(false)}
                   title="Expand menu"
                   aria-label="Expand menu"
-                  class="icon-btn"
+                  class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
                 >
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                     <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -427,7 +424,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 onPointerDown={menu.start}
                 onKeyDown={menu.nudge}
                 title="Drag to resize"
-                class="absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-10 hidden md:block hover:bg-[color:var(--accent)]/25 focus-visible:bg-[color:var(--accent)]/40 focus-visible:outline-none transition-colors"
+                class="absolute top-0 -right-[4px] bottom-0 w-[10px] cursor-col-resize z-10 hidden md:block hover:bg-[color:var(--accent)]/25 focus-visible:bg-[color:var(--accent)]/40 focus-visible:outline-none transition-colors"
               />
             </Show>
           </nav>

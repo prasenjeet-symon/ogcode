@@ -34,7 +34,7 @@ export default function DesktopNotificationBanner() {
     <Show when={visible()}>
       <div
         class="notif-banner fixed flex flex-wrap items-center gap-x-2.5 gap-y-2 pl-3 pr-2 py-2 rounded-[7px] border"
-        style={{ background: 'var(--bg-overlay)', 'border-color': 'color-mix(in srgb, var(--accent) 30%, transparent)', 'box-shadow': 'var(--shadow-lg)' }}
+        style={{ background: 'var(--bg-overlay)', 'border-color': 'color-mix(in srgb, var(--accent-fg) 40%, transparent)', 'box-shadow': 'var(--shadow-lg)' }}
       >
         <span class="w-5 h-5 rounded-md flex items-center justify-center shrink-0" style={{ background: 'var(--accent-soft)', color: 'var(--accent-ink)' }}>
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

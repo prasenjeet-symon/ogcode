@@ -117,7 +117,7 @@ export default function SubagentIndicator() {
                 <path stroke-linecap="round" d="M9.5 14.5h5" />
               </svg>
               <span class="truncate min-w-0 flex-1 sm:flex-none sm:max-w-[190px]">{task.title}</span>
-              <span class="w-2.5 h-2.5 shrink-0 rounded-full border-[1.5px] border-[color:var(--accent)] border-t-transparent animate-spin" />
+              <span class="w-2.5 h-2.5 shrink-0 rounded-full border-[1.5px] border-[color:var(--accent-fg)] border-t-transparent animate-spin" />
               {/* Expanded on hover: workload + elapsed. Collapses to zero width
                   at rest so the pill keeps its compact title-only footprint. */}
               <span class="shrink-0 max-w-0 opacity-0 overflow-hidden text-ellipsis whitespace-nowrap tabular-nums text-[10.5px] text-[color:var(--text-tertiary)] transition-all duration-150 group-hover:max-w-[130px] group-hover:ml-0.5 group-hover:opacity-100 pointer-coarse:max-w-[130px] pointer-coarse:ml-0.5 pointer-coarse:opacity-100">

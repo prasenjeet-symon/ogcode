@@ -88,6 +88,7 @@ const COMMUNITY = [
     action: 'Join the Telegram group',
     href: 'https://t.me/+FZN0ENsFSzowMjI1',
     color: '#229ED9',
+    tile: 'var(--brand-telegram)',
     Mark: TelegramMark,
   },
   {
@@ -97,6 +98,7 @@ const COMMUNITY = [
     action: 'Join the WhatsApp group',
     href: 'https://chat.whatsapp.com/KN71lswguCyLvxHWdMCtHn',
     color: '#25D366',
+    tile: 'var(--brand-whatsapp)',
     Mark: WhatsAppMark,
   },
 ];
@@ -135,7 +137,7 @@ function CommunityCard(props: { entry: (typeof COMMUNITY)[number]; hidden: boole
       <div class="flex items-center gap-3">
         <span
           class="shrink-0 flex h-[32px] w-[32px] items-center justify-center rounded-[5px] text-white"
-          style={{ background: props.entry.color }}
+          style={{ background: props.entry.tile ?? props.entry.color }}
         >
           <span class="block h-[18px] w-[18px]">
             <Dynamic component={props.entry.Mark} />

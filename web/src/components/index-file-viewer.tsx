@@ -44,7 +44,7 @@ function ago(ts: number): string {
 }
 
 const Spinner = (props: { class?: string }) => (
-  <div class={`border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin ${props.class ?? 'w-3.5 h-3.5'}`} />
+  <div class={`border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin ${props.class ?? 'w-3.5 h-3.5'}`} />
 );
 
 export default function FileViewer(props: {

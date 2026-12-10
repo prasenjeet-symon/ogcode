@@ -45,7 +45,9 @@ export default function StatusIcon(props: { status: string; size?: number; class
 
       {/* completed — solid disc + check */}
       <Show when={props.status === 'completed'}>
-        <circle cx="8" cy="8" r="7" fill={c()} />
+        {/* The disc is the accent FILL; in dark mode a black fill needs the
+            --accent-edge stroke to read against the panels at all. */}
+        <circle cx="8" cy="8" r="7" fill={c()} stroke="var(--accent-edge)" stroke-width="1.5" />
         <path
           d="M4.6 8.3 l2.1 2.1 l4.7 -4.8"
           fill="none"

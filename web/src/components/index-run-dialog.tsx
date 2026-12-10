@@ -157,7 +157,7 @@ export default function IndexRunDialog(props: {
         <span
           class="w-3.5 h-3.5 rounded-full shrink-0 flex items-center justify-center border transition-colors"
           classList={{
-            'border-[color:var(--accent)] bg-[color:var(--accent)]': isSel(),
+            'border-[color:var(--accent-edge)] bg-[color:var(--accent)]': isSel(),
             'border-[color:var(--border-strong)] group-hover:border-[color:var(--text-muted)]': !isSel(),
           }}
         >

@@ -470,7 +470,7 @@ export default function Onboarding() {
                     resetTest();
                   }}
                   placeholder={compatPreset()?.keyHint || KEY_HINTS[providerId()] || ''}
-                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
+                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent-fg)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
                 />
               </label>
             </Show>
@@ -489,7 +489,7 @@ export default function Onboarding() {
                     resetTest();
                   }}
                   placeholder="https://..."
-                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
+                  class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent-fg)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
                 />
               </label>
             </Show>
@@ -533,7 +533,7 @@ export default function Onboarding() {
               value={modelQuery()}
               onInput={(e) => setModelQuery(e.currentTarget.value)}
               placeholder="Search models…"
-              class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
+              class="w-full rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] px-3 py-2 pointer-coarse:h-11 pointer-coarse:text-base text-sm outline-none focus:border-[color:var(--accent-fg)] focus:ring-1 focus:ring-[color:var(--accent-ring)]"
             />
             <div class="max-h-64 space-y-1.5 overflow-y-auto pr-1">
               <For each={filteredModels()}>

@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js';
+import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { type IndexFile } from '../api/client';
 
 // ---------------------------------------------------------------------------
@@ -177,8 +177,8 @@ export function defaultExpanded(root: TreeNode, budget = 50): Set<string> {
 
 const LANG_COLORS: Record<string, string> = {
   go: '#00add8',
-  ts: '#3178c6',
-  tsx: '#3178c6',
+  ts: '#6cb6ff',
+  tsx: '#6cb6ff',
   js: '#f7df1e',
   jsx: '#f7df1e',
   py: '#3fa66c',
@@ -189,15 +189,15 @@ const LANG_COLORS: Record<string, string> = {
   c: '#7f9fbf',
   h: '#7f9fbf',
   cpp: '#9c72c9',
-  cs: '#8a56d6',
-  rb: '#cc342d',
+  cs: '#a78bfa',
+  rb: '#f47067',
   php: '#7b7fb5',
   dart: '#0f9d99',
   sh: '#89e051',
   sql: '#c084fc',
   css: '#38bdf8',
   scss: '#e0559a',
-  html: '#e34c26',
+  html: '#f69d50',
   json: '#cbd5e1',
   yaml: '#e0b34d',
   yml: '#e0b34d',
@@ -206,8 +206,8 @@ const LANG_COLORS: Record<string, string> = {
   mdx: '#94a3b8',
   txt: '#8b8b95',
   pdf: '#ef4444',
-  docx: '#3b82f6',
-  doc: '#3b82f6',
+  docx: '#6cb6ff',
+  doc: '#6cb6ff',
   xlsx: '#22c55e',
   csv: '#22c55e',
   png: '#f472b6',
@@ -215,8 +215,67 @@ const LANG_COLORS: Record<string, string> = {
   svg: '#fbbf24',
 };
 
+// Light-mode counterparts: the dark map above was brightened for dark
+// surfaces (ts #6cb6ff = 2.03:1 on #f8f8fa), so on light surfaces every
+// vivid chip fell under the 3:1 non-text floor — js #f7df1e was 1.27:1,
+// effectively invisible beside its file name. Each light value is the same
+// hue deepened to clear 3.1:1 on --bg-base #f8f8fa (the palest surface a
+// chip can sit on); swift/cpp/php/scss/txt/pdf/fallback already cleared
+// and keep their dark values.
+const LANG_COLORS_LIGHT: Record<string, string> = {
+  go: '#0284c7',
+  ts: '#1d4ed8',
+  tsx: '#1d4ed8',
+  js: '#a16207',
+  jsx: '#a16207',
+  py: '#15803d',
+  rs: '#c2410c',
+  java: '#9a3412',
+  kt: '#7c3aed',
+  c: '#527ca3',
+  h: '#527ca3',
+  cs: '#6d28d9',
+  rb: '#dc2626',
+  dart: '#0f766e',
+  sh: '#4d7c0f',
+  sql: '#9333ea',
+  css: '#0369a1',
+  html: '#d1530a',
+  json: '#64748b',
+  yaml: '#92700c',
+  yml: '#92700c',
+  toml: '#78716c',
+  md: '#475569',
+  mdx: '#475569',
+  docx: '#2563eb',
+  doc: '#2563eb',
+  xlsx: '#16a34a',
+  csv: '#16a34a',
+  png: '#db2777',
+  jpg: '#db2777',
+  svg: '#b45309',
+};
+
+function isLightTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+}
+
 export function langColor(ext: string): string {
-  return LANG_COLORS[ext] || '#6b6b76';
+  if (isLightTheme()) return LANG_COLORS_LIGHT[ext] || LANG_COLORS[ext] || '#8a8a93';
+  return LANG_COLORS[ext] || '#8a8a93';
+}
+
+// Reactive light/dark flag for chip consumers: the theme flips at runtime
+// (settings Appearance, server-global), so a row rendered in dark must
+// repaint its chip when the mode changes without remounting the tree.
+function createLightSignal(): () => boolean {
+  const [light, setLight] = createSignal(isLightTheme());
+  if (typeof document !== 'undefined') {
+    const obs = new MutationObserver(() => setLight(isLightTheme()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    onCleanup(() => obs.disconnect());
+  }
+  return light;
 }
 
 /** Translucent version of a hex color, for chips and bars. */
@@ -251,7 +310,11 @@ function FolderGlyph(props: { open: boolean }) {
 }
 
 function FileGlyph(props: { ext: string }) {
-  const color = () => langColor(props.ext);
+  const light = createLightSignal();
+  const color = () => {
+    light();
+    return langColor(props.ext);
+  };
   return (
     <svg class="w-[13px] h-[13px] shrink-0" viewBox="0 0 16 16" fill="none" style={{ color: color() }}>
       <path
@@ -318,6 +381,7 @@ export interface TreeRowProps {
  * and so does every folder above it, next to the folder's file count.
  */
 export function TreeRow(props: TreeRowProps) {
+  const light = createLightSignal();
   const isDir = () => props.node.kind === 'dir';
   const ext = () => (isDir() ? '' : fileExt(props.node.name));
   const pending = () => props.node.fileCount - props.node.indexedCount;
@@ -385,7 +449,19 @@ export function TreeRow(props: TreeRowProps) {
       <Show when={!isDir() && props.node.pageCount > 1}>
         <span
           class="shrink-0 text-[0.5625rem] font-mono px-1 py-px rounded"
-          style={{ color: langColor(ext()), background: tint(langColor(ext()), 0.1) }}
+          style={{
+            color: (() => {
+              light();
+              return langColor(ext());
+            })(),
+            background: tint(
+              (() => {
+                light();
+                return langColor(ext());
+              })(),
+              0.1,
+            ),
+          }}
           title={`${props.node.pageCount} pages in the index`}
         >
           {props.node.pageCount}p

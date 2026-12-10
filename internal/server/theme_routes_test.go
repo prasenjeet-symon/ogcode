@@ -15,6 +15,7 @@ var themePresets = []struct {
 	name string
 	hex  string
 }{
+	{"Black", "#000000"},
 	{"Orange", "#ff5e1f"},
 	{"Violet", "#5e6ad2"},
 	{"Blue", "#3b82f6"},
@@ -123,6 +124,22 @@ func TestDeriveTheme_DegeneratePrimariesStillClearAA(t *testing.T) {
 
 	if th := deriveTheme("not-a-color", "/proj"); th.PrimaryColor != "#6366f1" {
 		t.Errorf("fallback primary = %s, want #6366f1", th.PrimaryColor)
+	}
+}
+
+// TestDeriveTheme_DefaultIsSolidBlack pins the default accent: pure black
+// stays #000000 (no near-black lift), carries a white label, and its dark ink
+// still clears AA by walking to grey.
+func TestDeriveTheme_DefaultIsSolidBlack(t *testing.T) {
+	th := deriveTheme(defaultPrimaryColor, "/proj")
+	if th.PrimaryColor != "#000000" || th.Accent != "#000000" || th.AccentHover != "#000000" {
+		t.Errorf("default palette = primary %s accent %s hover %s, want all #000000", th.PrimaryColor, th.Accent, th.AccentHover)
+	}
+	if th.OnPrimary != "#ffffff" {
+		t.Errorf("default label = %s, want #ffffff on solid black", th.OnPrimary)
+	}
+	if got := worstOn(th.AccentInk, darkSurfaces); got < minLabelContrast {
+		t.Errorf("dark ink %s worst = %.2f:1, want >= %.1f", th.AccentInk, got, minLabelContrast)
 	}
 }
 

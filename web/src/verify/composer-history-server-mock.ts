@@ -8,6 +8,5 @@ export function useServer() {
     lastEvent: () => null,
     directory: () => '',
     branch: () => '',
-    notesEnabled: () => false,
   };
 }

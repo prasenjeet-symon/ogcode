@@ -25,17 +25,17 @@ const SHELF_GAP = 48; // extra vertical room between wrapped shelves
 export function statusColor(status: string): string {
   switch (status) {
     case 'running':
-      return 'var(--accent)';
+      return 'var(--accent-fg)';
     case 'idle':
       return 'var(--text-tertiary)';
     case 'stale':
-      return '#fbbf24';
+      return 'var(--status-stale)';
     case 'done':
-      return '#34d399';
+      return 'var(--status-done)';
     case 'stopped':
-      return '#f87171';
+      return 'var(--status-stopped)';
     default:
-      return '#71717a';
+      return 'var(--text-tertiary)';
   }
 }
 

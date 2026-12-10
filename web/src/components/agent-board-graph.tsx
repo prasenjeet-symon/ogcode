@@ -45,19 +45,23 @@ interface AgentBoardGraphProps {
 // 2D context, so 'VAR:--name' entries resolve off the host element once per
 // theme flip. Fixed hues match statusColor() in board-graph.ts.
 const STATUS_HUES: Record<string, string> = {
-  running: 'VAR:--accent',
+  running: 'VAR:--accent-fg',
   idle: 'VAR:--text-tertiary',
-  stale: '#fbbf24',
-  done: '#34d399',
-  stopped: '#f87171',
+  stale: 'VAR:--status-stale',
+  done: 'VAR:--status-done',
+  stopped: 'VAR:--status-stopped',
 };
-const FALLBACK_HUE = '#71717a';
+const FALLBACK_HUE = '#8b8b94';
 
 interface Palette {
   base: string;
   elevated: string;
   border: string;
   accent: string;
+  accentFg: string;
+  statusStale: string;
+  statusDone: string;
+  statusStopped: string;
   warning: string;
   textSecondary: string;
   textTertiary: string;
@@ -334,7 +338,14 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
       base: read('--bg-base', '#09090b'),
       elevated: read('--bg-elevated', '#141418'),
       border: read('--border-subtle', '#1e1e23'),
-      accent: read('--accent', '#ff5e1f'),
+      accent: read('--accent', '#000000'),
+      // The accent as a FOREGROUND (running disc, isMe ring, running cell):
+      // raw --accent is pure black by default, invisible on the dark board.
+      // --accent-fg is the walked ink in both modes.
+      accentFg: read('--accent-fg', '#999999'),
+      statusStale: read('--status-stale', '#fbbf24'),
+      statusDone: read('--status-done', '#34d399'),
+      statusStopped: read('--status-stopped', '#f87171'),
       warning: read('--warning', '#f5a623'),
       textSecondary: read('--text-secondary', '#a1a1aa'),
       textTertiary: read('--text-tertiary', '#8b8b94'),
@@ -347,8 +358,15 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
     const raw = STATUS_HUES[status] ?? FALLBACK_HUE;
     if (!raw.startsWith('VAR:')) return raw;
     const name = raw.slice(4) as string;
-    const val = palette()[name === '--text-tertiary' ? 'textTertiary' : 'accent'];
-    return val || FALLBACK_HUE;
+    const pal = palette();
+    const byVar: Record<string, string> = {
+      '--accent-fg': pal.accentFg,
+      '--text-tertiary': pal.textTertiary,
+      '--status-stale': pal.statusStale,
+      '--status-done': pal.statusDone,
+      '--status-stopped': pal.statusStopped,
+    };
+    return byVar[name] || FALLBACK_HUE;
   };
 
   onMount(() => {
@@ -502,10 +520,10 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
       ctx.stroke();
       return;
     }
-    ctx.fillStyle = running ? hexAlpha(pal.accent, 0.05) : hexAlpha(pal.elevated, 0.55);
+    ctx.fillStyle = running ? hexAlpha(pal.accentFg, 0.05) : hexAlpha(pal.elevated, 0.55);
     ctx.fill();
     ctx.lineWidth = (running ? 1.4 : 1) * inv;
-    ctx.strokeStyle = running ? hexAlpha(pal.accent, 0.42) : pal.border;
+    ctx.strokeStyle = running ? hexAlpha(pal.accentFg, 0.42) : pal.border;
     ctx.stroke();
   }
 
@@ -624,7 +642,7 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
       ctx.setLineDash([2.5 * inv, 2.2 * inv]);
       ctx.beginPath();
       ctx.arc(node.x, node.y, r + 3.4 * inv, 0, 2 * Math.PI);
-      ctx.strokeStyle = hexAlpha(pal.accent, 0.9);
+      ctx.strokeStyle = hexAlpha(pal.accentFg, 0.9);
       ctx.lineWidth = 1.1 * inv;
       ctx.stroke();
       ctx.setLineDash([]);
@@ -667,7 +685,7 @@ export default function AgentBoardGraph(props: AgentBoardGraphProps) {
     ctx.fillStyle = waiting
       ? hexAlpha(pal.warning, 0.5 + 0.5 * Math.sin(performance.now() / 280 + phaseOf(cell.id) * Math.PI * 2))
       : running
-        ? pal.accent
+        ? pal.accentFg
         : cell.live > 0
           ? pal.textTertiary
           : pal.textMuted;

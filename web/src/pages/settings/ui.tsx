@@ -232,11 +232,11 @@ export function Switch(props: {
       onClick={() => props.onChange(!props.checked)}
       class={`relative inline-flex h-[26px] w-[42px] shrink-0 items-center rounded-full after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-2.5
               transition-colors disabled:opacity-50 disabled:cursor-not-allowed
-        ${props.checked ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--bg-hover)]'}`}
+        ${props.checked ? 'bg-[color:var(--accent)] shadow-[inset_0_0_0_1px_var(--accent-edge)]' : 'bg-[color:var(--bg-hover)]'}`}
     >
       <span
         class={`pointer-events-none block w-[22px] h-[22px] rounded-full bg-white
-                shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform
+                shadow-[inset_0_0_0_1px_var(--knob-edge),0_1px_3px_rgba(0,0,0,0.35)] transition-transform
           ${props.checked ? 'translate-x-[18px]' : 'translate-x-[2px]'}`}
       />
     </button>
@@ -247,7 +247,7 @@ export function Switch(props: {
  *  elevation so it reads as a slot ruled into the page. */
 export const fieldClass = `h-8 pointer-coarse:h-11 pointer-coarse:text-base px-3 rounded-lg bg-[color:var(--bg-elevated)]
   border border-[color:var(--border-default)] text-ui text-[color:var(--text-primary)]
-  placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--accent)]
+  placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--accent-fg)]
   focus:ring-1 focus:ring-[color:var(--accent-ring)] transition-colors disabled:opacity-50`;
 
 export function TextField(props: {
@@ -427,7 +427,7 @@ const TONE_COLOR: Record<Tone, string> = {
   warn: 'var(--warning)',
   danger: 'var(--danger)',
   muted: 'var(--text-muted)',
-  accent: 'var(--accent)',
+  accent: 'var(--accent-fg)',
 };
 
 /** Dot plus label. No pill around it — on a printed page a state is a mark in
@@ -479,7 +479,7 @@ export function Chip(props: {
       aria-pressed={props.active}
       class={`inline-flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-3 rounded-full text-meta font-medium border transition-colors
         ${props.active
-          ? 'border-[color:var(--accent)] text-[color:var(--accent-ink)]'
+          ? 'border-[color:var(--accent-fg)] text-[color:var(--accent-ink)]'
           : 'border-[color:var(--border-default)] text-[color:var(--text-secondary)] hover:border-[color:var(--border-strong)] hover:text-[color:var(--text-primary)]'
         }`}
     >
@@ -494,7 +494,7 @@ export function Tag(props: { tone?: 'accent' | 'muted'; children: JSX.Element })
     <span
       class={`shrink-0 inline-flex items-center h-[17px] px-1.5 rounded-full text-micro font-medium leading-none border
         ${props.tone === 'accent'
-          ? 'border-[color:var(--accent)] text-[color:var(--accent-ink)]'
+          ? 'border-[color:var(--accent-fg)] text-[color:var(--accent-ink)]'
           : 'border-[color:var(--border-default)] text-[color:var(--text-muted)]'
         }`}
     >

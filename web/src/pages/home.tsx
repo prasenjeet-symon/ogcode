@@ -143,7 +143,7 @@ function HomeContent() {
                          leading-snug break-words text-[color:var(--text-secondary)]"
                   style={{ 'animation-delay': '40ms' }}>
                 Hey OG coder, welcome to{' '}
-                <span class="bg-gradient-to-r from-[color:var(--accent)] via-[color:var(--accent-ink)] to-[color:var(--accent)]
+                <span class="bg-gradient-to-r from-[color:var(--accent-fg)] via-[color:var(--accent-ink)] to-[color:var(--accent-fg)]
                              bg-clip-text text-transparent">
                   {server.directory() ? projectName(server.directory()) : 'ogcode'}
                 </span>
@@ -170,7 +170,7 @@ function HomeContent() {
                       textareaRef?.focus();
                     }}
                     class="h-8 pointer-coarse:h-10 px-3 rounded-full border border-[color:var(--border-subtle)]
-                           bg-[color:var(--bg-surface)]/60 hover:border-[color:var(--accent)]/40
+                           bg-[color:var(--bg-surface)]/60 hover:border-[color:var(--accent-fg)]/50
                            hover:bg-[color:var(--accent-soft)] text-[12px] text-zinc-400 hover:text-[color:var(--accent-ink)]
                            transition-all var(--spring-sm) hover:scale-[1.02] active:scale-[0.98]"
                   >
@@ -182,7 +182,7 @@ function HomeContent() {
 
             <form onSubmit={handleSubmit} class="w-full max-w-2xl animate-fade-in-up" style={{ 'animation-delay': '160ms' }}>
               <div class="rounded-2xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)]
-                          shadow-lg shadow-black/30 transition-all var(--spring-md) focus-within:border-[color:var(--accent)]/50
+                          shadow-lg shadow-black/30 transition-all var(--spring-md) focus-within:border-[color:var(--accent-fg)]/60
                           focus-within:shadow-[color:var(--accent)]/5 focus-within:shadow-2xl">
                 <textarea
                   ref={textareaRef}

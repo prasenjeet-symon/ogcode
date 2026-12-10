@@ -171,13 +171,13 @@ export default function VoiceSettings() {
         }}
         class={`min-w-0 flex-1 rounded-lg border p-3 text-left transition-colors ${
           on()
-            ? 'border-[color:var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]'
+            ? 'border-[color:var(--accent-fg)] bg-[color-mix(in_srgb,var(--accent-fg)_8%,transparent)]'
             : 'border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]'
         }`}
       >
         <span class="flex items-center gap-2">
           <span
-            class={`w-2 h-2 rounded-full shrink-0 ${on() ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--border-strong)]'}`}
+            class={`w-2 h-2 rounded-full shrink-0 ${on() ? 'bg-[color:var(--accent-fg)]' : 'bg-[color:var(--border-strong)]'}`}
           />
           <span class="text-ui font-medium text-[color:var(--text-primary)]">{title}</span>
         </span>

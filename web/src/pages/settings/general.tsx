@@ -40,7 +40,7 @@ const ICONS = {
 };
 
 // Defaults, matching session.SearchConfig in Go.
-const DEFAULTS = { primaryColor: '#ff5e1f' };
+const DEFAULTS = { primaryColor: '#000000' };
 
 export default function GeneralSettings() {
   const server = useServer();
@@ -155,6 +155,7 @@ type Hide = (...text: (string | undefined)[]) => boolean;
 // ---------------------------------------------------------------------------
 
 const PRESETS = [
+  { label: 'Black', hex: '#000000' },
   { label: 'Orange', hex: '#ff5e1f' },
   { label: 'Violet', hex: '#5e6ad2' },
   { label: 'Blue', hex: '#3b82f6' },
@@ -243,7 +244,7 @@ function ThemeGroup(props: { hide: Hide }) {
       // Nothing was saved, so nothing may pose as the current colour: the
       // fields fall back to the colour actually applied.
       setDraft(null);
-      setError('Use a six-digit hex colour, for example #ff5e1f.');
+      setError('Use a six-digit hex colour, for example #000000.');
       return;
     }
     setDraft(hex);
@@ -320,6 +321,9 @@ function ThemeGroup(props: { hide: Hide }) {
                   class="inline-flex items-center gap-1.5 rounded-[4px] px-2.5 py-1.5 text-meta font-medium transition-colors"
                   style={{
                     background: active() ? 'var(--accent)' : 'transparent',
+                    // A black fill needs its --accent-edge ring to read
+                    // against the dark track (see styles/index.css).
+                    'box-shadow': active() ? 'inset 0 0 0 1px var(--accent-edge)' : 'none',
                     color: active() ? 'var(--on-primary)' : 'var(--text-secondary)',
                   }}
                 >

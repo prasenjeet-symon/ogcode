@@ -64,7 +64,7 @@ export default function ContextMeter() {
   const toneStroke = () =>
     tone() === 'hot' ? 'var(--color-red-400, #f87171)'
       : tone() === 'warm' ? 'var(--color-amber-400, #fbbf24)'
-        : 'var(--accent)';
+        : 'var(--accent-fg)';
 
   const valueText = () =>
     windowSize() > 0

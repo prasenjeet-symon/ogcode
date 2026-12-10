@@ -410,7 +410,7 @@ export default function DevicePage() {
           fallback={
             <div class="flex-1 flex items-center justify-center">
               <div class="flex flex-col items-center gap-3">
-                <div class="w-5 h-5 border-2 border-[color:var(--accent)] border-t-transparent rounded-full animate-spin" />
+                <div class="w-5 h-5 border-2 border-[color:var(--accent-fg)] border-t-transparent rounded-full animate-spin" />
                 <p class="text-[12px] text-[color:var(--text-tertiary)]">Checking the device UI…</p>
               </div>
             </div>

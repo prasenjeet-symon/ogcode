@@ -6,7 +6,7 @@
 /* The matched term. The snippet text arrives as plain text (the server wraps
    each match in U+0002/U+0003), so this is a highlight, not markup. */
 .sp-mark {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 28%, transparent);
   color: var(--text-primary);
   border-radius: 3px;
   padding: 0 1px;

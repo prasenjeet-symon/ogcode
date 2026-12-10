@@ -81,7 +81,7 @@ export default function PermissionPrompt() {
             <div class="flex items-center gap-2">
               <span
                 class="shrink-0"
-                style={{ color: isBash() ? 'var(--warning)' : 'var(--accent)' }}
+                style={{ color: isBash() ? 'var(--warning)' : 'var(--accent-fg)' }}
                 aria-hidden="true"
               >
                 <Show

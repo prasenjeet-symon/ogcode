@@ -31,16 +31,16 @@ const ThemeContext = createContext<ThemeContextValue>();
 
 const DEFAULT_THEME: Theme = {
   directory: '',
-  primaryColor: '#ff5e1f',
-  accent: '#ff5e1f',
-  accentHover: '#f54500',
-  accentSoft: 'rgba(255, 94, 31, 0.12)',
-  accentRing: 'rgba(255, 94, 31, 0.35)',
-  onPrimary: '#0a0a0b',
-  glow: 'rgba(255, 94, 31, 0.12)',
-  tint: 'rgba(255, 94, 31, 0.05)',
-  accentInk: '#ff6022',
-  accentInkLight: '#ab3000',
+  primaryColor: '#000000',
+  accent: '#000000',
+  accentHover: '#000000',
+  accentSoft: 'rgba(0, 0, 0, 0.12)',
+  accentRing: 'rgba(0, 0, 0, 0.35)',
+  onPrimary: '#ffffff',
+  glow: 'rgba(0, 0, 0, 0.12)',
+  tint: 'rgba(0, 0, 0, 0.05)',
+  accentInk: '#999999',
+  accentInkLight: '#000000',
 };
 
 // The localStorage mirror of the server-side mode. It exists only so the

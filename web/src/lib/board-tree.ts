@@ -39,8 +39,8 @@ export function statusMeta(status: string): {
     case 'running':
       return {
         label: 'running',
-        dot: 'bg-[color:var(--accent)] animate-pulse',
-        text: 'text-[color:var(--accent)]',
+        dot: 'bg-[color:var(--accent-fg)] animate-pulse',
+        text: 'text-[color:var(--accent-fg)]',
       };
     case 'idle':
       return {

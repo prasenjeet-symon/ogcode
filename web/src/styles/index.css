@@ -126,24 +126,45 @@
      --bg-overlay. */
   --meter-track:    #70707a;
 
-  /* Accent: ogcode brand orange (#FF5E1F) — the single saturated color */
-  --accent:         #ff5e1f;
-  --accent-hover:   #f54500;
-  --accent-soft:    rgba(255, 94, 31, 0.12);
+  /* Accent: solid black (#000000) — the default selected colour */
+  --accent:         #000000;
+  --accent-hover:   #000000;
+  --accent-soft:    rgba(0, 0, 0, 0.12);
   /* --accent-ring: the focus indicator, drawn OPAQUE. A 35% tint measured
      1.69:1 against the dark surfaces under it — under the 3:1 non-text floor,
      so the ring was not perceivable. The ring rides the accent-ink walk
      (>= 4.5:1 on every surface) and clears 3:1 by construction. */
   --accent-ring:    var(--accent-ink);
-  --on-primary:     #0a0a0b;
+  --on-primary:     #ffffff;
   /* Accent ink: the accent as legible TEXT. One token cannot be both a fill and
      an ink — the fill is fine beside the surfaces it lights up, the ink has to
      clear AA on every surface AND on its own 12% wash (--accent-soft), which is
      what a selected row or pill draws behind it. Per-mode because the accent
      ramp is shared while the surfaces invert; the server derives both. */
-  --accent-ink:     var(--accent-ink-dark, #ff6022);
-  --glow:           rgba(255, 94, 31, 0.12);
-  --tint:           rgba(255, 94, 31, 0.05);
+  --accent-ink:     var(--accent-ink-dark, #999999);
+  /* --accent-fg: the accent drawn ON a surface (text, icon, spinner arc,
+     status dot, caret, focus border, link) — the fill walked to legibility.
+     --accent itself may be pure black (the default), which is 1.06-1.32:1
+     on these surfaces: invisible as a foreground. Foregroundchrome rides
+     --accent-fg; --accent stays the fill. #999999 = 5.56:1 on --bg-hover. */
+  --accent-fg:      var(--accent-ink);
+  /* --accent-edge: the boundary of a filled accent control. A black fill on
+
+     a dark panel has no perceivable edge (1.1:1), so filled controls carry
+     this inset ring; --border-control clears the 3:1 non-text floor. */
+  --accent-edge:    var(--border-control);
+  /* Light-mode companions (see [data-theme="light"]): the Switch knob needs
+     no ring on dark tracks, and the board hues ride their long-standing
+     dark hexes here. */
+  --knob-edge:      transparent;
+  --badge-fg:       #000000;
+  --brand-telegram: #229ed9;
+  --brand-whatsapp: #128c4b;
+  --status-stale:   #fbbf24;
+  --status-done:    #34d399;
+  --status-stopped: #f87171;
+  --glow:           rgba(0, 0, 0, 0.12);
+  --tint:           rgba(0, 0, 0, 0.05);
 
   --success:        #17c284;
   --warning:        #f5a623;
@@ -157,6 +178,8 @@
   /* Status palette — Linear-aligned, desaturated for scanability */
   --status-pending:    #8a8f98;
   --status-progress:   #f2c94c;
+  /* Completed = the accent FILL disc; its boundary is the --accent-edge
+     stroke in status-icon.tsx, not this token. */
   --status-completed:  var(--accent);
   --status-failed:     #eb5757;
   --status-pending-soft:    rgba(138, 143, 152, 0.12);
@@ -170,9 +193,9 @@
   --code-fg:        #e4e4e7;
   --doc-fg:         #d4d4d8;
   /* Links ride the accent ink so they follow a custom accent; the default
-     orange ink (#ff6022, dark) is the fallback below. */
+     black ink (#999999, dark) is the fallback below. */
   --link:           var(--accent-ink, #ffb38a);
-  --link-hover:     var(--accent, #ffc9a8);
+  --link-hover:     var(--accent-fg, #ffc9a8);
 
   /* Syntax inks for inline code — the same groups the fenced blocks get from
      github-dark-dimmed, exposed as tokens so the light block can restate them. */
@@ -205,7 +228,7 @@
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.25);
   /* The halo rides the live accent (an inline custom property beats this
      token), so a violet accent never leaves an orange glow behind it. */
-  --shadow-glow: 0 0 16px -4px color-mix(in srgb, var(--accent) 25%, transparent);
+  --shadow-glow: 0 0 16px -4px color-mix(in srgb, var(--accent-fg) 25%, transparent);
 
   /* Dialog family — one panel shape for every modal (see .dlg-* below). */
   --dlg-radius: 9px;
@@ -259,15 +282,42 @@
      --bg-overlay. */
   --meter-track:    #82828c;
 
-  /* Accent stays brand orange; only the derived tints soften. */
-  --accent-hover:   #e14a00;
-  --accent-soft:    rgba(255, 94, 31, 0.12);
+  /* Accent stays solid black; only the derived tints soften. */
+  --accent-hover:   #000000;
+  --accent-soft:    rgba(0, 0, 0, 0.12);
   /* Per-mode like the ink below: the dark-mode orange ink was only ~2.5:1 on
      --bg-hover, so light mode takes its own ink as the ring. */
   --accent-ring:    var(--accent-ink);
-  --accent-ink:     var(--accent-ink-light, #ab3000);
-  --glow:           rgba(255, 94, 31, 0.10);
-  --tint:           rgba(255, 94, 31, 0.04);
+  --accent-ink:     var(--accent-ink-light, #000000);
+  /* Same roles as dark: foreground accent + filled-control edge. In light
+     the ink IS the legible black, and a black fill already clears 3:1 on
+     white surfaces, so the edge stays transparent. */
+  --accent-fg:      var(--accent-ink);
+  --accent-edge:    transparent;
+  --glow:           rgba(0, 0, 0, 0.10);
+  /* --knob-edge: the boundary of the white Switch knob (settings/ui.tsx).
+     On the unchecked --bg-hover track the bare white knob measured 1.21:1;
+     an inset ring in --border-control gives it a perceivable edge in light
+     mode. Transparent in dark, where the knob already sits on dark tracks. */
+  --knob-edge:      var(--border-control);
+  /* Badge label ink (notification-bell "1"/count badges on amber fills):
+     black on dark's bright amber (9.78:1), white on light's deepened
+     amber-500 (6.26:1) — neither single ink clears on both fills. */
+  --badge-fg:       #ffffff;
+  /* Community brand tiles (settings About): white glyph on the brand
+     green measured 1.98:1 in light; deepened here (white = 5.49:1 /
+     4.30:1), brand hexes kept in dark. */
+  --brand-telegram: #0b6fa4;
+  --brand-whatsapp: #128c4b;
+  /* Board status hues for the canvas/graph (agent-board-graph.tsx reads
+     these via getComputedStyle; board-graph.ts statusColor() uses them as
+     CSS values). The dark hexes (#fbbf24 stale, #34d399 done, #f87171
+     stopped) measured 1.57–2.61:1 on the light board surfaces; these clear
+     3:1 on --bg-base and read as the same hues. Dark keeps the hexes. */
+  --status-stale:   #92400e;
+  --status-done:    #047857;
+  --status-stopped: #b91c1c;
+  --tint:           rgba(0, 0, 0, 0.04);
 
   /* Each of these failed AA on --bg-hover #e9e9ee (the lightest surface a
      hovered row sits on) at 4.0-4.4:1. The swaps hold >= 4.5 there and on
@@ -291,7 +341,7 @@
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 2px 8px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
-  --shadow-glow: 0 0 16px -4px color-mix(in srgb, var(--accent) 28%, transparent);
+  --shadow-glow: 0 0 16px -4px color-mix(in srgb, var(--accent-fg) 28%, transparent);
   --dlg-shadow: 0 24px 64px -16px rgba(15, 23, 42, 0.28), 0 2px 8px rgba(15, 23, 42, 0.08);
 
   /* Content surfaces — see the dark values in :root above. */
@@ -301,7 +351,7 @@
   /* Light mode: the accent ink is walked to clear AA on the light
      surfaces, so links can ride it the way dark mode's do. */
   --link:           var(--accent-ink, #a35200);
-  --link-hover:     var(--accent-ink, #9a3412);
+  --link-hover:     var(--accent-fg, #000000);
 
   /* GitHub's light token palette, matching the .hljs restatement below. */
   --syntax-key:     #cf222e;
@@ -331,31 +381,33 @@
 
   /* Semantic palettes remapped for legibility on white: the dark ramp's
      300/400 text steps become inks, the 800–950 tints become pale washes. */
+  --color-red-100: #b91c1c;
+  --color-red-200: #b91c1c;
   --color-red-300: #b91c1c;
-  --color-red-400: #dc2626;
+  --color-red-400: #c11e29;
   --color-red-800: #fecaca;
   --color-red-900: #fecaca;
   --color-red-950: #fef2f2;
   --color-amber-200: #92400e;
-  --color-amber-300: #b45309;
-  --color-amber-400: #b45309;
-  --color-amber-500: #b45309;
+  --color-amber-300: #9a4a08;
+  --color-amber-400: #9a4a08;
+  --color-amber-500: #9a4a08;
   --color-amber-900: #fef3c7;
   --color-amber-950: #fffbeb;
   --color-emerald-300: #047857;
   --color-emerald-400: #047857;
-  --color-emerald-500: #059669;
+  --color-emerald-500: #047857;
   --color-emerald-900: #d1fae5;
-  --color-green-400: #15803d;
+  --color-green-400: #166534;
   --color-blue-300: #1d4ed8;
-  --color-blue-400: #2563eb;
-  --color-sky-400: #0284c7;
-  --color-cyan-400: #0e7490;
-  --color-teal-400: #0d9488;
+  --color-blue-400: #1e40af;
+  --color-sky-400: #0369a1;
+  --color-cyan-400: #155e75;
+  --color-teal-400: #0f766e;
   --color-violet-400: #7c3aed;
   --color-indigo-400: #4f46e5;
-  --color-rose-400: #e11d48;
-  --color-orange-400: #c2410c;
+  --color-rose-400: #be123c;
+  --color-orange-400: #9a3412;
 }
 
 html, body, #root {
@@ -442,7 +494,7 @@ button:not(:disabled):active,
 ::selection {
   /* accent-soft (12% alpha) was nearly invisible; a ~40% accent tint keeps the
      highlight clearly visible while text-primary stays high-contrast in both themes. */
-  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 40%, transparent);
   color: var(--text-primary);
 }
 
@@ -476,6 +528,17 @@ button:not(:disabled):active,
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-default) transparent;
+}
+
+/* Filled accent controls drawn with Tailwind (bg-[color:var(--accent)] +
+   --on-primary): in dark mode a pure-black fill has no perceivable edge on
+   the panels (1.1:1), so the fill carries a --accent-edge inset ring. The
+   trailing-space / end-of-class match keeps /opacity washes out. Unlayered,
+   so it wins over the shadow utilities; the ring replaces their shadow on
+   these few controls. */
+:root:not([data-theme="light"]) [class*="bg-[color:var(--accent)] "],
+:root:not([data-theme="light"]) [class$="bg-[color:var(--accent)]"] {
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
 }
 
 /* ============================================================
@@ -551,7 +614,7 @@ input:focus-visible {
   100% { background-position: 400px 0; }
 }
 @keyframes pulse-ring {
-  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-fg) 40%, transparent); }
   70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
   100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
 }
@@ -642,7 +705,7 @@ input:focus-visible {
   margin-left: 0.12em;
   border-radius: 1px;
   vertical-align: text-bottom;
-  background: var(--accent);
+  background: var(--accent-fg);
   animation: caretBlink 1.05s steps(1, end) infinite;
 }
 
@@ -720,6 +783,17 @@ input:focus-visible {
 .anim-stagger > *:nth-child(10) { animation-delay: 240ms; }
 .anim-stagger > *:nth-child(n+11) { animation-delay: 260ms; }
 
+/* Wiki reader entrance — a page cross-rises as it opens, so swapping pages
+   feels like turning one rather than replacing the pane. */
+.wiki-reader-in { animation: fadeInSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* Wiki library panel: its width is set inline (drag-resized, or the 48px
+   collapsed rail — wiki.tsx). Below md it must stay the full-width column
+   the phone layout expects, whatever width was remembered on desktop. */
+@media (max-width: 767px) {
+  .wiki-nav-panel { width: 100% !important; }
+}
+
 /* Respect users who prefer reduced motion — neutralize entrance/transition motion. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -749,7 +823,7 @@ input:focus-visible {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background-color: var(--accent);
+  background-color: var(--accent-fg);
   animation: bounceDot 1.4s infinite ease-in-out both;
 }
 .thinking-dots span:nth-child(1) { animation-delay: -0.32s; }
@@ -906,6 +980,12 @@ textarea.auto-resize {
   background: none;
   padding: 0;
   white-space: pre;
+}
+
+/* Note editor code blocks: the <pre> owns background and padding. */
+.note-code-block code.hljs {
+  background: none;
+  padding: 0;
 }
 
 .prose-chat ul,
@@ -1246,7 +1326,7 @@ textarea.auto-resize {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent-ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-fg) 25%, transparent);
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
@@ -1254,8 +1334,8 @@ textarea.auto-resize {
   white-space: nowrap;
 }
 .latex-download-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent-fg) 40%, transparent);
 }
 .latex-download-btn:disabled {
   opacity: 0.6;
@@ -1276,7 +1356,7 @@ textarea.auto-resize {
   width: 20px;
   height: 20px;
   border: 2px solid var(--border-default);
-  border-top-color: var(--accent);
+  border-top-color: var(--accent-fg);
   border-radius: 50%;
   animation: latex-spin 0.8s linear infinite;
 }
@@ -1465,7 +1545,7 @@ textarea.auto-resize {
   box-shadow: var(--shadow-md);
 }
 .composer.is-focused {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-default));
+  border-color: color-mix(in srgb, var(--accent-fg) 55%, var(--border-default));
   box-shadow: var(--shadow-lg), 0 0 0 3px var(--accent-soft);
 }
 .composer.is-dragging {
@@ -1485,8 +1565,8 @@ textarea.auto-resize {
   border-radius: inherit;
   pointer-events: none;
   box-shadow:
-    0 0 0 3px var(--accent-soft),
-    0 0 22px -2px color-mix(in srgb, var(--accent) 45%, transparent);
+    0 0 0 3px color-mix(in srgb, var(--accent-fg) 30%, transparent),
+    0 0 22px -2px color-mix(in srgb, var(--accent-fg) 45%, transparent);
   animation: composerRemembered 1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 @keyframes composerRemembered {
@@ -1523,11 +1603,11 @@ textarea.auto-resize {
   color: var(--on-primary);
   cursor: pointer;
   transform: scale(1);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px var(--accent-edge), var(--shadow-sm);
 }
 .send-btn.is-ready:hover {
   background: var(--accent-hover);
-  box-shadow: var(--shadow-glow);
+  box-shadow: inset 0 0 0 1px var(--accent-edge), var(--shadow-glow);
 }
 /* Stop state: while the agent is running the same button is the stop control
    (the pause glyph), so it has to read as clickable even though nothing is
@@ -1578,7 +1658,7 @@ textarea.auto-resize {
 /* Grid background pattern (subtle) — Linear-inspired dot grid */
 .bg-grid {
   background-image:
-    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent) 4%, transparent) 1px, transparent 0);
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent-fg) 4%, transparent) 1px, transparent 0);
   background-size: 24px 24px;
 }
 
@@ -1673,7 +1753,6 @@ html {
   bottom: 0;
   left: 0;
   z-index: 60;
-  border-radius: 0 14px 14px 0;
   overflow: hidden;
   width: min(82vw, 320px);
   transform: translateX(-102%);
@@ -2061,7 +2140,7 @@ body:has(.modal-backdrop) {
 .tool-count.is-accent {
   color: var(--accent-ink);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-fg) 30%, transparent);
 }
 
 /* Split primary button: the incremental run is the button, the full rebuild
@@ -2073,7 +2152,7 @@ body:has(.modal-backdrop) {
   border-radius: 5px;
   background: var(--accent);
   color: var(--on-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px var(--accent-edge), var(--shadow-sm);
 }
 .split-btn > button {
   display: inline-flex;
@@ -2396,7 +2475,7 @@ body:has(.modal-backdrop) {
   background: var(--accent);
   border-color: transparent;
   color: var(--on-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px var(--accent-edge), var(--shadow-sm);
 }
 .dlg-btn-primary:hover {
   background: var(--accent-hover);
@@ -2467,7 +2546,7 @@ body:has(.modal-backdrop) {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent-fg);
   flex-shrink: 0;
 }
 .idx-done-dot {
@@ -2489,7 +2568,7 @@ body:has(.modal-backdrop) {
 .idx-progress > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fg);
   box-shadow: 0 0 8px var(--accent-ring);
   transition: width 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -2504,7 +2583,7 @@ body:has(.modal-backdrop) {
   bottom: 3px;
   width: 2px;
   border-radius: 0 2px 2px 0;
-  background: var(--accent);
+  background: var(--accent-fg);
 }
 .tree-mark {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
@@ -2557,8 +2636,21 @@ body:has(.modal-backdrop) {
 .md-doc .md-table,
 .md-doc .md-alert,
 .md-doc .code-block,
-.md-doc .math-block {
+.md-doc .math-block,
+.md-doc .plotly-chart,
+.md-doc .rough-diagram,
+.md-doc .html-render {
   margin: 0 0 1rem;
+}
+/* Rich blocks (Wiki notes render plotly/rough/html like chat): the chart
+   host needs the same floor and sideways scroll chat gives it, and the
+   rough card already carries its own chrome. */
+.md-doc .plotly-chart {
+  min-width: 260px;
+  overflow-x: auto;
+}
+.md-doc .html-render iframe {
+  display: block;
 }
 .md-doc .code-block > pre {
   margin: 0;
@@ -2594,7 +2686,7 @@ body:has(.modal-backdrop) {
   animation: mdFlash 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 @keyframes mdFlash {
-  0%   { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  0%   { background: color-mix(in srgb, var(--accent-fg) 22%, transparent); }
   100% { background: transparent; }
 }
 .md-doc strong { color: var(--text-primary); font-weight: 620; }
@@ -2639,7 +2731,7 @@ body:has(.modal-backdrop) {
 }
 .md-doc input[type="checkbox"]:checked {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--accent-fg);
 }
 .md-doc input[type="checkbox"]:checked::after {
   content: '';
@@ -2678,6 +2770,19 @@ body:has(.modal-backdrop) {
   color: var(--code-fg);
   white-space: pre;
 }
+/* Inline-code token inks (lib/inline-code.ts) — the same --syntax-* system
+   .prose-chat uses, so backticked code colours identically in documents. */
+.md-doc code .ic-key  { color: var(--syntax-key); }
+.md-doc code .ic-str  { color: var(--syntax-str); }
+.md-doc code .ic-num  { color: var(--syntax-num); }
+.md-doc code .ic-fn   { color: var(--syntax-fn); }
+.md-doc code .ic-var  { color: var(--syntax-var); }
+.md-doc code .ic-path { color: var(--syntax-path); }
+.md-doc code .ic-cmd  { color: var(--syntax-cmd); }
+.md-doc code .ic-flag { color: var(--syntax-flag); }
+.md-doc code .ic-attr { color: var(--syntax-attr); }
+.md-doc code .ic-prop { color: var(--syntax-prop); }
+.md-doc code .ic-punc { color: var(--text-tertiary); }
 .md-doc blockquote {
   padding: 0.1em 0 0.1em 1em;
   border-left: 3px solid var(--border-strong);
@@ -2872,7 +2977,8 @@ body:has(.modal-backdrop) {
 :root[data-theme="light"] .hljs-comment,
 :root[data-theme="light"] .hljs-code,
 :root[data-theme="light"] .hljs-formula {
-  color: #6e7781;
+  /* #6e7781 measured 4.14:1 on --code-bg; #59636e = 5.57:1 there. */
+  color: #59636e;
 }
 :root[data-theme="light"] .hljs-name,
 :root[data-theme="light"] .hljs-quote,
@@ -2928,7 +3034,7 @@ body:has(.modal-backdrop) {
   border: 1px solid var(--accent-ring);
 }
 .intent-pill:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 22%, transparent);
 }
 .intent-pill:focus-visible {
   outline: 2px solid var(--accent-ring);
@@ -3119,7 +3225,7 @@ body:has(.modal-backdrop) {
   background: var(--bg-surface);
 }
 .tp-btn { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex: none; }
-.tp-btn.on { background: var(--accent); }
+.tp-btn.on { background: var(--accent-fg); }
 .tp-title {
   margin-left: 7px;
   font-size: 10.5px;
@@ -3140,8 +3246,8 @@ body:has(.modal-backdrop) {
 }
 .tp-led { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--border-strong); }
 .tp-led.run {
-  background: var(--accent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-fg);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent-fg) 55%, transparent);
   animation: pulse 1.4s infinite;
 }
 .tp-led.done { background: var(--success); }
@@ -3157,7 +3263,7 @@ body:has(.modal-backdrop) {
   top: -1px;
   height: 2.5px;
   width: 26%;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background: linear-gradient(90deg, transparent, var(--accent-fg), transparent);
   animation: tpFlow 1.5s infinite linear;
 }
 @keyframes tpFlow {
@@ -3261,7 +3367,7 @@ body:has(.modal-backdrop) {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fg);
   animation: pulse 1.4s ease-in-out infinite;
 }
 .ct-verb { color: var(--text-tertiary); flex: none; }
@@ -3279,6 +3385,14 @@ body:has(.modal-backdrop) {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--text-tertiary);
+}
+.ct-steps-count {
+  margin-left: 0.45em;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ct-clock {
   margin-left: auto;

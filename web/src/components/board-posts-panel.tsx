@@ -51,7 +51,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
   const long = () => props.post.text.length > 320 || props.post.text.split('\n').length > 3;
   return (
     <li class="border-l-2 pl-3 py-1" classList={{
-      'border-[color:var(--accent)]': fromUser(),
+      'border-[color:var(--accent-fg)]': fromUser(),
       'border-[color:var(--border-subtle)]': !fromUser(),
     }}>
       <div class="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-micro text-[color:var(--text-tertiary)]">
@@ -88,7 +88,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
 const fieldCls =
   'h-7 px-2 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-meta ' +
   'text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] focus:outline-none ' +
-  'focus:border-[color:var(--accent)] transition-colors disabled:opacity-50 pointer-coarse:text-[16px]';
+  'focus:border-[color:var(--accent-fg)] transition-colors disabled:opacity-50 pointer-coarse:text-[16px]';
 
 export default function BoardPostsPanel(props: {
   posts: BoardPost[];

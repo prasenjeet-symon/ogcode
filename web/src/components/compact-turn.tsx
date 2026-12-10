@@ -266,6 +266,14 @@ export default function CompactTurn(props: {
   };
   const clock = () => formatDuration((props.live ? now() : endedAt()) - startedAt());
 
+  // Steps taken for this user turn: the loop creates one assistant message
+  // per step, so the turn's assistant messages are its step count — the same
+  // measure turnStepCount() reports in the session header while live,
+  // bounded here to this turn alone. Display-only guidance rows carry the
+  // user role and are not steps.
+  const stepCount = () =>
+    assistants().filter((m) => m.info.role === 'assistant').length;
+
   // The files this turn wrote or edited, one row per path. Only completed
   // calls count: a failed, denied, cancelled or still-streaming edit changed
   // nothing on disk, and presenting its intended hunks as changed lines would
@@ -404,7 +412,14 @@ export default function CompactTurn(props: {
               </Show>
             </Show>
           </div>
-          <span class="ct-clock" classList={{ 'is-live': props.live }}>{clock()}</span>
+          <span class="ct-clock" classList={{ 'is-live': props.live }}>
+            {clock()}
+            <Show when={stepCount() > 0}>
+              <span class="ct-steps-count" title={`${stepCount()} step${stepCount() === 1 ? '' : 's'} taken for this turn`}>
+                · {stepCount()} step{stepCount() === 1 ? '' : 's'}
+              </span>
+            </Show>
+          </span>
         </div>
       </Show>
 
