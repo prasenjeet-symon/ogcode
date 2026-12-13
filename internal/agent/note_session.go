@@ -69,8 +69,9 @@ func pendingNoteSetFor(lr *LoopRunner) *pendingNoteSet {
 // start one is an ordinary error rather than a silently lost page. Only
 // the loop itself is detached: it runs on a context derived from
 // Background — NOT the caller's, which dies with the delegating tool call
-// or turn — stripped of the parent's LoopControl, permissions and
-// questions exactly as RunTaskSession's child is, bounded by
+// or turn — stripped of the parent's LoopControl and questions (and, off
+// the headless path, permissions) exactly as RunTaskSession's child is,
+// bounded by
 // noteRunTimeout, with the parent model inherited and the effort carried
 // from the delegating run. A panic in the detached loop is recovered and
 // logged rather than taking the process (and with it the delegating
@@ -159,16 +160,26 @@ func (lr *LoopRunner) StartNoteSession(ctx context.Context, query, dir, model, p
 		return noteResultOf(n, dir), fmt.Errorf("create note user part: %w", err)
 	}
 
-	// A delegated note loop, stripped exactly like RunTaskSession's child:
-	// no parent LoopControl (its guidance/cancel must not leak into the
-	// note), no Permissions or Questions (the NoteAgent's read-only toolset
-	// needs no gating and there is no UI watching a headless prompt).
+	// A delegated note loop, stripped like RunTaskSession's child: no parent
+	// LoopControl (its guidance/cancel must not leak into the note) and no
+	// Questions (there is no UI watching a headless prompt). Permissions are
+	// the exception, and only headlessly (audit #2 #2): the NoteAgent's
+	// toolset includes bash, and a headless run's stored Deny rules / Ask
+	// posture must not be escapable by delegating — without --yes the main
+	// agent's bash is denied while its create_note child's ran. So when the
+	// delegating ctx is headless the child keeps the parent's manager (its
+	// global grants carry the stored Deny rules to every session) and the
+	// headless markers below; interactively the posture is unchanged
+	// (Permissions=nil, gated ctx — the first gate branch needs a manager).
 	// Uncapped steps like a sub-agent (subagentMaxSteps = the main default),
 	// and no auto-resume: a runaway note must not silently extend itself.
 	childRunner := *lr
 	childRunner.MaxSteps = subagentMaxSteps
 	childRunner.MaxAutoResumes = 0
-	childRunner.Permissions = nil
+	headlessParent := HeadlessPermissionsEnabled(ctx) || HeadlessPromptEnabled(ctx)
+	if !headlessParent {
+		childRunner.Permissions = nil
+	}
 	childRunner.Questions = nil
 
 	// Detached: derived from Background, never from the caller's ctx — that
@@ -186,6 +197,17 @@ func (lr *LoopRunner) StartNoteSession(ctx context.Context, query, dir, model, p
 		}()
 		noteCtx, cancel := context.WithTimeout(WithoutLoopControl(context.Background()), noteRunTimeout)
 		defer cancel()
+		// Headless inheritance (above): the detached ctx must carry the same
+		// markers the delegating turn had, or executeTool's headless branch
+		// (manager != nil && marker) never fires for the child. With --yes the
+		// prompt marker propagates but the gate marker does not — the child
+		// keeps lr.Permissions=nil there anyway, so it stays ungated.
+		if HeadlessPromptEnabled(ctx) {
+			noteCtx = WithHeadlessPrompt(noteCtx)
+		}
+		if HeadlessPermissionsEnabled(ctx) {
+			noteCtx = WithHeadlessPermissions(noteCtx)
+		}
 		if runErr := childRunner.RunLoop(noteCtx, sess.ID, "note", 0, 0); runErr != nil {
 			slog.Warn("note agent loop ended with an error", "note", n.ID, "err", runErr)
 		}

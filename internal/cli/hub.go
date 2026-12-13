@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -163,7 +162,7 @@ func runHubStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	var status hubStatus
-	if err := hubRequest(ctx, info, http.MethodGet, "/api/hub/status?key="+url.QueryEscape(info.Key), &status); err != nil {
+	if err := hubRequest(ctx, info, http.MethodGet, "/api/hub/status", &status); err != nil {
 		return err
 	}
 
@@ -192,7 +191,7 @@ func runHubStop(cmd *cobra.Command, args []string) error {
 	if err != nil || !running {
 		return err
 	}
-	if err := hubRequest(ctx, info, http.MethodPost, "/api/hub/stop?key="+url.QueryEscape(info.Key), nil); err != nil {
+	if err := hubRequest(ctx, info, http.MethodPost, "/api/hub/stop", nil); err != nil {
 		return err
 	}
 	fmt.Println("Stopped the ogcode hub.")
@@ -207,7 +206,7 @@ func runHubRotateKey(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := hubRequest(ctx, info, http.MethodPost,
-		"/api/hub/key?action=rotate&key="+url.QueryEscape(info.Key), nil); err != nil {
+		"/api/hub/key?action=rotate", nil); err != nil {
 		return err
 	}
 	fmt.Println("Rotated the hub key.")
@@ -335,13 +334,16 @@ Description=ogcode hub
 After=network.target
 
 [Service]
+ExecStartPre=/bin/mkdir -p %s
 ExecStart=%s hub --quiet
 Restart=always
 RestartSec=2
+StandardOutput=append:%s
+StandardError=append:%s
 
 [Install]
 WantedBy=default.target
-`, exe)
+`, filepath.Dir(logPath), exe, logPath, logPath)
 	default:
 		return "", "", fmt.Errorf("hub install is not supported on %s — run `ogcode hub` from a login script instead", goos)
 	}
@@ -358,6 +360,7 @@ func hubRequest(ctx context.Context, info hub.Info, method, path string, out any
 	if err != nil {
 		return fmt.Errorf("hub request: %w", err)
 	}
+	req.Header.Set("Authorization", "Bearer "+info.Key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("hub is not answering on 127.0.0.1:%d: %w", info.Port, err)
@@ -368,7 +371,7 @@ func hubRequest(ctx context.Context, info hub.Info, method, path string, out any
 		return fmt.Errorf("hub: %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	if out != nil {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
 			return fmt.Errorf("hub reply: %w", err)
 		}
 	}
@@ -388,26 +391,43 @@ func tailFile(path string, lines int, w io.Writer) error {
 	}
 	defer f.Close()
 
-	ring := make([]string, 0, lines)
+	if lines < 0 {
+		lines = 0
+	}
+	// ring is a circular buffer: next always indexes the slot the next
+	// line overwrites, so keeping the last lines costs O(1) per line
+	// instead of shifting the whole window on every line.
+	ring := make([]string, lines)
+	next, count, total := 0, 0, 0
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for scanner.Scan() {
-		if len(ring) == lines {
-			copy(ring, ring[1:])
-			ring[lines-1] = scanner.Text()
+		total++
+		if lines == 0 {
 			continue
 		}
-		ring = append(ring, scanner.Text())
+		ring[next] = scanner.Text()
+		next++
+		if next == lines {
+			next = 0
+		}
+		if count < lines {
+			count++
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read the hub log: %w", err)
 	}
-	if len(ring) == 0 {
+	if total == 0 {
 		fmt.Fprintf(w, "The hub log at %s is empty.\n", path)
 		return nil
 	}
-	for _, line := range ring {
-		fmt.Fprintln(w, line)
+	start := 0
+	if count == lines {
+		start = next // the oldest kept line sits where the next write lands
+	}
+	for i := 0; i < count; i++ {
+		fmt.Fprintln(w, ring[(start+i)%lines])
 	}
 	return nil
 }

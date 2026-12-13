@@ -947,6 +947,11 @@ export interface ModelInfo {
   // Whether the model takes image input — a catalogue fact, or what the user
   // said when adding a custom model. False when unknown.
   supportsImages: boolean;
+  // Whether the model takes native audio input. False when unknown.
+  supportsAudio?: boolean;
+  // True for a dedicated speech-to-text id (not a chat model): never offered
+  // in the session picker, offered in the Audio transcription picker.
+  transcription?: boolean;
   // The context window the agent loop sizes compaction against (catalogue, else
   // learned from an overflow error; absent = unknown), and the request size at
   // which the loop compacts. Read by the context meter.
@@ -1023,6 +1028,7 @@ export interface CustomModelMeta {
   cacheReadPricePerM?: number;
   cacheWritePricePerM?: number;
   supportsImages?: boolean;
+  supportsAudio?: boolean;
   efforts?: string[];
   defaultEffort?: string;
   effortField?: string;
@@ -1081,6 +1087,30 @@ export function getImageModel(): Promise<ImageModelPref> {
 
 export function setImageModel(pref: ImageModelPref): Promise<ImageModelPref> {
   return fetchAPI('/models/image', {
+    method: 'POST',
+    body: JSON.stringify(pref),
+  });
+}
+
+// Audio-analysis settings (machine-wide): the engine the analyze_audio tool
+// runs by default and the model each engine uses. Empty pickers mean auto
+// for that engine.
+export type AudioEngine = 'auto' | 'native' | 'transcribe';
+
+export interface AudioPrefs {
+  engine: AudioEngine;
+  audioModel: string;
+  audioProvider: string;
+  transcriptionModel: string;
+  transcriptionProvider: string;
+}
+
+export function getAudioPrefs(): Promise<AudioPrefs> {
+  return fetchAPI('/audio-prefs');
+}
+
+export function setAudioPrefs(pref: AudioPrefs): Promise<AudioPrefs> {
+  return fetchAPI('/audio-prefs', {
     method: 'POST',
     body: JSON.stringify(pref),
   });

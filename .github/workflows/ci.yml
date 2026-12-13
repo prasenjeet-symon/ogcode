@@ -36,5 +36,11 @@ jobs:
       - name: Build Go binary
         run: CGO_ENABLED=1 go build -ldflags "-s -w" -o ogcode .
 
+      - name: Run extension JS tests
+        env:
+          OGCODE_BIN: ${{ github.workspace }}/ogcode
+        run: |
+          for f in browser-extension/*.test.js; do node "$f" || exit 1; done
+
       - name: Run tests
         run: CGO_ENABLED=1 DO_NOT_TRACK=1 go test ./...

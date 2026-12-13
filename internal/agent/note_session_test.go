@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/bus"
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/note"
+	"github.com/prasenjeet-symon/ogcode/internal/permission"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
@@ -53,6 +55,7 @@ func (p *noteBlockingProvider) StreamChat(ctx context.Context, req provider.Stre
 	}()
 	return ch, nil
 }
+
 type noteScriptProvider struct{ body string }
 
 func (p noteScriptProvider) ID() string { return "mock" }
@@ -81,7 +84,7 @@ func noteSessionRunnerWith(t *testing.T, p provider.Provider) (*LoopRunner, *not
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 	store := session.NewStore(database)
@@ -270,6 +273,84 @@ func TestProjectNotesPrompt_TeachesCreateNoteToHolders(t *testing.T) {
 	noteP := buildSystemPromptForFamily(NoteAgent, "/tmp/proj", false, memoryFiles{}, 0, 0, "")
 	if strings.Contains(noteP, "create_note") {
 		t.Error("NoteAgent prompt must not name create_note (it cannot call it)")
+	}
+}
+
+// noteDenyProvider scripts one bash tool call, so a note-child permission
+// test can prove the child's deny fired (or did not) through the real loop.
+type noteDenyProvider struct{ ran *bool }
+
+func (p noteDenyProvider) ID() string { return "mock" }
+func (p noteDenyProvider) Models() []provider.ModelInfo {
+	return []provider.ModelInfo{{ID: "mock-model", ProviderID: "mock"}}
+}
+func (p noteDenyProvider) StreamChat(_ context.Context, _ provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent, 8)
+	go func() {
+		defer close(ch)
+		ch <- provider.StreamEvent{Type: provider.EventToolCallStart, ToolCallID: "call_1", ToolName: "bash"}
+		ch <- provider.StreamEvent{Type: provider.EventToolCallDelta, ToolCallID: "call_1", ToolInput: json.RawMessage(`{"command":"echo hi"}`)}
+		ch <- provider.StreamEvent{Type: provider.EventToolCallEnd, ToolCallID: "call_1"}
+		fr := "tool_use"
+		ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &fr}
+	}()
+	return ch, nil
+}
+
+// A headless run's create_note child must inherit the permission gate
+// (audit #2 #2): StartNoteSession used to nil Permissions and run on a
+// Background ctx, so a stored Deny — or the Ask posture — was escapable by
+// delegating: the main agent's bash denied, its note child's ran. Driven
+// through the real loop with a scripted bash call.
+func TestStartNoteSession_HeadlessChildInheritsGate(t *testing.T) {
+	ran := false
+	lr, noteStore, dir := noteSessionRunnerWith(t, noteDenyProvider{})
+	perm := permission.NewManager(permission.NewStore(nil))
+	lr.Permissions = perm
+	tools := tool.NewRegistry()
+	tools.Register(headlessProbeTool{ran: &ran})
+	lr.Tools = tools
+	// The child session the loop creates must resolve Ask (its own row has
+	// no Permission stamped, so requestPermissionHeadless denies) — and a
+	// stored Deny on that fresh session id is impractical to pre-seed, so
+	// the Ask-denies path is what this pins. The manager must reach the
+	// child for the gate to fire at all.
+	ctx := WithHeadlessPermissions(WithHeadlessPrompt(context.Background()))
+	started, err := lr.StartNoteSession(ctx, "document permissions", dir, "mock-model", "")
+	if err != nil {
+		t.Fatalf("StartNoteSession: %v", err)
+	}
+	lr.WaitPendingNotes()
+	if ran {
+		t.Fatal("note child's bash ran despite the headless gate (delegation escape)")
+	}
+	saved, err := noteStore.Get(started.NoteID)
+	if err != nil || saved == nil {
+		t.Fatalf("load note: %v (note %v)", err, saved)
+	}
+	if saved.Status != note.StatusDone {
+		t.Errorf("note status = %q, want done (the loop completes; only the call was denied)", saved.Status)
+	}
+	if pending := perm.PendingForSession(saved.SessionID); len(pending) != 0 {
+		t.Fatalf("headless child raised a pending prompt: %+v", pending)
+	}
+}
+
+// Interactively the note child keeps today's posture: Permissions nil'd,
+// no headless markers — the gate never fires and the call runs.
+func TestStartNoteSession_InteractiveChildStaysUngated(t *testing.T) {
+	ran := false
+	lr, _, dir := noteSessionRunnerWith(t, noteDenyProvider{})
+	lr.Permissions = permission.NewManager(permission.NewStore(nil))
+	tools := tool.NewRegistry()
+	tools.Register(headlessProbeTool{ran: &ran})
+	lr.Tools = tools
+	if _, err := lr.StartNoteSession(context.Background(), "document permissions", dir, "mock-model", ""); err != nil {
+		t.Fatalf("StartNoteSession: %v", err)
+	}
+	lr.WaitPendingNotes()
+	if !ran {
+		t.Fatal("interactive note child's bash did not run (posture changed)")
 	}
 }
 

@@ -27,7 +27,7 @@ import (
 // when the matcher names it, and an agent without the matcher keeps the whole
 // allowlist exactly as it always did.
 func TestTurnToolsetWithholdsLazyTools(t *testing.T) {
-	allow := append([]string{"grep", "update_intent", "schedule", "analyze_video", "create_note"}, documentToolIDs()...)
+	allow := append([]string{"grep", "update_intent", "schedule", "analyze_video", "analyze_audio", "create_note"}, documentToolIDs()...)
 
 	matcher := newTurnToolset(allow, true)
 	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent" {
@@ -37,14 +37,15 @@ func TestTurnToolsetWithholdsLazyTools(t *testing.T) {
 	matcher.offer("pdf_index")
 	matcher.offer("schedule")
 	matcher.offer("analyze_video")
+	matcher.offer("analyze_audio")
 	matcher.offer("create_note")
 	matcher.offer("pdf_index") // duplicate: no-op
 	matcher.offer("read")      // outside every offered family: refused
-	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent,analyze_video,create_note,pdf_index,schedule" {
+	if got := strings.Join(matcher.wireIDs(), ","); got != "grep,update_intent,analyze_audio,analyze_video,create_note,pdf_index,schedule" {
 		t.Errorf("offered lazy ids must land after the base, got %q", got)
 	}
-	if matcher.version != v0+4 {
-		t.Errorf("four distinct offers must bump the version four times, got %d", matcher.version)
+	if matcher.version != v0+5 {
+		t.Errorf("five distinct offers must bump the version five times, got %d", matcher.version)
 	}
 
 	// Only the agent that runs the matcher narrows the wire.
@@ -171,6 +172,7 @@ func TestLazyToolDescriptionsNameTheirArtifacts(t *testing.T) {
 		"schedule":       {"reminder"},
 		"create_note":    {"wiki", "NoteAgent", "markdown note"},
 		"analyze_video":  {".mp4", "video", "screencast"},
+		"analyze_audio":  {".mp3", ".wav", ".m4a", "meeting", "voice note", "audio", "reason"},
 	}
 	if len(want) != len(lazyTools) {
 		t.Fatalf("the pin covers %d tools, lazyTools has %d — add the new tool's description terms", len(want), len(lazyTools))
@@ -216,6 +218,32 @@ func TestProjectIndexPrompt_KeepsTheVideoToolWithItsHolders(t *testing.T) {
 	for _, id := range NoteAgent.Tools {
 		if id == "analyze_video" {
 			t.Error("NoteAgent lists analyze_video; only build (matcher) and subagent (eager) hold it")
+		}
+	}
+}
+
+// TestProjectIndexPrompt_KeepsTheAudioToolWithItsHolders is the audio twin
+// of the video pin above: lazy for build (its prompt sentence carries the
+// on-demand clause), eager for the subagent, absent from the note agent.
+func TestProjectIndexPrompt_KeepsTheAudioToolWithItsHolders(t *testing.T) {
+	build := projectIndexPrompt("build", true, true)
+	if !strings.Contains(build, "analyze_audio") {
+		t.Error("the build prompt does not name analyze_audio, so the recording rule is never stated")
+	}
+	if !strings.Contains(build, "you can reason over") {
+		t.Error("the build prompt frames analyze_audio as transcription only, so the main agent will not reach for it to analyze or reason over an audio file")
+	}
+	if !strings.Contains(build, "extracts a video file's audio track internally") {
+		t.Error("the build prompt does not say analyze_audio accepts a video file and extracts its audio track internally, so the main agent will not reach for it to hear a video's audio")
+	}
+	for _, role := range []string{"note", "subagent"} {
+		if p := projectIndexPrompt(role, true, true); strings.Contains(p, "analyze_audio") {
+			t.Errorf("projectIndexPrompt(%q) names analyze_audio, but the build-only sentence promises an on-demand arrival", role)
+		}
+	}
+	for _, id := range NoteAgent.Tools {
+		if id == "analyze_audio" {
+			t.Error("NoteAgent lists analyze_audio; only build (matcher) and subagent (eager) hold it")
 		}
 	}
 }
@@ -309,7 +337,7 @@ func TestRunLoop_PDFPairOfferedByMatcher(t *testing.T) {
 
 	// Pre-seed the capability record so resolveImageSupport doesn't spend a
 	// probe StreamChat call, which would offset the call counter.
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 
@@ -475,7 +503,7 @@ func TestRunLoop_SkillMCPToolMatcherOffersMatchedTools(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

@@ -12,9 +12,39 @@ const BOTTOM_THRESHOLD = 96;
 // after the fingers leave, so the window is refreshed while motion continues.
 const USER_INTENT_MS = 700;
 
-// Window after a "jump to latest" click during which follow-up pins animate
-// too, so the smooth scroll is not cut short by the next streamed chunk.
-const SMOOTH_WINDOW_MS = 450;
+// Following the bottom while a turn streams glides instead of jumping. The
+// server flushes an answer in bursts (every 600 ms), so an instant pin moved
+// the view by a whole burst — about a third of the screen — in one frame. The
+// glide is a critically damped spring toward the bottom: it starts from rest
+// (no kick when a burst lands), never overshoots, and a burst landing
+// mid-glide only moves the target, so the motion carries its speed into the
+// next burst instead of restarting. Angular frequency in rad/s: at 12 a
+// 325 px burst peaks near 24 px a frame and settles in about half a second,
+// so bursts 600 ms apart read as one continuous climb.
+const FOLLOW_OMEGA = 12;
+
+// "Jump to latest" uses the same spring, stiffer: the reader asked to be taken
+// there. It replaces a native smooth scroll, which any scrollTop write — the
+// next streamed chunk's pin — cancels on the spot.
+const JUMP_OMEGA = 20;
+
+// The spring is done once it is within this many px of the bottom and slower
+// than GLIDE_REST_PX_PER_S; it lands the remainder.
+const GLIDE_REST_PX = 0.5;
+const GLIDE_REST_PX_PER_S = 8;
+
+// Farther than this many viewports from the bottom, the view lands instantly:
+// gliding across screens of text reads as a scroll nobody asked for.
+const MAX_GLIDE_VIEWPORTS = 2;
+
+// A frame gap this long means the page was hidden or stalled; land rather than
+// resume a glide from where it stopped.
+const GLIDE_STALL_MS = 250;
+
+// After a restore the rows below settle from estimates to real heights. Pins in
+// this window stay instant and before paint, so opening a conversation never
+// visibly moves.
+const SETTLE_MS = 700;
 
 const NAV_KEYS = new Set([
   'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ', 'Spacebar',
@@ -64,6 +94,23 @@ export function createChatScroll(options: {
    * twice per change.
    */
   anchoredByList?: boolean;
+  /**
+   * The list's own reading anchor — first mounted row at or after the
+   * viewport top, as {anchorId, anchorOffset} — or null when no row can
+   * anchor yet. When provided, it (not captureAnchor) builds the saved
+   * record on non-bottom scrolls: the list reads real DOM rects off rows
+   * it mounted, while captureAnchor binary-searches offsetTop over
+   * content children, pads and working indicator included. With
+   * anchoredByList, a null here saves nothing rather than overwriting
+   * the last good record with a pixel fallback.
+   */
+  getAnchor?: () => { anchorId: string; anchorOffset: number } | null;
+  /**
+   * True while content is arriving live (a turn is running). Only then does
+   * following the bottom glide; growth at any other time — rows settling, a
+   * finished transcript re-rendering — is pinned instantly, before paint.
+   */
+  live?: () => boolean;
 }) {
   const [stickToBottom, setStickToBottom] = createSignal(true);
   const [isScrolledUp, setIsScrolledUp] = createSignal(false);
@@ -73,7 +120,21 @@ export function createChatScroll(options: {
   let observer: ResizeObserver | undefined;
 
   let userIntentAt = -Infinity;
-  let smoothUntil = 0;
+  // The glide toward the bottom (see FOLLOW_OMEGA): the pending frame, the
+  // previous frame's timestamp, and the curve it runs on. The target is not
+  // stored — every frame re-reads the bottom, so content landing mid-glide
+  // simply moves it.
+  let glideRaf = 0;
+  let glideLast = 0;
+  let glideOmega = FOLLOW_OMEGA;
+  // The spring's velocity, px/s toward the bottom.
+  let glideVel = 0;
+  // Pins stay instant until this time (see SETTLE_MS).
+  let settleUntil = 0;
+  // scrollTop as of the previous scroll event. A single event that moved
+  // the view more than two viewports away from the bottom counts as user
+  // motion even outside the intent window (see onScroll).
+  let lastTopSeen = -1;
   // The scrollTop we last wrote ourselves. A scroll event landing exactly on
   // it is our own echo, not the reader moving the view.
   let ownTop = -1;
@@ -92,18 +153,107 @@ export function createChatScroll(options: {
 
   const nearBottom = () => distanceFromBottom() <= BOTTOM_THRESHOLD;
 
-  const write = (top: number, smooth = false) => {
+  const write = (top: number) => {
     if (!scrollEl) return;
-    if (smooth) scrollEl.scrollTo({ top, behavior: 'smooth' });
-    else scrollEl.scrollTop = top;
+    scrollEl.scrollTop = top;
     // Read back so the value is the clamped one the element actually took.
     ownTop = scrollEl.scrollTop;
     if (!inObserver) options.onWrite?.(ownTop);
   };
 
-  const pinToBottom = () => {
+  const maxTop = () => (scrollEl ? Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight) : 0);
+
+  const reducedMotion = () =>
+    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Gliding needs frames to run in and a distance worth animating.
+  const canGlide = (distance: number) =>
+    !!scrollEl &&
+    distance <= MAX_GLIDE_VIEWPORTS * scrollEl.clientHeight &&
+    !reducedMotion() &&
+    !(typeof document !== 'undefined' && document.hidden);
+
+  const stopGlide = () => {
+    if (glideRaf) cancelAnimationFrame(glideRaf);
+    glideRaf = 0;
+    glideVel = 0;
+  };
+
+  const glideStep = (ts: number) => {
+    glideRaf = 0;
+    if (!scrollEl || !stickToBottom()) {
+      glideVel = 0;
+      return;
+    }
+    const cur = scrollEl.scrollTop;
+    // Position and target are read afresh: a write the list made to hold a
+    // row (or content landing below) moved them, and the spring carries on
+    // from where things are now.
+    const target = maxTop();
+    const dt = glideLast ? ts - glideLast : 1000 / 60;
+    glideLast = ts;
+    if (dt > GLIDE_STALL_MS) {
+      glideVel = 0;
+      write(scrollEl.scrollHeight);
+      return;
+    }
+    // Critically damped spring, x = distance past the target (negative while
+    // short of the bottom), integrated in small steps so a long frame stays
+    // stable.
+    const k = glideOmega * glideOmega;
+    const c = 2 * glideOmega;
+    let x = cur - target;
+    let v = glideVel;
+    for (let left = dt / 1000; left > 0; ) {
+      const h = Math.min(left, 0.004);
+      v += (-k * x - c * v) * h;
+      x += v * h;
+      left -= h;
+    }
+    glideVel = v;
+    if (Math.abs(x) < GLIDE_REST_PX && Math.abs(v) < GLIDE_REST_PX_PER_S) {
+      glideVel = 0;
+      write(scrollEl.scrollHeight);
+      return;
+    }
+    write(Math.min(target, target + x));
+    // A write the element would not take (rounded away at the device pixel,
+    // or already clamped at the bottom) ends the glide rather than spinning.
+    if (Math.abs(scrollEl.scrollTop - cur) < 0.25 && target - scrollEl.scrollTop < 1) {
+      glideVel = 0;
+      write(scrollEl.scrollHeight);
+      return;
+    }
+    glideRaf = requestAnimationFrame(glideStep);
+  };
+
+  const startGlide = (omega: number) => {
+    glideOmega = omega;
+    if (glideRaf) return; // already running: it re-reads the bottom every frame
+    glideLast = 0;
+    glideRaf = requestAnimationFrame(glideStep);
+  };
+
+  /**
+   * Bring the view to the bottom. 'auto' glides while content is arriving
+   * live (see options.live) and settles instantly otherwise; 'instant' always
+   * lands now, before paint when called from the ResizeObserver.
+   */
+  const pinToBottom = (mode: 'auto' | 'instant' = 'auto') => {
     if (!scrollEl) return;
-    write(scrollEl.scrollHeight, now() < smoothUntil);
+    const distance = maxTop() - scrollEl.scrollTop;
+    if (mode === 'auto') {
+      // A glide already in flight — a jump, or the tail of the last burst —
+      // keeps going even if the turn just ended: snapping its remainder is
+      // the very jump the glide exists to remove.
+      if (glideRaf && canGlide(distance)) return;
+      if (options.live?.() && now() >= settleUntil && canGlide(distance)) {
+        if (distance >= 0.5) startGlide(FOLLOW_OMEGA);
+        return;
+      }
+    }
+    stopGlide();
+    write(scrollEl.scrollHeight);
   };
 
   // Pick the topmost row still on screen. Children are laid out in document
@@ -163,42 +313,98 @@ export function createChatScroll(options: {
       if (isScrolledUp()) setIsScrolledUp(false);
       options.onAtBottom?.();
     } else {
-      if (!isOwn && now() - userIntentAt < USER_INTENT_MS) {
-        userIntentAt = now(); // keep the window alive through momentum
+      const intentActive = now() - userIntentAt < USER_INTENT_MS;
+      // A jump of more than two viewports away from the bottom in a single
+      // event is the reader's own motion even outside the intent window —
+      // a fast flick's first events can be delayed by jank past the window,
+      // and without this the view would stay stuck following while the
+      // reader is hundreds of rows up the transcript. Own writes (restore,
+      // jumps) are excluded by isOwn, and jumps toward the bottom (rising
+      // scrollTop) never detach.
+      const largeJumpUp =
+        !isOwn &&
+        lastTopSeen >= 0 &&
+        scrollEl.scrollTop < lastTopSeen &&
+        Math.abs(scrollEl.scrollTop - lastTopSeen) > 2 * scrollEl.clientHeight;
+      // Only motion away from the bottom detaches. While a glide trails a
+      // burst, the view sits short of the bottom, and a wheel or key DOWN
+      // there is the reader heading where the view is already going.
+      const movedUp = lastTopSeen < 0 || scrollEl.scrollTop < lastTopSeen - 0.5;
+      if (!isOwn && movedUp && (intentActive || largeJumpUp)) {
+        if (intentActive) userIntentAt = now(); // keep the window alive through momentum
         if (stickToBottom()) setStickToBottom(false);
         if (!isScrolledUp()) setIsScrolledUp(true);
       }
-      if (!stickToBottom()) captureAnchor();
+      // When the list supplies the saving anchor (getAnchor with
+      // anchoredByList) captureAnchor has nothing left to feed — holdAnchor
+      // never runs for anchored lists — so skip its per-scroll search.
+      if (!stickToBottom() && !(options.getAnchor && options.anchoredByList)) captureAnchor();
     }
 
-    // Saved after captureAnchor, so the record describes the view as of THIS
-    // event. The anchor row id and its distance from the top of the viewport
-    // restore the same reading position whatever the rows around it later
-    // measure — a pixel offset only does that in a list whose every row is
-    // already mounted at its final height.
+    // Saved last, once this event's anchor is known, so the record describes
+    // the view as of THIS event. The anchor row id and its distance from the
+    // top of the viewport restore the same reading position whatever the
+    // rows around it later measure — a pixel offset only does that in a list
+    // whose every row is already mounted at its final height.
     if (key) {
-      if (atBottom) {
+      // Still following (a glide trailing the last burst) is "the end" too:
+      // the view is on its way there, not parked short of it.
+      if (atBottom || stickToBottom()) {
         // "The end" rather than a position: a reader who left at the end
         // expects to land there, whatever streamed in since.
         saveScroll(key, { anchorId: '', anchorOffset: 0, atBottom: true, top: 0 });
-      } else if (anchorEl && anchorEl.isConnected && anchorEl.dataset.vkey) {
-        saveScroll(key, {
-          anchorId: anchorEl.dataset.vkey,
-          // Signed: the anchor is the row cut by the top edge, so it usually
-          // starts above the viewport — and how far above is the reading
-          // position. Clamping it put the row's top edge back instead.
-          anchorOffset: anchorEl.offsetTop - scrollEl.scrollTop,
-          atBottom: false,
-          top: scrollEl.scrollTop,
-        });
       } else {
-        saveScroll(key, { anchorId: '', anchorOffset: 0, atBottom: false, top: scrollEl.scrollTop });
+        const listAnchor = options.getAnchor?.();
+        if (listAnchor && listAnchor.anchorId) {
+          saveScroll(key, {
+            anchorId: listAnchor.anchorId,
+            anchorOffset: listAnchor.anchorOffset,
+            atBottom: false,
+            top: scrollEl.scrollTop,
+          });
+        } else if (options.getAnchor && options.anchoredByList) {
+          // The list anchor is transiently null (no mounted row to anchor
+          // to yet). Save nothing: a pixel fallback would overwrite the
+          // last good record with a position that lands on a different
+          // message once rows measure. The next scroll with a real anchor
+          // replaces it.
+        } else if (anchorEl && anchorEl.isConnected && anchorEl.dataset.vkey) {
+          saveScroll(key, {
+            anchorId: anchorEl.dataset.vkey,
+            // Signed: the anchor is the row cut by the top edge, so it usually
+            // starts above the viewport — and how far above is the reading
+            // position. Clamping it put the row's top edge back instead.
+            anchorOffset: anchorEl.offsetTop - scrollEl.scrollTop,
+            atBottom: false,
+            top: scrollEl.scrollTop,
+          });
+        } else {
+          saveScroll(key, { anchorId: '', anchorOffset: 0, atBottom: false, top: scrollEl.scrollTop });
+        }
       }
     }
+    // Tracked at the end of every event (own writes included) so the next
+    // event can tell a large jump away from the bottom from a small settle.
+    lastTopSeen = scrollEl.scrollTop;
   };
 
-  const noteIntent = () => { userIntentAt = now(); };
-  const onKeyDown = (e: KeyboardEvent) => { if (NAV_KEYS.has(e.key)) noteIntent(); };
+  // A gesture takes the view back from the glide at once; the glide would
+  // otherwise keep writing under the reader's own scroll. If the view is
+  // still following afterwards, the next growth starts a fresh glide.
+  const noteIntent = () => {
+    userIntentAt = now();
+    stopGlide();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!NAV_KEYS.has(e.key)) return;
+    // Only gestures aimed at the transcript itself count as intent to
+    // scroll it. The composer is outside the scrollport, and its arrows /
+    // PageUp move the caret, not the view — counting them detached the
+    // view from the bottom while the reader was typing. A target on a
+    // control inside a row (a focused tool button) still counts.
+    const target = e.target as Node | null;
+    if (scrollEl && target && (target === scrollEl || scrollEl.contains(target))) noteIntent();
+  };
 
   // The two ref callbacks fire in whatever order the renderer emits them, and
   // a ResizeObserver delivers its first observation immediately — so wiring is
@@ -239,6 +445,7 @@ export function createChatScroll(options: {
   };
 
   onCleanup(() => {
+    stopGlide();
     observer?.disconnect();
     window.removeEventListener('keydown', onKeyDown);
     if (!scrollEl) return;
@@ -262,6 +469,7 @@ export function createChatScroll(options: {
     const saved = key ? getScroll(key) : undefined;
     requestAnimationFrame(() => {
       if (!scrollEl) return;
+      settleUntil = now() + SETTLE_MS;
       if (saved && !saved.atBottom && options.onRestore && options.onRestore(saved)) {
         // The list put the view where the reader left it (or is doing so
         // async, fetching the pages in between); anything but following new
@@ -279,7 +487,7 @@ export function createChatScroll(options: {
       } else {
         setStickToBottom(true);
         setIsScrolledUp(false);
-        pinToBottom();
+        pinToBottom('instant');
       }
     });
   };
@@ -290,29 +498,54 @@ export function createChatScroll(options: {
     anchorEl = null;
     userIntentAt = -Infinity;
     ownTop = -1;
-    smoothUntil = 0;
+    stopGlide();
+    // Instant until restore() opens its own settle window: the outgoing
+    // conversation's glide must not carry into the incoming one.
+    settleUntil = Infinity;
+    lastTopSeen = -1;
     setStickToBottom(true);
     setIsScrolledUp(false);
   };
 
   /**
    * Follow new content if the view is at the bottom. The ResizeObserver
-   * already covers every height change; this is the same write driven from the
+   * already covers every height change; this is the same pin driven from the
    * message signal, for content that changes without changing height.
    */
   const follow = () => { if (stickToBottom()) pinToBottom(); };
 
   const jumpToBottom = () => {
-    smoothUntil = now() + SMOOTH_WINDOW_MS;
     anchorEl = null;
     setStickToBottom(true);
     setIsScrolledUp(false);
-    pinToBottom();
+    if (!scrollEl) return;
+    // Long jumps land instantly: a glide over thousands of pixels mounts every
+    // row along the path, and nobody watches a multi-viewport scroll animate.
+    // Short hops glide, and pins arriving mid-hop (streamed chunks) only move
+    // the target the glide is already closing on.
+    const distance = maxTop() - scrollEl.scrollTop;
+    if (!canGlide(distance)) {
+      stopGlide();
+      write(scrollEl.scrollHeight);
+      return;
+    }
+    settleUntil = 0;
+    startGlide(JUMP_OMEGA);
   };
 
   return {
     stickToBottom,
     isScrolledUp,
+    /** True while a glide toward the bottom is in flight. */
+    gliding: () => glideRaf !== 0,
+    /**
+     * Record the scrollport's current scrollTop as this module's own, for a
+     * write the list made itself (holding a row while a glide runs) — so the
+     * scroll event it raises is never taken for the reader moving the view.
+     */
+    markOwn: () => { if (scrollEl) ownTop = scrollEl.scrollTop; },
+    /** True within a moment of a gesture on the transcript (wheel, touch, key, drag). */
+    userActive: () => now() - userIntentAt < USER_INTENT_MS,
     hasRestored: () => restored,
     attachScroll,
     attachContent,

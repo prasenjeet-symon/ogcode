@@ -18,6 +18,12 @@ const firefoxOrigin = "moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"
 // panel sees only its own tabs, the project sees one merged inventory with
 // distinct ids, and every op runs in the browser that owns its tab.
 func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
+	// The hub holds a dropped browser's last inventory for reconnectGrace;
+	// shrink it so the test sees the held tab and then its expiry inside a
+	// couple of seconds (startTestHub already sweeps every 20ms).
+	oldGrace := reconnectGrace
+	reconnectGrace = 250 * time.Millisecond
+	t.Cleanup(func() { reconnectGrace = oldGrace })
 	dir := filepath.Join(t.TempDir(), "alpha")
 	p := newProject(t, dir)
 	hubPort, key := startTestHub(t, func() map[string]int { return map[string]int{dir: p.port} })
@@ -166,18 +172,46 @@ func TestHubHoldsTwoBrowsersAtOnce(t *testing.T) {
 		t.Fatal("chrome's op never returned")
 	}
 
-	// One browser leaving takes only its tabs out of the project's inventory.
+	// One browser leaving does not drop its tabs at once: the hub holds that
+	// browser's inventory (the tab still there, marked available:false, still
+	// owning its label) so a reconnect — a Firefox MV3 worker restart — finds
+	// the same hub-wide id.
 	_ = firefox.conn.Close(1000, "test done")
+	var heldTab browser.TabInfo
 	deadline = time.Now().Add(3 * time.Second)
+	for {
+		tabs := p.bridge.Status().Tabs
+		heldTab = browser.TabInfo{}
+		if len(tabs) == 2 {
+			for _, tab := range tabs {
+				if tab.URL == "https://firefox.test/" {
+					heldTab = tab
+				}
+			}
+		}
+		if heldTab.ID == firefoxTab && heldTab.Available != nil && !*heldTab.Available {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("project tabs = %#v after firefox left, want its tab held with available:false", tabs)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if heldTab.Browser != "firefox" || heldTab.BrowserID != "6c1a2b3d" || !heldTab.Granted {
+		t.Errorf("held tab = %#v, want firefox's granted tab under its own label", heldTab)
+	}
+
+	// Once the grace runs out the tab and its id are gone.
+	deadline = time.Now().Add(5 * time.Second)
 	for {
 		tabs := p.bridge.Status().Tabs
 		if len(tabs) == 1 && tabs[0].ID == chromeTab {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("project tabs = %#v after firefox left, want only chrome's 7", tabs)
+			t.Fatalf("project tabs = %#v after the grace ran out, want only chrome's 7", tabs)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

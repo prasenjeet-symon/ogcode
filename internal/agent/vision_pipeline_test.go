@@ -5,13 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
-	"github.com/prasenjeet-symon/ogcode/internal/session"
 )
 
 type visionTestProvider struct {
@@ -301,36 +298,26 @@ func TestVisionPipelineInputValidation(t *testing.T) {
 	}
 }
 
-func TestVisionPipelineUsesProbedModelCapability(t *testing.T) {
-	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID:        "probed-vl",
-		SupportsImages: true,
-		ProbedAt:       session.Now(),
-	}); err != nil {
-		t.Fatalf("set capability: %v", err)
-	}
-
-	// The provider listing does NOT set SupportsImages (simulating a dynamic
-	// Ollama/OpenRouter model whose vision support was discovered by probing).
+// Capability resolution never probes. A model whose listing does not claim
+// image support still analyses images when the user force-enables it for that
+// model — the same probe-free answer the run loop resolves.
+func TestVisionPipelineUsesUserOverrideCapability(t *testing.T) {
+	// The provider listing does NOT set SupportsImages (a gateway model the
+	// user marked vision-capable by hand rather than a catalogue row).
 	lr, last := visionRunner(t,
-		[]provider.ModelInfo{{ID: "probed-vl", SupportsImages: false}},
+		[]provider.ModelInfo{{ID: "user-vl", SupportsImages: false}},
 		[]provider.StreamEvent{{Type: provider.EventTextDelta, Text: "transcribed"}})
-	lr.Store = session.NewStore(database)
-	lr.ImageModel = func() (string, string) { return "probed-vl", "visiontest" }
+	lr.Registry.SetModelOverride("user-vl", provider.CustomModelInfo{ProviderID: "visiontest", SupportsImages: true})
+	lr.ImageModel = func() (string, string) { return "user-vl", "visiontest" }
 
-	if m, p := lr.ResolveVisionModel("blind-session", "visiontest"); m != "probed-vl" || p != "visiontest" {
-		t.Fatalf("ResolveVisionModel = (%q, %q), want (probed-vl, visiontest)", m, p)
+	if m, p := lr.ResolveVisionModel("blind-session", "visiontest"); m != "user-vl" || p != "visiontest" {
+		t.Fatalf("ResolveVisionModel = (%q, %q), want (user-vl, visiontest)", m, p)
 	}
 	out, err := lr.RunVisionSession(context.Background(), []byte("imagedata"), "image/png", "transcribe", "", "blind-session", "visiontest", "")
 	if err != nil {
-		t.Fatalf("RunVisionSession failed for probed vision model: %v", err)
+		t.Fatalf("RunVisionSession failed for the user force-enabled model: %v", err)
 	}
-	if last.Model != "probed-vl" || !strings.HasPrefix(out, "transcribed") {
+	if last.Model != "user-vl" || !strings.HasPrefix(out, "transcribed") {
 		t.Fatalf("got model=%q out=%q", last.Model, out)
 	}
 }

@@ -105,7 +105,7 @@ func TestStaticSystemPrompt_SessionMemoryIsAPointer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	build := staticSystemPrompt(BuildAgent, dir, false, discoverMemoryFiles(dir, id), "anthropic", true)
+	build := staticSystemPrompt(BuildAgent, dir, false, discoverMemoryFiles(dir, id), "anthropic", true, false)
 	if !strings.Contains(build, "## Session memory — this conversation") {
 		t.Error("a project-scoped agent must receive the session memory pointer")
 	}
@@ -116,7 +116,7 @@ func TestStaticSystemPrompt_SessionMemoryIsAPointer(t *testing.T) {
 		t.Error("static system prompt inlined the body of the session memory file")
 	}
 
-	utility := staticSystemPrompt(IndexAgent, dir, false, discoverMemoryFiles(dir, id), "", true)
+	utility := staticSystemPrompt(IndexAgent, dir, false, discoverMemoryFiles(dir, id), "", true, false)
 	if strings.Contains(utility, "Session memory") {
 		t.Error("a non-project-scoped utility agent must not receive session memory")
 	}

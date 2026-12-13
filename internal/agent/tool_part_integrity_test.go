@@ -63,7 +63,8 @@ func TestRunLoop_InvalidToolArgumentsStayPairable(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-badargs-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-badargs-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

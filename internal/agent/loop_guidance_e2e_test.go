@@ -81,7 +81,7 @@ func TestRunLoop_GuidanceCancelsAndResumes(t *testing.T) {
 
 	// Avoid the image-support probe (it would call StreamChat) by pre-seeding the
 	// capability record.
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

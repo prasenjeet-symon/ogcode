@@ -55,6 +55,22 @@ async function ogfxPageEval(expression, awaitPromise) {
   }
 }
 
+// A strict page Content-Security-Policy refuses the injected `(0, eval)` in
+// Firefox (Chrome's CDP path never evaluates in the page, so it is unaffected).
+// Firefox reports it as the bare text "call to eval() blocked by CSP" — either
+// through ogfxPageEval's catch or as a transport error — so name the way out.
+// Every other error is left untouched, and the suffix is never added twice.
+const OGFX_CSP_EVAL_HINT =
+  " \u2014 the page's Content-Security-Policy refuses extension eval in Firefox; drive this page in Chrome " +
+  "(browser_navigate it in a Chrome tab) or use ops that do not evaluate, such as browser_navigate and browser_screenshot.";
+
+function ogfxCspGuidance(message) {
+  const text = String(message === undefined || message === null ? "" : message);
+  if (text.indexOf(OGFX_CSP_EVAL_HINT) !== -1) return text; // already annotated
+  if (!/blocked by CSP|Content Security Policy/i.test(text)) return text;
+  return text + OGFX_CSP_EVAL_HINT;
+}
+
 function ogfxExec(tabId, expression, opts) {
   const o = opts || {};
   return new Promise((resolve, reject) => {
@@ -67,7 +83,7 @@ function ogfxExec(tabId, expression, opts) {
     const fail = (message) => {
       if (settled) return;
       settled = true;
-      reject(new Error("page evaluation failed: " + message));
+      reject(new Error("page evaluation failed: " + ogfxCspGuidance(message)));
     };
     const finish = (results) => {
       if (settled) return;
@@ -82,7 +98,7 @@ function ogfxExec(tabId, expression, opts) {
         return;
       }
       if (r && typeof r === "object" && r.ok === false) {
-        resolve({ ok: false, error: String(r.error || "evaluation failed") });
+        resolve({ ok: false, error: ogfxCspGuidance(String(r.error || "evaluation failed")) });
         return;
       }
       // An injected function that did not return our envelope (should not
@@ -594,6 +610,9 @@ function ogfxScriptCall(opts) {
   });
 }
 
+// The registered script ids, shared by registration and unregistration.
+const OGFX_PAGE_SCRIPT_IDS = ["ogfx-page-main", "ogfx-page-bridge"];
+
 function ogfxRegisterPageScripts() {
   if (ogfxPageScriptsInstalled) return Promise.resolve(true);
   if (ogfxPageScriptsPending) return ogfxPageScriptsPending;
@@ -603,7 +622,7 @@ function ogfxRegisterPageScripts() {
   }
   const defs = [
     {
-      id: "ogfx-page-main",
+      id: OGFX_PAGE_SCRIPT_IDS[0],
       js: ["firefox-page-main.js"],
       matches: ["<all_urls>"],
       runAt: "document_start",
@@ -611,7 +630,7 @@ function ogfxRegisterPageScripts() {
       world: "MAIN",
     },
     {
-      id: "ogfx-page-bridge",
+      id: OGFX_PAGE_SCRIPT_IDS[1],
       js: ["firefox-page-bridge.js"],
       matches: ["<all_urls>"],
       runAt: "document_start",
@@ -641,6 +660,37 @@ function ogfxRegisterPageScripts() {
     return ok;
   });
   return ogfxPageScriptsPending;
+}
+
+// Unregister the page scripts (capture turned off). Documents ALREADY
+// injected keep the MAIN-world patch until they navigate/reload — an
+// in-place patch cannot be un-done — but new documents are clean. Guarded
+// exactly like registration: no API (or a failed call) leaves the scripts
+// registered and the installed flag honest.
+function ogfxUnregisterPageScripts() {
+  if (!ogfxPageScriptsInstalled) return Promise.resolve(false);
+  const scripting = chrome.scripting;
+  if (!scripting || typeof scripting.unregisterContentScripts !== "function") {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (ok === true) ogfxPageScriptsInstalled = false;
+      resolve(ok === true);
+    };
+    try {
+      const ret = scripting.unregisterContentScripts({ ids: OGFX_PAGE_SCRIPT_IDS.slice() }, () => {
+        const err = chrome.runtime.lastError;
+        finish(!err);
+      });
+      if (ret && typeof ret.then === "function") ret.then(() => finish(true), () => finish(false));
+    } catch (e) {
+      finish(false);
+    }
+  });
 }
 
 async function ogfxInjectPageScripts(tabId) {
@@ -758,9 +808,16 @@ let ogfxCaptureSettings = null;
 ensureWatch = async function (tabId) {
   if (watchedTabs.has(tabId)) return; // idempotent
   const settings = await getCaptureSettings();
-  // Capture off (or both streams off): nothing to arm, no page scripts, no
-  // injected dialog patch. The op itself still runs through withDebugger.
-  if (!settings.enabled || (!settings.network && !settings.console)) return;
+  // Capture off (or both streams off): nothing to arm — and drop any page
+  // scripts an earlier capture-on session registered, so documents loaded
+  // from now on get no dialog/console patch. Documents already injected
+  // keep the patch until navigation/reload (see ogfxUnregisterPageScripts).
+  // The op itself still runs through withDebugger.
+  if (!settings.enabled || (!settings.network && !settings.console)) {
+    ogfxCaptureSettings = null;
+    await ogfxUnregisterPageScripts();
+    return;
+  }
   ogfxCaptureSettings = settings;
   // The ring always needs its webRequest listeners once capture is on; the
   // page scripts carry console AND dialog tracking, so they are registered
@@ -787,9 +844,12 @@ dbgSend = async function (tabId, method, params) {
     case "Runtime.enable":
     case "Log.enable":
     case "DOM.enable":
-    case "Emulation.setDeviceMetricsOverride":
     case "Emulation.clearDeviceMetricsOverride":
       return {};
+    case "Emulation.setDeviceMetricsOverride":
+      // Honest no-op: report unsupported so background.js marks the snapshot
+      // viewport emulated:false instead of claiming an override that never ran.
+      return { unsupported: true };
 
     case "Runtime.evaluate": {
       if (p.returnByValue === false) {

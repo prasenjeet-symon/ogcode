@@ -26,6 +26,7 @@ export type MetaForm = {
   cacheReadPrice: string;
   cacheWritePrice: string;
   images: boolean;
+  audio: boolean;
   efforts: string;
   defaultEffort: string;
   effortField: string;
@@ -39,6 +40,7 @@ export const EMPTY_META: MetaForm = {
   cacheReadPrice: '',
   cacheWritePrice: '',
   images: false,
+  audio: false,
   efforts: '',
   defaultEffort: '',
   effortField: '',
@@ -62,6 +64,7 @@ export function metaFrom(form: MetaForm): CustomModelMeta {
   const cacheWrite = optNumber(form.cacheWritePrice);
   if (cacheWrite !== undefined) m.cacheWritePricePerM = cacheWrite;
   if (form.images) m.supportsImages = true;
+  if (form.audio) m.supportsAudio = true;
   const levels = parseLevels(form.efforts);
   if (levels.length) {
     m.efforts = levels;
@@ -193,6 +196,7 @@ export default function ModelMetaDialog(props: {
     cacheReadPrice: own().cacheReadPricePerM ? String(own().cacheReadPricePerM) : '',
     cacheWritePrice: own().cacheWritePricePerM ? String(own().cacheWritePricePerM) : '',
     images: !!own().supportsImages,
+    audio: !!own().supportsAudio,
     efforts: own().efforts?.join(', ') ?? '',
     defaultEffort: own().defaultEffort ?? '',
     effortField: own().effortField ?? 'reasoning_effort',
@@ -301,6 +305,19 @@ export default function ModelMetaDialog(props: {
           />
           Takes images
           <Show when={props.model.supportsImages && !form().images}>
+            <span class="text-micro text-[color:var(--text-muted)]">(already on)</span>
+          </Show>
+        </label>
+
+        <label class="mt-2.5 flex items-center gap-2 text-meta text-[color:var(--text-secondary)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={form().audio}
+            onChange={(e) => patch({ audio: e.currentTarget.checked })}
+            class="shrink-0 accent-[color:var(--accent-fg)] cursor-pointer pointer-coarse:w-5 pointer-coarse:h-5"
+          />
+          Takes audio input
+          <Show when={props.model.supportsAudio && !form().audio}>
             <span class="text-micro text-[color:var(--text-muted)]">(already on)</span>
           </Show>
         </label>

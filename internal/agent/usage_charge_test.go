@@ -23,7 +23,7 @@ func usageTestRunner(t *testing.T, p provider.Provider) (*LoopRunner, *session.S
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 	store := session.NewStore(database)

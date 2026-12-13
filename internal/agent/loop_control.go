@@ -640,6 +640,57 @@ func PermissionGatingEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+type headlessPermissionsKey struct{}
+
+type headlessPromptKey struct{}
+
+// WithHeadlessPrompt marks a context as a headless run (ogcode run): there
+// is no live conversation, board, or preview/public serving surface to hand
+// URLs back into, so the system prompt drops the board, /public-hosting and
+// live-preview sections (and with them the board/public/preview tool
+// affordances). It is INDEPENDENT of the permission gate: --yes removes the
+// gate (nil Permissions manager) but must not resurrect dead prompt sections
+// — that conflation cost every --yes/benchmark run ~13k chars of prompt for
+// tools and servers that do not exist headless (audit #2 #1). The marker is
+// set on every headless run; prompt stripping keys on it alone.
+func WithHeadlessPrompt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, headlessPromptKey{}, true)
+}
+
+// HeadlessPromptEnabled reports whether this context is a headless run whose
+// prompt must drop interactive-only affordances.
+func HeadlessPromptEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(headlessPromptKey{}).(bool)
+	return enabled
+}
+
+// WithHeadlessPermissions marks a context as a headless run WITHOUT --yes:
+// there is no UI to answer a permission prompt, so Ask decisions resolve
+// without publishing or blocking — stored Deny rules and the Auto risk gate
+// still apply, everything else is denied with a reason (see
+// requestPermissionHeadless). With --yes the marker is deliberately absent:
+// the gate branch requires a non-nil manager, and --yes nils it, so the run
+// stays ungated while WithHeadlessPrompt still strips the prompt. It is the
+// counterpart of WithPermissionGating, not a combination: an interactive
+// gated context never carries it.
+func WithHeadlessPermissions(ctx context.Context) context.Context {
+	return context.WithValue(ctx, headlessPermissionsKey{}, true)
+}
+
+// HeadlessPermissionsEnabled reports whether this context was started as a
+// gated headless run whose permission Ask decisions must resolve without
+// prompting.
+func HeadlessPermissionsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(headlessPermissionsKey{}).(bool)
+	return enabled
+}
+
+// The two markers are independent by design (audit #2 #1): prompt stripping
+// keys on HeadlessPromptEnabled alone, always set for `ogcode run` — --yes
+// included — while the permission gate keys on HeadlessPermissionsEnabled
+// plus a non-nil manager. A --yes context therefore strips the prompt and
+// stays ungated; a without---yes context does both.
+
 // --- server origin ---
 
 type serverURLKey struct{}

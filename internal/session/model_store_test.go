@@ -52,17 +52,20 @@ func TestGetSetModelCapability_RoundTripsContextWindow(t *testing.T) {
 func TestSetModelCapability_MergesLearnedWindow(t *testing.T) {
 	database := newCapabilityDB(t)
 
-	// Seed a learned window via a capability write that carries it.
+	// Seed a learned window via a capability write that carries it (the real
+	// probe shape: ImagesProbed set with the verdict).
 	if err := SetModelCapability(database, &ModelCapability{
-		ModelID: "m", SupportsImages: true, ProbedAt: 10, ContextWindow: 131072,
+		ModelID: "m", SupportsImages: true, ImagesProbed: true, ProbedAt: 10, ContextWindow: 131072,
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
 	// An image-probe-shaped write: window 0, fresh image verdict. The learned
-	// window must survive; the image fields must NOT.
+	// window must survive; the image fields must NOT. (A write without
+	// ImagesProbed carries no image verdict and leaves the stored one alone —
+	// that is the per-modality merge pinned in TestSetModelCapability_MergesPerModality.)
 	if err := SetModelCapability(database, &ModelCapability{
-		ModelID: "m", SupportsImages: false, ProbedAt: 20, ContextWindow: 0,
+		ModelID: "m", SupportsImages: false, ImagesProbed: true, ProbedAt: 20, ContextWindow: 0,
 	}); err != nil {
 		t.Fatalf("image-probe write: %v", err)
 	}
@@ -79,7 +82,7 @@ func TestSetModelCapability_MergesLearnedWindow(t *testing.T) {
 
 	// An explicit positive window in the write overwrites the stored one.
 	if err := SetModelCapability(database, &ModelCapability{
-		ModelID: "m", SupportsImages: false, ProbedAt: 30, ContextWindow: 200000,
+		ModelID: "m", SupportsImages: false, ImagesProbed: true, ProbedAt: 30, ContextWindow: 200000,
 	}); err != nil {
 		t.Fatalf("explicit write: %v", err)
 	}
@@ -108,7 +111,7 @@ func TestLearnModelContextWindow(t *testing.T) {
 
 	// Existing record with an image verdict → image fields preserved.
 	if err := SetModelCapability(database, &ModelCapability{
-		ModelID: "known-model", SupportsImages: true, ProbedAt: 5,
+		ModelID: "known-model", SupportsImages: true, ImagesProbed: true, ProbedAt: 5,
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -163,6 +166,228 @@ func TestDeleteModelCapability_DropsLearnedWindow(t *testing.T) {
 	}
 	if _, ok, _ := GetModelCapability(database, "m"); ok {
 		t.Fatal("record survived delete")
+	}
+}
+
+// TestSetModelCapability_MergesPerModality pins migration 095's merge: an
+// audio-probe write (the background sweep's shape — SupportsImages false by
+// zero value, ImagesProbed false) must not erase a probed image verdict, and
+// an image-probe write must not erase the audio one. Each modality's fields
+// ride only when that modality was actually probed.
+func TestSetModelCapability_MergesPerModality(t *testing.T) {
+	database := newCapabilityDB(t)
+
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "m", ProviderID: "p", SupportsImages: true, ImagesProbed: true, ProbedAt: 10,
+	}); err != nil {
+		t.Fatalf("image probe write: %v", err)
+	}
+	// Audio sweep write: no image fields carried. The image verdict survives.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "m", SupportsAudio: true, AudioProbedAt: 20,
+	}); err != nil {
+		t.Fatalf("audio probe write: %v", err)
+	}
+	got, ok, _ := GetModelCapability(database, "m")
+	if !ok {
+		t.Fatal("record vanished")
+	}
+	if !got.ImagesProbed || !got.SupportsImages || got.ProbedAt != 10 {
+		t.Errorf("after audio write = %+v, want the image verdict intact (probed, true, at 10)", got)
+	}
+	if !got.SupportsAudio || got.AudioProbedAt != 20 {
+		t.Errorf("audio verdict = %+v, want probed true at 20", got)
+	}
+	if got.ProviderID != "p" {
+		t.Errorf("provider provenance = %q, want p (first non-empty wins)", got.ProviderID)
+	}
+
+	// An image-probe write carrying a fresh "no" replaces the image verdict
+	// only; the audio verdict survives.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "m", SupportsImages: false, ImagesProbed: true, ProbedAt: 30,
+	}); err != nil {
+		t.Fatalf("image re-probe write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "m")
+	if got.ImagesProbed && got.SupportsImages {
+		t.Errorf("image verdict = %+v, want replaced with the fresh no", got)
+	}
+	if !got.SupportsAudio || got.AudioProbedAt != 20 {
+		t.Errorf("after image re-probe = %+v, want the audio verdict intact", got)
+	}
+
+	// Provider-scoped reads: the row probed on p does not answer for q.
+	if _, ok, _ := GetModelCapabilityOn(database, "m", "q"); ok {
+		t.Error("GetModelCapabilityOn(q) matched a row probed on p")
+	}
+	if _, ok, _ := GetModelCapabilityOn(database, "m", "p"); !ok {
+		t.Error("GetModelCapabilityOn(p) missed its own row")
+	}
+}
+
+// TestSetModelCapability_AudioProbeMethod pins migration 096's method
+// column: a canary verdict stamps its method and reads verified; an
+// image-modality write (no audio fields) preserves both the verdict and
+// the method; a legacy acceptance-only row (method "" — the old sine
+// probe) reads UNverified so catalogue/listing outrank it and the sweep
+// re-probes it; a refusal "no" reads verified (refusals were reliable
+// under either probe, and 096 backfills them to method=refusal).
+func TestSetModelCapability_AudioProbeMethod(t *testing.T) {
+	database := newCapabilityDB(t)
+
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "heard", SupportsAudio: true, AudioProbedAt: 20, AudioProbeMethod: AudioProbeMethodCanary,
+	}); err != nil {
+		t.Fatalf("canary write: %v", err)
+	}
+	got, ok, _ := GetModelCapability(database, "heard")
+	if !ok || !got.SupportsAudio || !got.AudioVerdictVerified() || got.AudioProbeMethod != AudioProbeMethodCanary {
+		t.Errorf("canary row = %+v ok=%v, want verified canary yes", got, ok)
+	}
+
+	// An image-only write must not disturb the audio verdict or its method.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "heard", SupportsImages: true, ImagesProbed: true, ProbedAt: 30,
+	}); err != nil {
+		t.Fatalf("image write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "heard")
+	if !got.SupportsAudio || got.AudioProbeMethod != AudioProbeMethodCanary || !got.AudioVerdictVerified() {
+		t.Errorf("after image write = %+v, want canary audio verdict intact", got)
+	}
+
+	// Legacy acceptance-only "yes": probed, but unverified.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "legacy", SupportsAudio: true, AudioProbedAt: 20,
+	}); err != nil {
+		t.Fatalf("legacy write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "legacy")
+	if got.AudioVerdictVerified() {
+		t.Errorf("legacy row = %+v, want unverified (acceptance-only)", got)
+	}
+	if !got.SupportsAudio || got.AudioProbedAt != 20 {
+		t.Errorf("legacy row = %+v, want its (advisory) verdict preserved for the sweep to re-probe", got)
+	}
+
+	// A refusal "no" is verified.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "refused", SupportsAudio: false, AudioProbedAt: 20, AudioProbeMethod: AudioProbeMethodRefusal,
+	}); err != nil {
+		t.Fatalf("refusal write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "refused")
+	if got.SupportsAudio || !got.AudioVerdictVerified() {
+		t.Errorf("refusal row = %+v, want verified no", got)
+	}
+
+	// A method without a verdict timestamp is not a verdict.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "half", SupportsAudio: true, AudioProbeMethod: AudioProbeMethodCanary,
+	}); err != nil {
+		t.Fatalf("half write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "half")
+	if got.AudioVerdictVerified() {
+		t.Errorf("method-only row = %+v, want unverified (no AudioProbedAt)", got)
+	}
+}
+
+// TestSetModelCapability_AttemptStamps pins migration 097's one-time
+// semantics at the store layer: an inconclusive attempt (stamp only, no
+// verdict) persists, settles its modality against re-probing, and merges
+// per modality exactly like a verdict does; a definitive verdict stamps
+// its own attempt when the caller did not; a legacy acceptance-only row
+// stays unsettled for audio until its canary attempt stamps it.
+func TestSetModelCapability_AttemptStamps(t *testing.T) {
+	database := newCapabilityDB(t)
+
+	// Inconclusive image attempt: stamp only. Settled for probing, no verdict.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "flaky", ProviderID: "p", ImagesAttemptedAt: 10,
+	}); err != nil {
+		t.Fatalf("attempt write: %v", err)
+	}
+	got, ok, _ := GetModelCapability(database, "flaky")
+	if !ok || got.ImagesAttemptedAt != 10 || got.ImagesProbed || got.ImagesSettled() != true {
+		t.Errorf("attempt row = %+v ok=%v, want stamp 10, no verdict, settled", got, ok)
+	}
+	if got.AudioSettled() {
+		t.Errorf("image attempt settled audio too: %+v; modalities settle independently", got)
+	}
+
+	// An audio attempt merges without touching the image stamp.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "flaky", AudioAttemptedAt: 20,
+	}); err != nil {
+		t.Fatalf("audio attempt write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "flaky")
+	if got.ImagesAttemptedAt != 10 || got.AudioAttemptedAt != 20 || !got.AudioSettled() {
+		t.Errorf("after audio attempt = %+v, want stamps 10/20, audio settled", got)
+	}
+
+	// A definitive verdict with no explicit stamp stamps its own attempt.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "heard", SupportsImages: true, ImagesProbed: true, ProbedAt: 30,
+		SupportsAudio: true, AudioProbedAt: 40, AudioProbeMethod: AudioProbeMethodCanary,
+	}); err != nil {
+		t.Fatalf("verdict write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "heard")
+	if got.ImagesAttemptedAt != 30 || got.AudioAttemptedAt != 40 {
+		t.Errorf("verdict row stamps = %d/%d, want 30/40 (verdict implies attempt)", got.ImagesAttemptedAt, got.AudioAttemptedAt)
+	}
+
+	// A legacy acceptance-only audio row is NOT settled by its stamp-less
+	// verdict (migration 096 semantics preserved) — but the canary re-probe's
+	// inconclusive attempt settles it without inventing a verdict.
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "legacy", SupportsAudio: true, AudioProbedAt: 20,
+	}); err != nil {
+		t.Fatalf("legacy write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "legacy")
+	if got.AudioSettled() {
+		t.Errorf("legacy acceptance row settled: %+v; it still owes its canary attempt", got)
+	}
+	if err := SetModelCapability(database, &ModelCapability{
+		ModelID: "legacy", AudioAttemptedAt: 50,
+	}); err != nil {
+		t.Fatalf("legacy attempt write: %v", err)
+	}
+	got, _, _ = GetModelCapability(database, "legacy")
+	if !got.AudioSettled() || !got.SupportsAudio || got.AudioProbedAt != 20 {
+		t.Errorf("after canary attempt = %+v, want settled with the advisory verdict intact", got)
+	}
+}
+
+// TestDeleteModelCapabilityForProvider pins the disconnect clear: only the
+// rows probed on the departing provider go.
+func TestDeleteModelCapabilityForProvider(t *testing.T) {
+	database := newCapabilityDB(t)
+	for _, c := range []*ModelCapability{
+		{ModelID: "a", ProviderID: "gone", SupportsAudio: true, AudioProbedAt: 5},
+		{ModelID: "b", ProviderID: "kept", SupportsAudio: true, AudioProbedAt: 5},
+	} {
+		if err := SetModelCapability(database, c); err != nil {
+			t.Fatalf("seed %s: %v", c.ModelID, err)
+		}
+	}
+	if err := DeleteModelCapabilityForProvider(database, "gone"); err != nil {
+		t.Fatalf("delete for provider: %v", err)
+	}
+	if _, ok, _ := GetModelCapability(database, "a"); ok {
+		t.Error("row probed on the departed provider survived")
+	}
+	if _, ok, _ := GetModelCapability(database, "b"); !ok {
+		t.Error("row probed on a kept provider was deleted")
+	}
+	// AllModelCapabilities (the boot seed) sees the survivor.
+	rows, err := AllModelCapabilities(database)
+	if err != nil || len(rows) != 1 || rows[0].ModelID != "b" {
+		t.Errorf("AllModelCapabilities = %+v err=%v, want just b", rows, err)
 	}
 }
 

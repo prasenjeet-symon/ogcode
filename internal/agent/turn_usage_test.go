@@ -89,7 +89,7 @@ func TestRunLoop_TurnUsageAccumulatesAcrossSteps(t *testing.T) {
 	t.Cleanup(func() { database.Close() })
 
 	// Pre-seed the capability record so no probe call offsets the script.
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

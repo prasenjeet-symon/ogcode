@@ -69,6 +69,12 @@ type CatalogModel struct {
 	CacheReadPricePerM  float64 `json:"cacheReadPricePerM"`
 	CacheWritePricePerM float64 `json:"cacheWritePricePerM"`
 	SupportsImages      bool    `json:"supportsImages,omitempty"` // whether the model accepts image input
+	// SupportsAudio is whether the model accepts native audio input (an
+	// input_audio part). Its own flag, disjoint from SupportsImages: a
+	// transcription model never sets it (it is not a chat model at all — see
+	// TranscriptionModels), and a vision model sets it only when its vendor
+	// documents audio input.
+	SupportsAudio bool `json:"supportsAudio,omitempty"`
 	// Long-context pricing tier (xAI): the rates that apply to a request whose
 	// prompt is at or past LongContextThreshold tokens. 0 = no long tier for
 	// that side; LongContextThreshold 0 = the model has no tier at all. See
@@ -175,6 +181,9 @@ var (
 	// OGX Free (the gateway's "beam"): the full ladder, and it runs at max
 	// when no effort is sent.
 	lowToMaxEfforts = []string{EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}
+	// Meta's muse-spark and muse-ember: the full ladder below xhigh too, and
+	// no "none" — the hosted API refuses it.
+	minimalToMaxEfforts = []string{EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}
 	// The GPT-5.x pro models.
 	mediumToXHighEfforts = []string{EffortMedium, EffortHigh, EffortXHigh}
 	// DeepSeek V4: off, or thinking at low, high or max.
@@ -312,8 +321,8 @@ var OpenAIModels = []CatalogModel{
 	{ID: "gpt-4.1", Name: "GPT-4.1", InputPricePerM: 2, OutputPricePerM: 8, CacheWritePricePerM: 2, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 1_047_576},
 	{ID: "gpt-4.1-mini", Name: "GPT-4.1 Mini", InputPricePerM: 0.4, OutputPricePerM: 1.6, CacheWritePricePerM: 0.4, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 1_047_576},
 	{ID: "gpt-4.1-nano", Name: "GPT-4.1 Nano", InputPricePerM: 0.1, OutputPricePerM: 0.4, CacheWritePricePerM: 0.1, CacheReadPricePerM: 0.025, SupportsImages: true, ContextWindow: 1_047_576},
-	{ID: "gpt-4o", Name: "GPT-4o", InputPricePerM: 2.5, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 1.25, SupportsImages: true, ContextWindow: 128_000},
-	{ID: "gpt-4o-mini", Name: "GPT-4o Mini", InputPricePerM: 0.15, OutputPricePerM: 0.6, CacheWritePricePerM: 0.15, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 128_000},
+	{ID: "gpt-4o", Name: "GPT-4o", InputPricePerM: 2.5, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 1.25, SupportsImages: true, SupportsAudio: true, ContextWindow: 128_000},
+	{ID: "gpt-4o-mini", Name: "GPT-4o Mini", InputPricePerM: 0.15, OutputPricePerM: 0.6, CacheWritePricePerM: 0.15, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 128_000},
 
 	// ── o-series (always reason; take no temperature) ───────────────────────
 	// 200K window, 100K out. o4-mini, o3-mini and o1 shut down 2026-10-23; o3
@@ -357,32 +366,32 @@ var OpenAIModels = []CatalogModel{
 // thinking off; 2.5 Flash and Flash-Lite can ("none"). Gemini answers a level a
 // model lacks with a 400, which is why every level here is per model.
 var GoogleModels = []CatalogModel{
-	{ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", InputPricePerM: 1.5, OutputPricePerM: 7.5, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", InputPricePerM: 1.5, OutputPricePerM: 7.5, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
 	// Carbon may decode up to the full window, but the streamed path — the one
 	// ogcode uses — writes at most 65,536 tokens. Its introductory price runs
 	// through 2026-11-30.
-	{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", InputPricePerM: 2, OutputPricePerM: 10, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", InputPricePerM: 2, OutputPricePerM: 10, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
 	// The flagship reasoning model. Implicit caching only, and its own API caps
 	// output at 32,768 tokens where the rest write 65,536. gemini-pro-latest
 	// points here.
-	{ID: "gemini-4-argon", Aliases: []string{"gemini-pro-latest"}, Name: "Gemini 4 Argon", InputPricePerM: 2, OutputPricePerM: 10, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 32_768, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-4-argon", Aliases: []string{"gemini-pro-latest"}, Name: "Gemini 4 Argon", InputPricePerM: 2, OutputPricePerM: 10, CacheReadPricePerM: 0.1, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 32_768, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
 	// gemini-flash-latest points here.
-	{ID: "gemini-3.8-flash", Aliases: []string{"gemini-flash-latest"}, Name: "Gemini 3.8 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.7-flash", Name: "Gemini 3.7 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.6-flash", Name: "Gemini 3.6 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.5-flash", Name: "Gemini 3.5 Flash", InputPricePerM: 1.5, OutputPricePerM: 9, CacheReadPricePerM: 0.15, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.5-flash-lite", Aliases: []string{"gemini-flash-lite-latest"}, Name: "Gemini 3.5 Flash-Lite", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
-	{ID: "gemini-3.1-flash-lite", Name: "Gemini 3.1 Flash-Lite", InputPricePerM: 0.25, OutputPricePerM: 1.5, CacheReadPricePerM: 0.025, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
+	{ID: "gemini-3.8-flash", Aliases: []string{"gemini-flash-latest"}, Name: "Gemini 3.8 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-3.7-flash", Name: "Gemini 3.7 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-3.6-flash", Name: "Gemini 3.6 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-3.5-flash", Name: "Gemini 3.5 Flash", InputPricePerM: 1.5, OutputPricePerM: 9, CacheReadPricePerM: 0.15, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gemini-3.5-flash-lite", Aliases: []string{"gemini-flash-lite-latest"}, Name: "Gemini 3.5 Flash-Lite", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
+	{ID: "gemini-3.1-flash-lite", Name: "Gemini 3.1 Flash-Lite", InputPricePerM: 0.25, OutputPricePerM: 1.5, CacheReadPricePerM: 0.025, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
 	// The retired gemini-3-pro-preview id now routes here. Prompts over 200K
 	// tokens cost $4 / $18 / $0.40.
-	{ID: "gemini-3.1-pro-preview", Aliases: []string{"gemini-3.1-pro-preview-customtools", "gemini-3-pro-preview"}, Name: "Gemini 3.1 Pro (preview)", InputPricePerM: 2, OutputPricePerM: 12, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
-	{ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash (preview)", InputPricePerM: 0.5, OutputPricePerM: 3, CacheReadPricePerM: 0.05, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-3.1-pro-preview", Aliases: []string{"gemini-3.1-pro-preview-customtools", "gemini-3-pro-preview"}, Name: "Gemini 3.1 Pro (preview)", InputPricePerM: 2, OutputPricePerM: 12, CacheReadPricePerM: 0.2, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash (preview)", InputPricePerM: 0.5, OutputPricePerM: 3, CacheReadPricePerM: 0.05, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
 	// 2.5 thinks on a budget the model sizes itself unless told otherwise, so
 	// its default is not a level. Prompts over 200K tokens on Pro cost $2.50 /
 	// $15 / $0.25.
-	{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", InputPricePerM: 1.25, OutputPricePerM: 10, CacheReadPricePerM: 0.125, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: lowToHighEfforts},
-	{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts},
-	{ID: "gemini-2.5-flash-lite", Name: "Gemini 2.5 Flash-Lite", InputPricePerM: 0.1, OutputPricePerM: 0.4, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts, DefaultEffort: EffortNone},
+	{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", InputPricePerM: 1.25, OutputPricePerM: 10, CacheReadPricePerM: 0.125, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: lowToHighEfforts},
+	{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts},
+	{ID: "gemini-2.5-flash-lite", Name: "Gemini 2.5 Flash-Lite", InputPricePerM: 0.1, OutputPricePerM: 0.4, CacheReadPricePerM: 0.01, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts, DefaultEffort: EffortNone},
 }
 
 // CatalogModelByID finds a model across every catalogue list under any of its
@@ -654,3 +663,32 @@ var LegacyModels = []CatalogModel{
 	{ID: "gpt-5.1-codex-max", Name: "GPT-5.1 Codex Max", InputPricePerM: 1.25, OutputPricePerM: 10, CacheWritePricePerM: 1.25, CacheReadPricePerM: 0.125, SupportsImages: true, ContextWindow: 272_000},
 	{ID: "gpt-5.1-codex-mini", Name: "GPT-5.1 Codex Mini", InputPricePerM: 0.25, OutputPricePerM: 2, CacheWritePricePerM: 0.25, CacheReadPricePerM: 0.025, SupportsImages: true, ContextWindow: 272_000},
 }
+
+// TranscriptionModels are the dedicated speech-to-text ids a Transcriber
+// provider serves on POST /audio/transcriptions. They are NOT chat models:
+// they never appear in a provider's chat listing (Models() stays chat-only),
+// they carry no SupportsImages/SupportsAudio, and the registry surfaces them
+// only through TranscriptionModelsOn, the transcription picker's source.
+//
+// whisper-1 and the gpt-4o-transcribe family were deprecated 2026-08-26 with
+// removal from the API on 2027-02-26; their replacement is gpt-transcribe
+// (gpt-live-transcribe is the realtime variant). The legacy ids stay listed
+// so an endpoint that still serves them remains pickable until it stops.
+var TranscriptionModels = []CatalogModel{
+	{ID: "gpt-transcribe", Name: "GPT Transcribe"},
+	{ID: "whisper-1", Name: "Whisper 1"},
+	{ID: "gpt-4o-transcribe", Name: "GPT-4o Transcribe"},
+	{ID: "gpt-4o-mini-transcribe", Name: "GPT-4o Mini Transcribe"},
+	{ID: "gpt-4o-transcribe-diarize", Name: "GPT-4o Transcribe (diarize)"},
+}
+
+// IsTranscriptionModel reports whether id names a dedicated speech-to-text
+// model (see TranscriptionModels) under any of its spellings — the check that
+// keeps a transcription id out of the chat picker wherever a listing carries
+// one.
+func IsTranscriptionModel(id string) bool {
+	_, ok := transcriptionIndex.lookup(id)
+	return ok
+}
+
+var transcriptionIndex = newCatalogIndex(TranscriptionModels)

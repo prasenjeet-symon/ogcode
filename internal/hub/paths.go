@@ -48,13 +48,15 @@ func LogPath() string {
 	return filepath.Join(hubDir(), "logs", "hub.log")
 }
 
-// Info mirrors ~/.ogcode/hub.json: the port the hub actually bound, the key
-// the extension must present, and the build that wrote it.
+// Info mirrors ~/.ogcode/hub.json: the port the hub actually bound and the
+// key the extension must present. The build version is deliberately NOT
+// recorded here: a stale hub is detected by probing its health endpoint
+// (which reports its version), never by trusting this file. PID stays so a
+// stopping hub can remove only its own record.
 type Info struct {
-	Port    int    `json:"port"`
-	Key     string `json:"key,omitempty"`
-	Version string `json:"version,omitempty"`
-	PID     int    `json:"pid,omitempty"`
+	Port int    `json:"port"`
+	Key  string `json:"key,omitempty"`
+	PID  int    `json:"pid,omitempty"`
 }
 
 // LoadInfo reads hub.json. A missing, unreadable or corrupt file reports
@@ -85,12 +87,29 @@ func saveInfo(dir string, info Info) error {
 	return writeFileAtomic(dir, infoFile, append(data, '\n'))
 }
 
+// tightenDir chmods dir to 0700 when it is wider, so the key material in it
+// is never world-readable just because the directory pre-existed loose.
+func tightenDir(dir string) {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			slog.Warn("hub: could not tighten the hub directory", "dir", dir, "err", err)
+		}
+	}
+}
+
 // writeFileAtomic writes name inside dir with mode 0600 through a temp file
-// and a rename, so a crash mid-write cannot leave a truncated secret.
+// and a rename, so a crash mid-write cannot leave a truncated secret. The
+// file is fsynced before the rename and the directory after it (best
+// effort), so the rename survives a crash rather than just the process.
 func writeFileAtomic(dir, name string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("hub: create %s: %w", dir, err)
 	}
+	tightenDir(dir)
 	f, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return fmt.Errorf("hub: create %s: %w", name, err)
@@ -108,6 +127,10 @@ func writeFileAtomic(dir, name string, data []byte) error {
 		discard()
 		return fmt.Errorf("hub: write %s: %w", name, err)
 	}
+	if err := f.Sync(); err != nil {
+		discard()
+		return fmt.Errorf("hub: sync %s: %w", name, err)
+	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("hub: close %s: %w", name, err)
@@ -115,6 +138,11 @@ func writeFileAtomic(dir, name string, data []byte) error {
 	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("hub: rename %s: %w", name, err)
+	}
+	// Best-effort: some filesystems cannot sync a directory.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }

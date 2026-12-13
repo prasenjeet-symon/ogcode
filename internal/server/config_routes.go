@@ -64,6 +64,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		CacheReadPricePerM  float64  `json:"cacheReadPricePerM,omitempty"`
 		CacheWritePricePerM float64  `json:"cacheWritePricePerM,omitempty"`
 		SupportsImages      bool     `json:"supportsImages,omitempty"`
+		SupportsAudio       bool     `json:"supportsAudio,omitempty"`
 		Efforts             []string `json:"efforts,omitempty"`
 		DefaultEffort       string   `json:"defaultEffort,omitempty"`
 		EffortField         string   `json:"effortField,omitempty"`
@@ -87,6 +88,11 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
 		CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
 		SupportsImages         bool    `json:"supportsImages"`
+		SupportsAudio          bool    `json:"supportsAudio"`
+		// Transcription marks a dedicated speech-to-text id this provider
+		// serves: not a chat model, so it never joins the session picker —
+		// the Audio transcription picker reads it instead.
+		Transcription bool `json:"transcription,omitempty"`
 		// ContextWindow is the window the agent loop sizes compaction against
 		// (catalogue, else learned from an overflow; 0 = unknown), and
 		// CompactAtTokens is the request size at which it compacts. The context
@@ -122,7 +128,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		if !ok || (info.ContextWindow <= 0 && info.MaxOutputTokens <= 0 &&
 			info.InputPricePerM <= 0 && info.OutputPricePerM <= 0 &&
-			info.CacheReadPricePerM <= 0 && info.CacheWritePricePerM <= 0 && !info.SupportsImages && len(info.Efforts) == 0) {
+			info.CacheReadPricePerM <= 0 && info.CacheWritePricePerM <= 0 && !info.SupportsImages && !info.SupportsAudio && len(info.Efforts) == 0) {
 			return nil
 		}
 		return &ModelOverrideEntry{
@@ -133,6 +139,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			CacheReadPricePerM:  info.CacheReadPricePerM,
 			CacheWritePricePerM: info.CacheWritePricePerM,
 			SupportsImages:      info.SupportsImages,
+			SupportsAudio:       info.SupportsAudio,
 			Efforts:             info.Efforts,
 			DefaultEffort:       info.DefaultEffort,
 			EffortField:         info.EffortField,
@@ -150,35 +157,46 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 
 	var result []ModelEntry
 	for _, m := range builtIn {
+		// A transcription id a listing carries untyped is not a chat model:
+		// skip it here — the Transcription-marked entries below are its
+		// only listing surface (the audio settings picker).
+		if provider.IsTranscriptionModel(m.ID) {
+			continue
+		}
 		defaultEnabled := m.ActiveByDefault
 		if pref, ok := prefMap[m.ID+"\x00"+m.ProviderID]; ok {
 			defaultEnabled = pref.Enabled
 		}
-		// Prefer a probed/cached capability; otherwise the built-in catalogue,
-		// then the provider's own (often heuristic) value. Never probes here —
-		// this is a read-only listing.
+		// The built-in catalogue's value, else the provider's own (often
+		// heuristic) value. This is a read-only listing.
 		supportsImages := m.SupportsImages
 		if cm, ok := s.registry.CatalogModel(m.ID); ok {
 			supportsImages = cm.SupportsImages
 		}
 		// xAI's listing is authoritative for its own models: a text-only Grok
 		// must read text-only here too, not carry the catalogue's or the
-		// name hint's vision (see ModelSupportsImagesOn). The probed
-		// capability and the user's force-ON below still outrank this.
+		// name hint's vision (see ModelSupportsImagesOn). The user's
+		// force-ON below still outranks this.
 		if !s.registry.ModelSupportsImagesOn(m.ProviderID, m.ID) {
 			supportsImages = false
 		}
 		// What the user pays where the model runs: a provider's own listed price,
 		// else the catalogue's; nothing for local and subscription providers.
 		price, _ := s.registry.PriceOn(m.ProviderID, m.ID)
-		if cap, ok, err := session.GetModelCapability(s.db, m.ID); err == nil && ok {
-			supportsImages = cap.SupportsImages
-		}
 		// The user's own answer decides whether images are sent, so it wins over
-		// both the catalogue and the probe — the same rule a custom model gets.
+		// the catalogue — the same rule a custom model gets.
 		override := overrideOf(m.ID, m.ProviderID, false)
 		if override != nil && override.SupportsImages {
 			supportsImages = true
+		}
+		// Audio answers the same way, from its own flag: the listing, else the
+		// catalogue, with the user's force-ON winning over both.
+		supportsAudio := m.SupportsAudio
+		if cm, ok := s.registry.CatalogModel(m.ID); ok {
+			supportsAudio = cm.SupportsAudio
+		}
+		if override != nil && override.SupportsAudio {
+			supportsAudio = true
 		}
 		window, compactAt := windowOf(m.ID)
 		entry := ModelEntry{
@@ -198,6 +216,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			OutputPricePerMLong:    price.OutputLong,
 			CacheReadPricePerMLong: price.CacheReadLong,
 			SupportsImages:         supportsImages,
+			SupportsAudio:          supportsAudio,
 			ContextWindow:          window,
 			CompactAtTokens:        compactAt,
 			MaxOutputTokens:        s.registry.MaxOutputTokens(m.ID),
@@ -217,20 +236,21 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		// is the source of truth for what they told us about it: the registry
 		// already carries that record (RegisterCustomModelInfo), so PriceOn,
 		// ContextWindow and MaxOutputTokens answer with the user's figures. Each
-		// field falls back to a catalogue fact, the provider's listing or a
-		// probed/cached result when the user said nothing.
+		// field falls back to a catalogue fact or the provider's listing when
+		// the user said nothing.
 		supportsImages := false
 		if cm, ok := s.registry.CatalogModel(p.ID); ok {
 			supportsImages = cm.SupportsImages
 		}
 		price, _ := s.registry.PriceOn(p.ProviderID, p.ID)
-		if cap, ok, err := session.GetModelCapability(s.db, p.ID); err == nil && ok {
-			supportsImages = cap.SupportsImages
-		}
 		// The user's own answer decides whether images are sent, so it wins over
-		// both the catalogue and the probe.
+		// the catalogue.
 		if p.SupportsImages {
 			supportsImages = true
+		}
+		supportsAudio := p.SupportsAudio
+		if cm, ok := s.registry.CatalogModel(p.ID); ok && cm.SupportsAudio {
+			supportsAudio = true
 		}
 		window, _ := windowOf(p.ID)
 		if window <= 0 && p.ContextWindow > 0 {
@@ -258,11 +278,37 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			CacheReadPricePerM:  price.CacheRead,
 			CacheWritePricePerM: price.CacheWrite,
 			SupportsImages:      supportsImages,
+			SupportsAudio:       supportsAudio,
 			ContextWindow:       window,
 			CompactAtTokens:     agent.CompactionThreshold(window),
 			MaxOutputTokens:     maxOutput,
 			Override:            overrideOf(p.ID, p.ProviderID, true),
 		}))
+	}
+
+	// Transcription ids this registry's Transcriber providers serve, appended
+	// as their own entries (Transcription: true) so the Audio settings picker
+	// can offer them without the chat picker ever seeing a non-chat model.
+	// Enabled always: the picker is the gate, not the model toggle.
+	for _, pid := range s.registry.List() {
+		prov := s.registry.Get(pid)
+		if prov == nil || !provider.Transcribes(prov) {
+			continue
+		}
+		for _, tid := range s.registry.TranscriptionModelsOn(pid) {
+			name := tid
+			if cm, ok := provider.CatalogModelByID(tid); ok && cm.Name != "" {
+				name = cm.Name
+			}
+			result = append(result, ModelEntry{
+				ID:            tid,
+				Name:          name,
+				ProviderID:    pid,
+				Enabled:       true,
+				Collection:    prov.ID(),
+				Transcription: true,
+			})
+		}
 	}
 
 	// Enforce a single global default so a new user's model selection is

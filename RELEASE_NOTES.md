@@ -1,3 +1,102 @@
+# Release Notes — v0.65.0
+
+## Major: The agent can hear a recording — `analyze_audio`
+
+A new `analyze_audio` tool, the hearing counterpart of `analyze_video`:
+give it an `.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac` or `.aac` file — a
+meeting, a voice note, an interview, a lecture, music — or a video file
+whose audio track should be heard, and it returns a timestamped
+transcript, a summary, or an answer to a question about what was said,
+sung and heard. Long recordings are prepared locally with ffmpeg/ffprobe:
+chunked, normalized and loudness-matched before anything is sent, and a
+`segment` window hears one stretch (for example `00:04:10–00:04:40`) of
+a long file. Two engines can hear it. The native engine sends one
+compact clip to an audio-input model — past a 20-minute line it is never
+attempted, because per-request duration limits and audio-token billing
+make it a refusal waiting to happen. The transcription engine sends one
+clip per chunk to a speech-to-text endpoint (`gpt-transcribe` first,
+OpenAI's 25 MB ceiling respected by construction) and merges the
+segments locally; auto mode picks native first and falls back to
+transcription from the probed duration, never after a failed request.
+Results cache for seven days keyed by content hash plus mode, question,
+engine and resolved models, so a native hearing never serves a
+transcription-configured call. Settings gains an Audio section — engine
+mode (`auto`/`native`/`transcribe`) and both model pickers, saved together
+through `/audio-prefs` (migration 094) — and a force-ON `supports_audio`
+flag on custom and catalogue models (migration 095) that resolves beside
+`supports_images`.
+
+## Major: Capability probing is gone — no canary requests are ever sent
+
+The background probe that sent tiny test audio and images at the selected
+model to learn what it accepts has been removed entirely
+(`capability_probe.go`, `probe.go`, and the `OGCODE_CAPABILITY_PROBE`
+switch go with it). Model support now resolves from the user force-ON
+flag, then the built-in catalogue, then the provider's own listing —
+xAI's listing stays authoritative for images, and its Grok rows are
+authoritative for audio likewise. The `model_capability` table survives
+only for the learned context window; the probe verdict and attempt
+columns migrations 095–097 added remain in the schema but are no longer
+written or consulted. One probe stays, deliberately: choosing a
+speech-to-text model is still validated at audio-tool time, with a
+404 failover to the next candidate, because that endpoint is the one
+being asked to do the work.
+
+## Minor: `ogcode run` is a real headless contract
+
+A one-shot run now honours the project's permission rules instead of
+running ungated: without `--yes`, stored deny rules apply and an ask the
+rules do not answer aborts the run closed, while `--yes` keeps the legacy
+ungated behaviour explicitly. `--timeout` bounds the wall clock (the run
+drains and reports itself aborted), `--ephemeral` deletes the run's
+session row when it ends (notes it created still persist), and
+`--agent` selects build, note, index, subagent or memory-recall. The
+run's provider resolution is the server's shared loader — custom
+providers from `ogcode.json`, OGX accounts and persisted catalogues
+included — and `ogcode index` resolves through the same loader instead
+of its own hand-rolled copy, so headless and interactive runs see the
+same models. A trimmed session-memory prompt keeps durable facts pointed
+at `MEMORY.md` without the upkeep teach a process that dies with the run
+would never use.
+
+## Minor: The browser hub is harder to wedge, and tabs survive a worker restart
+
+The hub now derives each browser's identity from its WebSocket Origin —
+never from extension-supplied JSON — and holds a disconnected browser's
+tab inventory for a two-minute reconnect grace, so Firefox's ~30-second
+MV3 worker restarts no longer empty and refill the tab list under new
+ids. A merged hello reports every browser and tab in a stable order, an
+op id reused by a project cannot steal an in-flight call, and pending ops
+whose answer can no longer arrive expire instead of leaking. Stale hubs
+are detected by a loopback health probe (`GET /api/hub/health`) and
+bounced, hub logs rotate, and both hub legs cap frames at 8 MiB — the
+size a screenshot result needs — with the extension key moving to the
+subprotocol transport (`ogcode-key-<hex>`, header and legacy query still
+accepted). The ogweb extension is 2.2.0, and its JS harnesses now run in
+CI (`make test-js`) against a real hub.
+
+## Minor: The transcript scrolls like it means it
+
+The virtualised transcript mounts rows by time-to-viewport rather than
+raw pixels — a 2,800 px reach with hysteresis, a small opening reach that
+grows per idle period, and scroll-idle deferral so no long task starts
+mid-fling — so a fast flick no longer lands on bare background. Every
+running tool row shares one ref-counted 1-second ticker instead of a
+timer each, mermaid diagrams render in the active theme, and the
+markdown, file-diff and older-loading surfaces pick up the matching
+polish. The theme mode (system/light/dark) is now a stored machine-wide
+preference validated on write, so an unknown value can never leave the
+UI without a theme.
+
+## Patch: Indexing and provider plumbing
+
+`ogcode index` and headless runs share the server's provider loader;
+provider error shapes and effort handling are tidied; the
+ogcode-knowledge skill is refreshed to the current tree; and the
+extensive test churn behind this release — audio pipeline, hub identity
+and frames, headless permissions, wire protocols — runs in CI alongside
+a new extension JS test step.
+
 # Release Notes — v0.64.0
 
 ## Major: A Wiki over every note, and a NoteAgent that never blocks the turn

@@ -49,19 +49,20 @@ const streamIdleTimeoutBuffered = 10 * time.Minute
 // that turn was to rebuild with a larger constant.
 const idleTimeoutEnv = "OGCODE_STREAM_IDLE_TIMEOUT"
 
-// idleTimeoutNever switches the watchdog off. It is an enormous real duration
-// rather than a flag so that every path carrying a budget keeps working
-// unchanged: time.AfterFunc clamps an overflowing deadline to the far future,
-// so the timer arms normally and simply never fires. Zero could not spell this,
-// because newIdleWatchdog reads a non-positive budget as "use the default".
-const idleTimeoutNever = time.Duration(math.MaxInt64)
+// timeoutNever removes a bound. It is an enormous real duration rather than a
+// flag so that every path carrying a budget keeps working unchanged:
+// time.AfterFunc clamps an overflowing deadline to the far future, so the timer
+// arms normally and simply never fires, and ResponseHeaderTimeout reads it as a
+// deadline it will not reach. Zero could not spell this, because
+// newIdleWatchdog reads a non-positive budget as "use the default".
+const timeoutNever = time.Duration(math.MaxInt64)
 
-// idleTimeoutFloor guards the bare-seconds spelling accepted below. "10" means
-// ten seconds, but someone who means ten minutes will type exactly that, and a
-// ten-second budget aborts even healthy streams. A value under the floor is far
-// likelier to be that mistake than an intent, so it is refused and reported
-// rather than honoured into a stream that can never finish.
-const idleTimeoutFloor = 10 * time.Second
+// timeoutFloor guards the bare-seconds spelling accepted by both knobs. "10"
+// means ten seconds, but someone who means ten minutes will type exactly that,
+// and a ten-second budget aborts even healthy streams. A value under the floor
+// is far likelier to be that mistake than an intent, so it is refused and
+// reported rather than honoured into a request that can never finish.
+const timeoutFloor = 10 * time.Second
 
 // idleTimeoutOverride is the operator's budget, read and parsed once. Zero means
 // no usable override, leaving the built-in budgets in force.
@@ -69,18 +70,36 @@ var idleTimeoutOverride = sync.OnceValue(func() time.Duration {
 	return parseIdleTimeout(os.Getenv(idleTimeoutEnv))
 })
 
-// parseIdleTimeout interprets the value of idleTimeoutEnv. It accepts a Go
-// duration ("15m", "900s"), a bare count of seconds ("900"), or off/none/never
-// to disable the watchdog. Anything it cannot use returns 0 — the built-in
-// budget then applies, so a typo costs a warning rather than the whole stream.
+// headerTimeoutEnv names the environment variable that overrides how long a
+// request may wait for response headers. The built-in budget is generous, but a
+// shared gateway that queues for longer still needs to be accommodated without a
+// rebuild.
+const headerTimeoutEnv = "OGCODE_STREAM_HEADER_TIMEOUT"
+
+// headerTimeoutOverride is the operator's response-header budget, read and
+// parsed once. Zero means no usable override, leaving the built-in in force.
+var headerTimeoutOverride = sync.OnceValue(func() time.Duration {
+	return parseTimeoutOverride(os.Getenv(headerTimeoutEnv), headerTimeoutEnv)
+})
+
+// parseIdleTimeout interprets the value of idleTimeoutEnv.
 func parseIdleTimeout(raw string) time.Duration {
+	return parseTimeoutOverride(raw, idleTimeoutEnv)
+}
+
+// parseTimeoutOverride interprets a duration override named by envName. It
+// accepts a Go duration ("15m", "900s"), a bare count of seconds ("900"), or
+// off/none/never to remove the bound. Anything it cannot use returns 0 — the
+// built-in budget then applies, so a typo costs a warning rather than the whole
+// stream.
+func parseTimeoutOverride(raw, envName string) time.Duration {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	if v == "" {
 		return 0
 	}
 	switch v {
 	case "0", "off", "none", "never":
-		return idleTimeoutNever
+		return timeoutNever
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
@@ -88,25 +107,25 @@ func parseIdleTimeout(raw string) time.Duration {
 		// and the one a unit-less value in any other config would have.
 		n, convErr := strconv.ParseInt(v, 10, 64)
 		if convErr != nil {
-			slog.Warn("ignoring unusable idle timeout, keeping the built-in budget",
-				"env", idleTimeoutEnv, "value", raw)
+			slog.Warn("ignoring unusable timeout, keeping the built-in budget",
+				"env", envName, "value", raw)
 			return 0
 		}
 		if n > int64(math.MaxInt64/time.Second) {
 			// Too large to express as a Duration in nanoseconds. Multiplying
 			// would silently wrap, so read the obvious intent instead.
-			return idleTimeoutNever
+			return timeoutNever
 		}
 		d = time.Duration(n) * time.Second
 	}
 	if d == 0 {
 		// "0s" and "00" reach here rather than the switch above, and mean what
 		// the bare "0" there means.
-		return idleTimeoutNever
+		return timeoutNever
 	}
-	if d < idleTimeoutFloor {
-		slog.Warn("ignoring idle timeout below the floor, keeping the built-in budget",
-			"env", idleTimeoutEnv, "value", raw, "floor", idleTimeoutFloor)
+	if d < timeoutFloor {
+		slog.Warn("ignoring timeout below the floor, keeping the built-in budget",
+			"env", envName, "value", raw, "floor", timeoutFloor)
 		return 0
 	}
 	return d
@@ -117,17 +136,25 @@ func parseIdleTimeout(raw string) time.Duration {
 // behaviour. Raising it trades away detection of a genuinely dead connection,
 // which is why it is opt-in and never inferred.
 func resolveIdleTimeout(builtin time.Duration) time.Duration {
-	return pickIdleTimeout(idleTimeoutOverride(), builtin)
+	return pickTimeout(idleTimeoutOverride(), builtin)
 }
 
-// pickIdleTimeout resolves one budget against an override. It is split out from
-// resolveIdleTimeout so the choice can be tested without the process-wide env
-// read, which sync.OnceValue pins for the life of the process.
-func pickIdleTimeout(override, builtin time.Duration) time.Duration {
+// pickTimeout resolves one budget against an override. It is split out from the
+// resolvers so the choice can be tested without the process-wide env read,
+// which sync.OnceValue pins for the life of the process.
+func pickTimeout(override, builtin time.Duration) time.Duration {
 	if override > 0 {
 		return override
 	}
 	return builtin
+}
+
+// resolveHeaderTimeout picks the response-header budget: the operator's
+// override when they set a usable one, else the built-in. Raising it lets a
+// gateway that queues longer than streamResponseHeaderTimeout answer instead of
+// failing the request; the cost is a longer wait before a dead peer is reported.
+func resolveHeaderTimeout() time.Duration {
+	return pickTimeout(headerTimeoutOverride(), streamResponseHeaderTimeout)
 }
 
 // isLocalEndpoint reports whether a base URL points at this machine or the
@@ -165,6 +192,8 @@ const streamMaxLineBytes = 16 * 1024 * 1024
 // phase the idle watchdog cannot cover (it only starts once the body exists).
 // It is deliberately long: free and shared endpoints queue a request for
 // minutes before answering, and that is a slow provider, not a dead connection.
+// headerTimeoutEnv overrides it; off/none/never removes the bound, which leaves
+// the connection with no liveness check at all before the first byte.
 const streamResponseHeaderTimeout = 300 * time.Second
 
 // streamHTTPClient issues streaming requests. It deliberately has no
@@ -193,7 +222,7 @@ var streamHTTPClient = &http.Client{
 		// more than 30s apart.
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: streamResponseHeaderTimeout,
+		ResponseHeaderTimeout: resolveHeaderTimeout(),
 		ExpectContinueTimeout: 1 * time.Second,
 	},
 }
@@ -607,6 +636,17 @@ type MessageImage struct {
 	Data      string `json:"data"`
 }
 
+// MessageAudio is an audio clip attached to a message, carried
+// provider-neutrally — the native-audio counterpart of MessageImage. Data is
+// base64-encoded audio bytes; Format is the container the endpoint names in
+// its input_audio part ("wav", "mp3", "opus", ...). MediaType is the MIME
+// type ("audio/wav") for hosts that key on it.
+type MessageAudio struct {
+	MediaType string `json:"mediaType"`
+	Format    string `json:"format"`
+	Data      string `json:"data"`
+}
+
 type ModelMessage struct {
 	Role       string          `json:"role"`
 	Content    json.RawMessage `json:"content,omitempty"`
@@ -617,6 +657,12 @@ type ModelMessage struct {
 	// render these per their API: Anthropic embeds them in the tool_result
 	// content block; OpenAI-family inject a follow-up user message.
 	Images []MessageImage `json:"images,omitempty"`
+	// Audio carries native audio attachments on a plain (non-tool) message:
+	// the analyze_audio native engine hands one clip to a multimodal model
+	// that hears it. Like Images, providers render it per their API — the
+	// OpenAI-family emits input_audio parts; a provider with no audio input
+	// (Anthropic) must refuse rather than silently drop the recording.
+	Audio []MessageAudio `json:"audio,omitempty"`
 	// ReasoningParts carries thinking/reasoning blocks from a previous assistant
 	// turn. Anthropic requires these to be forwarded back as "thinking" content
 	// blocks with their signatures intact; OpenAI-family providers ignore this
@@ -805,6 +851,11 @@ type ModelInfo struct {
 	CacheReadPricePerM  float64 `json:"cacheReadPricePerM,omitempty"`
 	CacheWritePricePerM float64 `json:"cacheWritePricePerM,omitempty"`
 	SupportsImages      bool    `json:"supportsImages"`
+	// SupportsAudio reports whether the model accepts native audio input
+	// (an input_audio part) — its own flag, disjoint from SupportsImages: a
+	// vision model is not thereby an audio model, and a transcription model
+	// (see Transcriber) never sets it, because it is not a chat model.
+	SupportsAudio bool `json:"supportsAudio,omitempty"`
 	// Long-context tier (xAI): rates applying when a request's prompt reaches
 	// LongContextThreshold tokens. 0 = not published (the short-context rate
 	// stands); threshold 0 = no tier. See ModelPrice.Cost.
@@ -877,6 +928,9 @@ type CustomModelInfo struct {
 	CacheReadPricePerM  float64
 	CacheWritePricePerM float64
 	SupportsImages      bool
+	// SupportsAudio can only ever force audio support ON, the same rule as
+	// SupportsImages: a bool cannot tell "no" from "unconfigured".
+	SupportsAudio bool
 	// Efforts is the user-set reasoning ladder in ogcode vocabulary, lowest
 	// first. When non-empty it wins over every host/catalogue ladder for the
 	// model, so a custom endpoint whose host ogcode does not know still gets a
@@ -896,6 +950,14 @@ type Registry struct {
 	customModels map[string]CustomModelInfo // modelID -> the user's own definition
 	overrides    map[string]CustomModelInfo // overrideKey(id, provider) -> the user's facts about a listed model
 	customMu     sync.RWMutex               // protects customModels and overrides
+
+	// sttVerdicts is the definitive transcription-endpoint cache:
+	// transcriptionKey(providerID, model) -> the endpoint serves that
+	// transcription model. A definitive "not ok" excludes the id from
+	// TranscriptionModelsOn until ReplaceProviders swaps the endpoint set
+	// (see transcription.go).
+	sttMu       sync.RWMutex
+	sttVerdicts map[string]bool
 }
 
 func NewRegistry() *Registry {
@@ -903,6 +965,7 @@ func NewRegistry() *Registry {
 		providers:    make(map[string]Provider),
 		customModels: make(map[string]CustomModelInfo),
 		overrides:    make(map[string]CustomModelInfo),
+		sttVerdicts:  make(map[string]bool),
 	}
 }
 
@@ -1038,8 +1101,8 @@ func (r *Registry) runsLocally(modelID string) bool {
 
 // CatalogModel returns the built-in catalogue's entry for modelID where the
 // catalogue speaks for it — everywhere but a model running on this machine,
-// whose window and image support are the runtime's, found by asking it (a
-// listing, a probe, an overflow) rather than by reading the model's datasheet.
+// whose window and image support are the runtime's, found from its listing
+// or a learned overflow rather than by reading the model's datasheet.
 func (r *Registry) CatalogModel(modelID string) (CatalogModel, bool) {
 	if r.runsLocally(modelID) {
 		return CatalogModel{}, false
@@ -1049,10 +1112,9 @@ func (r *Registry) CatalogModel(modelID string) (CatalogModel, bool) {
 
 // ModelSupportsImages reports whether the given model accepts image input. A
 // user who told us a model takes images is believed outright — the flag decides
-// whether images are sent at all — and otherwise the built-in catalogue answers
-// for any model it knows, whichever provider serves it (see CatalogModel);
-// failing that the provider's own listing does. Unknown models default to
-// false.
+// whether images are sent at all — then the built-in catalogue for any model it
+// knows, whichever provider serves it (see CatalogModel); failing that the
+// serving provider's own listing does. Unknown models default to false.
 func (r *Registry) ModelSupportsImages(modelID string) bool {
 	if info, ok := r.userModelInfo(modelID); ok && info.SupportsImages {
 		return true
@@ -1064,13 +1126,167 @@ func (r *Registry) ModelSupportsImages(modelID string) bool {
 	return ok && m.SupportsImages
 }
 
+// ModelSupportsAudio reports whether the given model accepts native audio
+// input (an input_audio part). The precedence mirrors ModelSupportsImages:
+// a user force-ON wins, then the catalogue, then the serving provider's
+// listing; unknown models default to false. No name-hint promotion — the
+// listing answers only from a catalogue fact or a gateway audio modality
+// (see Models()).
+func (r *Registry) ModelSupportsAudio(modelID string) bool {
+	if info, ok := r.userModelInfo(modelID); ok && info.SupportsAudio {
+		return true
+	}
+	if cm, ok := r.CatalogModel(modelID); ok {
+		return cm.SupportsAudio
+	}
+	if _, m, ok := r.lookupModel(modelID); ok && m.SupportsAudio {
+		return true
+	}
+	return false
+}
+
+// listedAudioSupport reports whether providerID's own listing asserts audio
+// support for modelID, and whether the provider lists the model at all. A
+// listing is the provider's statement about its own endpoint, so it answers
+// for that provider only — it never stands in for another's.
+func (r *Registry) listedAudioSupport(providerID, modelID string) (supports, listed bool) {
+	p := r.Get(providerID)
+	if p == nil {
+		return false, false
+	}
+	for _, m := range p.Models() {
+		if m.ID == modelID {
+			return m.SupportsAudio, true
+		}
+	}
+	return false, false
+}
+
+// ModelSupportsAudioOn reports audio support for modelID AS SERVED BY
+// providerID. The user force-ON answers first; a named provider that lists the
+// model answers from its own listing's positive; otherwise the catalogue
+// answers. The providerless call (providerID == "") keeps the any-provider
+// behaviour of ModelSupportsAudio.
+func (r *Registry) ModelSupportsAudioOn(providerID, modelID string) bool {
+	if info, ok := r.userModelInfo(modelID); ok && info.SupportsAudio {
+		return true
+	}
+	if supports, _ := r.listedAudioSupport(providerID, modelID); supports {
+		return true
+	}
+	if providerID != "" {
+		if cm, ok := r.CatalogModel(modelID); ok {
+			return cm.SupportsAudio
+		}
+		return false
+	}
+	return r.ModelSupportsAudio(modelID)
+}
+
+// Audio support ranks — how strongly the registry believes a model accepts
+// native audio, strongest evidence first. Rank 0 is "does not support" per
+// the ModelSupportsAudioOn resolution, so AudioSupportRank(p, m) > 0 agrees
+// with ModelSupportsAudioOn(p, m) (the tests pin the agreement).
+const (
+	AudioRankUnsupported = 0 // does not support audio (as served by the provider)
+	AudioRankCatalogue   = 1 // supports via the catalogue or the provider's listing
+	AudioRankUserForceOn = 2 // the user force-enabled audio for this model
+)
+
+// AudioSupportRank returns the evidence rank for modelID's native audio
+// support AS SERVED BY providerID (see the AudioRank* constants). The ladder
+// mirrors ModelSupportsAudioOn rung for rung — user force-ON, then
+// listing/catalogue — with the providerless call keeping
+// ModelSupportsAudio's catalogue-authoritative shape. The native engine pick
+// walks RankedAudioModels instead of taking the first model any rung merely
+// tolerates.
+func (r *Registry) AudioSupportRank(providerID, modelID string) int {
+	if r == nil || modelID == "" {
+		return AudioRankUnsupported
+	}
+	if info, ok := r.userModelInfo(modelID); ok && info.SupportsAudio {
+		return AudioRankUserForceOn
+	}
+	if providerID != "" {
+		if supports, _ := r.listedAudioSupport(providerID, modelID); supports {
+			return AudioRankCatalogue
+		}
+		if cm, ok := r.CatalogModel(modelID); ok {
+			if cm.SupportsAudio {
+				return AudioRankCatalogue
+			}
+			return AudioRankUnsupported
+		}
+		return AudioRankUnsupported
+	}
+	if cm, ok := r.CatalogModel(modelID); ok {
+		if cm.SupportsAudio {
+			return AudioRankCatalogue
+		}
+		return AudioRankUnsupported
+	}
+	if _, m, ok := r.lookupModel(modelID); ok && m.SupportsAudio {
+		return AudioRankCatalogue
+	}
+	return AudioRankUnsupported
+}
+
+// AudioModelCandidate is one (provider, model) pair that accepts native
+// audio, with the evidence rank behind it (see AudioSupportRank).
+type AudioModelCandidate struct {
+	ModelID    string
+	ProviderID string
+	Rank       int
+}
+
+// RankedAudioModels returns every listed (provider, model) pair whose
+// native-audio rank is above unsupported, strongest evidence first: rank
+// descending, then provider priority (orderedSnapshot order), then model
+// id — fully deterministic, so the native pick is the same every run. Only
+// models a provider actually lists appear; a custom model nobody lists has
+// no (provider, model) pair to rank here.
+func (r *Registry) RankedAudioModels() []AudioModelCandidate {
+	if r == nil {
+		return nil
+	}
+	ordered := r.orderedSnapshot()
+	seat := make(map[string]int, len(ordered))
+	for i, p := range ordered {
+		seat[p.ID()] = i
+	}
+	seen := make(map[string]bool)
+	var out []AudioModelCandidate
+	for _, p := range ordered {
+		for _, m := range p.Models() {
+			key := overrideKey(m.ID, p.ID())
+			if seen[key] {
+				continue // a listing repeating an id ranks it once
+			}
+			seen[key] = true
+			if rank := r.AudioSupportRank(p.ID(), m.ID); rank > AudioRankUnsupported {
+				out = append(out, AudioModelCandidate{ModelID: m.ID, ProviderID: p.ID(), Rank: rank})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Rank != out[j].Rank {
+			return out[i].Rank > out[j].Rank
+		}
+		if si, sj := seat[out[i].ProviderID], seat[out[j].ProviderID]; si != sj {
+			return si < sj
+		}
+		return out[i].ModelID < out[j].ModelID
+	})
+	return out
+}
+
 // ModelSupportsImagesOn reports image support for modelID AS SERVED BY
 // providerID. It differs from ModelSupportsImages only for xAI: xAI's own
 // listing is authoritative there (prompt_image_token_price > 0 / the
 // catalogue's grok rows), so a text-only Grok served by xAI never reports
 // vision even though the id-based name hint matches "grok-4". A user
-// force-ON still wins, and a probed/listed false on xAI outranks the
-// catalogue's true for a variant the catalogue has not split out.
+// force-ON still wins, and a listed false on xAI outranks the catalogue's
+// true for a variant the catalogue has not split out.
 func (r *Registry) ModelSupportsImagesOn(providerID, modelID string) bool {
 	if info, ok := r.userModelInfo(modelID); ok && info.SupportsImages {
 		return true
@@ -1205,7 +1421,7 @@ func (r *Registry) SetModelOverride(modelID string, info CustomModelInfo) {
 	key := overrideKey(modelID, info.ProviderID)
 	if info.ContextWindow <= 0 && info.MaxOutputTokens <= 0 &&
 		info.InputPricePerM <= 0 && info.OutputPricePerM <= 0 &&
-		info.CacheReadPricePerM <= 0 && info.CacheWritePricePerM <= 0 && !info.SupportsImages && len(info.Efforts) == 0 {
+		info.CacheReadPricePerM <= 0 && info.CacheWritePricePerM <= 0 && !info.SupportsImages && !info.SupportsAudio && len(info.Efforts) == 0 {
 		delete(r.overrides, key)
 		setUserEffort(key, CustomModelInfo{})
 		return
@@ -1221,6 +1437,14 @@ func (r *Registry) ModelOverride(modelID, providerID string) (CustomModelInfo, b
 	defer r.customMu.RUnlock()
 	info, ok := r.overrides[overrideKey(modelID, providerID)]
 	return info, ok
+}
+
+// UserForceOn reports whether the user force-enabled either modality for
+// modelID (custom definition or listed-model override). The background probe
+// queue skips such models — the user's word needs no verification.
+func (r *Registry) UserForceOn(modelID string) (images, audio bool) {
+	info, ok := r.userModelInfo(modelID)
+	return ok && info.SupportsImages, ok && info.SupportsAudio
 }
 
 // userModelInfo answers what the user configured for modelID, whether they added
@@ -1627,8 +1851,13 @@ func (r *Registry) DefaultUsable() Provider {
 // ReplaceProviders atomically swaps the set of registered providers. Custom
 // model routing (RegisterCustomModel) is preserved. Used to apply provider
 // credential changes from the settings/onboarding UI without a server restart.
+// The definitive transcription-endpoint cache is cleared with the swap: the
+// same provider id may now point at a different endpoint or key, and a
+// verdict earned against the old endpoint must not exclude models on the new
+// one.
 func (r *Registry) ReplaceProviders(providers map[string]Provider) {
 	r.mu.Lock()
 	r.providers = providers
 	r.mu.Unlock()
+	r.clearTranscriptionVerdicts()
 }

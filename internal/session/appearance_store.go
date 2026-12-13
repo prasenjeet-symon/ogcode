@@ -222,3 +222,105 @@ func SetImageModel(database *db.DB, model, providerID string) error {
 	}
 	return nil
 }
+
+// Audio engines for the analyze_audio tool (machine-wide, ui_prefs). The
+// engine is which model hears a recording: a native audio-input LLM that
+// reasons over the sound itself, or a dedicated speech-to-text model behind
+// POST /audio/transcriptions. "auto" is native-first with a pre-flight STT
+// fallback for files the native model cannot take (see agent.RunAudioSession).
+const (
+	AudioEngineAuto       = "auto"
+	AudioEngineNative     = "native"
+	AudioEngineTranscribe = "transcribe"
+)
+
+// NormalizeAudioEngine collapses a caller-supplied engine to one of the three
+// known values, defaulting to "auto" — the NormalizeThemeMode pattern, so a
+// hand-edited or stale row can never wedge the audio tool.
+func NormalizeAudioEngine(engine string) string {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case AudioEngineNative:
+		return AudioEngineNative
+	case AudioEngineTranscribe:
+		return AudioEngineTranscribe
+	default:
+		return AudioEngineAuto
+	}
+}
+
+// AudioPrefs holds the machine-wide audio-analysis settings for the
+// analyze_audio tool: which engine runs by default and the model each engine
+// uses. An empty model/provider pair means "auto" for that engine — the
+// native engine falls back to the session model when it takes audio and then
+// to the first audio model any provider serves; transcription falls back to
+// the first Transcriber provider's transcription model.
+type AudioPrefs struct {
+	Engine             string `json:"engine"`
+	AudioModel         string `json:"audioModel"`
+	AudioProvider      string `json:"audioProvider"`
+	TranscriptionModel string `json:"transcriptionModel"`
+	TranscriptionProv  string `json:"transcriptionProvider"`
+}
+
+// GetAudioPrefs returns the stored audio preferences, or the zero preference
+// (engine "auto", both pickers unset) when no ui_prefs row exists. Read errors
+// are returned rather than swallowed, like GetImageModel.
+func GetAudioPrefs(database *db.DB) (AudioPrefs, error) {
+	if database == nil {
+		return AudioPrefs{Engine: AudioEngineAuto}, nil
+	}
+	var pref AudioPrefs
+	err := database.QueryRow(`SELECT audio_engine, audio_model, audio_provider, transcription_model, transcription_provider FROM ui_prefs WHERE id = 1`).
+		Scan(&pref.Engine, &pref.AudioModel, &pref.AudioProvider, &pref.TranscriptionModel, &pref.TranscriptionProv)
+	if err == sql.ErrNoRows {
+		return AudioPrefs{Engine: AudioEngineAuto}, nil
+	}
+	if err != nil {
+		return AudioPrefs{}, fmt.Errorf("get audio prefs: %w", err)
+	}
+	pref.normalize()
+	return pref, nil
+}
+
+// SetAudioPrefs upserts the whole audio section on the singleton ui_prefs
+// row. The section saves together from one settings screen, so the write is
+// all-or-nothing: a rejected save (the route validates first) persists
+// nothing. An empty model clears that engine's picker back to auto.
+func SetAudioPrefs(database *db.DB, pref AudioPrefs) error {
+	if database == nil {
+		return nil
+	}
+	pref.normalize()
+	_, err := database.Exec(`
+		INSERT INTO ui_prefs (id, audio_engine, audio_model, audio_provider, transcription_model, transcription_provider, time_updated)
+		VALUES (1, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			audio_engine             = excluded.audio_engine,
+			audio_model              = excluded.audio_model,
+			audio_provider           = excluded.audio_provider,
+			transcription_model      = excluded.transcription_model,
+			transcription_provider   = excluded.transcription_provider,
+			time_updated             = excluded.time_updated
+	`, pref.Engine, pref.AudioModel, pref.AudioProvider, pref.TranscriptionModel, pref.TranscriptionProv, Now())
+	if err != nil {
+		return fmt.Errorf("set audio prefs: %w", err)
+	}
+	return nil
+}
+
+// normalize trims every field, collapses the engine to a known value, and
+// drops a provider whose model was cleared — the row shape GetImageModel and
+// GetBackgroundModel return.
+func (p *AudioPrefs) normalize() {
+	p.Engine = NormalizeAudioEngine(p.Engine)
+	p.AudioModel = strings.TrimSpace(p.AudioModel)
+	p.AudioProvider = strings.TrimSpace(p.AudioProvider)
+	p.TranscriptionModel = strings.TrimSpace(p.TranscriptionModel)
+	p.TranscriptionProv = strings.TrimSpace(p.TranscriptionProv)
+	if p.AudioModel == "" {
+		p.AudioProvider = ""
+	}
+	if p.TranscriptionModel == "" {
+		p.TranscriptionProv = ""
+	}
+}

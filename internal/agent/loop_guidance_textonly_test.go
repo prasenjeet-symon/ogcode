@@ -74,7 +74,7 @@ func TestRunLoop_GuidanceCancelsTextOnlyStream_DeletesOrphan(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-text-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-text-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

@@ -85,7 +85,8 @@ func runDeliveryScript(t *testing.T, p *deliveryScriptProvider) (assistant *sess
 	// Pre-seed both caches so no probe or observation call runs ahead of the
 	// scripted one and shifts the attempt count the test is asserting on.
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-delivery-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-delivery-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

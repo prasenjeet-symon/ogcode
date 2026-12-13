@@ -29,6 +29,7 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 		CacheReadPricePerM  float64  `json:"cacheReadPricePerM"`
 		CacheWritePricePerM float64  `json:"cacheWritePricePerM"`
 		SupportsImages      bool     `json:"supportsImages"`
+		SupportsAudio       bool     `json:"supportsAudio"`
 		Efforts             []string `json:"efforts"`
 		DefaultEffort       string   `json:"defaultEffort"`
 		EffortField         string   `json:"effortField"`
@@ -39,6 +40,15 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 	}
 	if input.ID == "" {
 		http.Error(w, "id is required", http.StatusBadRequest)
+		return
+	}
+
+	// A dedicated speech-to-text id is not a chat model: it is never added
+	// here as a custom model nor overridden as one — the Audio settings'
+	// transcription picker is its surface (it rides /audio/transcriptions,
+	// not chat completions).
+	if provider.IsTranscriptionModel(input.ID) {
+		http.Error(w, "transcription models are not chat models — pick one in Settings → General → Audio (\"Transcription model\")", http.StatusBadRequest)
 		return
 	}
 
@@ -69,6 +79,7 @@ func (s *Server) handleSetModelPreference(w http.ResponseWriter, r *http.Request
 		CacheReadPricePerM:  input.CacheReadPricePerM,
 		CacheWritePricePerM: input.CacheWritePricePerM,
 		SupportsImages:      input.SupportsImages,
+		SupportsAudio:       input.SupportsAudio,
 		Efforts:             input.Efforts,
 		DefaultEffort:       input.DefaultEffort,
 		EffortField:         input.EffortField,
@@ -113,6 +124,7 @@ func (s *Server) registerModelConfig(p *session.ModelPreference) {
 		CacheReadPricePerM:  p.CacheReadPricePerM,
 		CacheWritePricePerM: p.CacheWritePricePerM,
 		SupportsImages:      p.SupportsImages,
+		SupportsAudio:       p.SupportsAudio,
 		Efforts:             p.Efforts,
 		DefaultEffort:       p.DefaultEffort,
 		EffortField:         p.EffortField,
@@ -153,27 +165,6 @@ func (s *Server) handleDeleteModelPreference(w http.ResponseWriter, r *http.Requ
 	s.registry.UnregisterCustomModel(id)
 	slog.Info("unregistered custom model", "id", id)
 
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// handleClearModelCapability clears a model's cached image-support result so it
-// is re-probed on next use. The model ID is taken from the JSON body because IDs
-// can contain slashes (e.g. "openai/gpt-4o"), which path params don't handle.
-// An empty modelId clears all cached capabilities.
-func (s *Server) handleClearModelCapability(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ModelID string `json:"modelId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-	if err := session.DeleteModelCapability(s.db, input.ModelID); err != nil {
-		slog.Error("clear model capability", "err", err)
-		http.Error(w, "failed to clear capability", http.StatusInternalServerError)
-		return
-	}
-	slog.Info("cleared cached model capability", "model", input.ModelID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -270,17 +261,10 @@ func (s *Server) handleSetImageModel(w http.ResponseWriter, r *http.Request) {
 	}
 	// Vision capability is mandatory for the image preference: a chosen model
 	// that cannot see would turn every analyze_image call into an error deeper
-	// in the pipeline, so the settings screen refuses it up front. Check both
-	// static/override registry flags and probed model_capabilities so dynamic
-	// vision models (e.g. Ollama/OpenRouter) match /api/models.
+	// in the pipeline, so the settings screen refuses it up front. The answer
+	// comes from the same catalogue/user/listing rule /api/models uses.
 	if req.Model != "" && s.registry != nil {
-		supportsImages := s.registry.ModelSupportsImages(req.Model)
-		if !supportsImages && s.db != nil {
-			if cap, ok, err := session.GetModelCapability(s.db, req.Model); err == nil && ok {
-				supportsImages = cap.SupportsImages
-			}
-		}
-		if !supportsImages {
+		if !s.registry.ModelSupportsImagesOn(req.ProviderID, req.Model) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must support images"})
 			return
 		}
@@ -297,5 +281,95 @@ func (s *Server) handleSetImageModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("updated image model preference", "model", pref.Model, "provider", pref.ProviderID)
+	writeJSON(w, http.StatusOK, pref)
+}
+
+// handleGetAudioPrefs returns the machine-wide audio settings for the
+// analyze_audio tool: the engine mode and the model each engine uses.
+// Empty pickers mean auto for that engine.
+func (s *Server) handleGetAudioPrefs(w http.ResponseWriter, r *http.Request) {
+	pref, err := session.GetAudioPrefs(s.globalDB)
+	if err != nil {
+		slog.Error("get audio prefs", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to read audio prefs"})
+		return
+	}
+	writeJSON(w, http.StatusOK, pref)
+}
+
+// handleSetAudioPrefs updates the whole audio section in one save — the
+// settings screen writes engine mode and both pickers together, so the
+// validation is all-or-nothing: a rejected POST persists nothing. The
+// gates mirror handleSetImageModel: an unserved model is rejected, a
+// native audio model that cannot take audio input is rejected, and a
+// transcription model whose provider does not serve /audio/transcriptions
+// (or does not serve that id) is rejected. An unknown engine value
+// normalises to "auto" on the way in, exactly as it reads back out, so a
+// hand-edited or stale client can never wedge the tool.
+func (s *Server) handleSetAudioPrefs(w http.ResponseWriter, r *http.Request) {
+	var req session.AudioPrefs
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	req.Engine = session.NormalizeAudioEngine(req.Engine)
+	if s.registry != nil {
+		if req.AudioModel != "" {
+			if !s.registry.ModelAvailable(req.AudioModel, req.AudioProvider) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model not available"})
+				return
+			}
+			// Provider-scoped: a model audio-capable on ANOTHER provider must
+			// not vouch for it here (rank-aware picking downstream disagrees
+			// with a cross-provider leak).
+			if provider.IsTranscriptionModel(req.AudioModel) || !s.registry.ModelSupportsAudioOn(req.AudioProvider, req.AudioModel) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must support audio input"})
+				return
+			}
+		}
+		if req.TranscriptionModel != "" {
+			if !provider.IsTranscriptionModel(req.TranscriptionModel) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a transcription model"})
+				return
+			}
+			pid := req.TranscriptionProv
+			if pid == "" {
+				if fp := s.registry.FirstTranscriber(); fp != nil {
+					pid = fp.ID()
+				}
+			}
+			// A cached definitive probe verdict (this process already POSTed
+			// /audio/transcriptions and got a model-not-found) refuses the
+			// pick up front rather than failing every later call; unknown
+			// verdicts stay permissive (the pipeline probes at first use).
+			if ok, known := s.registry.TranscriptionEndpointOK(pid, req.TranscriptionModel); known && !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider cannot transcribe audio"})
+				return
+			}
+			serves := false
+			for _, id := range s.registry.TranscriptionModelsOn(pid) {
+				if id == req.TranscriptionModel {
+					serves = true
+					break
+				}
+			}
+			if !serves {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider cannot transcribe audio"})
+				return
+			}
+		}
+	}
+	if err := session.SetAudioPrefs(s.globalDB, req); err != nil {
+		slog.Error("set audio prefs", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save audio prefs"})
+		return
+	}
+	pref, err := session.GetAudioPrefs(s.globalDB)
+	if err != nil {
+		slog.Error("get audio prefs after save", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to read audio prefs"})
+		return
+	}
+	slog.Info("updated audio prefs", "engine", pref.Engine, "audioModel", pref.AudioModel, "transcriptionModel", pref.TranscriptionModel)
 	writeJSON(w, http.StatusOK, pref)
 }

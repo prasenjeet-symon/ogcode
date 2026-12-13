@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,10 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/prasenjeet-symon/ogcode/internal/version"
 )
 
 func TestKeyMintedOncePrivateAndStable(t *testing.T) {
@@ -76,7 +79,7 @@ func TestLoadInfoAbsentCorruptAndRoundTrip(t *testing.T) {
 		t.Fatal("LoadInfo reported a hub.json that does not exist")
 	}
 
-	want := Info{Port: 7811, Key: strings.Repeat("ab", 32), Version: "v9.9.9", PID: 4242}
+	want := Info{Port: 7811, Key: strings.Repeat("ab", 32), PID: 4242}
 	if err := saveInfo(dir, want); err != nil {
 		t.Fatalf("saveInfo: %v", err)
 	}
@@ -338,7 +341,7 @@ func TestEnsureSpawnsAndWaitsForHealth(t *testing.T) {
 	spawnHub = func() error {
 		// A real spawn races the hub's own boot; writing hub.json first is the
 		// worst case and Ensure must still poll rather than assume.
-		return saveInfo(dir, Info{Port: port, Key: key, Version: "test", PID: 7})
+		return saveInfo(dir, Info{Port: port, Key: key, PID: 7})
 	}
 	t.Cleanup(func() { spawnHub = oldSpawn })
 
@@ -485,4 +488,466 @@ func TestExtensionHandshakeAcceptsAFirefoxOrigin(t *testing.T) {
 	if !isHubMessage(frame, "hub_state") {
 		t.Fatalf("first frame = %#v, want hub_state", frame)
 	}
+}
+
+// An oversized frame on the extension leg must end that socket (the read
+// limit), never reach a project — and the hub must keep serving everyone
+// else. The fake project here is a raw websocket the test drives itself.
+func TestHubDropsOversizedExtensionFrames(t *testing.T) {
+	p := newProject(t, filepath.Join(t.TempDir(), "big"))
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{p.dir: p.port} })
+	waitProjectStatus(t, port, key, serverID(p.dir), "connected", 3*time.Second)
+
+	client := dialHub(t, port, key)
+	if _, err := client.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for hub_state: %v", err)
+	}
+	big := strings.Repeat("x", (8<<20)+1024)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.conn.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","server":"`+serverID(p.dir)+`","tabs":[],"junk":"`+big+`"}`)); err != nil {
+		t.Fatalf("write the oversized frame: %v", err)
+	}
+	if _, err := client.next(3 * time.Second); err == nil {
+		t.Fatal("an oversized extension frame did not end the socket")
+	}
+	// The hub survives a fresh socket.
+	client2 := dialHub(t, port, key)
+	if _, err := client2.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("hub did not serve a new extension after the oversized frame: %v", err)
+	}
+}
+
+// The project leg is capped too: a bridge that sends more than maxFrameBytes
+// loses its link, and the hub redials it on a later sweep.
+func TestHubDropsOversizedProjectFrames(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bigproj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create project dir: %v", err)
+	}
+	p := newProject(t, dir)
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{dir: p.port} })
+	waitProjectStatus(t, port, key, serverID(dir), "connected", 3*time.Second)
+
+	client := dialHub(t, port, key)
+	if _, err := client.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for hub_state: %v", err)
+	}
+	// Grab the hub's own bridge socket from the project side and flood it.
+	p.mu.Lock()
+	if len(p.conns) == 0 {
+		p.mu.Unlock()
+		t.Fatal("the hub never dialled the project bridge")
+	}
+	hubSide := p.conns[len(p.conns)-1]
+	connsBefore := len(p.conns)
+	p.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	payload := []byte(`{"type":"op","id":"big","op":"content","pad":"` + strings.Repeat("y", (8<<20)+1024) + `"}`)
+	if err := hubSide.Write(ctx, websocket.MessageText, payload); err != nil {
+		t.Fatalf("write the oversized project frame: %v", err)
+	}
+	// The hub's read limit kills the link; the project card drops to stopped
+	// and the sweep redials — which may be too fast to ever observe the
+	// stopped instant, so assert on the replacement socket instead: a new
+	// bridge connection appears and the card reports connected again.
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		p.mu.Lock()
+		n := len(p.conns)
+		current := n > 0 && p.conns[n-1] != hubSide
+		p.mu.Unlock()
+		if current && len(p.conns) >= connsBefore {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the hub never replaced the oversized-frame link")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waitProjectStatus(t, port, key, serverID(dir), "connected", 3*time.Second)
+}
+
+// An idle hub↔project link must survive the watchdog: the ping probe proves
+// the socket alive, it does not end it. The old bounded-Read watchdog killed
+// every idle link at its first timeout — coder/websocket closes the socket
+// when the read context expires, so the rescue Ping always failed — and the
+// sweep redialled, flapping every ~46 s in production. With the interval
+// shrunk, several cycles pass here and the SAME bridge connection must still
+// be the hub's link.
+func TestHubIdleProjectLinkSurvivesWatchdogPings(t *testing.T) {
+	oldInterval := linkPingInterval
+	linkPingInterval = 40 * time.Millisecond
+	t.Cleanup(func() { linkPingInterval = oldInterval })
+
+	p := newProject(t, filepath.Join(t.TempDir(), "idleproj"))
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{p.dir: p.port} })
+	waitProjectStatus(t, port, key, serverID(p.dir), "connected", 3*time.Second)
+
+	p.mu.Lock()
+	if len(p.conns) == 0 {
+		p.mu.Unlock()
+		t.Fatal("the hub never dialled the project bridge")
+	}
+	first := p.conns[len(p.conns)-1]
+	p.mu.Unlock()
+
+	// Several watchdog cycles with no application traffic at all.
+	time.Sleep(400 * time.Millisecond)
+
+	p.mu.Lock()
+	n := len(p.conns)
+	stillFirst := n > 0 && p.conns[n-1] == first
+	p.mu.Unlock()
+	if !stillFirst {
+		t.Fatalf("idle link was replaced after %d connection(s); the watchdog killed a live socket", n)
+	}
+	waitProjectStatus(t, port, key, serverID(p.dir), "connected", 3*time.Second)
+}
+
+// Concurrent key rotations serialize: whatever the final key ends up being,
+// the live hub, hub-key and hub.json must all agree on it afterwards.
+func TestHubConcurrentKeyRotationsAgree(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+	const rotators = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, rotators)
+	statuses := make(chan int, rotators)
+	for i := 0; i < rotators; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := postBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/key?action=rotate", key)
+			if err != nil {
+				errs <- err
+				return
+			}
+			resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(statuses)
+	for err := range errs {
+		t.Error(err)
+	}
+	// Every racer presented the ORIGINAL key, so a request whose gate ran
+	// after the first completed rotation is legitimately 401; the invariant
+	// is that rotations serialized without corrupting the agreed final key.
+	succeeded := 0
+	for code := range statuses {
+		if code == http.StatusOK {
+			succeeded++
+		} else if code != http.StatusUnauthorized {
+			t.Errorf("a concurrent rotate answered %d, want 200 or 401", code)
+		}
+	}
+	if succeeded == 0 {
+		t.Error("no concurrent rotate succeeded")
+	}
+	info, ok := LoadInfo()
+	if !ok {
+		t.Fatal("no hub.json after concurrent rotations")
+	}
+	fileKey, err := readKey()
+	if err != nil {
+		t.Fatalf("read hub-key: %v", err)
+	}
+	if info.Key != fileKey {
+		t.Errorf("hub.json key %q != hub-key %q", info.Key, fileKey)
+	}
+	resp, err := getBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/status", info.Key)
+	if err != nil {
+		t.Fatalf("status with the agreed key: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("the agreed key does not authenticate (status %d)", resp.StatusCode)
+	}
+}
+
+// Rotating the key with an op in flight fails that op promptly with the
+// extension-gone wording instead of leaving the caller to its timer.
+func TestHubRotateFailsInFlightOpsPromptly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "rotateproj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create project dir: %v", err)
+	}
+	p := newProject(t, dir)
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{dir: p.port} })
+	waitProjectStatus(t, port, key, serverID(dir), "connected", 3*time.Second)
+	client := dialHub(t, port, key)
+	if _, err := client.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for hub_state: %v", err)
+	}
+
+	type dispatchResult struct{ err error }
+	done := make(chan dispatchResult, 1)
+	go func() {
+		_, err := p.bridge.Dispatch(context.Background(), "content", nil, nil)
+		done <- dispatchResult{err: err}
+	}()
+	if _, err := client.waitFor(3*time.Second, func(f map[string]any) bool { return isHubMessage(f, "op") }); err != nil {
+		t.Fatalf("wait for the in-flight op: %v", err)
+	}
+	resp := mustPost(t, port, "/api/hub/key?action=rotate&key="+key)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rotate = %d, want 200", resp.StatusCode)
+	}
+	select {
+	case got := <-done:
+		if got.err == nil || !strings.Contains(got.err.Error(), "disconnected from the ogcode hub") {
+			t.Errorf("in-flight op after rotate = %v, want the extension-gone error", got.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the in-flight op was not failed promptly by rotation")
+	}
+}
+
+func TestListenLoopbackWalksPastOccupiedDefault(t *testing.T) {
+	// Occupy DefaultPort..DefaultPort+2 (a port that refuses to bind is
+	// already occupied, which blocks the walk just as well). If the whole
+	// walk range is taken before we start — a real hub family on this
+	// machine can hold it — there is nothing to walk to: skip rather than
+	// fight the environment.
+	if ln, err := net.Listen("tcp", "127.0.0.1:"+itoa(DefaultPort+portWalk-1)); err == nil {
+		ln.Close()
+	} else {
+		t.Skipf("the port-walk range is already fully occupied on this machine: %v", err)
+	}
+	var blockers []net.Listener
+	for offset := 0; offset < 3; offset++ {
+		if holder, err := net.Listen("tcp", "127.0.0.1:"+itoa(DefaultPort+offset)); err == nil {
+			blockers = append(blockers, holder)
+		}
+	}
+	defer func() {
+		for _, l := range blockers {
+			l.Close()
+		}
+	}()
+	ln, port, err := listenLoopback(0)
+	if err != nil {
+		t.Fatalf("listenLoopback with the default port occupied: %v", err)
+	}
+	defer ln.Close()
+	if port <= DefaultPort+2 {
+		t.Errorf("walk landed on %d, want past the occupied %d..%d", port, DefaultPort, DefaultPort+2)
+	}
+	// An explicit non-default port is taken as given: occupied means error,
+	// never a silent move to the next port.
+	custom := freePort(t)
+	holder, err := net.Listen("tcp", "127.0.0.1:"+itoa(custom))
+	if err != nil {
+		t.Fatalf("occupy the explicit port: %v", err)
+	}
+	defer holder.Close()
+	if ln2, _, err := listenLoopback(custom); err == nil {
+		ln2.Close()
+		t.Errorf("explicit port %d was occupied yet listenLoopback succeeded", custom)
+	}
+}
+
+// A hello whose tabs do not decode is dropped whole: the project never
+// greets, and the hub survives to serve the next, well-formed hello.
+func TestHubDropsMalformedHello(t *testing.T) {
+	p := newProject(t, filepath.Join(t.TempDir(), "helloproj"))
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{p.dir: p.port} })
+	waitProjectStatus(t, port, key, serverID(p.dir), "connected", 3*time.Second)
+	client := dialHub(t, port, key)
+	if _, err := client.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for hub_state: %v", err)
+	}
+	client.send(map[string]any{
+		"type": "hello", "server": serverID(p.dir), "version": "9.9.9", "protocol": 1,
+		"ops": []string{"content"}, "tabs": "not-an-array",
+	})
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if p.bridge.Status().Version == "9.9.9" {
+			t.Fatal("a malformed hello reached the project")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The hub is alive: a well-formed hello still lands.
+	client.send(map[string]any{
+		"type": "hello", "server": serverID(p.dir), "version": "2.0.0", "protocol": 1,
+		"ops": []string{"content"}, "tabs": []map[string]any{{"id": 7, "granted": true}},
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for p.bridge.Status().Version != "2.0.0" {
+		if time.Now().After(deadline) {
+			t.Fatalf("hub did not survive the malformed hello: %#v", p.bridge.Status())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Health requires the wire protocol: ok alone (an old hub, or something
+// else entirely on the port) is not a hub this build can use.
+func TestHealthRequiresProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"current protocol", `{"ok":true,"protocol":2}`, true},
+		{"future protocol", `{"ok":true,"protocol":99}`, false},
+		{"no protocol field", `{"ok":true}`, false},
+		{"not ok", `{"ok":false,"protocol":2}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			port := srv.Listener.Addr().(*net.TCPAddr).Port
+			if got := Health(context.Background(), port); got != tc.want {
+				t.Errorf("Health = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The extension may present the key purely as the ogcode-key- subprotocol:
+// the hub selects it, echoes it back, and the socket works.
+func TestHubAcceptsKeyViaSubprotocol(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, "ws://127.0.0.1:"+itoa(port)+"/api/hub", &websocket.DialOptions{
+		HTTPHeader:   http.Header{"Origin": []string{testOrigin}},
+		Subprotocols: []string{"ogcode-key-" + key},
+	})
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("a subprotocol-only dial was refused: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "test done")
+	if got := conn.Subprotocol(); got != "ogcode-key-"+key {
+		t.Errorf("negotiated subprotocol = %q, want the key protocol echoed", got)
+	}
+	typ, data, err := conn.Read(ctx)
+	if err != nil || typ != websocket.MessageText {
+		t.Fatalf("first frame: typ=%v err=%v", typ, err)
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(data, &frame); err != nil || !isHubMessage(frame, "hub_state") {
+		t.Fatalf("first frame = %#v (%v), want hub_state", frame, err)
+	}
+}
+
+// Ensure bounces a live hub running a different build version: it stops it
+// with the Bearer key, spawns a fresh one, and returns the new hub.
+func TestEnsureBouncesStaleVersionHub(t *testing.T) {
+	if version.Version == "" {
+		t.Skip("version bounce is disabled in a version-less build")
+	}
+	dir := useHubDir(t)
+	key := strings.Repeat("ab", 32)
+	var mu sync.Mutex
+	stopped := false
+	stale := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/hub/health":
+			mu.Lock()
+			gone := stopped
+			mu.Unlock()
+			if gone {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"protocol":2,"version":"v0.0.0-stale"}`))
+		case "/api/hub/stop":
+			if r.Header.Get("Authorization") != "Bearer "+key {
+				http.Error(w, "no key", http.StatusUnauthorized)
+				return
+			}
+			mu.Lock()
+			stopped = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer stale.Close()
+	stalePort := stale.Listener.Addr().(*net.TCPAddr).Port
+	if err := saveInfo(dir, Info{Port: stalePort, Key: key, PID: 4242}); err != nil {
+		t.Fatalf("seed hub.json: %v", err)
+	}
+	// The "fresh spawn" is another fake hub at the current version.
+	fresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"protocol":2,"version":` + strconv.Quote(version.Version) + `}`))
+	}))
+	defer fresh.Close()
+	freshPort := fresh.Listener.Addr().(*net.TCPAddr).Port
+
+	oldSpawn, oldStop := spawnHub, stopHub
+	spawnHub = func() error { return saveInfo(dir, Info{Port: freshPort, Key: key, PID: 5151}) }
+	t.Cleanup(func() { spawnHub, stopHub = oldSpawn, oldStop })
+
+	info, err := Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if info.Port != freshPort {
+		t.Errorf("Ensure returned port %d, want the fresh hub on %d (stale hub not bounced?)", info.Port, freshPort)
+	}
+	mu.Lock()
+	if !stopped {
+		t.Error("the stale hub was never asked to stop")
+	}
+	mu.Unlock()
+}
+
+// Concurrent Ensure calls all converge on the one live hub.
+func TestEnsureConcurrent(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			info, err := Ensure(context.Background())
+			if err == nil && (info.Port != port || info.Key != key) {
+				err = fmt.Errorf("Ensure = %#v, want port %d", info, port)
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// getBearer GETs with the hub key as a Bearer token.
+func getBearer(url, key string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	return http.DefaultClient.Do(req)
+}
+
+// postBearer POSTs with the hub key as a Bearer token.
+func postBearer(url, key string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	return http.DefaultClient.Do(req)
 }

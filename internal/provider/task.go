@@ -27,6 +27,9 @@ const (
 	TaskSearch Task = "search"
 	// TaskVision is a one-shot image-analysis call (the analyze_image tool).
 	TaskVision Task = "vision"
+	// TaskAudio is a one-shot audio-analysis call (the analyze_audio tool's
+	// native engine; its transcription engine does not ride chat at all).
+	TaskAudio Task = "audio"
 	// TaskRecall is the memory-recall agent answering a question about past
 	// work.
 	TaskRecall Task = "recall"

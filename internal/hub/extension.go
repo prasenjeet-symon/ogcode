@@ -47,6 +47,27 @@ type extConn struct {
 	tabs     map[string][]browser.TabInfo
 }
 
+// goneExt is one browser's last inventory, held while it reconnects: its
+// version and protocol, its last hello per project, and when its socket
+// dropped. A Firefox MV3 worker restarts every ~30s, so holding the inventory
+// keeps a project's tabs (marked available:false) and their hub-wide ids
+// stable across it; the sweep drops the entry once reconnectGrace runs out.
+type goneExt struct {
+	version  string
+	protocol int
+	tabs     map[string][]browser.TabInfo
+	lostAt   time.Time
+}
+
+// copyTabInventory clones one browser's per-project tab lists, so a held
+// inventory outlives the extConn that announced it.
+func copyTabInventory(tabs map[string][]browser.TabInfo) map[string][]browser.TabInfo {
+	out := make(map[string][]browser.TabInfo, len(tabs))
+	for server, list := range tabs {
+		out[server] = append([]browser.TabInfo(nil), list...)
+	}
+	return out
+}
 func (e *extConn) write(data []byte) error {
 	return writeFrame(e.conn, &e.writeM, data)
 }
@@ -72,6 +93,10 @@ func (h *Hub) handleExtension(w http.ResponseWriter, r *http.Request) {
 		// A Chrome background page presents chrome-extension://<id>, a
 		// Firefox one moz-extension://<uuid>; nothing else may upgrade.
 		OriginPatterns: []string{"chrome-extension://*", "moz-extension://*"},
+		// Let the key-in-subprotocol transport negotiate: whichever of the
+		// client's offered protocols we accept is echoed back, and gate()
+		// has already validated the key it carries (see presentedKey).
+		Subprotocols: offeredSubprotocols(r),
 	})
 	if err != nil {
 		// Accept already wrote the rejection (not a websocket, hostile origin).
@@ -141,7 +166,8 @@ func (h *Hub) attachExtension(ec *extConn) []*pendingOp {
 }
 
 // detachExtension clears the browser's socket when it is still the live one,
-// fails the ops it owed, and takes its tabs out of every project's inventory.
+// fails the ops it owed, and holds its last inventory so a reconnect finds the
+// same tabs under the same hub-wide ids.
 func (h *Hub) detachExtension(ec *extConn) {
 	h.mu.Lock()
 	if h.exts[ec.origin] != ec {
@@ -149,6 +175,16 @@ func (h *Hub) detachExtension(ec *extConn) {
 		return
 	}
 	delete(h.exts, ec.origin)
+	// The browser may only be restarting its worker: keep its hub-wide tab
+	// mappings and its last inventory, so the reconnect and every project that
+	// already knew its tabs survive. The sweep drops both once
+	// reconnectGrace runs out.
+	h.gone[ec.origin] = &goneExt{
+		version:  ec.version,
+		protocol: ec.protocol,
+		tabs:     copyTabInventory(ec.tabs),
+		lostAt:   time.Now(),
+	}
 	stale := h.takePendingForLocked(ec)
 	servers := make([]string, 0, len(ec.tabs))
 	for server := range ec.tabs {
@@ -277,13 +313,10 @@ func (h *Hub) handleExtensionFrame(ec *extConn, data []byte) {
 	case "result":
 		h.routeResult(f, server, l, ec)
 	default:
-		f.del("server")
-		out, err := f.encode()
-		if err != nil {
-			slog.Warn("hub: encoding an extension frame", "type", typ, "err", err)
-			return
-		}
-		h.broadcastToExtensions(out)
+		// Only ping/pong/hello/result are legitimate from a browser (the
+		// first three are handled above). Anything else — a forged op
+		// aimed at a project, a hub_state echo — is dropped, not relayed.
+		slog.Warn("hub: dropped an unknown extension frame type", "type", typ, "server", server)
 	}
 }
 
@@ -311,6 +344,9 @@ func (h *Hub) forwardHello(f frame, server string, ec *extConn) {
 		ec.protocol = protocol
 		ec.ops = append([]string(nil), ops...)
 		ec.tabs[server] = append([]browser.TabInfo(nil), tabs...)
+		// A fresh hello replaces a held inventory at once: this browser is
+		// live again and its tabs are available.
+		delete(h.gone, ec.origin)
 	}
 	h.mu.Unlock()
 
@@ -320,15 +356,25 @@ func (h *Hub) forwardHello(f frame, server string, ec *extConn) {
 
 // sendMergedHello gives one project the merged inventory of every browser.
 // A project no browser has greeted is left alone; a disconnect still sends a
-// hello so the tabs that browser owned leave the project's list.
+// hello so the tabs that browser owned leave the project's list. The merge and
+// the write are serialized per project, so two browsers announcing at the same
+// moment cannot leave the project holding the older of the two snapshots.
 func (h *Hub) sendMergedHello(server string) {
 	h.mu.Lock()
 	l := h.links[server]
+	h.mu.Unlock()
 	if l == nil {
+		return
+	}
+	l.helloMu.Lock()
+	defer l.helloMu.Unlock()
+
+	h.mu.Lock()
+	if h.links[server] != l {
 		h.mu.Unlock()
 		return
 	}
-	version, protocol, ops, tabs := h.mergedHelloLocked(server)
+	version, protocol, ops, tabs, browsers := h.mergedHelloLocked(server)
 	l.version = version
 	l.tabs = tabs
 	h.mu.Unlock()
@@ -342,6 +388,7 @@ func (h *Hub) sendMergedHello(server string) {
 		"protocol": protocol,
 		"ops":      ops,
 		"tabs":     tabs,
+		"browsers": browsers,
 	})
 	if err != nil {
 		slog.Warn("hub: encoding a hello", "server", server, "err", err)
@@ -352,20 +399,26 @@ func (h *Hub) sendMergedHello(server string) {
 	}
 }
 
-// mergedHelloLocked builds one project's hello from every connected browser.
-// The affinity browser (the one that last answered for this project) supplies
-// the reported version when it is connected.
-func (h *Hub) mergedHelloLocked(server string) (string, int, []string, []browser.TabInfo) {
+// mergedHelloLocked builds one project's hello from every browser the hub
+// knows: the connected ones first, then the ones whose inventory it is holding
+// across a reconnect, each list in sorted origin order so neither the tabs nor
+// the browsers array depends on map iteration. Every tab names its owner, and
+// a held browser's tabs carry available:false. The affinity browser (the one
+// that last answered for this project) supplies the reported version while it
+// is connected.
+func (h *Hub) mergedHelloLocked(server string) (string, int, []string, []browser.TabInfo, []browser.BrowserInfo) {
 	version, protocol := "", 0
 	ops := []string{}
 	seen := map[string]bool{}
+	browsers := []browser.BrowserInfo{}
 
 	if origin := h.affinity[server]; origin != "" {
 		if ec := h.exts[origin]; ec != nil {
 			version, protocol = ec.version, ec.protocol
 		}
 	}
-	for _, origin := range h.extOriginsLocked() {
+	origins := h.extOriginsLocked()
+	for _, origin := range origins {
 		ec := h.exts[origin]
 		if version == "" {
 			version, protocol = ec.version, ec.protocol
@@ -377,14 +430,62 @@ func (h *Hub) mergedHelloLocked(server string) (string, int, []string, []browser
 			}
 		}
 	}
+
 	tabs := []browser.TabInfo{}
-	for _, origin := range h.extOriginsLocked() {
-		for _, tab := range h.exts[origin].tabs[server] {
+	for _, origin := range origins {
+		ec := h.exts[origin]
+		announced, greeted := ec.tabs[server]
+		if !greeted {
+			continue
+		}
+		kind, id := browserIdentity(origin)
+		info := browser.BrowserInfo{
+			Browser:   kind,
+			BrowserID: id,
+			Version:   ec.version,
+			Protocol:  ec.protocol,
+			Tabs:      len(announced),
+			Connected: true,
+		}
+		for _, tab := range announced {
+			if tab.Granted {
+				info.Granted++
+			}
 			tab.ID = h.tabs.synthetic(origin, tab.ID)
+			tab.Browser, tab.BrowserID = kind, id
+			tab.Available = nil
 			tabs = append(tabs, tab)
 		}
+		browsers = append(browsers, info)
 	}
-	return version, protocol, ops, tabs
+	for _, origin := range h.goneOriginsLocked() {
+		g := h.gone[origin]
+		held, greeted := g.tabs[server]
+		if !greeted {
+			continue
+		}
+		kind, id := browserIdentity(origin)
+		info := browser.BrowserInfo{
+			Browser:   kind,
+			BrowserID: id,
+			Version:   g.version,
+			Protocol:  g.protocol,
+			Tabs:      len(held),
+			Connected: false,
+		}
+		for _, tab := range held {
+			if tab.Granted {
+				info.Granted++
+			}
+			tab.ID = h.tabs.synthetic(origin, tab.ID)
+			tab.Browser, tab.BrowserID = kind, id
+			available := false
+			tab.Available = &available
+			tabs = append(tabs, tab)
+		}
+		browsers = append(browsers, info)
+	}
+	return version, protocol, ops, tabs, browsers
 }
 
 // extOriginsLocked lists connected browsers in a stable order, so a merged
@@ -446,8 +547,22 @@ func (h *Hub) routeOpLocked(server string, tab int64, hasTab bool) (*extConn, in
 	return nil, 0, false
 }
 
-// hasGreeted reports whether any connected browser has announced this
-// project, which is when a reconnected project can be greeted right away.
+// heldTabOwnerLocked reports the browser behind a hub-wide tab id when the hub
+// is holding that browser's inventory across a reconnect. A false result
+// means the id belongs to no browser the table knows, or one the sweep has
+// already dropped.
+func (h *Hub) heldTabOwnerLocked(tab int64) (kind, id string, ok bool) {
+	owner, found := h.tabs.owner(tab)
+	if !found || h.gone[owner.origin] == nil {
+		return "", "", false
+	}
+	kind, id = browserIdentity(owner.origin)
+	return kind, id, true
+}
+
+// hasGreeted reports whether any browser — connected, or held across a
+// reconnect — has announced this project, which is when a reconnected project
+// can be greeted right away.
 func (h *Hub) hasGreeted(server string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -456,22 +571,12 @@ func (h *Hub) hasGreeted(server string) bool {
 			return true
 		}
 	}
-	return false
-}
-
-// broadcastToExtensions writes one already-encoded frame to every browser.
-func (h *Hub) broadcastToExtensions(data []byte) {
-	h.mu.Lock()
-	targets := make([]*extConn, 0, len(h.exts))
-	for _, ec := range h.exts {
-		targets = append(targets, ec)
-	}
-	h.mu.Unlock()
-	for _, ec := range targets {
-		if err := ec.write(data); err != nil {
-			slog.Warn("hub: forwarding to a browser failed", "origin", ec.origin, "err", err)
+	for _, g := range h.gone {
+		if _, ok := g.tabs[server]; ok {
+			return true
 		}
 	}
+	return false
 }
 
 // routeResult restores an op id and delivers one result to the project that
@@ -526,7 +631,9 @@ func (h *Hub) restoreResultTabIDsLocked(raw json.RawMessage, origin string) json
 	}
 	changed := false
 	if v, ok := data["tabId"]; ok {
-		if n, ok := numberValue(v); ok {
+		// 0 is the extension's "none" sentinel, not a tab: never mint a
+		// mapping for it (or for a negative, which is equally no tab).
+		if n, ok := numberValue(v); ok && n > 0 {
 			data["tabId"] = json.RawMessage(strconv.FormatInt(h.tabs.synthetic(origin, n), 10))
 			changed = true
 		}
@@ -536,7 +643,7 @@ func (h *Hub) restoreResultTabIDsLocked(raw json.RawMessage, origin string) json
 		if err := json.Unmarshal(v, &ids); err == nil {
 			rewritten := false
 			for i := range ids {
-				if n, ok := numberValue(ids[i]); ok {
+				if n, ok := numberValue(ids[i]); ok && n > 0 {
 					ids[i] = json.RawMessage(strconv.FormatInt(h.tabs.synthetic(origin, n), 10))
 					rewritten = true
 				}

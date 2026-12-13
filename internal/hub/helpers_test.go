@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func startTestHub(t *testing.T, registry func() map[string]int) (int, string) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(6 * time.Second):
 			t.Error("hub did not stop after its context ended")
 		}
 	})
@@ -301,7 +302,13 @@ func newProjectOn(t *testing.T, dir string, port int) *project {
 			http.Error(w, "the browser bridge answers this machine only", http.StatusForbidden)
 			return
 		}
-		if !bridge.MatchesToken(r.URL.Query().Get("token")) {
+		// The hub presents the pair token as a Bearer header; a legacy
+		// direct extension still uses ?token=. Header wins.
+		token := r.URL.Query().Get("token")
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+			token = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+		}
+		if !bridge.MatchesToken(token) {
 			http.Error(w, "pairing token missing or wrong", http.StatusUnauthorized)
 			return
 		}

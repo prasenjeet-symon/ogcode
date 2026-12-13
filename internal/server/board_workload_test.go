@@ -31,11 +31,6 @@ func TestSpawnedTeammateSendsTheSpawnersWorkloadPrediction(t *testing.T) {
 		t.Fatalf("new provider: %v", err)
 	}
 	srv.registry.Register(p)
-	// Recorded capability keeps the loop from probing the endpoint first, so the
-	// only requests the stub sees are real turns.
-	if err := session.SetModelCapability(srv.db, &session.ModelCapability{ModelID: "mock-model", ProbedAt: session.Now()}); err != nil {
-		t.Fatalf("set capability: %v", err)
-	}
 	srv.loopRunner = &agent.LoopRunner{
 		Store: srv.store, Bus: srv.bus, Registry: srv.registry,
 		Tools: tool.NewRegistry(), Dir: srv.dir,
@@ -114,9 +109,6 @@ func TestSpawnedTeammateWithoutAWorkloadPredictionSendsNoWorkloadHeader(t *testi
 		t.Fatalf("new provider: %v", err)
 	}
 	srv.registry.Register(p)
-	if err := session.SetModelCapability(srv.db, &session.ModelCapability{ModelID: "mock-model", ProbedAt: session.Now()}); err != nil {
-		t.Fatalf("set capability: %v", err)
-	}
 	srv.loopRunner = &agent.LoopRunner{
 		Store: srv.store, Bus: srv.bus, Registry: srv.registry,
 		Tools: tool.NewRegistry(), Dir: srv.dir,

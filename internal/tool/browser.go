@@ -14,9 +14,11 @@ import (
 // rather than an error.
 type BrowserDispatcher = browser.Dispatcher
 
-// browserPairHint is the tail every unpaired browser call carries: the skill
-// is the setup manual, the endpoint is the one thing this side controls.
-const browserPairHint = "To pair it: fetch GET /api/browser/pair on this ogcode server for the ws:// pairing URL and token, load the ogcode companion extension (browser-extension/ in the ogcode repository) unpacked into Chrome, and paste the origin and token into its side panel. The browser-takeover skill walks through the whole setup."
+// browserPairHint is the tail every unpaired browser call carries. Pairing
+// is automatic now — the extension picks this server up through the native
+// host — so there is no origin or token to paste anywhere; the user's move
+// is only to tick allow on the tab they want driven.
+const browserPairHint = "To connect it: run `ogcode hub status` to see whether the hub is up, open the ogweb side panel in Chrome, and tick **allow** on the tab you want driven — the extension pairs with this server automatically through the native host, no token to paste."
 
 // unpaired is the refusal shape every browser tool answers when no extension
 // is connected. It is a Result, not an error, so the transcript keeps a
@@ -26,8 +28,173 @@ func unpaired(status browser.Status) Result {
 		Title: "Browser",
 		Output: "The ogcode browser extension is not connected to this server, so the browser cannot be driven yet. " +
 			browserPairHint,
-		Metadata: map[string]any{"connected": false},
+		Metadata: map[string]any{"connected": false, "state": statusState(status)},
 	}
+}
+
+// statusState is the status's own State when the bridge computed one; a
+// test double (or a status built by hand) that left it empty computes the
+// same value from the fields, so the label never renders blank.
+func statusState(st browser.Status) string {
+	if st.State != "" {
+		return st.State
+	}
+	switch {
+	case !st.Connected:
+		return browser.StateNoExtension
+	case !st.Greeted:
+		return browser.StateAwaitingHello
+	case st.GrantedCount() > 0:
+		return browser.StateReady
+	default:
+		return browser.StateGreetedNoGrant
+	}
+}
+
+// browserLabel is the human name of one browser: "chrome:lgecpjp". A tab a
+// direct (pre-hub) pairing announced carries no owner, so the label is empty
+// and the renderers drop it rather than print a bare colon.
+func browserLabel(kind, id string) string {
+	switch {
+	case kind == "" && id == "":
+		return ""
+	case id == "":
+		return kind
+	case kind == "":
+		return id
+	default:
+		return kind + ":" + id
+	}
+}
+
+// browserNotes lists the reconnecting browsers, one summary note each: the hub
+// holds a browser's last inventory across its reconnect (a Firefox MV3 worker
+// restarts every ~30s), so browser_status says so instead of leaving the agent
+// to guess why an op just bounced.
+func browserNotes(st browser.Status) string {
+	var lines []string
+	for _, b := range st.Browsers {
+		if b.Connected {
+			continue
+		}
+		label := browserLabel(b.Browser, b.BrowserID)
+		if label == "" {
+			continue
+		}
+		lines = append(lines, label+" is reconnecting — its worker restarts on its own; retry in a moment")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// browsersBlock is the owner-carrying inventory browser_status prints between
+// the summary and the JSON: one segment per browser, then one line per tab.
+// Empty when the hello carried no per-browser list (a direct pre-hub pairing).
+func browsersBlock(st browser.Status) string {
+	if len(st.Browsers) == 0 {
+		return ""
+	}
+	segments := make([]string, 0, len(st.Browsers))
+	for _, b := range st.Browsers {
+		label := browserLabel(b.Browser, b.BrowserID)
+		if label == "" {
+			continue
+		}
+		if b.Version != "" {
+			label += " (" + b.Version + ")"
+		}
+		if !b.Connected {
+			label += " reconnecting"
+		}
+		label += fmt.Sprintf(" — %d %s, %d granted", b.Tabs, tabWord(b.Tabs), b.Granted)
+		segments = append(segments, label)
+	}
+	if len(segments) == 0 {
+		return ""
+	}
+	lines := []string{"Browsers: " + strings.Join(segments, "; ")}
+	for i := range st.Tabs {
+		lines = append(lines, tabLine(st.Tabs[i]))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// tabLine is one inventory row: the owner-labelled id, its grant state, the
+// reconnecting marker when the hub is holding it, and where it points.
+func tabLine(t browser.TabInfo) string {
+	b := strings.Builder{}
+	fmt.Fprintf(&b, "  #%d", t.ID)
+	if label := browserLabel(t.Browser, t.BrowserID); label != "" {
+		b.WriteString(" " + label)
+	}
+	if t.Granted {
+		b.WriteString(" granted")
+	} else {
+		b.WriteString(" not granted")
+	}
+	if t.Available != nil && !*t.Available {
+		b.WriteString(" reconnecting")
+	}
+	switch {
+	case t.Title != "" && t.URL != "":
+		b.WriteString(" — " + t.Title + " — " + t.URL)
+	case t.Title != "":
+		b.WriteString(" — " + t.Title)
+	case t.URL != "":
+		b.WriteString(" — " + t.URL)
+	default:
+		b.WriteString(" — (url withheld)")
+	}
+	return b.String()
+}
+
+// tabWord pluralises the tab count in the per-browser segment.
+func tabWord(n int) string {
+	if n == 1 {
+		return "tab"
+	}
+	return "tabs"
+}
+
+// availableGrantedCount counts granted tabs a connected browser announced,
+// skipping the ones the hub is holding from a browser that is reconnecting.
+func availableGrantedCount(st browser.Status) int {
+	n := 0
+	for i := range st.Tabs {
+		t := st.Tabs[i]
+		if t.Granted && (t.Available == nil || *t.Available) {
+			n++
+		}
+	}
+	return n
+}
+
+// statusSummary is the one-line state summary plus the user's next action
+// that browser_status always carries, whatever the bridge's state:
+// ready to drive, waiting on the hello, waiting on a grant, or not
+// connected at all.
+func statusSummary(st browser.Status) string {
+	switch statusState(st) {
+	case browser.StateReady:
+		if availableGrantedCount(st) == 0 {
+			// Every granted tab belongs to a browser the hub is holding across
+			// a reconnect: nothing can be driven yet, so do not claim otherwise.
+			return fmt.Sprintf("Extension %s is connected, but its only granted tab(s) belong to a browser that is reconnecting — retry in a moment.", orUnknownVersion(st))
+		}
+		return fmt.Sprintf("Connected and ready: extension %s, %d tab(s) granted — browser tools can drive them now.", orUnknownVersion(st), st.GrantedCount())
+	case browser.StateAwaitingHello:
+		return "Connected, but the extension has not said hello yet — its tab inventory is unknown. Wait a moment and call browser_status again; if it stays here, reload the extension in Chrome."
+	case browser.StateGreetedNoGrant:
+		return fmt.Sprintf("Extension %s is connected, but no tab is granted yet. Open the ogweb side panel and tick **allow** on a tab, then call browser_status again.", orUnknownVersion(st))
+	default:
+		return "The ogcode browser extension is not connected to this server, so the browser cannot be driven yet. " + browserPairHint
+	}
+}
+
+func orUnknownVersion(st browser.Status) string {
+	if st.Version == "" {
+		return "(unknown version)"
+	}
+	return st.Version
 }
 
 // browserBase carries what the twenty tools share: the dispatcher and the
@@ -78,6 +245,19 @@ func (b browserBase) run(ctx context.Context, title, op string, in any, tab *int
 			// granted tab in the extension's announced inventory.
 			tab = lastGrantedTab(st)
 			if tab == nil && len(st.Tabs) > 0 {
+				// A granted tab whose browser is reconnecting is not a reason to
+				// claim nothing was granted: name the browser and say to retry.
+				if id, label, ok := heldGrantedTab(st); ok {
+					where := "its browser"
+					if label != "" {
+						where = label
+					}
+					return Result{
+						Title:    title,
+						Output:   fmt.Sprintf("Tab %d is granted to ogcode, but %s is reconnecting — it reconnects on its own; retry in a moment or run browser_status to confirm it is back. Pass tab:<id> to target a tab on a connected browser.", id, where),
+						Metadata: map[string]any{"connected": true, "tabs": len(st.Tabs), "granted": st.GrantedCount(), "reconnecting": true},
+					}, nil
+				}
 				// The inventory is known and nothing on it is granted — refuse
 				// with the remedy rather than dispatch an op the extension
 				// will bounce.
@@ -116,18 +296,36 @@ func (b browserBase) run(ctx context.Context, title, op string, in any, tab *int
 }
 
 // lastGrantedTab implements the optional-tab default the tool schemas
-// document: the last granted tab in the extension's hello inventory. It
-// returns nil when the inventory grants nothing (all tabs unticked, or no
-// hello yet) — the caller refuses or passes the nil through untouched.
+// document: the last grantable tab in the extension's hello inventory. It
+// skips a tab the hub is holding from a reconnecting browser
+// (available:false), so the default never targets a browser that is down,
+// and returns nil when nothing is granted (all tabs unticked, or no hello
+// yet) — the caller refuses or passes the nil through untouched.
 func lastGrantedTab(st browser.Status) *int64 {
 	var last *int64
 	for i := range st.Tabs {
-		if st.Tabs[i].Granted {
-			id := st.Tabs[i].ID
-			last = &id
+		t := st.Tabs[i]
+		if !t.Granted || (t.Available != nil && !*t.Available) {
+			continue
 		}
+		id := t.ID
+		last = &id
 	}
 	return last
+}
+
+// heldGrantedTab reports the first granted tab whose browser is reconnecting,
+// with that browser's label. The caller uses it to name the browser instead of
+// claiming nothing was granted.
+func heldGrantedTab(st browser.Status) (int64, string, bool) {
+	for i := range st.Tabs {
+		t := st.Tabs[i]
+		if !t.Granted || t.Available == nil || *t.Available {
+			continue
+		}
+		return t.ID, browserLabel(t.Browser, t.BrowserID), true
+	}
+	return 0, "", false
 }
 
 // tabSchema is the optional tab selector shared by every op's schema: without
@@ -152,7 +350,7 @@ type BrowserStatusTool struct{ Disp BrowserDispatcher }
 func (BrowserStatusTool) ID() string { return "browser_status" }
 
 func (BrowserStatusTool) Description() string {
-	return "Report the browser takeover connection: whether the ogcode companion extension is paired to this server, its version, and which tabs the user has granted for takeover (with their URLs and titles). Always available, even before pairing — call it first to check the state of the bridge."
+	return "Report the browser takeover connection: whether the ogcode companion extension is paired to this server, which browsers (Chrome/Firefox) are connected, and every tab's id, owning browser, URL, title and grant state. A tab marked reconnecting belongs to a browser whose worker is restarting — retry in a moment. Always available, even before pairing — call it first to check the state of the bridge."
 }
 
 func (BrowserStatusTool) Parameters() json.RawMessage {
@@ -160,18 +358,28 @@ func (BrowserStatusTool) Parameters() json.RawMessage {
 }
 
 func (t BrowserStatusTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
-	if t.Disp == nil {
-		return unpaired(browser.Status{}), nil
+	// Always the full status JSON first plus a one-line state summary and
+	// next action — including when nothing is connected, which is exactly
+	// when the summary earns its keep.
+	st := browser.Status{}
+	if t.Disp != nil {
+		st = t.Disp.Status()
 	}
-	st := t.Disp.Status()
-	if !st.Connected {
-		return unpaired(st), nil
+	if st.State == "" {
+		st.State = statusState(st)
 	}
 	data, _ := json.MarshalIndent(st, "", "  ")
+	out := statusSummary(st)
+	if notes := browserNotes(st); notes != "" {
+		out += "\n" + notes
+	}
+	if block := browsersBlock(st); block != "" {
+		out += "\n\n" + block
+	}
 	return Result{
 		Title:    "Browser status",
-		Output:   string(data),
-		Metadata: map[string]any{"connected": true, "tabs": len(st.Tabs)},
+		Output:   out + "\n\n" + string(data),
+		Metadata: map[string]any{"connected": st.Connected, "state": st.State, "tabs": len(st.Tabs), "granted": st.GrantedCount()},
 	}, nil
 }
 

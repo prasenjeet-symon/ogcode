@@ -21,16 +21,8 @@ func TestImageModelEndpoints(t *testing.T) {
 		"test": stubProvider{id: "test", models: []provider.ModelInfo{
 			{ID: "eye-model", ProviderID: "test", SupportsImages: true},
 			{ID: "blind-model", ProviderID: "test"},
-			{ID: "probed-vl", ProviderID: "test"},
 		}},
 	})
-	if err := session.SetModelCapability(srv.db, &session.ModelCapability{
-		ModelID:        "probed-vl",
-		SupportsImages: true,
-		ProbedAt:       session.Now(),
-	}); err != nil {
-		t.Fatalf("set capability: %v", err)
-	}
 	mux := srv.routes()
 
 	// 1. Default is empty (inherit the session's own model).
@@ -115,20 +107,6 @@ func TestImageModelEndpoints(t *testing.T) {
 	}
 	if got.Model != "eye-model" || got.ProviderID != "test" {
 		t.Fatalf("stored pref = %+v, want model=eye-model provider_id=test", got)
-	}
-
-	// 4b. A model whose provider listing does not claim vision, but whose
-	// probed capability in model_capabilities says SupportsImages=true, is
-	// accepted — matching /api/models.
-	probedBody, _ := json.Marshal(map[string]string{
-		"model":      "probed-vl",
-		"providerId": "test",
-	})
-	req = httptest.NewRequest(http.MethodPost, "/api/models/image", bytes.NewReader(probedBody))
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST probed vision model status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
 	// 5. Clear back to empty (inherit from session).

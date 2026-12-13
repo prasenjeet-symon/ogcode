@@ -1453,6 +1453,17 @@ textarea.auto-resize {
   width: 100%;
 }
 
+/* A mounted row is laid out in full the moment it mounts, well outside the
+   viewport (message-list.tsx REACH_PX), so that by the time a scroll reaches
+   it nothing is left to do but draw it. Deliberately not content-visibility:
+   auto — that defers a row's layout until it is about to scroll in, which is
+   the one moment a scroll cannot wait for it (measured: bare bands on fast
+   flings under load, gone without it). Containment keeps a change inside one
+   row from re-laying-out its neighbours. */
+.chat-vrow {
+  contain: layout style;
+}
+
 /* A row mounted because the reader scrolled to it is history, not news: it
    appears as it is rather than rising in. Only rows message-list.tsx marks
    fresh — the opening render and messages that arrive while the session is

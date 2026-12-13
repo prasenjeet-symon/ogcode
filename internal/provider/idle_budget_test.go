@@ -112,13 +112,13 @@ func TestParseIdleTimeout(t *testing.T) {
 		{"go duration in hours", "2h", 2 * time.Hour},
 		{"bare number means seconds", "900", 15 * time.Minute},
 		{"case and padding are forgiven", "  30M  ", 30 * time.Minute},
-		{"at the floor", "10s", idleTimeoutFloor},
-		{"off", "off", idleTimeoutNever},
-		{"none", "none", idleTimeoutNever},
-		{"never", "never", idleTimeoutNever},
-		{"NEVER uppercased", "NEVER", idleTimeoutNever},
-		{"bare zero disables", "0", idleTimeoutNever},
-		{"zero as a duration disables too", "0s", idleTimeoutNever},
+		{"at the floor", "10s", timeoutFloor},
+		{"off", "off", timeoutNever},
+		{"none", "none", timeoutNever},
+		{"never", "never", timeoutNever},
+		{"NEVER uppercased", "NEVER", timeoutNever},
+		{"bare zero disables", "0", timeoutNever},
+		{"zero as a duration disables too", "0s", timeoutNever},
 		// Refusals. Each falls back to the built-in budget rather than to
 		// something unusable — a bad value must not be able to break streaming.
 		{"unparseable", "soon", 0},
@@ -127,7 +127,7 @@ func TestParseIdleTimeout(t *testing.T) {
 		{"bare number below the floor", "5", 0},
 		// Too many seconds to hold as nanoseconds. It must not wrap into a
 		// short budget, which would abort every stream.
-		{"bare seconds beyond a Duration", "99999999999", idleTimeoutNever},
+		{"bare seconds beyond a Duration", "99999999999", timeoutNever},
 		{"bare seconds beyond an int64", "99999999999999999999999", 0},
 	}
 	for _, tt := range tests {
@@ -139,9 +139,9 @@ func TestParseIdleTimeout(t *testing.T) {
 	}
 }
 
-// TestPickIdleTimeout covers the resolution itself: an override replaces every
+// TestPickTimeout covers the resolution itself: an override replaces every
 // built-in budget, and no override leaves each endpoint on the one it earns.
-func TestPickIdleTimeout(t *testing.T) {
+func TestPickTimeout(t *testing.T) {
 	tests := []struct {
 		name     string
 		override time.Duration
@@ -153,12 +153,14 @@ func TestPickIdleTimeout(t *testing.T) {
 		{"override raises the tight budget", 30 * time.Minute, streamIdleTimeout, 30 * time.Minute},
 		{"override replaces the buffered budget", 30 * time.Minute, streamIdleTimeoutBuffered, 30 * time.Minute},
 		{"override may also lower a budget", 45 * time.Second, streamIdleTimeoutBuffered, 45 * time.Second},
-		{"disabled wins everywhere", idleTimeoutNever, streamIdleTimeout, idleTimeoutNever},
+		{"disabled wins everywhere", timeoutNever, streamIdleTimeout, timeoutNever},
+		{"no override keeps the header budget", 0, streamResponseHeaderTimeout, streamResponseHeaderTimeout},
+		{"override raises the header budget", 10 * time.Minute, streamResponseHeaderTimeout, 10 * time.Minute},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := pickIdleTimeout(tt.override, tt.builtin); got != tt.want {
-				t.Errorf("pickIdleTimeout(%s, %s) = %s, want %s", tt.override, tt.builtin, got, tt.want)
+			if got := pickTimeout(tt.override, tt.builtin); got != tt.want {
+				t.Errorf("pickTimeout(%s, %s) = %s, want %s", tt.override, tt.builtin, got, tt.want)
 			}
 		})
 	}
@@ -179,15 +181,15 @@ func TestResolveIdleTimeoutUnset(t *testing.T) {
 	}
 }
 
-// TestIdleWatchdogNeverBudget checks the claim idleTimeoutNever rests on: that a
+// TestIdleWatchdogNeverBudget checks the claim timeoutNever rests on: that a
 // near-overflow deadline arms a timer normally instead of panicking or firing at
 // once. If time.AfterFunc ever stopped clamping the overflow, "off" would become
 // "abort immediately" — the worst possible reading of that setting.
 func TestIdleWatchdogNeverBudget(t *testing.T) {
 	fired := make(chan struct{}, 1)
-	w := newIdleWatchdog(strings.NewReader("x"), func() { fired <- struct{}{} }, idleTimeoutNever)
+	w := newIdleWatchdog(strings.NewReader("x"), func() { fired <- struct{}{} }, timeoutNever)
 	defer w.Stop()
-	if w.Timeout() != idleTimeoutNever {
+	if w.Timeout() != timeoutNever {
 		t.Fatalf("Timeout() = %s, want the disabled budget", w.Timeout())
 	}
 	// Read a byte, which resets the timer — the other path that carries the

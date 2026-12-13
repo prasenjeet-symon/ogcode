@@ -161,7 +161,8 @@ func runCacheIdentityTurn(t *testing.T, mock *cacheIdentityProvider, window int)
 	// Pre-seed the window so no probe call offsets the script and the loop sizes
 	// compaction against a known value.
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", SupportsImages: false, ContextWindow: window, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ContextWindow: window, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

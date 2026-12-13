@@ -205,14 +205,30 @@ func (e *APIError) IsMalformedBody() bool {
 var imageRejectionFallback = regexp.MustCompile(`(?i)does\s+not\s+support\s+image|not\s+support[^\n]*image|image[^\n]*not\s+(supported|accepted)|no\s+images?\b|unsupported\s+modalit|\bmodalit|multimodal|\bvision\b`)
 
 // IsImageRejectionMessage reports whether a message/body indicates the model
-// does not accept image input. Shared by APIError.IsImageRejection, the probe's
-// classifyProbeError, and the loop's string-matching fallback so they never drift.
+// does not accept image input. Shared by APIError.IsImageRejection and the
+// loop's string-matching fallback so they never drift.
 //
 // Structured path first: callers with an HTTP status must gate on 400 via
 // APIError.IsImageRejection and use this only for the body text. The fallback
 // itself is the tight imageRejectionFallback regex above.
 func IsImageRejectionMessage(s string) bool {
 	return imageRejectionFallback.MatchString(s)
+}
+
+// audioRejectionFallback is the audio counterpart of imageRejectionFallback,
+// with the same discipline: capability language only (support/audio,
+// input_audio, modality in an audio sentence). The bare word "audio" never
+// matches — "audio too large" or "invalid audio format" is a bad clip, not a
+// capability refusal, and caching it as "no audio" would be wrong. Kept for
+// classifying a refusal whose request carried ONLY an audio part, so an
+// unsupported-modality refusal is about audio by construction.
+var audioRejectionFallback = regexp.MustCompile(`(?i)does\s+not\s+support\s+audio|not\s+support[^\n]*audio|audio[^\n]*not\s+(supported|accepted)|input[_\s-]*audio|unsupported\s+modalit|audio[^\n]*modalit|modalit[^\n]*audio`)
+
+// IsAudioRejectionMessage reports whether a message/body indicates the model
+// does not accept audio input. Structured path first: callers with an HTTP
+// status gate on 400 themselves; this is the body-text matcher.
+func IsAudioRejectionMessage(s string) bool {
+	return audioRejectionFallback.MatchString(s)
 }
 
 // effortFieldPattern names the request fields an effort writer sets. It is

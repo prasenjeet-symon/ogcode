@@ -206,7 +206,8 @@ func runCompactionScriptFull(t *testing.T, summary string, registerTool bool, tw
 
 	// Pre-seed so no probe call offsets the request counter.
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

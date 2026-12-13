@@ -6,6 +6,8 @@ import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import { highlightInlineCode } from '../lib/inline-code';
 import mermaid from 'mermaid';
+import { ensureMermaidTheme, normalizeMermaidSource } from '../lib/mermaid-theme';
+import { whenScrollIdle } from '../lib/scroll-idle';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 // Plotly is ~1MB minified — lazy-load it so the chat bundle stays lean until
@@ -23,22 +25,12 @@ function loadPlotly(): Promise<PlotlyModule> {
 import { renderRoughDiagram, type RoughSpec } from './rough-renderer';
 import DiagramZoomDialog, { DIAGRAM_ZOOM_ICON, type DiagramZoomState } from './diagram-zoom';
 
-// Mermaid ships light and dark themes; the chat follows the page theme
-// (documentElement.dataset.theme, falling back to prefers-color-scheme),
-// re-initialized per render in the effect below so a mid-session theme
-// flip is picked up without a reload.
-function mermaidTheme(): 'dark' | 'default' {
-  const t = document.documentElement?.dataset?.theme;
-  if (t === 'light') return 'default';
-  if (t === 'dark') return 'dark';
-  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'default' : 'dark';
-}
-
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  securityLevel: 'antiscript',
-});
+// Mermaid theming lives in lib/mermaid-theme.ts: page-token variables for
+// unstyled nodes plus a source normalizer that pairs every explicit
+// classDef/style fill with a readable text colour — the base theme alone
+// leaves author light fills with near-white text in dark mode (~1:1).
+// Module-level init runs once; ensureMermaidTheme re-inits on a real flip.
+ensureMermaidTheme(mermaid, true);
 
 marked.use({
   extensions: [
@@ -200,12 +192,78 @@ function compileLatex(source: string): Promise<LatexResult> {
   return p;
 }
 
+// Sanitized HTML by markdown source, most recently used last. Parsing,
+// highlighting and sanitizing a long answer is the largest single piece of
+// script in mounting a transcript row, and the list mounts the same rows over
+// and over: scrolling back through history, returning to a session. The
+// output depends on the text alone, so a remount can take it from here.
+const RENDER_CACHE_CHARS = 8_000_000;
+type Rendered = { html: string; blocks: string[] };
+const renderCache = {
+  entries: new Map<string, Rendered>(),
+  chars: 0,
+  get(text: string): Rendered | undefined {
+    const hit = this.entries.get(text);
+    if (!hit) return undefined;
+    this.entries.delete(text);
+    this.entries.set(text, hit);
+    return hit;
+  },
+  set(text: string, value: Rendered) {
+    // Short texts are cheaper to render than to keep track of.
+    if (text.length < 200 || this.entries.has(text)) return;
+    const size = text.length + value.html.length;
+    if (size > RENDER_CACHE_CHARS / 8) return;
+    this.entries.set(text, value);
+    this.chars += size;
+    for (const [oldest, old] of this.entries) {
+      if (this.chars <= RENDER_CACHE_CHARS) break;
+      this.entries.delete(oldest);
+      this.chars -= oldest.length + old.html.length;
+    }
+  },
+};
+
+// Rendered mermaid SVG by page theme + source, most recently used last.
+// Bounded by markup size rather than count: a sequence diagram can be 20 KB
+// and a large flowchart 400 KB.
+const MERMAID_CACHE_CHARS = 6_000_000;
+const mermaidSvgCache = {
+  entries: new Map<string, string>(),
+  chars: 0,
+  get(key: string): string | undefined {
+    const svg = this.entries.get(key);
+    if (svg === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, svg);
+    return svg;
+  },
+  set(key: string, svg: string) {
+    const prev = this.entries.get(key);
+    if (prev !== undefined) {
+      this.entries.delete(key);
+      this.chars -= prev.length;
+    }
+    if (svg.length > MERMAID_CACHE_CHARS / 4) return;
+    this.entries.set(key, svg);
+    this.chars += svg.length;
+    for (const [oldest, value] of this.entries) {
+      if (this.chars <= MERMAID_CACHE_CHARS) break;
+      this.entries.delete(oldest);
+      this.chars -= value.length;
+    }
+  },
+};
+const mermaidCacheKey = (theme: string, src: string) => `${theme}\n${src}`;
+
 export default function MarkdownContent(props: { text: string; class?: string }) {
   let containerRef: HTMLDivElement | undefined;
   // Holds encoded HTML blocks from the latest memo run. The memo always
   // executes before the effect (memo is a dependency), so this is always
   // current by the time the effect reads it.
   let currentHtmlBlocks: string[] = [];
+  // Whether this instance has rendered a text already (see renderCache).
+  let rendered = false;
 
   // Window listeners attached for the inline HTML frames of the latest render.
   // The frames (and their listeners) are rebuilt on every render, so the
@@ -262,7 +320,13 @@ export default function MarkdownContent(props: { text: string; class?: string })
       .replace(/&amp;/g, '&');
 
   const html = createMemo(() => {
-    const raw = marked.parse(props.text, { async: false }) as string;
+    const text = props.text;
+    const kept = renderCache.get(text);
+    if (kept) {
+      currentHtmlBlocks = kept.blocks;
+      return kept.html;
+    }
+    const raw = marked.parse(text, { async: false }) as string;
 
     // Extract HTML code blocks and replace them with placeholder divs BEFORE
     // DOMPurify runs, preserving <script> tags and event handlers for the
@@ -325,15 +389,30 @@ export default function MarkdownContent(props: { text: string; class?: string })
         }
       );
 
-    return DOMPurify.sanitize(wrapped, {
+    const clean = DOMPurify.sanitize(wrapped, {
       USE_PROFILES: { html: true, svg: true },
       ADD_ATTR: ['style', 'aria-hidden', 'data-srcdoc-idx'],
     });
+    // Only the first text an instance is given is kept: a message that is
+    // still streaming hands this a new, longer text every flush, and keeping
+    // each would fill the cache with prefixes nobody will ask for again.
+    if (!rendered) renderCache.set(text, { html: clean, blocks: htmlBlocks });
+    rendered = true;
+    return clean;
   });
+
+  // Run token for the async renders below (mermaid, plotly): bumped at the
+  // start of every effect run and on cleanup, so a promise resolving after
+  // the row re-rendered or unmounted can tell it is stale and skip writing
+  // into DOM that is no longer its own.
+  let renderToken = 0;
 
   createEffect(() => {
     const _ = html();
     if (!containerRef) return;
+    const token = ++renderToken;
+    const isCurrent = () => token === renderToken;
+    onCleanup(() => { renderToken++; });
     for (const detach of detachFrameListeners.splice(0)) detach();
 
     const blocksData = currentHtmlBlocks;
@@ -343,29 +422,74 @@ export default function MarkdownContent(props: { text: string; class?: string })
     // the definition would otherwise be gone by the time the zoom opens.
     const mermaidNodes = containerRef.querySelectorAll<HTMLElement>('.mermaid');
     if (mermaidNodes.length > 0) {
-      // Re-init per render so a theme flip is picked up without a reload.
-      mermaid.initialize({ startOnLoad: false, theme: mermaidTheme(), securityLevel: 'antiscript' });
-      requestAnimationFrame(() => {
-        const sources = new Map<Element, string>();
-        mermaidNodes.forEach((node) => sources.set(node, node.textContent || ''));
-        mermaid
-          .run({ nodes: mermaidNodes })
-          .then(() => {
-            mermaidNodes.forEach((node) => {
-              const src = sources.get(node) ?? '';
-              if (!src.trim()) return;
-              attachZoom(node, 'Mermaid diagram', async (host) => {
-                const { svg } = await mermaid.render(`diagram-zoom-${++zoomSeq}`, src);
-                host.innerHTML = svg;
-              });
-            });
-          })
-          .catch(() => {
-            mermaidNodes.forEach((node) => {
-              if (!node.querySelector('svg')) node.textContent = 'Invalid Mermaid diagram';
-            });
-          });
+      // Re-init only when the page theme actually changed, so a mid-session
+      // flip is picked up without a reload but streaming re-runs don't pay it.
+      const theme = ensureMermaidTheme(mermaid);
+      const zoomFor = (node: HTMLElement, src: string) =>
+        attachZoom(node, 'Mermaid diagram', async (host) => {
+          ensureMermaidTheme(mermaid);
+          const { svg } = await mermaid.render(`diagram-zoom-${++zoomSeq}`, normalizeMermaidSource(src));
+          host.innerHTML = svg;
+        });
+
+      // A diagram drawn before goes straight back in, in this same task: the
+      // row has its final height before its first paint. Without this every
+      // remount (scrolling back, switching back) and every streamed chunk
+      // below a finished diagram showed the source, then swapped in the
+      // drawing — a flicker, a height change, and a 50 ms layout each time.
+      const pending: Array<{ node: HTMLElement; src: string }> = [];
+      mermaidNodes.forEach((node) => {
+        const src = normalizeMermaidSource(node.textContent || '');
+        const drawn = src.trim() ? mermaidSvgCache.get(mermaidCacheKey(theme, src)) : undefined;
+        if (drawn === undefined) {
+          pending.push({ node, src });
+          return;
+        }
+        node.innerHTML = drawn;
+        node.setAttribute('data-processed', 'true');
+        zoomFor(node, src);
       });
+
+      // The rest are drawn one per idle period, and only once scrolling has
+      // stopped: a diagram is parse + graph layout + forced text measurement,
+      // one long task, and during a scroll that task is time the list cannot
+      // spend mounting the rows the reader is flying toward. A row that
+      // unmounts before its turn never starts a render at all.
+      let cancelWait = () => {};
+      const drawNext = () => {
+        const next = pending.shift();
+        if (!next || !isCurrent()) return;
+        cancelWait = whenScrollIdle(() => {
+          const { node, src } = next;
+          if (!isCurrent()) return;
+          if (!node.isConnected) {
+            drawNext();
+            return;
+          }
+          const drawnTheme = ensureMermaidTheme(mermaid);
+          node.textContent = src;
+          mermaid
+            .run({ nodes: [node] })
+            .then(() => {
+              // Detached mid-render means it was measured against nothing:
+              // neither kept nor shown.
+              if (!node.isConnected) return;
+              if (src.trim() && node.querySelector('svg')) {
+                mermaidSvgCache.set(mermaidCacheKey(drawnTheme, src), node.innerHTML);
+              }
+              if (isCurrent() && src.trim()) zoomFor(node, src);
+            })
+            .catch(() => {
+              if (!isCurrent() || !node.isConnected) return;
+              if (!node.querySelector('svg')) node.textContent = 'Invalid Mermaid diagram';
+            })
+            .finally(drawNext);
+        }, 600);
+      };
+      drawNext();
+      // Superseded runs needn't render at all: cancel the deferred start so
+      // a streaming chunk doesn't queue a run for DOM already replaced.
+      onCleanup(() => cancelWait());
     }
 
     // Render Plotly charts. A JSON.parse failure is *not* an error here:
@@ -405,6 +529,9 @@ export default function MarkdownContent(props: { text: string; class?: string })
       void loadPlotly()
         .then((m) => m.default.react(el, data, layout, { responsive: true, displayModeBar: false }))
         .then(() => {
+          // The row may have re-rendered or unmounted while plotly loaded;
+          // zoom chrome on detached DOM would be invisible at best.
+          if (!isCurrent() || !el.isConnected) return;
           attachZoom(el, 'Plotly chart', (host) => {
             // The zoom host starts out an empty div with no height, so
             // size the plot off the dialog body (which already has its
@@ -428,6 +555,7 @@ export default function MarkdownContent(props: { text: string; class?: string })
           });
         })
         .catch(() => {
+          if (!isCurrent() || !el.isConnected) return;
           el.textContent = 'Invalid Plotly spec';
         });
       // The effect re-runs per chunk and innerHTML discards old plot DOM,

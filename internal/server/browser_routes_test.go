@@ -63,7 +63,10 @@ func TestBrowserRoutesWithoutABridge(t *testing.T) {
 	srv := newTestServer(t)
 	h := srv.routes()
 
-	rec := boardRequest(t, h, "GET", "/api/browser/status", "")
+	// Status is peer-gated now (it leaks tab URLs/titles), so the unpaired
+	// shape is read through a loopback peer; a foreign peer is refused
+	// before the nil-bridge answer either way.
+	rec := browserRequest(t, h, "GET", "/api/browser/status", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status without a bridge = %d, want 200 (it should answer unpaired)", rec.Code)
 	}
@@ -332,6 +335,107 @@ func TestIsLoopbackPeer(t *testing.T) {
 		if got := isLoopbackPeer(req); got != want {
 			t.Errorf("isLoopbackPeer(RemoteAddr %q) = %v, want %v", remote, got, want)
 		}
+	}
+}
+
+// TestBrowserPeerGateIgnoresForwardedFor pins the RealIP fix: chi's RealIP
+// rewrites RemoteAddr from X-Forwarded-For, so a gate reading RemoteAddr
+// directly after it would wave a public peer that spoofs a loopback XFF —
+// and refuse a tunneled loopback peer carrying a public XFF. The gate must
+// judge the captured socket peer in both directions.
+func TestBrowserPeerGateIgnoresForwardedFor(t *testing.T) {
+	srv := newTestServer(t)
+	srv.browserBridge = browser.New()
+	h := srv.routes()
+
+	for _, method := range []string{"GET", "POST"} {
+		// Public peer + loopback XFF: the spoof must not pass.
+		req := httptest.NewRequest(method, "/api/browser/pair", nil)
+		req.RemoteAddr = "192.0.2.1:1234"
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s pair from a public peer with loopback XFF = %d body %s, want 403", method, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "token") {
+			t.Fatalf("%s pair body %q leaked token material to a spoofing peer", method, rec.Body.String())
+		}
+
+		// Loopback peer (a tunnel hop) + public XFF: the real peer passes.
+		req = httptest.NewRequest(method, "/api/browser/pair", nil)
+		req.RemoteAddr = "127.0.0.1:52103"
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s pair from a loopback peer with public XFF = %d body %s, want 200", method, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestBrowserStatusGateIsPeerBased pins the status gate: tab URLs/titles
+// are this machine's business only. A foreign peer is refused — with or
+// without a spoofed XFF or Host — and a loopback peer reads the status.
+func TestBrowserStatusGateIsPeerBased(t *testing.T) {
+	srv := newTestServer(t)
+	srv.browserBridge = browser.New()
+	h := srv.routes()
+
+	foreign := httptest.NewRequest("GET", "/api/browser/status", nil)
+	foreign.RemoteAddr = "192.0.2.1:1234"
+	foreign.Host = "localhost"
+	foreign.Header.Set("X-Forwarded-For", "127.0.0.1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, foreign)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status from a public peer = %d body %s, want 403", rec.Code, rec.Body.String())
+	}
+
+	if rec := browserRequest(t, h, "GET", "/api/browser/status", ""); rec.Code != http.StatusOK {
+		t.Fatalf("status from loopback = %d body %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// TestBrowserBridgeAcceptsBearerToken pins the token transports: the
+// Authorization header is accepted alongside ?token=, and the header wins
+// when both are present (a stale query token must not shadow a good header,
+// nor a good query rescue a bad header).
+func TestBrowserBridgeAcceptsBearerToken(t *testing.T) {
+	srv := newTestServer(t)
+	srv.browserBridge = browser.New()
+	h := srv.routes()
+	token := srv.browserBridge.Token()
+
+	gate := func(t *testing.T, path, bearer string) int {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = "127.0.0.1:52103"
+		req.Header.Set("Origin", browserTestOrigin)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// A plain GET is not a websocket: a 4xx other than 401 means the token
+	// gate passed and the handshake itself refused. 401 means it did not.
+	if code := gate(t, "/api/browser/bridge", token); code == http.StatusUnauthorized {
+		t.Fatal("bearer-only request = 401, want the token gate to pass (handshake refuses later)")
+	}
+	if code := gate(t, "/api/browser/bridge", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong bearer = %d, want 401", code)
+	}
+	if code := gate(t, "/api/browser/bridge?token="+token, "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong bearer + good query = %d, want 401 (header wins)", code)
+	}
+	if code := gate(t, "/api/browser/bridge?token=wrong", token); code == http.StatusUnauthorized {
+		t.Fatalf("good bearer + wrong query = 401, want the token gate to pass (header wins)")
+	}
+	if code := gate(t, "/api/browser/bridge?token="+token, ""); code == http.StatusUnauthorized {
+		t.Fatal("query-only token = 401, want the legacy transport to still pass")
 	}
 }
 

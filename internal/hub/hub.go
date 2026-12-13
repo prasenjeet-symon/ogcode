@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,6 +57,12 @@ const errNoExtension = "browser extension is not connected to the ogcode hub —
 // errNoTabOwner is the result an op gets when its tab id belongs to no
 // connected browser: the tab closed, or the browser that announced it left.
 const errNoTabOwner = "tab %d is not announced by any connected browser — run browser_status"
+
+// errTabHeld is the result an op gets when its tab belongs to a browser the
+// hub is still holding across a reconnect: the tab is real, its browser is
+// just not answering yet, so the caller is told to retry rather than to look
+// for another tab.
+const errTabHeld = "tab %d belongs to %s (%s), which is disconnected right now — it reconnects on its own; retry in a moment or run browser_status"
 
 // Options configures Run.
 type Options struct {
@@ -94,14 +101,17 @@ type Hub struct {
 	dir     string
 
 	mu       sync.Mutex
+	keyMu    sync.Mutex // serializes key rotation (handleKey)
 	key      string
 	reg      map[string]int // canonical dir -> port, refreshed by the sweep
 	links    map[string]*link
 	dialing  map[int]bool
+	backoff  map[int]dialBackoff // port -> failure state, guarded by mu
 	pending  map[string]*pendingOp
 	exts     map[string]*extConn // extension origin -> live socket
 	tabs     *tabTable           // every browser's tab ids in one namespace
 	affinity map[string]string   // server -> origin of the browser last answering for it
+	gone     map[string]*goneExt // origin -> last inventory, held across a reconnect
 	stopped  bool
 
 	stopOnce sync.Once
@@ -120,6 +130,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("hub: create %s: %w", dir, err)
 	}
+	tightenDir(dir)
 
 	lock, locked, err := acquireLock(dir)
 	if err != nil {
@@ -153,14 +164,16 @@ func Run(ctx context.Context, opts Options) error {
 		reg:      map[string]int{},
 		links:    map[string]*link{},
 		dialing:  map[int]bool{},
+		backoff:  map[int]dialBackoff{},
 		pending:  map[string]*pendingOp{},
 		exts:     map[string]*extConn{},
 		tabs:     newTabTable(),
 		affinity: map[string]string{},
+		gone:     map[string]*goneExt{},
 		stopCh:   make(chan struct{}),
 	}
 
-	info := Info{Port: port, Key: key, Version: h.version, PID: os.Getpid()}
+	info := Info{Port: port, Key: key, PID: os.Getpid()}
 	if err := saveInfo(dir, info); err != nil {
 		return err
 	}
@@ -199,6 +212,9 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	h.shutdown()
+	// A clean stop takes its hub.json with it — but only its own: a newer
+	// hub that already replaced the file must not lose its record.
+	removeInfoIfOurs(dir)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
@@ -306,6 +322,10 @@ func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, http.MethodPost)
 		return
 	}
+	// Serialize rotations: two concurrent rotates must never leave the live
+	// key, hub-key and hub.json disagreeing about which key is current.
+	h.keyMu.Lock()
+	defer h.keyMu.Unlock()
 	newKey, err := mintKey(h.dir)
 	if err != nil {
 		slog.Warn("hub: rotating the key failed", "err", err)
@@ -321,7 +341,7 @@ func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
 	}
 	stale := h.takeAllPendingLocked()
 	h.mu.Unlock()
-	if err := saveInfo(h.dir, Info{Port: h.port, Key: newKey, Version: h.version, PID: os.Getpid()}); err != nil {
+	if err := saveInfo(h.dir, Info{Port: h.port, Key: newKey, PID: os.Getpid()}); err != nil {
 		slog.Warn("hub: persisting the rotated key failed", "err", err)
 	}
 	for _, ec := range exts {
@@ -354,13 +374,69 @@ func (h *Hub) gate(w http.ResponseWriter, r *http.Request) bool {
 		refuseForeignPeer(w, "the hub")
 		return false
 	}
-	if !h.keyMatches(r.URL.Query().Get("key")) {
+	if !h.keyMatches(presentedKey(r)) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{
 			"error": "hub key missing or wrong — run `ogcode hub key --show`",
 		})
 		return false
 	}
 	return true
+}
+
+// keySubprotocolPrefix is how the hub key rides a websocket handshake when
+// the caller cannot set headers (a browser extension): the client offers
+// "ogcode-key-<secret>" as a subprotocol and the hub selects it in Accept.
+const keySubprotocolPrefix = "ogcode-key-"
+
+// presentedKey extracts the hub key from a request in the fixed transport
+// order: Authorization: Bearer, then the ogcode-key- subprotocol, then the
+// legacy ?key=/?token= query (kept so an older extension still pairs with a
+// new hub). The first transport that presents ANY value wins — a wrong
+// Bearer is not rescued by a right query key.
+func presentedKey(r *http.Request) string {
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	for _, proto := range offeredSubprotocols(r) {
+		if strings.HasPrefix(proto, keySubprotocolPrefix) {
+			return strings.TrimPrefix(proto, keySubprotocolPrefix)
+		}
+	}
+	if key := r.URL.Query().Get("key"); key != "" {
+		return key
+	}
+	return r.URL.Query().Get("token")
+}
+
+// offeredSubprotocols splits the Sec-WebSocket-Protocol header the client
+// offered. Accept negotiates from this list so the key protocol is selected
+// and echoed back.
+func offeredSubprotocols(r *http.Request) []string {
+	var out []string
+	for _, part := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// removeInfoIfOurs deletes hub.json only when it still names this process:
+// a hub that took over the port after us has already written its own record
+// and must not lose it to our exit.
+func removeInfoIfOurs(dir string) {
+	path := filepath.Join(dir, infoFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var info Info
+	if err := json.Unmarshal(data, &info); err != nil || info.PID != os.Getpid() {
+		return
+	}
+	if err := os.Remove(path); err != nil {
+		slog.Warn("hub: removing hub.json on stop", "err", err)
+	}
 }
 
 // keyMatches compares a presented key with the live one in constant time.

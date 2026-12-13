@@ -86,6 +86,13 @@ interface SessionContextValue {
   sessionMissing: () => boolean;
   messages: () => MessageWithParts[];
   loading: () => boolean;
+  /**
+   * True from selecting a session whose transcript is not held until its
+   * first page lands (or the fetch fails). The transcript is empty for that
+   * stretch without the session being empty, so the view must not draw its
+   * empty state yet.
+   */
+  opening: () => boolean;
   /** True while a fetch for the page of older messages is in flight. */
   loadingOlder: () => boolean;
   /** Whether older messages exist beyond the top of the transcript. */
@@ -175,6 +182,9 @@ export const SessionProvider: ParentComponent = (props) => {
   const [sessions, setSessions] = createSignal<Session[]>([]);
   const [activeSession, setActiveSession] = createSignal<Session | null>(null);
   const [sessionMissing, setSessionMissing] = createSignal(false);
+  // Id of the session whose first page is still on its way; see `opening`.
+  const [openingId, setOpeningId] = createSignal('');
+  const opening = () => openingId() !== '' && openingId() === activeSession()?.id;
   const [messagesRaw, setMessagesRaw] = createSignal<MessageWithParts[]>([]);
 
   // Messages the user has sent but the server has not yet echoed back, held
@@ -856,9 +866,13 @@ export const SessionProvider: ParentComponent = (props) => {
         if (cached) {
           setMessagesRaw(cached.messages);
           setHasOlder(cached.hasOlder);
+          setOpeningId('');
         } else {
           setMessagesRaw([]);
           setHasOlder(false);
+          // Nothing to show until the page below lands: say so, or the view
+          // flashes "Ready when you are" at a session that has a transcript.
+          setOpeningId(id);
         }
         setLoadingOlder(false);
         // Drop unconfirmed bubbles too: a failed send in a session the user has
@@ -888,7 +902,12 @@ export const SessionProvider: ParentComponent = (props) => {
       // below belongs to `id`, including the setActiveSession further down that
       // would otherwise drag the view back to the session they just left.
       if (activeSession()?.id !== id) return;
-      applyNewestPage(page);
+      // One batch: the rows and the end of `opening` reach the view together,
+      // so an empty page shows the empty state and a full one never does.
+      batch(() => {
+        applyNewestPage(page);
+        if (openingId() === id) setOpeningId('');
+      });
 
       // Resolve the authoritative session record. The in-memory list is filtered to
       // the main project directory, so sessions created in task worktrees (which use
@@ -1002,6 +1021,10 @@ export const SessionProvider: ParentComponent = (props) => {
       }
     } catch (e) {
       console.error('load messages failed:', e);
+    } finally {
+      // Covers a failed fetch and every early return above. A switch away has
+      // already pointed this at the next session (or cleared it).
+      if (openingId() === id) setOpeningId('');
     }
   }
 
@@ -1956,6 +1979,7 @@ export const SessionProvider: ParentComponent = (props) => {
     sessionMissing,
     messages,
     loading,
+    opening,
     loadingOlder,
     hasOlder,
     loadOlder,

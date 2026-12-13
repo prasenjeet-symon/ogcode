@@ -215,7 +215,7 @@ func newPostRig(t *testing.T, prov provider.Provider, modelID string, note func(
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: modelID, SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: modelID, SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 	store := session.NewStore(database)

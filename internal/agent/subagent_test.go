@@ -22,7 +22,7 @@ func TestSubagentAgent_ReadOnlyDepth1(t *testing.T) {
 			t.Errorf("SubagentAgent must NOT have %q (read-only, depth-1 invariant)", forbidden)
 		}
 	}
-	for _, want := range []string{"read", "glob", "grep", "codebase_map", "view_image", "analyze_image", "analyze_video"} {
+	for _, want := range []string{"read", "glob", "grep", "codebase_map", "view_image", "analyze_image", "analyze_video", "analyze_audio"} {
 		if !SubagentAgent.HasTool(want) {
 			t.Errorf("SubagentAgent should have investigation tool %q", want)
 		}
@@ -52,6 +52,19 @@ func TestSubagentAgent_AnalyzeVideoIsOnTheFirstWire(t *testing.T) {
 	t.Errorf("analyze_video is in SubagentAgent.Tools but not on its first wire: %v", tt.wireIDs())
 }
 
+// TestSubagentAgent_AnalyzeAudioIsOnTheFirstWire pins the same wire half for
+// the audio tool: lazy for build (matcher), eager for the subagent, which
+// never runs the matcher and keeps its whole allowlist on every request.
+func TestSubagentAgent_AnalyzeAudioIsOnTheFirstWire(t *testing.T) {
+	tt := newTurnToolset(SubagentAgent.Tools, SubagentAgent.canUpdateIntent())
+	for _, id := range tt.wireIDs() {
+		if id == "analyze_audio" {
+			return
+		}
+	}
+	t.Errorf("analyze_audio is in SubagentAgent.Tools but not on its first wire: %v", tt.wireIDs())
+}
+
 // TestRunTaskSession_ReturnsFinalTextAndCleansUp drives RunTaskSession end-to-end
 // against a mock provider that returns a final answer, and asserts the answer is
 // returned and the ephemeral sub-agent session is deleted afterward.
@@ -61,7 +74,7 @@ func TestRunTaskSession_ReturnsFinalTextAndCleansUp(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

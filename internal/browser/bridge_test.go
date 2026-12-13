@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -274,6 +275,63 @@ func TestBridgeHelloCarriesExtensionVersionProtocolAndOps(t *testing.T) {
 			t.Fatalf("status never carried version/protocol/ops (status: %#v)", st)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestBridgeHelloCarriesPerBrowserInventory pins the merged hello's
+// `browsers` list landing in Status.Browsers, so a project can name the owner
+// of every tab and say which browser the hub is holding across a reconnect.
+func TestBridgeHelloCarriesPerBrowserInventory(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, nil)
+	raw := []byte(`{"type":"hello","version":"2.1.0","protocol":2,"tabs":[` +
+		`{"id":7,"browser":"chrome","browserId":"lgecpjp","url":"https://example.com/","title":"Example","granted":true},` +
+		`{"id":2,"browser":"firefox","browserId":"c7056cb","url":"https://ff.test/","title":"FF","granted":true,"available":false}],` +
+		`"browsers":[` +
+		`{"browser":"chrome","browserId":"lgecpjp","version":"2.1.0","protocol":2,"tabs":1,"granted":1,"connected":true},` +
+		`{"browser":"firefox","browserId":"c7056cb","version":"2.1.0","protocol":2,"tabs":1,"granted":1,"connected":false}]}`)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	st := waitForStatus(t, b, "the per-browser inventory", func(st Status) bool {
+		return len(st.Browsers) == 2 && len(st.Tabs) == 2
+	})
+	if got := st.Browsers[0]; got.Browser != "chrome" || got.BrowserID != "lgecpjp" || !got.Connected {
+		t.Errorf("browsers[0] = %#v, want the connected chrome:lgecpjp", got)
+	}
+	if got := st.Browsers[1]; got.Browser != "firefox" || got.BrowserID != "c7056cb" || got.Connected || got.Tabs != 1 || got.Granted != 1 {
+		t.Errorf("browsers[1] = %#v, want the held firefox:c7056cb", got)
+	}
+	if st.Tabs[1].Available == nil || *st.Tabs[1].Available {
+		t.Errorf("tabs[1].Available = %v, want false for a held tab", st.Tabs[1].Available)
+	}
+
+	// Status hands out a copy, like Tabs: a caller mutating it must not
+	// rewrite the bridge's inventory.
+	st.Browsers[0].Browser = "tampered"
+	if again := b.Status(); again.Browsers[0].Browser != "chrome" {
+		t.Errorf("after mutation the bridge reports %q, want the stored chrome", again.Browsers[0].Browser)
+	}
+}
+
+// TestBridgeLegacyHelloLeavesBrowsersNil pins that a direct (pre-hub) pairing
+// or an older hub that announces no `browsers` list leaves Status.Browsers
+// nil, so browser_status renders its legacy shape instead of an empty block.
+func TestBridgeLegacyHelloLeavesBrowsersNil(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, nil)
+	c.hello(t, "1.2.0", []TabInfo{{ID: 5, URL: "https://legacy.test/", Title: "Legacy", Granted: true}})
+	st := waitForStatus(t, b, "the legacy hello", func(st Status) bool {
+		return len(st.Tabs) == 1
+	})
+	if st.Browsers != nil {
+		t.Errorf("browsers = %#v, want nil for a hello without a browsers list", st.Browsers)
 	}
 }
 
@@ -549,6 +607,142 @@ func TestBridgeRefusesAnOpTheHelloDoesNotList(t *testing.T) {
 	if res["text"] != "hello from the page" {
 		t.Errorf("res = %#v, want the canned snapshot", res)
 	}
+}
+
+// TestProtocolNumberRejectsNonWholeFloats pins the normalisation: 1.9 must
+// read as unknown (0), not truncate into a revision the extension never
+// claimed — while whole floats, ints in string form and absent values keep
+// their meanings.
+func TestProtocolNumberRejectsNonWholeFloats(t *testing.T) {
+	cases := []struct {
+		in   any
+		want int
+	}{
+		{1.0, 1},
+		{2.0, 2},
+		{1.9, 0},
+		{0.5, 0},
+		{"1", 1},
+		{"bogus", 0},
+		{nil, 0},
+	}
+	for _, c := range cases {
+		if got := protocolNumber(c.in); got != c.want {
+			t.Errorf("protocolNumber(%#v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+// TestBridgeStatusStatesAndSwapClear pins the state machine and the re-pair
+// hygiene: a fresh bridge is no-extension; a link that has not greeted is
+// awaiting-hello; a hello with a granted tab is ready and one without is
+// greeted-no-grants; and a replacement link starts clean — it never reports
+// the previous extension's version, tabs or greeted bit before its own
+// hello.
+func TestBridgeStatusStatesAndSwapClear(t *testing.T) {
+	b := New()
+	if st := b.Status(); st.State != StateNoExtension || st.Connected || st.Greeted {
+		t.Fatalf("fresh bridge status = %#v, want no-extension", st)
+	}
+
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	cA := dialExt(t, srv.URL, b, nil)
+	waitConnState(t, b, true)
+	if st := b.Status(); st.State != StateAwaitingHello || st.Greeted {
+		t.Fatalf("linked, no hello: status = %#v, want awaiting-hello", st)
+	}
+
+	granted := []TabInfo{{ID: 3, URL: "https://a.test/", Title: "A", Granted: true}}
+	cA.hello(t, "1.0", granted)
+	waitForStatus(t, b, "a greeted hello", func(st Status) bool { return st.Greeted })
+	if st := b.Status(); st.State != StateReady {
+		t.Fatalf("hello with a granted tab: state = %q, want %q", st.State, StateReady)
+	}
+
+	ungranted := []TabInfo{{ID: 4, URL: "https://b.test/", Title: "B"}}
+	cA.hello(t, "1.0", ungranted)
+	st := waitForStatus(t, b, "an all-unticked hello", func(st Status) bool {
+		return st.GrantedCount() == 0 && len(st.Tabs) == 1
+	})
+	if st.State != StateGreetedNoGrant {
+		t.Fatalf("hello with no grants: state = %q, want %q", st.State, StateGreetedNoGrant)
+	}
+
+	// A second link replaces the first: inventory clears the moment the new
+	// link swaps in, before the new extension has said anything.
+	cB := dialExt(t, srv.URL, b, nil)
+	_ = cB
+	st = waitForStatus(t, b, "the replacement link", func(st Status) bool {
+		return st.Connected && !st.Greeted
+	})
+	if st.Version != "" || len(st.Tabs) != 0 || len(st.Ops) != 0 || st.Protocol != 0 {
+		t.Fatalf("replacement link inherited the old inventory: %#v", st)
+	}
+	if st.State != StateAwaitingHello {
+		t.Fatalf("replacement link state = %q, want %q", st.State, StateAwaitingHello)
+	}
+}
+
+// TestDispatchSkipsAnOpIDAlreadyInFlight pins the collision guard: when the
+// next minted op id is already pending, Dispatch must mint another rather
+// than overwrite the live waiter's channel and strand it. randSuffix is
+// forced to a constant so the first candidate is predictable; a second
+// value then lets the retry land.
+func TestDispatchSkipsAnOpIDAlreadyInFlight(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	c := dialExt(t, srv.URL, b, map[string]map[string]any{OpSnapshot: {"text": "collision survived"}})
+	c.hello(t, "1.0", nil)
+	waitConnState(t, b, true)
+
+	orig := randSuffix
+	defer func() { randSuffix = orig }()
+	calls := 0
+	randSuffix = func() string {
+		calls++
+		if calls == 1 {
+			return "deadbeef"
+		}
+		return "cafef00d"
+	}
+
+	// Plant a live waiter under the id Dispatch will mint first.
+	b.mu.Lock()
+	firstID := fmt.Sprintf("op_%d_%s", b.opSeq+1, "deadbeef")
+	blocker := make(chan resultFrame, 1)
+	b.pending[firstID] = blocker
+	b.mu.Unlock()
+
+	res, err := b.Dispatch(context.Background(), OpSnapshot, nil, nil)
+	if err != nil {
+		t.Fatalf("dispatch past the collision: %v", err)
+	}
+	if res["text"] != "collision survived" {
+		t.Fatalf("data = %#v, want the canned reply", res)
+	}
+
+	select {
+	case f := <-c.ops:
+		if f.ID == firstID {
+			t.Fatalf("dispatch reused the in-flight id %q", firstID)
+		}
+	default:
+		t.Fatal("extension never saw the op frame")
+	}
+
+	// The planted waiter was not overwritten or resolved by the dispatch.
+	select {
+	case r := <-blocker:
+		t.Fatalf("planted waiter received %#v, want it untouched", r)
+	default:
+	}
+	b.mu.Lock()
+	delete(b.pending, firstID)
+	b.mu.Unlock()
 }
 
 // TestBridgeLegacyHelloWithoutProtocolOrOpsStillDispatches pins the backward

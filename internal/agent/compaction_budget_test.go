@@ -139,7 +139,8 @@ func runBudgetScript(t *testing.T) ([]int, int) {
 	t.Cleanup(func() { database.Close() })
 
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "budget-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "budget-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

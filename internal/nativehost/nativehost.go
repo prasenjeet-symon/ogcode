@@ -161,8 +161,9 @@ var fileDataMIME = map[string]string{
 // stub the whole function, keeping unit tests off the network entirely.
 type prober func(port int) (pair, bool)
 
-// pair is the substance of a server's pair response: the token and the ready
-// websocket URL, verbatim from the server.
+// pair is the substance of a server's pair response: the token and the
+// bridge websocket URL. The URL is rebuilt on loopback by the prober (see
+// httpProber); a host taken from the server payload is never trusted verbatim.
 type pair struct {
 	token string
 	url   string
@@ -219,30 +220,39 @@ func httpProber(client *http.Client, base func(port int) string) prober {
 			slog.Warn("native host: pair probe body unreadable", "port", port, "err", err)
 			return pair{}, false
 		}
-		token, url, ok := pairFromBody(body)
+		token, ok := pairFromBody(body)
 		if !ok {
 			slog.Warn("native host: pair probe response unusable", "port", port)
 			return pair{}, false
 		}
+		// Rebuild the bridge URL on loopback from the probed port and the
+		// token, never trusting the host in the payload: a tunnelled or
+		// custom-hosted server names a public host there (see
+		// browserPairResponse), and a legacy extension on this machine must
+		// still dial its own loopback bridge.
+		url := fmt.Sprintf("ws://127.0.0.1:%d%s?token=%s", port, browserBridgePath, token)
 		return pair{token: token, url: url}, true
 	}
 }
 
 // pairFromBody parses the body of GET /api/browser/pair: an object with a
-// non-empty token and a non-empty url naming the bridge path. A refusal shape
-// ("error" with no token) fails the same way any other unusable body does.
-func pairFromBody(body []byte) (token, url string, ok bool) {
+// non-empty token and a non-empty url naming the bridge path. It returns
+// only the token: httpProber rebuilds the bridge URL on loopback from the
+// probed port, so the payload's host is validated (the url must name the
+// bridge path) but never trusted verbatim. A refusal shape ("error" with
+// no token) fails the same way any other unusable body does.
+func pairFromBody(body []byte) (token string, ok bool) {
 	var payload struct {
 		Token string `json:"token"`
 		URL   string `json:"url"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return "", "", false
+		return "", false
 	}
 	if payload.Token == "" || payload.URL == "" || !strings.Contains(payload.URL, browserBridgePath) {
-		return "", "", false
+		return "", false
 	}
-	return payload.Token, payload.URL, true
+	return payload.Token, true
 }
 
 // registryFor lists every recorded server — canonicalized project dir → port —

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
@@ -658,6 +660,13 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 		if m.Type != "" && !strings.EqualFold(m.Type, "chat") {
 			continue
 		}
+		// A transcription id is not a chat model even when an endpoint lists
+		// it untyped beside the chat ones (OpenAI's /v1/models does): keep it
+		// out of the chat picker — the server surfaces it separately, marked
+		// Transcription, for the audio settings picker.
+		if IsTranscriptionModel(m.ID) {
+			continue
+		}
 		name := m.Name
 		if name == "" && p.id != OGXProviderID && p.id != OpenCodeProviderID && p.id != OpenCodeZenProviderID {
 			// Some endpoints (a local Ollama, say) report no human name,
@@ -723,7 +732,23 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 			Name:           name,
 			ProviderID:     p.id,
 			SupportsImages: images,
-			Collection:     p.collection,
+			// Audio support off a fetched listing is a catalogue fact or a
+			// gateway modality ("audio/..."), never a name hint: promoting by
+			// substring would offer audio parts a model then refuses.
+			SupportsAudio: func() bool {
+				if cm, ok := LookupCatalogModel(m.ID); ok && cm.SupportsAudio {
+					return true
+				}
+				if mods := m.OpenCodeModalities; mods != nil {
+					for _, in := range mods.Input {
+						if strings.HasPrefix(strings.ToLower(strings.TrimSpace(in)), "audio/") {
+							return true
+						}
+					}
+				}
+				return false
+			}(),
+			Collection: p.collection,
 			// Only an endpoint-reported length is stored; 0 stays 0 so callers
 			// keep treating the window as unknown rather than guessing.
 			ContextWindow: window,
@@ -811,7 +836,7 @@ var openRouterStaticCatalog = []ModelInfo{
 	{ID: "anthropic/claude-opus-5.5", Name: "Anthropic: Claude Opus 5.5", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
 	{ID: "anthropic/claude-haiku-4.5", Name: "Anthropic: Claude Haiku 4.5", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
 	{ID: "openai/gpt-6-sol", Name: "OpenAI: GPT-6 Sol", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
-	{ID: "google/gemini-3.8-flash", Name: "Google: Gemini 3.8 Flash", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
+	{ID: "google/gemini-3.8-flash", Name: "Google: Gemini 3.8 Flash", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true, SupportsAudio: true},
 	{ID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek: DeepSeek V4.1 Flash", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
 	{ID: "z-ai/glm-5.3", Name: "Z.ai: GLM 5.3", ProviderID: "openrouter", ActiveByDefault: true},
 	{ID: "moonshotai/kimi-k3", Name: "MoonshotAI: Kimi K3", ProviderID: "openrouter", ActiveByDefault: true, SupportsImages: true},
@@ -931,6 +956,7 @@ func xaiCatalog() []ModelInfo {
 			CacheReadPricePerM:     m.CacheReadPricePerM,
 			CacheWritePricePerM:    m.CacheWritePricePerM,
 			SupportsImages:         m.SupportsImages,
+			SupportsAudio:          m.SupportsAudio,
 			ContextWindow:          m.ContextWindow,
 			MaxOutputTokens:        m.MaxOutputTokens,
 			LongContextThreshold:   m.LongContextThreshold,
@@ -962,6 +988,7 @@ func openAICatalog() []ModelInfo {
 			InputPricePerM:  m.InputPricePerM,
 			OutputPricePerM: m.OutputPricePerM,
 			SupportsImages:  m.SupportsImages,
+			SupportsAudio:   m.SupportsAudio,
 			ContextWindow:   m.ContextWindow,
 			MaxOutputTokens: m.MaxOutputTokens,
 		})
@@ -1439,9 +1466,15 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 				// OpenAI requires content to be null (not omitted) when only tool calls
 				msg.Content = nil
 			}
-		} else if len(m.Images) > 0 {
-			// Plain message with image attachments (e.g. a capability probe or a
-			// user-supplied image): content is an array of text + image_url parts.
+		} else if len(m.Images) > 0 || len(m.Audio) > 0 {
+			// Plain message with image and/or audio attachments (a capability
+			// probe, a user-supplied image, a native analyze_audio clip):
+			// content is an array of text + image_url + input_audio parts.
+			// Audio parts are recorded in wireImages like image parts: an
+			// over-limit body can shed them under the same newest-first rule,
+			// never silently — dropImageAt replaces the part in place either
+			// way, and the omission note names the gateway limit not the
+			// media kind, so it reads true for a shed clip too.
 			var text string
 			json.Unmarshal(m.Content, &text)
 			parts := []any{}
@@ -1452,6 +1485,10 @@ func (p *OpenAIProvider) StreamChat(ctx context.Context, req StreamRequest) (<-c
 			for _, img := range m.Images {
 				wireImages = append(wireImages, wireImage{message: at, part: len(parts), bytes: len(img.Data)})
 				parts = append(parts, imageURLPart(img))
+			}
+			for _, clip := range m.Audio {
+				wireImages = append(wireImages, wireImage{message: at, part: len(parts), bytes: len(clip.Data)})
+				parts = append(parts, audioURLPart(clip))
 			}
 			msg.Content = parts
 		} else {
@@ -1806,6 +1843,54 @@ func omittedImageNote() string {
 	return fmt.Sprintf("(older image omitted: the request exceeded the gateway's %d MiB limit)", OGXBodyLimitMiB())
 }
 
+// audioURLPart renders one audio clip as an OpenAI input_audio content
+// part — the shape the audio-input chat models document:
+// {type:"input_audio", input_audio:{data:<base64>, format:<ext>}}. The
+// format is the container extension the endpoint keys on ("wav", "mp3",
+// "opus", ...); it is derived from the MIME type when the caller left it
+// blank.
+func audioURLPart(clip MessageAudio) map[string]any {
+	format := strings.ToLower(strings.TrimSpace(clip.Format))
+	if format == "" {
+		format = audioFormatFromMediaType(clip.MediaType)
+	}
+	return map[string]any{
+		"type": "input_audio",
+		"input_audio": map[string]any{
+			"data":   clip.Data,
+			"format": format,
+		},
+	}
+}
+
+// audioFormatFromMediaType maps a MIME type to the container extension an
+// input_audio part names. Unknown types keep their subtype, which is the
+// best guess the endpoint gets either way.
+func audioFormatFromMediaType(mediaType string) string {
+	mt := strings.ToLower(strings.TrimSpace(mediaType))
+	mt, _, _ = strings.Cut(mt, ";")
+	switch strings.TrimSpace(mt) {
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return "wav"
+	case "audio/mpeg", "audio/mp3":
+		return "mp3"
+	case "audio/ogg", "application/ogg":
+		return "ogg"
+	case "audio/opus":
+		return "opus"
+	case "audio/mp4", "audio/x-m4a", "audio/m4a":
+		return "m4a"
+	case "audio/flac", "audio/x-flac":
+		return "flac"
+	case "audio/aac", "audio/x-aac":
+		return "aac"
+	}
+	if _, sub, ok := strings.Cut(mt, "/"); ok && sub != "" {
+		return sub
+	}
+	return "wav"
+}
+
 // imageURLPart renders one image as an OpenAI content part.
 func imageURLPart(img MessageImage) map[string]any {
 	return map[string]any{
@@ -1923,6 +2008,201 @@ func (p *OpenAIProvider) setSessionHeader(req *http.Request, sessionID string) {
 // HTTP-library name — the vendor monitors abuse by it.
 func openCodeUserAgent() string {
 	return "ogcode/" + version.Version
+}
+
+// TranscribeAudio posts one clip to {baseURL}/audio/transcriptions as
+// multipart/form-data with response_format=verbose_json, and parses the
+// text, detected language and segments back. It is the STT engine behind
+// analyze_audio: one call per (already chunked) clip, auth and identity
+// assertion exactly as a chat call's — setChatHeaders also stamps
+// Content-Type: application/json, so the multipart writer's own content
+// type is set after it, never before. The clip's bytes and text are never
+// logged; a failure names the endpoint status and a bounded body excerpt,
+// like the models fetch.
+func (p *OpenAIProvider) TranscribeAudio(ctx context.Context, req AudioTranscriptionRequest) (AudioTranscription, error) {
+	if len(req.File) == 0 {
+		return AudioTranscription{}, fmt.Errorf("transcribe: no audio bytes")
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = DefaultTranscriptionModel
+	}
+	filename := strings.TrimSpace(req.Filename)
+	if filename == "" {
+		filename = "audio.wav"
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
+	}
+	if _, err := part.Write(req.File); err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
+	}
+	fields := map[string]string{
+		"model":           model,
+		"response_format": "verbose_json",
+	}
+	if lang := strings.TrimSpace(req.Language); lang != "" {
+		fields["language"] = lang
+	}
+	for _, k := range []string{"model", "response_format", "language"} {
+		if v, ok := fields[k]; ok {
+			if err := mw.WriteField(k, v); err != nil {
+				return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
+			}
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
+	}
+
+	url := strings.TrimRight(p.baseURL, "/") + "/audio/transcriptions"
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body.Bytes()))
+	if err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe: create request: %w", err)
+	}
+	p.setChatHeaders(httpReq)
+	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
+	httpReq.Header.Set("Accept", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): %w", p.id, model, err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap+(1<<20)))
+	if err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): read response: %w", p.id, model, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		excerpt := strings.TrimSpace(string(respBody))
+		if len(excerpt) > streamErrorBodyCap {
+			excerpt = excerpt[:streamErrorBodyCap]
+		}
+		return AudioTranscription{}, &TranscriptionHTTPError{StatusCode: resp.StatusCode, ProviderID: p.id, Model: model, Body: excerpt}
+	}
+	var wire struct {
+		Text     string  `json:"text"`
+		Language string  `json:"language"`
+		Duration float64 `json:"duration"`
+		Segments []struct {
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+			Text  string  `json:"text"`
+		} `json:"segments"`
+	}
+	if err := json.Unmarshal(respBody, &wire); err != nil {
+		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): decode response: %w", p.id, model, err)
+	}
+	out := AudioTranscription{Text: strings.TrimSpace(wire.Text), Language: strings.TrimSpace(wire.Language), Duration: wire.Duration}
+	for _, s := range wire.Segments {
+		if text := strings.TrimSpace(s.Text); text != "" {
+			out.Segments = append(out.Segments, AudioTranscriptionSegment{Start: s.Start, End: s.End, Text: text})
+		}
+	}
+	return out, nil
+}
+
+// ProbeTranscription asks {baseURL}/audio/transcriptions whether it serves
+// model (the arg, or DefaultTranscriptionModel) by uploading a tiny silent
+// WAV — the cheapest definitive answer an endpoint can give: 200 means the
+// model transcribed (silence transcribes to empty text, which is fine), a
+// 404/405 or a 400 naming the model as not found means it will never serve
+// that id here, and anything else (401, 429, 5xx, network) is inconclusive
+// and must not be cached as a verdict. The clip is generated silence, never
+// logged; an inconclusive failure names the status and a bounded body
+// excerpt like TranscribeAudio's.
+func (p *OpenAIProvider) ProbeTranscription(ctx context.Context, model string) (bool, bool, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = DefaultTranscriptionModel
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", TranscriptionProbeFilename)
+	if err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): build upload: %w", p.id, model, err)
+	}
+	if _, err := part.Write(silentProbeWAV()); err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): build upload: %w", p.id, model, err)
+	}
+	if err := mw.WriteField("model", model); err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): build upload: %w", p.id, model, err)
+	}
+	if err := mw.WriteField("response_format", "verbose_json"); err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): build upload: %w", p.id, model, err)
+	}
+	if err := mw.Close(); err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): build upload: %w", p.id, model, err)
+	}
+
+	url := strings.TrimRight(p.baseURL, "/") + "/audio/transcriptions"
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body.Bytes()))
+	if err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): create request: %w", p.id, model, err)
+	}
+	p.setChatHeaders(httpReq)
+	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
+	httpReq.Header.Set("Accept", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return false, false, fmt.Errorf("probe transcription via %s (model %s): %w", p.id, model, err)
+	}
+	defer resp.Body.Close()
+	// Bounded read, only ever classified on — an endpoint's error body is
+	// diagnostic text, never transcript content (the probe clip is silent).
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap+(1<<20)))
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return true, true, nil
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed:
+		return false, true, nil
+	case resp.StatusCode == http.StatusBadRequest && transcriptionBodyNamesMissingModel(string(respBody)):
+		return false, true, nil
+	}
+	excerpt := strings.TrimSpace(string(respBody))
+	if len(excerpt) > streamErrorBodyCap {
+		excerpt = excerpt[:streamErrorBodyCap]
+	}
+	return false, false, fmt.Errorf("probe transcription via %s (model %s): endpoint returned %s: %s", p.id, model, resp.Status, excerpt)
+}
+
+// silentProbeWAV builds the ~0.25 s silent 16 kHz mono WAV the
+// transcription probe uploads: silence needs no synthesis, transcribes to
+// empty text on every endpoint that serves the model, and is far too small
+// to trip a size or rate refusal that a real clip would earn.
+func silentProbeWAV() []byte {
+	const (
+		sampleRate = 16000
+		frames     = sampleRate / 4 // 0.25 s
+		bytesPer   = 2              // 16-bit PCM, mono
+		dataBytes  = frames * bytesPer
+	)
+	var b bytes.Buffer
+	// bytes.Buffer writes never fail; their errors are ignored rather than
+	// threaded through a helper whose caller has nothing useful to do with
+	// one.
+	b.WriteString("RIFF")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(36+dataBytes))
+	b.WriteString("WAVE")
+	b.WriteString("fmt ")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(16))                  // fmt chunk size
+	_ = binary.Write(&b, binary.LittleEndian, uint16(1))                   // PCM
+	_ = binary.Write(&b, binary.LittleEndian, uint16(1))                   // mono
+	_ = binary.Write(&b, binary.LittleEndian, uint32(sampleRate))          // sample rate
+	_ = binary.Write(&b, binary.LittleEndian, uint32(sampleRate*bytesPer)) // byte rate
+	_ = binary.Write(&b, binary.LittleEndian, uint16(bytesPer))            // block align
+	_ = binary.Write(&b, binary.LittleEndian, uint16(16))                  // bits per sample
+	b.WriteString("data")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(dataBytes))
+	b.Write(make([]byte, dataBytes)) // silence: every sample zero
+	return b.Bytes()
 }
 
 func (p *OpenAIProvider) setChatHeaders(req *http.Request) {

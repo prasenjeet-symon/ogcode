@@ -31,7 +31,7 @@ func (windowedProvider) StreamChat(context.Context, provider.StreamRequest) (<-c
 func TestModelsReportTheLoopsContextWindowAndCompactionPoint(t *testing.T) {
 	srv := newTestServer(t)
 	srv.registry.Register(windowedProvider{})
-	if err := session.SetModelCapability(srv.db, &session.ModelCapability{ModelID: "learned-model", ContextWindow: 32_768, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(srv.db, &session.ModelCapability{ImagesProbed: true, ModelID: "learned-model", ContextWindow: 32_768, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("learn window: %v", err)
 	}
 

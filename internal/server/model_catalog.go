@@ -92,6 +92,9 @@ func (s *Server) seedModelCatalog() {
 // When another refresh is already in flight this waits for it rather than
 // starting a second — so the manual path still returns a list that reflects a
 // refresh (the one it waited on) instead of a half-updated one.
+//
+// A refresh that fetched nothing (every endpoint down, or no live catalogue
+// to fetch) leaves the seeded catalogue from the last successful run in place.
 func (s *Server) refreshModelCatalogsNow(ctx context.Context) {
 	if s.registry == nil || s.globalDB == nil {
 		return
@@ -110,13 +113,12 @@ func (s *Server) refreshModelCatalogsNow(ctx context.Context) {
 	defer cancel()
 
 	refreshed := s.registry.RefreshCatalogs(ctx)
-	if len(refreshed) == 0 {
-		return
+	if len(refreshed) > 0 {
+		if err := modelcatalog.Persist(s.globalDB, refreshed); err != nil {
+			slog.Warn("failed to persist model catalog", "err", err)
+		}
+		s.bus.Publish("models.updated", map[string]int{"providers": len(refreshed)})
 	}
-	if err := modelcatalog.Persist(s.globalDB, refreshed); err != nil {
-		slog.Warn("failed to persist model catalog", "err", err)
-	}
-	s.bus.Publish("models.updated", map[string]int{"providers": len(refreshed)})
 }
 
 // refreshModelCatalogsInBackground runs refreshModelCatalogsNow in a detached

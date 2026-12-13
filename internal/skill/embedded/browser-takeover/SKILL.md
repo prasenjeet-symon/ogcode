@@ -30,7 +30,10 @@ Otherwise guide the user through pairing — never do it for them:
    tabs. When a user cannot find a tab, have them search there before
    re-pairing anything.
 5. `browser_status` should now list the extension version and the granted
-   tabs. Chrome shows a "started being debugged" banner when the agent starts
+   tabs, each labelled with its owner (`chrome:…` / `firefox:…`) — when both
+   browsers are paired the label is the only way to tell their ids apart. A
+   tab marked `reconnecting` belongs to a browser whose worker is restarting:
+   retry in a moment; do not re-pair. Chrome shows a "started being debugged" banner when the agent starts
    driving a tab — and it stays up the whole time, not just while an op
    runs. That is the `chrome.debugger` API working, not something gone
    wrong: that persistent session is what feeds `browser_network` and
@@ -40,7 +43,7 @@ Otherwise guide the user through pairing — never do it for them:
 
 | tool | what it does |
 |---|---|
-| `browser_status` | connection, extension version/protocol and granted tabs — call it first |
+| `browser_status` | connection, extension version/protocol, and every tab's browser, id and grant — call it first |
 | `browser_navigate` | open a URL in a granted tab, or in a new tab it grants itself (newTab) |
 | `browser_tab` | close, reload, or go back/forward in the tab's history |
 | `browser_snapshot` | compact numbered refs for every interactive element; act on these refs |

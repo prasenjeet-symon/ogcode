@@ -8,6 +8,7 @@ import { SavedScroll } from '../lib/scroll-memory';
 import JumpToLatest from './jump-to-latest';
 import { JumpToQuestion } from './ask-user-card';
 import LoadingOlder from './loading-older';
+import { whenScrollIdle } from '../lib/scroll-idle';
 import Logo from './logo';
 import { ActivityHeatmap } from './activity-heatmap';
 
@@ -23,10 +24,33 @@ function isEmptyInProgress(msg: any): boolean {
   return (msg.parts || []).length === 0;
 }
 
-// How far outside the viewport rows are kept mounted. Generous enough that a
-// fast flick never reaches an unrendered band before the window catches up,
-// small enough that the mounted set stays in the tens.
-const OVERSCAN_PX = 1200;
+// How far outside the viewport rows are mounted: every row within REACH_PX of
+// the viewport is, always. The transcript scrolls on the compositor, which
+// does not wait for this list — a row that is not mounted by the time the
+// view gets there is a band of bare background. So the distance is a head
+// start, measured in time: at a 7,000 px/s fling, mounting one tall row on a
+// busy machine (100–140 ms measured at a quarter of this machine's speed)
+// costs about 1,000 px of travel, and 2,800 px leaves room for two of those
+// back to back. It also means a flick shorter than that mounts nothing while
+// it moves: the rows were mounted while the reader was reading.
+const REACH_PX = 2800;
+
+// A mounted row stays until it is this far out. The gap to REACH_PX is the
+// hysteresis: the small shifts that follow a measurement cross one line or
+// the other, never both, so they cannot mount a row and unmount it again.
+const RELEASE_PX = REACH_PX + 700;
+
+// A session opens with only this much mounted either side, so its first paint
+// waits on about a screenful of rows, and the reach then grows a step per
+// idle period (growReach). SCROLL_REACH_PX is the floor once the reader
+// starts moving before that has finished.
+const OPEN_REACH_PX = 500;
+const SCROLL_REACH_PX = 1400;
+const REACH_STEP_PX = 600;
+
+// The reach is constant, never banked from scroll speed: measured on a
+// 1,484-message session, widening it while the view moved and narrowing it
+// after mounted ~65% more rows, and every long task was one of those bursts.
 
 // Start fetching the page above once the reader is this close to the top, so
 // it has landed before they get there. A page is tens of thousands of pixels
@@ -208,6 +232,40 @@ export default function MessageList() {
   // the reader's own scroll.
   let lastTop = 0;
 
+  // Until when a turn that just ended still counts as live for following
+  // the bottom (see the live option below).
+  let liveGraceUntil = 0;
+  createEffect(on(
+    () => session.loading() || session.hasRunningTools(),
+    (running, was) => {
+      if (was && !running) liveGraceUntil = performance.now() + 1500;
+    },
+  ));
+
+  // A session's first page that is slow to land (a remote server, a cold
+  // one) gets the loading pill; one that lands within a few frames gets
+  // nothing, so a quick switch never shows a pill for a blink.
+  const [slowOpening, setSlowOpening] = createSignal(false);
+  createEffect(() => {
+    if (!session.opening()) {
+      setSlowOpening(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowOpening(true), 400);
+    onCleanup(() => clearTimeout(timer));
+  });
+
+  // The row on screen while the view follows the bottom. An instant pin hides
+  // every change above the viewport — the bottom is fixed, so they move
+  // nothing visible. A glide (chat-scroll) leaves the view short of the bottom
+  // for a few frames, and a change above it then would shove the visible text
+  // down: a burst re-measures the streaming row, the averages move, and the
+  // pad standing in for the unmounted rows above grows by hundreds of pixels.
+  // So while a glide runs this row is held like the reader's (holdReader),
+  // and only growth at the bottom is left for the glide to close. Re-read
+  // after every glide write and scroll; non-reactive, it positions nothing.
+  let followAnchor: Anchor | null = null;
+
   // Follows new content only while the view is at the bottom, and holds the
   // reading position anywhere else. See lib/chat-scroll.ts.
   const scroll = createChatScroll({
@@ -221,6 +279,7 @@ export default function MessageList() {
     // one, and let the next scroll event read the row that is on screen.
     onWrite: (top) => {
       lastTop = top;
+      followAnchor = scroll.stickToBottom() ? readAnchor() : null;
       batch(() => {
         setReader(null);
         setScrollTop(top);
@@ -230,10 +289,36 @@ export default function MessageList() {
     // the same frame as every change; a second writer after it would move the
     // view twice per change.
     anchoredByList: true,
+    // The saved anchor is this list's own reading-row anchor (§1), never
+    // chat-scroll's offsetTop search over content children (pads and the
+    // working indicator included, no row keys): reader() first — cheapest,
+    // already DOM-derived — else a fresh DOM read. An anchor whose row is
+    // not in the transcript is no anchor: returning null lets chat-scroll
+    // skip saving rather than overwrite a good record with a pixel guess.
+    getAnchor: () => {
+      const { byKey } = rows();
+      // Fresh DOM read FIRST. chat-scroll's scroll listener runs before
+      // onScrollEvt updates reader(), so reader() here is the previous
+      // event's anchor — saving it lands restore one wheel-burst stale
+      // (~240px in testing). readAnchor() reads rects off the DOM as of
+      // THIS event. reader() is only the fallback for the frame where no
+      // mounted row can be read yet.
+      const a = readAnchor();
+      if (a && byKey.has(a.key)) return { anchorId: a.key, anchorOffset: a.offset };
+      const held = reader();
+      return held && byKey.has(held.key) ? { anchorId: held.key, anchorOffset: held.offset } : null;
+    },
     // Put the view back on the anchor row the reader left it on. The anchor
     // can sit in history this mount does not hold yet, so older pages are
     // fetched until it is present, then the window is placed on it.
     onRestore: (saved) => restoreToAnchor(saved),
+    // A running turn is when content arrives in bursts; following the bottom
+    // glides then (see lib/chat-scroll.ts) instead of jumping a burst a frame.
+    // The grace after it ends covers the turn's last landing: in compact mode
+    // the whole answer appears only once its message finishes, which is the
+    // moment the turn stops being live.
+    live: () =>
+      session.loading() || session.hasRunningTools() || performance.now() < liveGraceUntil,
   });
 
   // Measured heights, keyed by message id. Non-reactive on purpose; the
@@ -246,6 +331,7 @@ export default function MessageList() {
   // copies: heights above is swapped in place, so nothing aliases it.
   const heightsBySession = new Map<string, {
     heights: Map<string, number>;
+    kinds: Map<string, boolean>;
     userSum: number;
     userN: number;
     otherSum: number;
@@ -295,6 +381,20 @@ export default function MessageList() {
     return true;
   };
 
+  // Drop every measured height whose row is gone (a deleted message), taking
+  // its height back out of its bucket so the averages stay honest (§9). A
+  // height with no recorded kind (a legacy cache entry) is dropped without a
+  // bucket adjustment — its bucket is unknowable — rather than guessed.
+  const pruneHeightsTo = (keep: Set<string>) => {
+    for (const [key, h] of heights) {
+      if (keep.has(key)) continue;
+      const kind = heightKind.get(key);
+      if (kind === true) { userSum -= h; userN -= 1; }
+      else if (kind === false) { otherSum -= h; otherN -= 1; }
+      heights.delete(key);
+      heightKind.delete(key);
+    }
+  };
   // rem is viewport-scaled (see :root in the stylesheet), so the gaps are
   // resolved against it, and re-resolved when the viewport resizes.
   const rootRem = () => {
@@ -302,6 +402,48 @@ export default function MessageList() {
     return Number.isFinite(v) && v > 0 ? v : 16;
   };
   const [rem, setRem] = createSignal(rootRem());
+
+  // Content chrome in layout coordinates (§4): the content div's own padding
+  // (pt-6/pb-4) sits outside the row model below, so DOM scrollTop and layout
+  // coordinates disagreed by that padding — anchors, pads and the mounted
+  // window all read ~24px off. chromeTop/chromeBottom put the padding inside
+  // the model (tops offset by chromeTop, total carries both), so scrollTop
+  // and layout coordinates are the same space. Measured from the computed
+  // style, re-read on resize/rem change in scrollPortObserver and at mount
+  // in the content ref.
+  const [chromeTop, setChromeTop] = createSignal(0);
+  const [chromeBottom, setChromeBottom] = createSignal(0);
+  // Height of the trailing in-flow content after the bottom pad (the working
+  // indicator, margin included), measured when it renders and 0 when hidden,
+  // so layout().total matches the DOM height either way.
+  const [trailingH, setTrailingH] = createSignal(0);
+  let workingEl: HTMLElement | undefined;
+  const measureChrome = () => {
+    if (!contentEl) return;
+    const cs = getComputedStyle(contentEl);
+    const pt = parseFloat(cs.paddingTop);
+    const pb = parseFloat(cs.paddingBottom);
+    batch(() => {
+      if (Number.isFinite(pt)) setChromeTop(pt);
+      if (Number.isFinite(pb)) setChromeBottom(pb);
+    });
+  };
+  const measureTrailing = (el: HTMLElement) => {
+    workingEl = el;
+    const mt = parseFloat(getComputedStyle(el).marginTop);
+    setTrailingH(el.offsetHeight + (Number.isFinite(mt) ? mt : 0));
+  };
+  // The indicator unmounts without its ref firing again, so zero the
+  // trailing height when its condition goes false.
+  createEffect(on(
+    () => !compact() && (session.loading() || session.hasRunningTools()),
+    (shown) => {
+      if (!shown) {
+        workingEl = undefined;
+        setTrailingH(0);
+      } else if (workingEl) measureTrailing(workingEl);
+    },
+  ));
 
   // Cumulative layout: where each row's margin-box begins, the gap that
   // precedes it, and the total content height.
@@ -315,7 +457,7 @@ export default function MessageList() {
 
     const gaps = new Array<number>(list.length);
     const tops = new Array<number>(list.length);
-    let acc = 0;
+    let acc = chromeTop();
     for (let i = 0; i < list.length; i++) {
       let gap = 0;
       if (i > 0) {
@@ -328,7 +470,7 @@ export default function MessageList() {
       const h = heights.get(list[i].key);
       acc += gap + (h === undefined ? estimate(rowEstimateUser(list[i])) : h);
     }
-    return { gaps, tops, total: acc };
+    return { gaps, tops, total: acc + chromeBottom() + trailingH() };
   });
 
   // The mounted window, remembered as its first and last message ids so that a
@@ -352,10 +494,38 @@ export default function MessageList() {
     return scrollTop();
   };
 
-  // The mounted window: rows within overscan of the viewport. It is kept as is
-  // while it still covers the viewport with half the overscan to spare, so the
-  // small shifts that follow a measurement mount and unmount nothing; it is
-  // recomputed with the full overscan otherwise.
+  // How far the mounted window reaches past the viewport right now: REACH_PX
+  // once a session has settled, less while it is still opening (growReach).
+  const [reach, setReach] = createSignal(OPEN_REACH_PX);
+
+  // Grow the reach to REACH_PX a step per idle period, never during a scroll:
+  // each step mounts the next rows out, and that is exactly the work a scroll
+  // should not have to wait for.
+  let cancelGrow = () => {};
+  const growReach = () => {
+    cancelGrow();
+    if (reach() >= REACH_PX) return;
+    cancelGrow = whenScrollIdle(() => {
+      // Nothing to mount yet — the session's first page is still on its way.
+      // Growing now would hand that page the full reach to mount in its
+      // first paint; the effect below starts this again when rows land.
+      if (rows().list.length === 0) return;
+      setReach((r) => Math.min(REACH_PX, r + REACH_STEP_PX));
+      growReach();
+    }, 120);
+  };
+  onCleanup(() => cancelGrow());
+  createEffect(on(
+    () => rows().list.length > 0,
+    (has) => {
+      if (has) growReach();
+    },
+    { defer: true },
+  ));
+
+  // The mounted window: every row within reach of the viewport, plus the rows
+  // already mounted that are still within RELEASE_PX. Rows enter one at a
+  // time as the reach line crosses them, and leave the same way.
   const windowRange = createMemo(
     () => {
       const { list, index } = rows();
@@ -370,48 +540,58 @@ export default function MessageList() {
       // below) mounts the last screenful rather than a single row.
       const top = Math.min(viewTop(), Math.max(0, total - vh));
       const bottom = top + vh;
-      const bottomOf = (i: number) => (i + 1 < n ? tops[i + 1] : total);
+
+      // Binary searches keep this cheap — it runs on every scroll frame.
+      // The last row starting at or above `y`: the row `y` falls in.
+      const rowAt = (y: number) => {
+        let lo = 0;
+        let hi = n - 1;
+        let at = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (tops[mid] <= y) {
+            at = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return at;
+      };
+      // The first row starting below `y`, from `from` on.
+      const firstBelow = (y: number, from: number) => {
+        let lo = from;
+        let hi = n - 1;
+        let at = n;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (tops[mid] > y) {
+            at = mid;
+            hi = mid - 1;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        return at;
+      };
+
+      const r = reach();
+      let start = rowAt(top - r);
+      let end = Math.max(firstBelow(bottom + r, start), start + 1);
 
       if (held) {
         const s = index.get(held.first);
         const e = index.get(held.last);
-        if (s !== undefined && e !== undefined && s <= e) {
-          const margin = OVERSCAN_PX / 2;
-          const coversTop = s === 0 || tops[s] <= top - margin;
-          const coversBottom = e === n - 1 || bottomOf(e) >= bottom + margin;
-          if (coversTop && coversBottom) return { start: s, end: e + 1 };
+        // Only a window that touches the new one is carried over. After a
+        // jump (restore, jump to latest) the two are far apart, and joining
+        // them would mount everything in between.
+        if (s !== undefined && e !== undefined && s <= e && s <= end && e + 1 >= start) {
+          const keepStart = rowAt(top - RELEASE_PX);
+          const keepEnd = firstBelow(bottom + RELEASE_PX, keepStart);
+          start = Math.max(keepStart, Math.min(s, start));
+          end = Math.min(keepEnd, Math.max(e + 1, end));
         }
       }
-
-      // Binary search keeps this cheap — it runs on every scroll frame.
-      const above = top - OVERSCAN_PX;
-      let lo = 0;
-      let hi = n - 1;
-      let start = 0;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (tops[mid] <= above) {
-          start = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-
-      const below = bottom + OVERSCAN_PX;
-      lo = start;
-      hi = n - 1;
-      let end = n;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (tops[mid] > below) {
-          end = mid;
-          hi = mid - 1;
-        } else {
-          lo = mid + 1;
-        }
-      }
-      end = Math.max(end, start + 1);
       held = { first: list[start].key, last: list[end - 1].key };
       return { start, end };
     },
@@ -431,14 +611,21 @@ export default function MessageList() {
     { equals: sameKeys },
   );
 
+  // Pads are DOM heights inside the content padding, so in layout
+  // coordinates they stop at the chrome (§4): the top pad is everything
+  // above the first mounted row minus paddingTop, the bottom pad is
+  // everything below the last mounted row minus paddingBottom and the
+  // trailing working indicator.
   const topPad = () => {
     const { start } = windowRange();
-    return start > 0 ? layout().tops[start] : 0;
+    return start > 0 ? layout().tops[start] - chromeTop() : 0;
   };
   const bottomPad = () => {
     const { end } = windowRange();
     const lay = layout();
-    return end < rows().list.length ? lay.total - lay.tops[end] : 0;
+    return end < rows().list.length
+      ? Math.max(0, lay.total - lay.tops[end] - chromeBottom() - trailingH())
+      : 0;
   };
 
   let scrollEl: HTMLElement | undefined;
@@ -476,8 +663,26 @@ export default function MessageList() {
   // ResizeObserver callback.
   const holdReader = () => {
     if (!scrollEl) return;
+    if (scroll.stickToBottom()) {
+      // Following the bottom: hold the on-screen row only while a glide
+      // runs (see followAnchor); otherwise keep it fresh for the next one.
+      if (!scroll.gliding()) {
+        followAnchor = readAnchor();
+      } else if (followAnchor) {
+        const el = rowEls.get(followAnchor.key);
+        if (el) {
+          const delta = el.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top - followAnchor.offset;
+          if (Math.abs(delta) >= 0.5) {
+            scrollEl.scrollTop += delta;
+            scroll.markOwn();
+          }
+        }
+      }
+      lastTop = scrollEl.scrollTop;
+      return;
+    }
     const a = reader();
-    const el = a && !scroll.stickToBottom() ? rowEls.get(a.key) : undefined;
+    const el = a ? rowEls.get(a.key) : undefined;
     if (a && el) {
       const delta = el.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top - a.offset;
       if (Math.abs(delta) >= 0.5) scrollEl.scrollTop += delta;
@@ -526,12 +731,33 @@ export default function MessageList() {
       const row = byKey.get(key);
       if (!row) continue;
       const h = entry.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
+      // A row that is not rendered (a hidden ancestor) reports 0; recording
+      // it would collapse the row in the model.
+      if (!(h > 0)) continue;
       if (record(key, rowEstimateUser(row), h)) changed = true;
     }
     holdReader();
     if (changed) scheduleCommit();
   });
 
+  // One in-flight older-page load, shared by every awaiter (§5).
+  // session.loadOlder no-ops (resolves false) while a load is running, so
+  // restore's ensure() awaiting it directly resolved immediately and
+  // silently dropped the placement. Holding the promise here lets ensure()
+  // and maybeLoadOlder() both wait for the load that is actually running;
+  // it clears on settle so the next call starts the next page.
+  let loadingOlderHere = false;
+  let loadOlderPromise: Promise<boolean> | null = null;
+  const loadOlderOnce = (around?: (merge: () => void) => void): Promise<boolean> => {
+    if (loadOlderPromise) return loadOlderPromise;
+    const p = session.loadOlder(around);
+    loadOlderPromise = p;
+    const clear = () => {
+      if (loadOlderPromise === p) loadOlderPromise = null;
+    };
+    void p.then(clear, clear);
+    return p;
+  };
   // Put the view back on the anchor row the reader left it on. Returns false
   // when this list cannot (no anchor, or history holds nothing older), so
   // chat-scroll falls back to its own restore logic. Otherwise that row is
@@ -561,10 +787,16 @@ export default function MessageList() {
       holdReader();
       setScrollTop(scrollEl.scrollTop);
     };
-    const ensure = (): Promise<void> => {
+    const ensure = (left = 40): Promise<void> => {
       if (rows().byKey.has(anchorId)) return Promise.resolve();
-      if (!session.hasOlder() || session.loadingOlder()) return Promise.resolve();
-      return session.loadOlder().then(ensure);
+      if (session.activeSession()?.id !== sessionId) return Promise.resolve();
+      if (left <= 0 || !session.hasOlder()) return Promise.resolve();
+      // A load is already in flight (maybeLoadOlder's, or a previous ensure
+      // pass): wait it out and re-check rather than resolve over a row that
+      // is about to arrive. Otherwise start the next page and recurse —
+      // bounded, so a missing anchor cannot page the whole history forever.
+      if (loadOlderPromise) return loadOlderPromise.then(() => ensure(left - 1));
+      return loadOlderOnce().then(() => ensure(left - 1));
     };
     void ensure().then(place);
     return true;
@@ -573,8 +805,16 @@ export default function MessageList() {
   // Rows mounted because the reader scrolled to them are history; only a
   // message that arrives while the session is open plays the entrance
   // animation. Undefined until the transcript first renders, so the opening
-  // rows rise in as they always have.
-  let freshAfter: string | undefined;
+  // rows rise in as they always have. A signal, not a plain let: the gate
+  // closes a frame after the opening rows mount (restore's own rAF), and a
+  // plain let is read once at mount, so rows rendered with the gate open
+  // kept data-fresh forever — switching back to a session replayed the
+  // msgRise entrance (fade from opacity 0 + 6px rise) on its opening window
+  // instead of just appearing: the session-switch jitter. As a signal the
+  // gate re-evaluates in the rows already mounted, so they lose data-fresh
+  // (and the CSS suppression kills .animate-msg-in) in the same frame the
+  // gate closes, before the next paint.
+  const [freshAfter, setFreshAfter] = createSignal<string | undefined>(undefined);
 
   // Restore scroll once messages first appear after mount/navigation.
   createEffect(on(
@@ -589,12 +829,44 @@ export default function MessageList() {
         // the opening render.
         const id = session.activeSession()?.id;
         requestAnimationFrame(() => {
-          if (session.activeSession()?.id === id) freshAfter = newestId();
+          if (session.activeSession()?.id === id) setFreshAfter(newestId());
         });
       }
     },
   ));
 
+  // The current session's row keys, kept current while a session is stable,
+  // so its height cache can be pruned to exactly its rows on switch-out
+  // (§9) — keyed by the session those rows belong to, because a switch
+  // restores the incoming transcript before the active id flips, and rows
+  // belonging to another session must not be taken for the outgoing one's.
+  // Also runs the one-time prune owed after a cache restore (prunePending),
+  // once rows exist to prune against.
+  let lastRowKeys = new Set<string>();
+  let lastRowKeysFor = '';
+  const [prunePending, setPrunePending] = createSignal(false);
+  createEffect(() => {
+    const list = rows().list;
+    const pending = prunePending();
+    if (list.length) {
+      lastRowKeysFor = list[0].msg.info.sessionId || '';
+      lastRowKeys = new Set(list.map((r) => r.key));
+    }
+    if (pending && list.length > 0) {
+      // Legacy cache entries may lack a kind; rebuild from these rows first
+      // so the prune can take their heights out of the right bucket.
+      const { byKey } = rows();
+      for (const k of heights.keys()) {
+        if (!heightKind.has(k)) {
+          const r = byKey.get(k);
+          if (r) heightKind.set(k, rowEstimateUser(r));
+        }
+      }
+      pruneHeightsTo(lastRowKeys);
+      setPrunePending(false);
+      setHeightsVersion((v) => v + 1);
+    }
+  });
   // When the session changes, reset state and stick to bottom. Measurements
   // belong to the session they were taken in: the outgoing one's are stashed
   // for a later return, the incoming one's are restored when we have them.
@@ -602,9 +874,14 @@ export default function MessageList() {
     () => session.activeSession()?.id,
     (id, prevId) => {
       if (prevId) {
+        // Prune to the outgoing session's own rows (§9) — unless the key
+        // tracker has already moved on to the incoming session, in which
+        // case the unpruned copy is pruned on switch-back instead.
+        if (lastRowKeysFor === prevId && lastRowKeys.size > 0) pruneHeightsTo(lastRowKeys);
         heightsBySession.delete(prevId);
         heightsBySession.set(prevId, {
           heights: new Map(heights),
+          kinds: new Map(heightKind),
           userSum,
           userN,
           otherSum,
@@ -618,17 +895,38 @@ export default function MessageList() {
       scroll.reset();
       setUnreadCount(0);
       setLastSeenId('');
-      freshAfter = undefined;
+      setFreshAfter(undefined);
       held = null;
+      // Open small, then grow: the first paint of the session waits on the
+      // rows it shows, not on the ones around them.
+      setReach(OPEN_REACH_PX);
+      growReach();
       const cached = id ? heightsBySession.get(id) : undefined;
+      setPrunePending(false);
       if (cached) {
         heights.clear();
         heightKind.clear();
         for (const [k, v] of cached.heights) heights.set(k, v);
+        for (const [k, kind] of cached.kinds) heightKind.set(k, kind);
+        // Legacy entries predating cached kinds: rebuild each kind from the
+        // current rows where present (§9); the prune effect above rebuilds
+        // any still missing once rows have landed.
+        const { byKey } = rows();
+        if (byKey.size) {
+          for (const k of heights.keys()) {
+            if (!heightKind.has(k)) {
+              const row = byKey.get(k);
+              if (row) heightKind.set(k, rowEstimateUser(row));
+            }
+          }
+        }
         userSum = cached.userSum;
         userN = cached.userN;
         otherSum = cached.otherSum;
         otherN = cached.otherN;
+        // Cached heights may name deleted messages; prune them to the
+        // incoming rows once those exist (effect above).
+        setPrunePending(true);
       } else {
         heights.clear();
         heightKind.clear();
@@ -649,7 +947,7 @@ export default function MessageList() {
         // After restore's own frame, so the rows it scrolls to still count
         // as the opening render.
         requestAnimationFrame(() => {
-          if (session.activeSession()?.id === id) freshAfter = newestId();
+          if (session.activeSession()?.id === id) setFreshAfter(newestId());
         });
       }
     },
@@ -685,27 +983,33 @@ export default function MessageList() {
   // above the reader's row: the window is recomputed around that row as the
   // merge renders, and the row is put back where it was before the frame is
   // painted, so nothing is drawn at the old position.
-  let loadingOlderHere = false;
   const maybeLoadOlder = () => {
     if (!scrollEl || loadingOlderHere) return;
     if (scrollEl.scrollTop >= LOAD_OLDER_PX) return;
     if (!session.hasOlder() || session.loadingOlder()) return;
     loadingOlderHere = true;
-    session
-      .loadOlder((merge) => {
-        // The view may have moved since the last scroll event; holding the
-        // row where that event left it would pull the view back.
-        catchUpReader();
-        merge();
-      })
-      .then(() => {
+    let loaded = false;
+    loadOlderOnce((merge) => {
+      // The view may have moved since the last scroll event; holding the
+      // row where that event left it would pull the view back.
+      catchUpReader();
+      merge();
+    })
+      .then((ok) => {
         // The batch has rendered the taller content. Still before the next
         // paint.
+        loaded = ok;
         holdReader();
         if (scrollEl) setScrollTop(scrollEl.scrollTop);
       })
       .finally(() => {
         loadingOlderHere = false;
+        // Chained prefetch (§6): the page landed but the reader is still
+        // near the top — fetch the next one now rather than wait for a
+        // scroll event that may not come. Only on a landed page: a failed
+        // or dropped load re-chaining here would hammer the endpoint in a
+        // tight loop; the next scroll or wheel-up asks again instead.
+        if (loaded && scrollEl && scrollEl.scrollTop < LOAD_OLDER_PX) maybeLoadOlder();
       });
   };
 
@@ -717,13 +1021,21 @@ export default function MessageList() {
         setReader(null);
         setScrollTop(scrollEl!.scrollTop);
       });
+      followAnchor = readAnchor();
     } else {
       catchUpReader();
       // The window follows the scroll synchronously, in this frame. Rows that
       // mount above the held row take their real height in place of an
       // estimate, and rows that leave become pad; either moves the row, and it
       // goes back before the frame is painted.
-      setScrollTop(scrollEl.scrollTop);
+      batch(() => {
+        // The reader set off before the reach finished growing: take the
+        // moving floor now rather than wait for an idle period that a scroll
+        // does not have. Only for the reader's own scroll — this list's
+        // writes raise scroll events too, at rest.
+        if (reach() < SCROLL_REACH_PX && scroll.userActive()) setReach(SCROLL_REACH_PX);
+        setScrollTop(scrollEl!.scrollTop);
+      });
       holdReader();
       // Hold whichever row is on screen now. With none held before (the
       // first scroll away from the bottom, or a drag past the window) that is
@@ -747,6 +1059,8 @@ export default function MessageList() {
     if (scrollEl) setViewportHeight(scrollEl.clientHeight);
     const r = rootRem();
     if (r !== rem()) setRem(r);
+    // rem scales the content padding too, so the chrome re-reads here (§4).
+    measureChrome();
     holdReader();
   });
 
@@ -775,6 +1089,9 @@ export default function MessageList() {
       <div
         ref={(el) => {
           scrollEl = el;
+          // Exact viewport height before the first window computation, so
+          // the opening window is a full screenful, not a sliver (§10).
+          setViewportHeight(el.clientHeight);
           // After chat-scroll's own listener, so onScrollEvt sees whether this
           // scroll left the bottom (or reached it) before deciding to hold
           // the reader's row.
@@ -794,10 +1111,14 @@ export default function MessageList() {
           ref={(el) => {
             scroll.attachContent(el);
             contentEl = el;
+            measureChrome();
           }}
           class="chat-col chat-flow px-4 md:px-8 pt-6 pb-4"
         >
-          <Show when={rows().list.length === 0 && !session.loading()}>
+          {/* Not while the session's first page is still loading: the list is
+              empty then without the session being empty, and drawing this for
+              those few frames reads as a flash on every first visit. */}
+          <Show when={rows().list.length === 0 && !session.loading() && !session.opening()}>
             <div class="flex flex-col items-center justify-center py-24 text-center animate-fade-in-up">
               <div class="w-11 h-11 rounded-xl bg-[color:var(--accent-soft)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-3.5">
                 <Logo class="w-6 h-6 text-[color:var(--accent-ink)]" />
@@ -817,7 +1138,13 @@ export default function MessageList() {
 
           <For each={mountedKeys()}>
             {(key) => {
-              const fresh = freshAfter === undefined || key > freshAfter;
+              // Tracked, not a mount-time snapshot: freshAfter closes a
+              // frame after the opening rows mount, and this row must lose
+              // data-fresh then or it replays msgRise on every switch back.
+              const fresh = () => {
+                const after = freshAfter();
+                return after === undefined || key > after;
+              };
               // The row outlives its message by at most one update — the key
               // leaving the window is what unmounts it — so it keeps showing
               // the last version it had rather than read a missing one.
@@ -847,9 +1174,10 @@ export default function MessageList() {
                     rowEls.set(key, el);
                     rowObserver.observe(el);
                   }}
+                  class="chat-vrow"
                   data-vrow
                   data-vkey={key}
-                  data-fresh={fresh ? '' : undefined}
+                  data-fresh={fresh() ? '' : undefined}
                   style={{ 'margin-top': `${gap()}px` }}
                 >
                   <Show
@@ -872,7 +1200,12 @@ export default function MessageList() {
               so it sits in the flow of the transcript at the exact spot the
               answer will appear, and says what the agent is doing right now. */}
           <Show when={!compact() && (session.loading() || session.hasRunningTools())}>
-            <div class="flex items-center gap-2 h-7 min-w-0 animate-fade-in" aria-live="polite">
+            <div
+              ref={(el) => measureTrailing(el)}
+              data-working
+              class="flex items-center gap-2 h-7 min-w-0 animate-fade-in"
+              aria-live="polite"
+            >
               <div class="thinking-dots shrink-0">
                 <span></span>
                 <span></span>
@@ -948,6 +1281,9 @@ export default function MessageList() {
 
       <Show when={session.loadingOlder()}>
         <LoadingOlder />
+      </Show>
+      <Show when={slowOpening()}>
+        <LoadingOlder label="Loading conversation" />
       </Show>
 
       {/* Anchored to the message column and just above the composer, so it

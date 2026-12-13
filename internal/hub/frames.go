@@ -53,8 +53,10 @@ func (f frame) number(key string) (int64, bool) {
 }
 
 // numberValue decodes one JSON number as an int64 (a whole-valued float too).
+// "null" is never a number: it must not read as tab id 0 (the extension's
+// "no tab" sentinel), so it reports false like every other non-number.
 func numberValue(raw json.RawMessage) (int64, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(raw) == "null" {
 		return 0, false
 	}
 	var n int64
@@ -80,6 +82,10 @@ func protocolNumber(raw json.RawMessage) int {
 	}
 	switch x := v.(type) {
 	case float64:
+		// Mirror numberValue's strictness: 1.9 is not protocol 1.
+		if x != float64(int64(x)) {
+			return 0
+		}
 		return int(x)
 	case string:
 		n, _ := strconv.Atoi(x)

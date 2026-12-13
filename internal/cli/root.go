@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"github.com/joho/godotenv"
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
@@ -145,67 +144,17 @@ func runIndex(cmd *cobra.Command, args []string) error {
 	sessionStore := session.NewStore(database)
 	docindexStore := docindex.NewStore(database)
 
-	// Register providers using the same priority logic as the server.
+	// Register providers through the server's shared loader, so an index run
+	// resolves the same providers, custom models and model preferences as an
+	// interactive session. globalDatabase is already open; the loader does not
+	// open or close DBs.
 	registry := provider.NewRegistry()
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
-		baseURL := os.Getenv("ANTHROPIC_BASE_URL")
-		p, _ := provider.NewProviderWithConfig("anthropic", key, baseURL)
-		registry.Register(p)
-	}
-	if key := os.Getenv("OPENAI_API_KEY"); key != "" {
-		baseURL := os.Getenv("OPENAI_BASE_URL")
-		p, _ := provider.NewProviderWithConfig("openai", key, baseURL)
-		registry.Register(p)
-	}
-	if key := os.Getenv("OPENROUTER_API_KEY"); key != "" {
-		p, _ := provider.NewProviderWithConfig("openrouter", key, "")
-		registry.Register(p)
-	}
-	if key := os.Getenv("XAI_API_KEY"); key != "" {
-		p, _ := provider.NewProviderWithConfig(provider.XAIProviderID, key, os.Getenv("XAI_BASE_URL"))
-		registry.Register(p)
-	}
-	ollamaKey := os.Getenv("OLLAMA_API_KEY")
-	ollamaBaseURL := os.Getenv("OLLAMA_BASE_URL")
-	ollamaStatus := provider.DetectOllama()
-	if ollamaKey != "" || ollamaBaseURL != "" || ollamaStatus.Installed || ollamaStatus.Running {
-		if ollamaBaseURL == "" {
-			ollamaBaseURL = ollamaStatus.BaseURL
-		}
-		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
-		registry.Register(p)
-	}
-	// A connected OG Lab account, stored globally and registered whenever the
-	// link exists: the gateway serves ogx-free to every signed-in account, plan
-	// or not, so a planless link is usable. An empty model list is the only
-	// unusable state and it is not known here — the catalogue is fetched
-	// asynchronously. ogx ranks last in ProviderPriority, so registering it
-	// early never displaces a provider the user configured.
-	if acct, err := session.GetOGXAccount(globalDatabase); err == nil && acct != nil {
-		if p, err := provider.NewOGXProvider(acct.Token); err == nil {
+	for _, p := range server.LoadProviders(globalDatabase, dir) {
+		if p != nil {
 			registry.Register(p)
 		}
 	}
-
-	// Extra OpenAI-compatible providers named in ogcode.json — the same block
-	// the run path and the server apply, so an index run resolves the same
-	// models. Sorted for deterministic order; entries that refuse to build are
-	// skipped with a warning.
-	customs := config.Load(dir).CustomProviders()
-	customIDs := make([]string, 0, len(customs))
-	for id := range customs {
-		customIDs = append(customIDs, id)
-	}
-	sort.Strings(customIDs)
-	for _, id := range customIDs {
-		pc := customs[id]
-		if p, err := provider.NewOpenAICompatibleProvider(id, pc.APIKey, pc.BaseURL, pc.Model, pc.Label); err == nil {
-			registry.Register(p)
-			slog.Info("registered custom provider", "id", id, "baseUrl", pc.BaseURL)
-		} else {
-			slog.Warn("skipped custom provider", "id", id, "err", err)
-		}
-	}
+	server.RegisterModelPreferences(registry, globalDatabase)
 
 	// Seed each provider's catalogue from the persisted copy so Models() has an
 	// answer without a live fetch on this one-shot path. There is no background

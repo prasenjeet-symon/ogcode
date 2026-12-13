@@ -215,7 +215,8 @@ func TestToolCallLandsInAuditCSV(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

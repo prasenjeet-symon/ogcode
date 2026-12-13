@@ -97,6 +97,8 @@ func TestBrowserStatusReportsTabsWhenPaired(t *testing.T) {
 	fake := &fakeDispatcher{
 		status: browser.Status{
 			Connected: true,
+			Greeted:   true,
+			State:     browser.StateReady,
 			Version:   "1.2",
 			Tabs:      []browser.TabInfo{{ID: 5, URL: "https://example.test/", Title: "Example", Granted: true}},
 		},
@@ -108,11 +110,95 @@ func TestBrowserStatusReportsTabsWhenPaired(t *testing.T) {
 	if res.Metadata["connected"] != true {
 		t.Errorf("metadata connected = %v, want true", res.Metadata["connected"])
 	}
+	if res.Metadata["state"] != browser.StateReady {
+		t.Errorf("metadata state = %v, want %q", res.Metadata["state"], browser.StateReady)
+	}
 	if n, ok := res.Metadata["tabs"].(int); !ok || n != 1 {
 		t.Errorf("metadata tabs = %#v, want 1", res.Metadata["tabs"])
 	}
 	if !strings.Contains(res.Output, "example.test") {
 		t.Errorf("output = %q, want the granted tab's URL", res.Output)
+	}
+	// The summary line rides above the JSON: state + next action, always.
+	if !strings.Contains(res.Output, "ready") || !strings.Contains(res.Output, "drive them now") {
+		t.Errorf("output = %q, want the ready summary with its next action", res.Output)
+	}
+}
+
+// TestBrowserStatusRendersEveryState pins the always-on summary: whatever
+// the bridge state, browser_status answers the status JSON plus the state
+// and the user's next move — including not connected at all, where the
+// hint must describe automatic native-host pairing (no manual paste).
+func TestBrowserStatusRendersEveryState(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  browser.Status
+		state   string
+		wantSub []string
+	}{
+		{
+			name:   "no extension",
+			status: browser.Status{State: browser.StateNoExtension},
+			state:  browser.StateNoExtension,
+			wantSub: []string{
+				"is not connected to this server",
+				"ogcode hub status",
+				"tick **allow**",
+				`"state": "no-extension"`,
+			},
+		},
+		{
+			name:   "awaiting hello",
+			status: browser.Status{Connected: true, State: browser.StateAwaitingHello},
+			state:  browser.StateAwaitingHello,
+			wantSub: []string{
+				"has not said hello yet",
+				"browser_status again",
+				`"state": "awaiting-hello"`,
+			},
+		},
+		{
+			name:   "greeted, no grants",
+			status: browser.Status{Connected: true, Greeted: true, State: browser.StateGreetedNoGrant, Version: "1.2", Tabs: []browser.TabInfo{{ID: 7, URL: "https://x.test/"}}},
+			state:  browser.StateGreetedNoGrant,
+			wantSub: []string{
+				"no tab is granted yet",
+				"tick **allow**",
+				`"state": "greeted-no-grants"`,
+			},
+		},
+	}
+	for _, c := range cases {
+		fake := &fakeDispatcher{status: c.status}
+		res, err := execBrowser(t, BrowserStatusTool{Disp: fake}, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if res.Metadata["state"] != c.state {
+			t.Errorf("%s: metadata state = %v, want %q", c.name, res.Metadata["state"], c.state)
+		}
+		for _, sub := range c.wantSub {
+			if !strings.Contains(res.Output, sub) {
+				t.Errorf("%s: output missing %q\noutput:\n%s", c.name, sub, res.Output)
+			}
+		}
+		if strings.Contains(res.Output, "paste the origin") {
+			t.Errorf("%s: output still carries the manual-pairing instruction:\n%s", c.name, res.Output)
+		}
+	}
+}
+
+// TestBrowserPairHintDescribesAutomaticPairing pins the rewritten hint: the
+// extension pairs via the native host, so the refusal names `ogcode hub
+// status` and ticking allow — never a token to paste.
+func TestBrowserPairHintDescribesAutomaticPairing(t *testing.T) {
+	for _, sub := range []string{"ogcode hub status", "tick **allow**", "pairs with this server automatically"} {
+		if !strings.Contains(browserPairHint, sub) {
+			t.Errorf("browserPairHint missing %q: %q", sub, browserPairHint)
+		}
+	}
+	if strings.Contains(browserPairHint, "paste the origin") || strings.Contains(browserPairHint, "/api/browser/pair") {
+		t.Errorf("browserPairHint still describes manual pairing: %q", browserPairHint)
 	}
 }
 
@@ -216,6 +302,178 @@ func TestBrowserOpsWithoutAGrantedTabRefuseWithTheRemedy(t *testing.T) {
 		}
 		if !strings.Contains(res.Output, "allow") || !strings.Contains(res.Output, "granted") {
 			t.Errorf("output = %q, want the grant remedy", res.Output)
+		}
+	}
+}
+
+// browserBool is the pointer a Status needs to mark a reconnecting tab's
+// available:false (nil means available).
+func browserBool(v bool) *bool { return &v }
+
+// TestBrowserStatusRendersBrowsersAndTabs pins the owner-carrying block
+// browser_status prints between the summary and the JSON: one segment per
+// browser (reconnecting when disconnected, version omitted when empty) and one
+// line per tab with its grant state, reconnecting marker and URL.
+func TestBrowserStatusRendersBrowsersAndTabs(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Greeted:   true,
+		State:     browser.StateReady,
+		Version:   "2.1.0",
+		Browsers: []browser.BrowserInfo{
+			{Browser: "chrome", BrowserID: "lgecpjp", Version: "2.1.0", Protocol: 2, Tabs: 2, Granted: 2, Connected: true},
+			{Browser: "firefox", BrowserID: "c7056cb", Version: "2.1.0", Protocol: 2, Tabs: 1, Granted: 1, Connected: false},
+		},
+		Tabs: []browser.TabInfo{
+			{ID: 7, Browser: "chrome", BrowserID: "lgecpjp", URL: "https://example.com/", Title: "Example Domain", Granted: true},
+			{ID: 8, Browser: "chrome", BrowserID: "lgecpjp", URL: "https://second.test/", Title: "Second", Granted: true},
+			{ID: 2, Browser: "firefox", BrowserID: "c7056cb", URL: "https://ff.test/", Title: "FF", Granted: true, Available: browserBool(false)},
+		},
+	}}
+	res, err := execBrowser(t, BrowserStatusTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("paired status: %v", err)
+	}
+	want := "Connected and ready: extension 2.1.0, 3 tab(s) granted — browser tools can drive them now.\n" +
+		"firefox:c7056cb is reconnecting — its worker restarts on its own; retry in a moment\n\n" +
+		"Browsers: chrome:lgecpjp (2.1.0) — 2 tabs, 2 granted; firefox:c7056cb (2.1.0) reconnecting — 1 tab, 1 granted\n" +
+		"  #7 chrome:lgecpjp granted — Example Domain — https://example.com/\n" +
+		"  #8 chrome:lgecpjp granted — Second — https://second.test/\n" +
+		"  #2 firefox:c7056cb granted reconnecting — FF — https://ff.test/\n\n"
+	if !strings.HasPrefix(res.Output, want) {
+		t.Errorf("output =\n%s\nwant prefix:\n%s", res.Output, want)
+	}
+	// The block sits between the summary and the JSON, so the JSON stays last.
+	if !strings.HasSuffix(strings.TrimSpace(res.Output), "}") || !strings.Contains(res.Output, `"browsers": [`) {
+		t.Errorf("output = %q, want the status JSON last", res.Output)
+	}
+}
+
+// TestBrowserStatusOmitsBrowsersBlockWhenAbsent pins the legacy shape: a
+// status with no per-browser list (a direct pairing) prints no Browsers block
+// and no reconnecting note.
+func TestBrowserStatusOmitsBrowsersBlockWhenAbsent(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Greeted:   true,
+		State:     browser.StateReady,
+		Version:   "1.2",
+		Tabs:      []browser.TabInfo{{ID: 5, URL: "https://example.test/", Title: "Example", Granted: true}},
+	}}
+	res, err := execBrowser(t, BrowserStatusTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("paired status: %v", err)
+	}
+	if strings.Contains(res.Output, "Browsers:") || strings.Contains(res.Output, "is reconnecting") {
+		t.Errorf("output = %q, want no browsers block for a legacy status", res.Output)
+	}
+	if !strings.Contains(res.Output, "https://example.test/") {
+		t.Errorf("output = %q, want the tab URL still in the JSON", res.Output)
+	}
+}
+
+// TestBrowserStatusOmitsEmptyBrowserVersion pins the version omission: a
+// browser that announced no version shows just its label.
+func TestBrowserStatusOmitsEmptyBrowserVersion(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Browsers:  []browser.BrowserInfo{{Browser: "chrome", BrowserID: "lgecpjp", Tabs: 0, Connected: true}},
+	}}
+	res, err := execBrowser(t, BrowserStatusTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(res.Output, "Browsers: chrome:lgecpjp — 0 tabs, 0 granted") {
+		t.Errorf("output = %q, want the label with no version", res.Output)
+	}
+}
+
+// TestBrowserStatusDoesNotClaimAReconnectingOnlyInventoryIsReady pins the
+// summary when every granted tab is held from a reconnecting browser: it must
+// not say the tools can drive them now.
+func TestBrowserStatusDoesNotClaimAReconnectingOnlyInventoryIsReady(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Greeted:   true,
+		State:     browser.StateReady,
+		Version:   "2.1.0",
+		Browsers:  []browser.BrowserInfo{{Browser: "firefox", BrowserID: "c7056cb", Version: "2.1.0", Tabs: 1, Granted: 1, Connected: false}},
+		Tabs:      []browser.TabInfo{{ID: 2, Browser: "firefox", BrowserID: "c7056cb", Granted: true, Available: browserBool(false)}},
+	}}
+	res, err := execBrowser(t, BrowserStatusTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(res.Output, "only granted tab(s) belong to a browser that is reconnecting") {
+		t.Errorf("output = %q, want the reconnecting-only summary", res.Output)
+	}
+	if strings.Contains(res.Output, "drive them now") {
+		t.Errorf("output = %q, must not claim the held tabs can be driven", res.Output)
+	}
+	if !strings.Contains(res.Output, "firefox:c7056cb is reconnecting") {
+		t.Errorf("output = %q, want the reconnecting browser named", res.Output)
+	}
+}
+
+// TestBrowserNavigateSkipsAReconnectingTab pins the default-tab pick: a
+// granted tab held from a reconnecting browser is never targeted, so the
+// optional default lands on the last grantable tab of a connected browser.
+func TestBrowserNavigateSkipsAReconnectingTab(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Tabs: []browser.TabInfo{
+			{ID: 7, Browser: "chrome", BrowserID: "lgecpjp", Granted: true, Available: browserBool(false)},
+			{ID: 9, Browser: "chrome", BrowserID: "lgecpjp", Granted: true},
+		},
+	}, data: map[string]any{"tabId": 9}}
+	if _, err := execBrowser(t, BrowserNavigateTool{Disp: fake}, map[string]any{"url": "https://example.test/"}); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(fake.calls))
+	}
+	if c := fake.calls[0]; c.tab == nil || *c.tab != 9 {
+		t.Errorf("tab = %v, want the available granted tab 9", c.tab)
+	}
+}
+
+// TestBrowserOpsRefuseNamingAReconnectingBrowser pins the refusal when the
+// only granted tab belongs to a browser the hub is holding: the message names
+// that browser and says to retry, never that no tab was granted.
+func TestBrowserOpsRefuseNamingAReconnectingBrowser(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Browsers: []browser.BrowserInfo{
+			{Browser: "firefox", BrowserID: "c7056cb", Tabs: 1, Granted: 1, Connected: false},
+		},
+		Tabs: []browser.TabInfo{
+			{ID: 2, Browser: "firefox", BrowserID: "c7056cb", Granted: true, Available: browserBool(false)},
+		},
+	}}
+	for _, call := range []struct {
+		tool ToolDef
+		args map[string]any
+	}{
+		{BrowserSnapshotTool{Disp: fake}, nil},
+		{BrowserClickTool{Disp: fake}, map[string]any{"ref": 1}},
+	} {
+		res, err := execBrowser(t, call.tool, call.args)
+		if err != nil {
+			t.Fatalf("refusal: %v", err)
+		}
+		if len(fake.calls) != 0 {
+			t.Fatalf("an op dispatched to a held tab: %#v", fake.calls)
+		}
+		for _, want := range []string{"firefox:c7056cb", "reconnecting", "retry"} {
+			if !strings.Contains(res.Output, want) {
+				t.Errorf("output = %q, want it to name %q", res.Output, want)
+			}
+		}
+		if strings.Contains(res.Output, "No tab was granted") {
+			t.Errorf("output = %q, want the reconnecting refusal, not the no-grant one", res.Output)
+		}
+		if res.Metadata["reconnecting"] != true {
+			t.Errorf("metadata = %#v, want reconnecting:true", res.Metadata)
 		}
 	}
 }

@@ -61,7 +61,8 @@ func autoIndexFixture(t *testing.T, c autoIndexCase, autoIndex func(string, stri
 	t.Cleanup(func() { database.Close() })
 
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
@@ -96,6 +97,40 @@ func autoIndexFixture(t *testing.T, c autoIndexCase, autoIndex func(string, stri
 	}
 
 	return lr, sess.ID, dir
+}
+
+// AutoIndexTrack must fire synchronously inside RunLoop, before it returns
+// (audit #2 #3): a headless drain does waitAutoIndex() right after loop.done
+// publishes, and if the Add(1) only happened inside the spawned goroutine
+// two hops later the counter still read 0, the wait returned at once, and
+// the DB closed mid-index. Track-before-return is the happens-before the
+// drain relies on.
+func TestAutoIndexTrack_FiresBeforeLoopReturns(t *testing.T) {
+	var wg sync.WaitGroup
+	indexDone := make(chan struct{})
+	lr, sessID, _ := autoIndexFixture(t, autoIndexCase{}, func(dir, model, provider string) {
+		close(indexDone)
+	})
+	lr.AutoIndexTrack = func() { wg.Add(1) }
+	// Balance the registration the way cli's autoIndexHeadless does: Done
+	// after the spawned work. The fixture's callback is the work.
+	inner := lr.AutoIndex
+	lr.AutoIndex = func(dir, model, provider string) { inner(dir, model, provider); wg.Done() }
+	runOneTurn(t, lr, sessID, "build")
+	// RunLoop has returned: the track must already be registered, or the
+	// drain below would race it. One Add must be outstanding.
+	wgDone := make(chan struct{})
+	go func() { wg.Wait(); close(wgDone) }()
+	select {
+	case <-wgDone:
+		t.Fatal("track counter drained before the index ran — Add did not happen-before loop.done")
+	case <-indexDone:
+	}
+	select {
+	case <-wgDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("track counter never drained after the index completed")
+	}
 }
 
 // runOneTurn posts a plain user message and runs the loop as the named agent.

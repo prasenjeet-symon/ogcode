@@ -1,4 +1,4 @@
-.PHONY: dev build clean install dev-blog build-blog extension-zip extension-firefox
+.PHONY: dev build clean install dev-blog build-blog extension-zip extension-firefox test test-js
 
 dev:
 	@echo "Starting Go server on :9595..."
@@ -49,6 +49,12 @@ clean:
 
 test:
 	go test ./...
+
+# Extension JS harnesses (browser-extension/*.test.js). OGCODE_BIN points at
+# the built ./ogcode for the hub-wire harness; unset skips that harness's
+# real-hub checks gracefully.
+test-js:
+	@if [ -x ./ogcode ]; then export OGCODE_BIN="$$PWD/ogcode"; fi; for f in browser-extension/*.test.js; do echo "== $$f"; node "$$f" || exit 1; done
 
 # Zip the extension for a Chrome Web Store upload. The manifest must sit at
 # the ZIP ROOT (never inside a nested folder), so zip the files, not the

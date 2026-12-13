@@ -101,7 +101,8 @@ func runResetScript(t *testing.T, p *resetProvider) (error, []*session.MessageIn
 	}
 	t.Cleanup(func() { database.Close() })
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-reset-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-reset-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

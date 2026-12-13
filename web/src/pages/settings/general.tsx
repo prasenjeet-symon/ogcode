@@ -8,6 +8,10 @@ import {
   setBackgroundModel,
   getImageModel,
   setImageModel,
+  getAudioPrefs,
+  setAudioPrefs,
+  type AudioEngine,
+  type AudioPrefs,
   getProviderConcurrency,
   setProviderConcurrency,
   type ThemeMode,
@@ -37,6 +41,7 @@ const ICONS = {
   index: 'M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z',
   background: 'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z',
   provider: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5',
+  audio: 'M9 19V6l8-3v13m-8 0a3 3 0 11-6 0 3 3 0 016 0zm8 0a3 3 0 11-6 0 3 3 0 016 0z',
 };
 
 // Defaults, matching session.SearchConfig in Go.
@@ -80,6 +85,8 @@ export default function GeneralSettings() {
       <ThemeGroup hide={hide} />
 
       <BackgroundModelGroup hide={hide} />
+
+      <AudioGroup hide={hide} />
 
       <ProviderConcurrencyGroup hide={hide} />
 
@@ -457,6 +464,59 @@ function decodeModelKey(key: string): { providerId: string; model: string } {
   };
 }
 
+/**
+ * The display identity of one model in the preference selects: always
+ * "<name> · <providerId>" so the same model id served by two endpoints
+ * (or a raw-id name that IS the id) stays tellable apart at a glance.
+ * The provider suffix is omitted only when there is no provider to show.
+ */
+function modelOptionLabel(m: { name: string; providerId?: string }): string {
+  const name = m.name?.trim() || '';
+  const provider = m.providerId?.trim() || '';
+  if (name && provider) return `${name} · ${provider}`;
+  return name || provider;
+}
+
+/**
+ * A spelling-insensitive identity for a model row: what a reader would
+ * call "the same model". Display names differ cosmetically across
+ * providers ("Muse Ember 1.0" vs "muse-ember-1.0", "Gemini 4 Argon" vs
+ * "models/gemini-4-argon"), and gateway listings often publish no display
+ * name at all so `name` IS the raw id. Folding separators, case, spacing
+ * and punctuation to one space — and stripping a leading org/channel
+ * prefix segment ("models/", "anthropic/") — makes those spellings
+ * collide, which is exactly the duplicate the picker must disambiguate.
+ */
+function normalizedModelName(m: { name: string; id: string }): string {
+  const fold = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[_\-./:]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const fromName = fold(m.name ?? '');
+  const fromId = fold(m.id ?? '');
+  // Prefer the display name; fall back to the id when the name is empty
+  // or is itself just the id with different separators/case (the fold
+  // already makes those equal, so this only matters for org prefixes,
+  // which the id carries and the display name usually does not).
+  const stripOrg = (s: string) =>
+    s
+      .replace(/^(models|anthropic|openai|google)\s+/, '')
+      // The OGX house prefix (ids are `ogx-` + the model name): without
+      // this, ogx-muse-ember-1.0 never collides with muse-ember-1.0.
+      .replace(/^ogx\s+/, '');
+  const nameKey = fromName ? stripOrg(fromName) : '';
+  const idKey = fromId ? stripOrg(fromId) : '';
+  if (nameKey && idKey && nameKey !== idKey) {
+    // Display name and id genuinely differ (e.g. "Amazon Ergo" vs
+    // "ogx-ergo"): identity must match BOTH spellings, so key on the
+    // pair — two rows collide only if both folds collide.
+    return `${nameKey}\t${idKey}`;
+  }
+  return nameKey || idKey;
+}
+
 // Keyword phrases each row matches in the settings search, passed one phrase
 // per `matches` field so a multi-word query like "scanned pages" still matches
 // the phrase it names while single words match individually.
@@ -494,6 +554,12 @@ function ModelPrefRow(props: {
   /** Where an edit is persisted; resolves to the stored value to show. */
   save: (pref: { model: string; providerId: string }) => Promise<{ model: string; providerId: string }>;
   visionOnly?: boolean;
+  /** Narrows the offer to enabled models that take native audio input. */
+  audioOnly?: boolean;
+  /** Narrows the offer to dedicated speech-to-text ids (not chat models). */
+  transcriptionOnly?: boolean;
+  /** Label for the empty (auto) option; defaults to inheriting the session. */
+  neutralLabel?: string;
   label: string;
   helper: string;
   ariaLabel: string;
@@ -523,18 +589,30 @@ function ModelPrefRow(props: {
   const enabledModels = createMemo(() =>
     session
       .models()
-      .filter((m) => m.enabled && (!props.visionOnly || m.supportsImages))
-      .sort((a, b) => a.name.localeCompare(b.name)),
+      .filter(
+        (m) =>
+          m.enabled &&
+          (!props.visionOnly || m.supportsImages) &&
+          (!props.audioOnly || m.supportsAudio) &&
+          (!props.transcriptionOnly || m.transcription) &&
+          (props.transcriptionOnly || !m.transcription),
+      )
+      .sort((a, b) => normalizedModelName(a).localeCompare(normalizedModelName(b)) || a.name.localeCompare(b.name)),
   );
 
-  // Detect duplicate display names across providers so we can disambiguate them.
+  // Duplicate identities (normalized name+id fold) across providers.
+  // Kept for the search `hide` helper and future disambiguation; the
+  // option labels themselves always carry the provider (see
+  // modelOptionLabel), so duplicates are tellable apart regardless.
   const duplicateNames = createMemo(() => {
     const counts = new Map<string, number>();
     for (const m of enabledModels()) {
-      counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
+      const key = normalizedModelName(m);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
   });
+  void duplicateNames;
 
   const selectedKey = createMemo(() => {
     const m = model();
@@ -548,12 +626,11 @@ function ModelPrefRow(props: {
 
   const options = createMemo(() => {
     const list = enabledModels();
-    const dups = duplicateNames();
     const items = [
-      { value: '', label: 'Inherit from active session' },
+      { value: '', label: props.neutralLabel ?? 'Inherit from active session' },
       ...list.map((m) => ({
         value: encodeModelKey(m.providerId, m.id),
-        label: (dups.get(m.name) ?? 0) > 1 && m.providerId ? `${m.name} (${m.providerId})` : m.name,
+        label: modelOptionLabel(m),
       })),
     ];
     const currentKey = selectedKey();
@@ -561,7 +638,7 @@ function ModelPrefRow(props: {
       const known = session.models().find((item) => item.id === model() && (!providerId() || item.providerId === providerId()));
       items.push({
         value: currentKey,
-        label: known ? known.name : model(),
+        label: known ? modelOptionLabel(known) : modelOptionLabel({ name: model(), providerId: providerId() }),
       });
     }
     return items;
@@ -569,9 +646,9 @@ function ModelPrefRow(props: {
 
   const selectedLabel = createMemo(() => {
     const m = model();
-    if (!m) return 'Inherit from active session';
+    if (!m) return props.neutralLabel ?? 'Inherit from active session';
     const known = session.models().find((item) => item.id === m && (!providerId() || item.providerId === providerId()));
-    return known?.name ?? m;
+    return known ? modelOptionLabel(known) : modelOptionLabel({ name: m, providerId: providerId() });
   });
 
   const apply = async (nextKey: string) => {
@@ -625,6 +702,45 @@ function ModelPrefRow(props: {
   );
 }
 
+// The Audio section's shared state. The engine mode and both pickers save
+// together through the one /audio-prefs endpoint, so the group's rows read
+// and write through this holder rather than each fetching on its own: the
+// mode row loads once, and the model rows' load/save shapers below project
+// one field of the held prefs. A rejected save persists nothing server-side
+// (the route validates all three together), and the row rolls back to the
+// held value.
+let audioPrefsCache: AudioPrefs | null = null;
+let audioPrefsInflight: Promise<AudioPrefs> | null = null;
+
+function loadAudioPrefs(): Promise<AudioPrefs> {
+  if (!audioPrefsInflight) {
+    audioPrefsInflight = getAudioPrefs()
+      .then((p) => {
+        audioPrefsCache = p;
+        return p;
+      })
+      .finally(() => {
+        audioPrefsInflight = null;
+      });
+  }
+  return audioPrefsInflight;
+}
+
+async function saveAudioPrefs(patch: Partial<AudioPrefs>): Promise<AudioPrefs> {
+  const base: AudioPrefs =
+    audioPrefsCache ??
+    (await loadAudioPrefs().catch(() => ({
+      engine: 'auto' as AudioEngine,
+      audioModel: '',
+      audioProvider: '',
+      transcriptionModel: '',
+      transcriptionProvider: '',
+    })));
+  const saved = await setAudioPrefs({ ...base, ...patch });
+  audioPrefsCache = saved;
+  return saved;
+}
+
 function BackgroundModelGroup(props: { hide: Hide }) {
   return (
     <Group id="background-tasks" title="Background tasks" icon={ICONS.background}>
@@ -647,6 +763,158 @@ function BackgroundModelGroup(props: { hide: Hide }) {
 // ---------------------------------------------------------------------------
 // Image analysis — the machine-wide model the analyze_image tool runs on.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Audio — which model hears recordings for the analyze_audio tool: a native
+// audio-input model, a dedicated speech-to-text model, or auto (native
+// first, transcription for files too long for one native request).
+// ---------------------------------------------------------------------------
+
+const AUDIO_KEYWORDS = [
+  'Audio',
+  'analyze audio tool',
+  'transcribe',
+  'speech to text',
+  'voice notes',
+  'meetings',
+];
+
+const AUDIO_ENGINES: { value: AudioEngine; title: string; body: string }[] = [
+  {
+    value: 'auto',
+    title: 'Auto',
+    body: 'Prefers the audio model; long recordings fall back to transcription.',
+  },
+  {
+    value: 'native',
+    title: 'Native audio model',
+    body: 'Hears the recording itself — words, tone and non-speech sound.',
+  },
+  {
+    value: 'transcribe',
+    title: 'Speech-to-text model',
+    body: 'A dedicated transcription model returns a timestamped transcript.',
+  },
+];
+
+function AudioGroup(props: { hide: Hide }) {
+  const [engine, setEngine] = createSignal<AudioEngine>('auto');
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+
+  onMount(() => {
+    loadAudioPrefs()
+      .then((p) => setEngine(p.engine))
+      .catch(() => {
+        // Leave the auto default on initial load failure.
+      });
+  });
+
+  const apply = async (next: AudioEngine) => {
+    const prev = engine();
+    setEngine(next);
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await saveAudioPrefs({ engine: next });
+      setEngine(saved.engine);
+    } catch (e: any) {
+      setEngine(prev);
+      setError(e?.message || 'Failed to save audio engine');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const engineCard = (e: { value: AudioEngine; title: string; body: string }) => {
+    const on = () => engine() === e.value;
+    return (
+      <button
+        type="button"
+        aria-pressed={on()}
+        disabled={saving()}
+        onClick={() => apply(e.value)}
+        class={`min-w-0 flex-1 rounded-lg border p-3 text-left transition-colors ${
+          on()
+            ? 'border-[color:var(--accent-fg)] bg-[color-mix(in_srgb,var(--accent-fg)_8%,transparent)]'
+            : 'border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]'
+        }`}
+      >
+        <span class="flex items-center gap-2">
+          <span
+            class={`w-2 h-2 rounded-full shrink-0 ${on() ? 'bg-[color:var(--accent-fg)]' : 'bg-[color:var(--border-strong)]'}`}
+          />
+          <span class="text-ui font-medium text-[color:var(--text-primary)]">{e.title}</span>
+        </span>
+        <span class="mt-1 block text-meta leading-[1.5] text-[color:var(--text-tertiary)]">{e.body}</span>
+      </button>
+    );
+  };
+
+  return (
+    <Group id="audio" title="Audio" icon={ICONS.audio}>
+      <Row
+        stacked
+        label="Audio engine"
+        helper="Which model hears a recording when analyze_audio runs. Auto prefers the audio model and falls back to transcription for recordings too long for one native request."
+        hidden={props.hide(...AUDIO_KEYWORDS, 'Audio engine')}
+      >
+        <div class="flex flex-col gap-2.5 w-full">
+          <div class="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Audio engine">
+            <For each={AUDIO_ENGINES}>{(e) => engineCard(e)}</For>
+          </div>
+          <Show when={error()}>
+            <p class="text-meta" style={{ color: 'var(--danger)' }}>{error()}</p>
+          </Show>
+        </div>
+      </Row>
+
+      <ModelPrefRow
+        hide={props.hide}
+        load={async () => {
+          const p = await loadAudioPrefs();
+          return { model: p.audioModel, providerId: p.audioProvider };
+        }}
+        save={async (pref) => {
+          const saved = await saveAudioPrefs({
+            audioModel: pref.model,
+            audioProvider: pref.providerId,
+          });
+          return { model: saved.audioModel, providerId: saved.audioProvider };
+        }}
+        audioOnly
+        neutralLabel="Auto"
+        label="Audio model"
+        helper="A model that takes audio natively and hears the recording itself. Auto uses the active session's model when it takes audio, else the first audio model a provider serves."
+        ariaLabel="Model for native audio analysis"
+        errorLabel="audio model"
+        keywords={AUDIO_KEYWORDS}
+      />
+
+      <ModelPrefRow
+        hide={props.hide}
+        load={async () => {
+          const p = await loadAudioPrefs();
+          return { model: p.transcriptionModel, providerId: p.transcriptionProvider };
+        }}
+        save={async (pref) => {
+          const saved = await saveAudioPrefs({
+            transcriptionModel: pref.model,
+            transcriptionProvider: pref.providerId,
+          });
+          return { model: saved.transcriptionModel, providerId: saved.transcriptionProvider };
+        }}
+        transcriptionOnly
+        neutralLabel="Auto"
+        label="Transcription model"
+        helper="A dedicated speech-to-text model. Used for meetings and recordings too long for the audio model, or when you pick Speech-to-text above."
+        ariaLabel="Model for audio transcription"
+        errorLabel="transcription model"
+        keywords={AUDIO_KEYWORDS}
+      />
+    </Group>
+  );
+}
 
 function ImageModelRow(props: { hide: Hide }) {
   return (

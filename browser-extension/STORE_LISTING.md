@@ -36,6 +36,12 @@ Detailed description (listing body):
 > Requires ogcode running locally. Start it once (it brings the hub up), open the
 > panel from the toolbar icon, and grant the tabs to share in each project's card.
 
+## What's new in 2.2.0
+
+Hub hardening. The connection between the extension and every local ogcode project is more robust: stale or mismatched hub answers are refused instead of silently trusted, a revoked tab grant now cancels work that was still queued for that tab, screenshots and device emulation in Firefox report their limits honestly instead of claiming success, and a hub left over from an older ogcode is restarted automatically instead of leaving the panel stuck on unreachable. No listing, permission or pairing change: if 2.1.0 worked for you, 2.2.0 needs nothing ticked again.
+
+Requires ogcode with the hub (the current release). Update ogcode before this extension.
+
 ## What's new in 2.1.0
 
 Downloads without the save picker. The agent can now start a download in the

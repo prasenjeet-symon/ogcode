@@ -3,6 +3,7 @@ import { Marked, type Tokens } from 'marked';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import mermaid from 'mermaid';
+import { ensureMermaidTheme, normalizeMermaidSource } from '../lib/mermaid-theme';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { hljsLanguage } from './code-viewer';
@@ -229,14 +230,10 @@ md.use({
   },
 });
 
-function mermaidTheme(): 'default' | 'dark' {
-  const t = document.documentElement.dataset.theme;
-  if (t === 'light') return 'default';
-  if (t === 'dark') return 'dark';
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'default' : 'dark';
-}
-
-mermaid.initialize({ startOnLoad: false, theme: mermaidTheme(), securityLevel: 'antiscript' });
+// Mermaid theming lives in lib/mermaid-theme.ts (shared with chat):
+// token-pinned variables + normalized explicit fills, so author light
+// fills never pair with the dark theme's near-white text.
+ensureMermaidTheme(mermaid, true);
 
 // ---------------------------------------------------------------------------
 // Front matter
@@ -534,7 +531,8 @@ export default function MarkdownDocument(props: MarkdownDocumentProps) {
 
       const diagrams = article.querySelectorAll<HTMLElement>('.mermaid');
       if (diagrams.length) {
-        mermaid.initialize({ startOnLoad: false, theme: mermaidTheme(), securityLevel: 'antiscript' });
+        ensureMermaidTheme(mermaid);
+        diagrams.forEach((node) => { node.textContent = normalizeMermaidSource(node.textContent || ''); });
         requestAnimationFrame(() => {
           mermaid.run({ nodes: diagrams }).catch((err: unknown) => {
             const message = err instanceof Error ? err.message : String(err);

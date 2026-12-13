@@ -151,6 +151,16 @@ func (p *AnthropicProvider) StreamChat(ctx context.Context, req StreamRequest) (
 	if model == "" {
 		model = p.model
 	}
+	// The Messages API has no audio input block. Refuse a message carrying
+	// audio loudly rather than sending it without the recording — a silent
+	// drop would let a model answer questions about a clip it never heard.
+	// The audio pipeline checks this before sending (see provider.AudioCapable);
+	// this guard is the backstop for every other caller.
+	for _, m := range req.Messages {
+		if len(m.Audio) > 0 {
+			return nil, fmt.Errorf("provider %q cannot accept audio input — the Anthropic Messages API has no audio blocks; use a native audio model or the transcription engine (Settings → General → Audio)", p.ID())
+		}
+	}
 
 	messages := make([]anthropicMessage, 0, len(req.Messages))
 	for i := 0; i < len(req.Messages); i++ {

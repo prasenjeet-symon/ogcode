@@ -94,7 +94,7 @@ func TestRunLoop_GuidanceWithoutCancelNotLost(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-block-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-block-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 
@@ -295,7 +295,7 @@ func TestRunLoop_GuidanceAfterFinishNotDropped(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-fb-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-fb-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

@@ -39,6 +39,7 @@ func TestEffortHostDetection(t *testing.T) {
 		{"openai", "https://api.minimax.io/v1", hostMiniMax},
 		{"openai", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", hostQwen},
 		{"openai", "https://api.groq.com/openai/v1", hostGroq},
+		{"custom-api-meta-ai", "https://api.meta.ai/v1", hostMeta},
 		{"openai", "https://api.fireworks.ai/inference/v1", hostFireworks},
 		// Mistral turns content into chunk arrays with reasoning on; left out.
 		{"openai", "https://api.mistral.ai/v1", hostUnknown},
@@ -76,6 +77,9 @@ func TestOpenAICompatibleEffortSpecs(t *testing.T) {
 		{"Qwen Cloud's 3.6", effortProvider("openai", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"), "qwen3.6-plus", onOffEfforts, EffortOn, false},
 		{"gpt-oss on Groq", effortProvider("openai", "https://api.groq.com/openai/v1"), "openai/gpt-oss-120b", lowToHighEfforts, EffortMedium, false},
 		{"Llama on Groq takes no effort", effortProvider("openai", "https://api.groq.com/openai/v1"), "llama-3.3-70b-versatile", nil, "", false},
+		{"Muse Ember on Meta's own API", effortProvider("custom-api-meta-ai", "https://api.meta.ai/v1"), "muse-ember-1.1", minimalToMaxEfforts, "", false},
+		{"Muse Spark on Meta's own API", effortProvider("openai", "https://api.meta.ai/v1"), "muse-spark-1.3-contributor", minimalToMaxEfforts, "", false},
+		{"another vendor's model on Meta's API", effortProvider("openai", "https://api.meta.ai/v1"), "llama-3.3-70b-instruct", nil, "", false},
 		{"Fireworks spells V4.1 its own way", effortProvider("openai", "https://api.fireworks.ai/inference/v1"), "accounts/fireworks/models/deepseek-v4p1-flash", noneLowHighMaxEfforts, EffortHigh, false},
 		{"Fireworks V4 defaults low", effortProvider("openai", "https://api.fireworks.ai/inference/v1"), "accounts/fireworks/models/deepseek-v4-pro", noneLowHighMaxEfforts, EffortLow, false},
 		{"an unknown host is never sent effort", effortProvider("openai", "http://localhost:1234/v1"), "gpt-oss-20b", nil, "", false},
@@ -177,6 +181,12 @@ func TestOpenAICompatibleEffortOnTheWire(t *testing.T) {
 			ModelInfo{ID: "kimi-k2.6:cloud", Efforts: onOffEfforts, DefaultEffort: EffortOn})
 		if got := wire(p, effortRequest("kimi-k2.6:cloud", EffortNone, false))["reasoning_effort"]; got != EffortNone {
 			t.Errorf("reasoning_effort = %v, want %q", got, EffortNone)
+		}
+	})
+	t.Run("Meta takes the chosen level in reasoning_effort", func(t *testing.T) {
+		body := wire(effortProvider("openai", "https://api.meta.ai/v1"), effortRequest("muse-ember-1.1", EffortMedium, true))
+		if body["reasoning_effort"] != EffortMedium {
+			t.Errorf("reasoning_effort = %v, want %q", body["reasoning_effort"], EffortMedium)
 		}
 	})
 	t.Run("a ladder without none keeps the field off", func(t *testing.T) {

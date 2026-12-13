@@ -103,9 +103,10 @@ function makeWorld(storage) {
   }
 
   class WebSocket {
-    constructor(url) {
+    constructor(url, protocols) {
       world.sockets.push(this);
       this.url = url;
+      this.protocols = protocols;
       this.readyState = 0; // CONNECTING; never opens unless a test drives it
       this.sent = [];
       this.closed = false;
@@ -190,6 +191,9 @@ function makeWorld(storage) {
     debugger: {
       onEvent: { addListener() {} },
       onDetach: { addListener() {} },
+      attach(target, ver, cb) { if (typeof cb === "function") cb(); },
+      detach(target, cb) { if (typeof cb === "function") cb(); },
+      sendCommand(target, method, params, cb) { if (typeof cb === "function") cb({}); },
     },
     // Minimal downloads surface: background.js registers tracking +
     // interceptor listeners and hides the downloads UI at load; every
@@ -241,7 +245,8 @@ function hubReply(port, key) {
 }
 
 const HUB = { origin: "http://127.0.0.1:7800", key: "hub-key", mode: "native" };
-const HUB_URL = "ws://127.0.0.1:7800/api/hub?key=hub-key";
+const HUB_URL = "ws://127.0.0.1:7800/api/hub";
+const HUB_PROTO = ["ogcode-key-hub-key"]; // the key rides as a subprotocol, never the URL
 
 // ---------------------------------------------------------------------------
 async function main() {
@@ -267,9 +272,10 @@ async function main() {
       && deepEqual(w.storageSetCalls[0], { hub: HUB }), w.storageSetCalls);
     check("the hub and its key are readable back from storage",
       deepEqual(w.storage.hub, HUB), w.storage);
-    check("one socket opens to ws://<hub>/api/hub?key=<key>",
-      w.sockets.length === 1 && w.sockets[0].url === HUB_URL,
-      w.sockets.map((s) => s.url));
+    check("one socket opens to ws://<hub>/api/hub (no ?key= in the URL)",
+      w.sockets.length === 1 && w.sockets[0].url === HUB_URL, w.sockets.map((s) => s.url));
+    check("the hub key is presented as the ogcode-key- subprotocol",
+      w.sockets.length === 1 && deepEqual(w.sockets[0].protocols, HUB_PROTO), w.sockets.map((s) => s.protocols));
     check("the native port is disconnected after the reply", w.port.disconnected === true);
     check("exactly one native attempt (no retry)", w.nativeCalls.length === 1);
   }
@@ -354,7 +360,8 @@ async function main() {
     w.host.respond(hubReply(7800, "hub-key"));
     await settle();
     check("the second attempt recovers the hub and opens the socket",
-      deepEqual(w.storage.hub, HUB) && w.sockets.length === 1 && w.sockets[0].url === HUB_URL,
+      deepEqual(w.storage.hub, HUB) && w.sockets.length === 1 && w.sockets[0].url === HUB_URL
+      && deepEqual(w.sockets[0].protocols, HUB_PROTO),
       { storage: w.storage, sockets: w.sockets.map((s) => s.url) });
   }
 
@@ -373,7 +380,8 @@ async function main() {
         && m.detail === "via the ogcode app").length === 1, w.statusMessages);
     check("the shared attempt still lands the hub + the socket",
       deepEqual(w.storageSetCalls[0], { hub: HUB }) && w.sockets.length === 1
-      && w.sockets[0].url === HUB_URL, { set: w.storageSetCalls, sockets: w.sockets.map((s) => s.url) });
+      && w.sockets[0].url === HUB_URL && deepEqual(w.sockets[0].protocols, HUB_PROTO),
+      { set: w.storageSetCalls, sockets: w.sockets.map((s) => s.url) });
   }
 
   // ------------------------------------------------------------------ 3 ---
@@ -383,8 +391,8 @@ async function main() {
     await settle();
     check("stored hub: the native host is never contacted", w.nativeCalls.length === 0, w.nativeCalls);
     check("stored hub: nothing is rewritten", w.storageSetCalls.length === 0, w.storageSetCalls);
-    check("stored hub: the regular connect dials it",
-      w.sockets.length === 1 && w.sockets[0].url === HUB_URL,
+    check("stored hub: the regular connect dials it (key as subprotocol)",
+      w.sockets.length === 1 && w.sockets[0].url === HUB_URL && deepEqual(w.sockets[0].protocols, HUB_PROTO),
       w.sockets.map((s) => s.url));
   }
 
@@ -436,7 +444,7 @@ async function main() {
     await settle();
     check("a foreign alarm name is ignored", w.sockets.length === 2, w.sockets.length);
     check("the socket is the /api/hub one on every attempt",
-      w.sockets.every((s) => s.url === HUB_URL), w.sockets.map((s) => s.url));
+      w.sockets.every((s) => s.url === HUB_URL && deepEqual(s.protocols, HUB_PROTO)), w.sockets.map((s) => s.url));
   }
 
   // ------------------------------------------------------------------ 5 ---
@@ -461,7 +469,8 @@ async function main() {
     check("the fresh port + key are stored and dialled",
       deepEqual(w.storage.hub, { origin: "http://127.0.0.1:7900", key: "rotated", mode: "native" })
       && w.sockets.length === 4
-      && w.sockets[3].url === "ws://127.0.0.1:7900/api/hub?key=rotated",
+      && w.sockets[3].url === "ws://127.0.0.1:7900/api/hub"
+      && deepEqual(w.sockets[3].protocols, ["ogcode-key-rotated"]),
       { storage: w.storage, sockets: w.sockets.map((s) => s.url) });
     check("the refused hub's config was replaced, not kept",
       w.storage.hub.key !== HUB.key, w.storage.hub);
@@ -482,7 +491,8 @@ async function main() {
     await settle();
     check("re-pair stores the fresh hub and dials it",
       deepEqual(w.storage.hub, { origin: "http://127.0.0.1:7800", key: "fresh-key", mode: "native" })
-      && w.sockets[w.sockets.length - 1].url === "ws://127.0.0.1:7800/api/hub?key=fresh-key",
+      && w.sockets[w.sockets.length - 1].url === "ws://127.0.0.1:7800/api/hub"
+      && deepEqual(w.sockets[w.sockets.length - 1].protocols, ["ogcode-key-fresh-key"]),
       { storage: w.storage, sockets: w.sockets.map((s) => s.url) });
     check("re-pair leaves the project grants alone", deepEqual(w.storage.grants, { srvA: [3] }), w.storage.grants);
   }
@@ -645,10 +655,10 @@ async function main() {
   {
     const w = makeWorld({ hub: HUB });
     const url = w.context.buildHubUrl;
-    check("buildHubUrl: http -> ws, /api/hub, key in the query",
-      url({ origin: "http://127.0.0.1:7800", key: "abc" }) === "ws://127.0.0.1:7800/api/hub?key=abc");
+    check("buildHubUrl: http -> ws, /api/hub, and NO key in the query",
+      url({ origin: "http://127.0.0.1:7800", key: "abc" }) === "ws://127.0.0.1:7800/api/hub");
     check("buildHubUrl: https -> wss and a path in the origin is dropped",
-      url({ origin: "https://hub.example:8443/", key: "a b" }) === "wss://hub.example:8443/api/hub?key=a%20b",
+      url({ origin: "https://hub.example:8443/", key: "a b" }) === "wss://hub.example:8443/api/hub",
       url({ origin: "https://hub.example:8443/", key: "a b" }));
     check("buildHubUrl: junk is refused",
       url({ origin: "ftp://x", key: "k" }) === null && url({ origin: "http://127.0.0.1:1", key: "" }) === null);
@@ -671,6 +681,119 @@ async function main() {
     check("download op is advertised in hello ops",
       (() => { try { return vm.runInContext("Object.prototype.hasOwnProperty.call(OP_HANDLERS, 'download')", w.context) === true; } catch (e) { return false; } })(),
       "OP_HANDLERS lookup");
+  }
+
+  // ------------------------------------------------- protocol gate (D1) ---
+  // A hub_state whose protocol is present, numeric and != 2 is refused
+  // whole: status error naming both numbers, servers cleared, no greetings.
+  // Absent or non-numeric protocol is tolerated (older hub).
+  {
+    const w = makeWorld({ hub: HUB });
+    await settle();
+    const sock = w.sockets[0];
+    sock.readyState = 1;
+    sock.onopen();
+    await settle();
+    const state = (protocol, server) => ({
+      type: "hub_state", protocol: protocol, version: "9.9.9", port: 7800,
+      servers: [{ server: server, project: "p-" + server, dir: "/w/" + server, port: 1, status: "connected", version: "", tabs: [] }],
+    });
+    sock.receive(state(2, "srvA"));
+    await settle();
+    check("protocol gate sanity: protocol 2 populates servers and greets",
+      vm.runInContext("servers.size", w.context) === 1
+      && sock.frames().filter((f) => f.type === "hello" && f.server === "srvA").length === 1);
+    sock.sent.length = 0;
+    sock.receive(state(99, "srvZ"));
+    await settle();
+    const errStatus = w.statusMessages.filter((m) => m.type === "state").pop();
+    check("protocol 99: status error names both numbers (99, not 2)",
+      errStatus.state === "error" && errStatus.detail.indexOf("99") !== -1 && errStatus.detail.indexOf("(protocol 2)") !== -1,
+      errStatus);
+    check("protocol 99: servers cleared (broadcast empty), srvZ never stored",
+      vm.runInContext("servers.size", w.context) === 0
+      && w.statusMessages.filter((m) => m.type === "servers").pop().servers.length === 0);
+    check("protocol 99: no greetings sent",
+      sock.frames().filter((f) => f.type === "hello").length === 0, sock.frames());
+    sock.receive(state(undefined, "srvB"));
+    await settle();
+    check("absent protocol is tolerated: servers populate, srvB greeted",
+      vm.runInContext("servers.size", w.context) === 1
+      && sock.frames().filter((f) => f.type === "hello" && f.server === "srvB").length === 1);
+    sock.receive(state("x", "srvC"));
+    await settle();
+    check("non-numeric protocol is tolerated: srvC greeted",
+      sock.frames().filter((f) => f.type === "hello" && f.server === "srvC").length === 1);
+    sock.receive(state("99", "srvD"));
+    await settle();
+    check("numeric-string protocol 99 is refused too (servers cleared, no hello)",
+      vm.runInContext("servers.size", w.context) === 0
+      && sock.frames().filter((f) => f.type === "hello" && f.server === "srvD").length === 0
+      && w.statusMessages.filter((m) => m.type === "state").pop().state === "error",
+      w.statusMessages.filter((m) => m.type === "state").pop());
+  }
+
+  // ------------------------------------------- grant re-check in lock (D3) -
+  // A revoke landing while an op waits behind the tab lock cancels the
+  // queued op: the inside-lock re-check fires before the handler runs.
+  {
+    const holdLock = (w) => vm.runInContext(
+      "globalThis.__releaseLock = null; tabLocks.set(7, new Promise(function (r) { globalThis.__releaseLock = r; })); 'held'", w.context);
+    const mk = async () => {
+      const w = makeWorld({ hub: HUB, grants: { srvA: [7] } });
+      w.tabs = [{ id: 7, url: "https://a.example/", title: "A" }];
+      await settle();
+      const sock = w.sockets[0];
+      sock.readyState = 1;
+      sock.onopen();
+      await settle();
+      return { w: w, sock: sock };
+    };
+    {
+      const { w, sock } = await mk();
+      holdLock(w);
+      sock.receive({ type: "op", server: "srvA", id: "keep-1", op: "content", tab: 7, args: {} });
+      await settle();
+      vm.runInContext("globalThis.__releaseLock()", w.context);
+      await settle();
+      const result = sock.frames().find((f) => f.type === "result" && f.id === "keep-1");
+      check("grant intact: the queued op runs when the lock frees",
+        result && result.ok === true, result);
+    }
+    {
+      const { w, sock } = await mk();
+      holdLock(w);
+      sock.receive({ type: "op", server: "srvA", id: "revoke-while-queued", op: "content", tab: 7, args: {} });
+      await settle();
+      w.context.setGrant("srvA", 7, false); // revoked while queued behind the lock
+      vm.runInContext("globalThis.__releaseLock()", w.context);
+      await settle();
+      const result = sock.frames().find((f) => f.type === "result" && f.id === "revoke-while-queued");
+      check("revoked while queued: the op is cancelled by the inside-lock re-check",
+        result && result.ok === false && result.error.indexOf("not granted for takeover") !== -1, result);
+    }
+  }
+
+  // ------------------------------------- download intercept scope (D4) ---
+  // The armed interceptor carries its tab + server; revoking that server's
+  // grants disarms it, revoking another server's does not.
+  {
+    const w = makeWorld({ hub: HUB, grants: { srvA: [7] } });
+    await settle();
+    vm.runInContext("armDownloadIntercept('https://e/f.bin', 'x.bin', { tabId: 7, server: 'srvA' })", w.context);
+    check("armed interceptor carries the arming tabId + server",
+      vm.runInContext("downloadInterceptArmed && downloadInterceptArmed.tabId", w.context) === 7
+      && vm.runInContext("downloadInterceptArmed && downloadInterceptArmed.server", w.context) === "srvA");
+    await w.context.revokeAllGrants("srvB");
+    check("revoking srvB does not disarm srvA's interceptor",
+      vm.runInContext("downloadInterceptArmed !== null", w.context) === true);
+    await w.context.revokeAllGrants("srvA");
+    check("revokeAllGrants(srvA) disarms srvA's interceptor",
+      vm.runInContext("downloadInterceptArmed === null", w.context) === true);
+    vm.runInContext("armDownloadIntercept('https://e/f.bin', 'x.bin', { tabId: 7, server: 'srvA' })", w.context);
+    await w.context.revokeAllGrants();
+    check("revoke-all disarms any armed interceptor",
+      vm.runInContext("downloadInterceptArmed === null", w.context) === true);
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed" + (failures ? ", " + failures + " FAILED" : " — all green"));

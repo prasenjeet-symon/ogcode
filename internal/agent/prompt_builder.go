@@ -88,7 +88,7 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 			// runs the matcher, so this sentence states how it arrives; the
 			// subagent holds the tool eagerly, where that clause would be
 			// false, and the note agent does not hold it at all.
-			docRule += ` A screen recording — an .mp4, .mov, .m4v, .webm, .mkv or .avi file of a screen, a demo, a tutorial or a slide deck — is read with "analyze_video", which extracts the frames that actually changed locally and returns one timestamped timeline; it needs ffmpeg on PATH. It arrives on the wire on demand the way the document tools do: state a plan step that describes the recording first.`
+			docRule += ` A screen recording — an .mp4, .mov, .m4v, .webm, .mkv or .avi file of a screen, a demo, a tutorial or a slide deck — is read with "analyze_video", which extracts the frames that actually changed locally and returns one timestamped timeline; it needs ffmpeg on PATH. It arrives on the wire on demand the way the document tools do: state a plan step that describes the recording first. An audio file — an .mp3, .wav, .m4a, .ogg or .flac file of a meeting, voice note, interview, lecture, music or any other sound — or a video file (.mp4, .mov, .m4v, .webm, .mkv or .avi) whose audio track should be heard, is analyzed with "analyze_audio", which extracts a video file's audio track internally and hears the recording so you can reason over what was said, sung and heard in it: transcribe it, summarize it, or ask a specific question about it; it also arrives on the wire on demand, so state a plan step that describes the recording first.`
 		}
 	}
 
@@ -291,7 +291,7 @@ func browserMDPointer(paths []string) string {
 	for _, p := range paths {
 		b.WriteString("- `" + p + "`\n")
 	}
-	b.WriteString("Closest file wins per site; the full read/write discipline is in the browser-takeover skill (section 5).");
+	b.WriteString("Closest file wins per site; the full read/write discipline is in the browser-takeover skill (section 5).")
 	return b.String()
 }
 
@@ -459,6 +459,20 @@ Under each heading, short bullets carrying the file, test, command or env var th
 // gets the words, because the agent maintains two memory stores and must
 // decide which one a fact lands in; without a stated rule every fact defaults
 // to whichever file was written last.
+// headlessSessionMemoryPrompt is the headless trim of sessionMemoryPrompt
+// (audit #2 #12): a one-shot run's session-memory file dies with the process
+// and no later turn continues this conversation, so the upkeep teach (create
+// the file, maintain headings, promote facts) is pure prompt cost on every
+// run — benchmark runs included. What survives is the pointer itself and the
+// one rule that still matters headlessly: a durable project fact belongs in
+// MEMORY.md, which later sessions DO read.
+func headlessSessionMemoryPrompt(relPath string) string {
+	base := "## Session memory — this conversation\n\n"
+	base += "This conversation's memory file is at `" + relPath + "`. It is scoped to this one-shot run and dies with it: do not maintain it, and do not save plan documents for it.\n\n"
+	base += "What DOES outlive the run is project `MEMORY.md` (see above): a durable gotcha, invariant or decision this run establishes belongs there, in the shape that file's section describes — hooking a future lookup costs one `file_map` on the headings."
+	return base
+}
+
 func sessionMemoryPrompt(canWriteFiles bool, relPath string) string {
 	base := "## Session memory — this conversation\n\n"
 	base += "This conversation's memory file is at `" + relPath + "`. Check it again whenever a turn continues earlier work, so you act on what this conversation already settled instead of rediscovering it.\n\n"
@@ -544,8 +558,9 @@ Touches: <paths or services the steps write to>
 Done when: <the check that says it worked>`
 }
 
-// planDocumentsPrompt returns the plan-documents section: when a turn involves
-// planning worth keeping, the plan is also saved as a Markdown document under
+// planDocumentsPrompt returns the plan-documents section: on any turn that
+// leaves something actionable for the user or a future agent, the plan is also
+// saved as a Markdown document under
 // .ogcode/plans/, named by the ROOT session key (the same key session memory
 // uses, so teammates share the conversation's plans) plus a topic slug.
 // sessionKey may be empty (tests that build a prompt with no session): the
@@ -558,9 +573,36 @@ Done when: <the check that says it worked>`
 // in-turn progress view, session memory holds recall pointers, and neither is
 // a document a human can open and edit. The writable branch is the only place
 // the write/edit rules reach the agent, mirroring sessionMemoryPrompt.
+//
+// The trigger is actionability, not effort: save when the turn leaves
+// something the user (or a future agent/session) can act on, decide,
+// approve, modify, continue or hand off — bug exploration, a review, a
+// report/design, blocked or phased work — even if the work was short; a
+// fully closed, trivial or purely informational turn needs none. Effort
+// proxies tried the same day (≥3 update_intent steps, ≥2 files, stream
+// splits) measured how hard the agent worked, not whether the result is
+// actionable, and were replaced — do not reintroduce them. The tie-break
+// is suspicion: if the agent thinks the user can act on the result, save
+// it. The timing rule (before the final reply) and the statement that
+// stating update_intent never satisfies this are part of the same fix:
+// the chip is turn-scoped, so having stated it proves nothing was saved.
+// headlessPlanDocumentsPrompt is the headless trim of planDocumentsPrompt
+// (audit #2 #12): the check-first pointer survives (an existing plan on the
+// topic is worth building on), but the save-a-plan teach does not — a
+// one-shot run's reply is the deliverable its caller reads, and there is no
+// follow-up turn in this conversation to reopen the plan.
+func headlessPlanDocumentsPrompt() string {
+	return "## Plan documents — check before planning\n\n" +
+		"Before planning work in an area, check `.ogcode/plans/` for an existing plan on the topic (`glob .ogcode/plans/*.md`, then `file_map`/`read` the match) so you build on what was already decided instead of re-deriving it. This is a one-shot run: your reply is the deliverable, so do not save a plan document for it."
+}
+
 func planDocumentsPrompt(canWriteFiles bool, sessionKey string) string {
 	base := "## Plan documents — save the plan, not just the reply\n\n"
-	base += "When a turn involves planning — designing an approach, weighing trade-offs, scoping multi-step or phased work — reason it through in your reply as usual, and also save the substance as a proper Markdown plan document in `.ogcode/plans/` beside this project's other ogcode state, so the plan survives the conversation and can be reopened, amended and ticked off later. The in-turn plan chip is the progress view; this file is the durable artefact. Trivial turns — a lookup, a one-line answer, a single obvious change — save nothing.\n\n"
+	base += "A plan you only state in `update_intent` or write in your reply is not saved: the chip is turn-scoped progress and dies with the turn, and the reply scrolls away. This document is not your to-do list for the current turn — `update_intent` is that, and it dies with the turn. A plan document is a durable, user-facing handoff for an open-ended result: the reasoning someone else may need in order to act on what this turn concluded, without redoing the investigation. Reason the work through in your reply as usual and, when the test below is met, also save its substance as a proper Markdown plan document in `.ogcode/plans/` beside this project's other ogcode state, so it can be reopened, amended and ticked off later:\n\n"
+	base += "- **Save when this turn leaves something for the user — or a future agent or session — to act on, decide, approve, modify, continue, or hand off, even if the work itself was short.** A bug investigation whose cause is found but whose fix is not yet applied, or whose approach still needs a decision; a review or audit whose findings await remediation; a report, design or spike whose recommendation the user may edit, approve, push back on, or phase; blocked, paused or phased work that will continue later, possibly in another session. Ask: if the user comes back tomorrow — or another agent picks this up — would they need the reasoning, the rejected alternatives, and the open decisions in order to act, without redoing the investigation? If yes, write the plan. If you think or even suspect the user can act on or follow up this result, that is enough. Keep it lean — conclusions, rejected alternatives, open questions and next steps, not a transcript of the turn.\n"
+	base += "- **The size of the work does not decide this.** A short review can qualify; a large multi-step change that is fully landed, verified and closed may not. What matters is the open loop — an undecided decision, a recommended-but-not-taken action, findings awaiting follow-up, or continuation deferred — not how many steps, files or streams the turn had. **Default to saving.** If you are deciding whether the turn qualifies, save it — a short plan costs less than a later turn re-deriving the reasoning. A stale plan is cheap to tick off or supersede; a missing one is invisible until someone looks for it.\n"
+	base += "- **Save nothing only for a fully closed, trivial or purely informational turn:** a lookup or one-line answer, a question fully resolved, or a single obvious change landed and verified with nothing left to decide or follow up. Anything the user may want to act on, revise or continue later is not closed, however brief the turn was.\n"
+	base += "- **Timing: before the final reply, not after it.** Check `.ogcode/plans/` and create or update the document in the last work block (it may ride alongside other calls), tick steps off as they land, and end the reply with one line naming the path. Do not wait to be asked, and do not treat a stated `update_intent` as satisfying this — stating the chip and saving the file are both owed on a qualifying turn.\n\n"
 
 	if sessionKey != "" {
 		base += "Name the file by this conversation's session key plus a topic slug: `" + sessionKey + "-<slug>.md`, for example `" + sessionKey + "-auth-redesign.md`. The session key keeps every plan traceable to the conversation that produced it; the slug says what it is about.\n\n"

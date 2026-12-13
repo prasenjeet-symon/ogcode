@@ -120,7 +120,7 @@ func TestRunLoop_NoticeGapRestartRidesTheNextRequestFull(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-gap-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-gap-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 
@@ -308,7 +308,7 @@ func TestLoopBoardReportsStampOnlyAtDispatch(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-fail-then-ok-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-fail-then-ok-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

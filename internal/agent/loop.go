@@ -456,6 +456,15 @@ type LoopRunner struct {
 	// tokens somewhere the user is not working. Inheriting them keeps the
 	// refresh on the same endpoint as the turn that triggered it.
 	AutoIndex func(dir, model, provider string)
+	// AutoIndexTrack, when set, is invoked SYNCHRONOUSLY in autoIndexTurn before
+	// the detached goroutine starts. A caller that must drain the index before
+	// process exit (headless `ogcode run`) registers its WaitGroup.Add(1) here
+	// so the counter is non-zero BEFORE RunLoop publishes loop.done — otherwise
+	// the drain sees 0, returns at once, and the deferred DB close lands
+	// mid-index ("sql: database is closed", audit #2 #3). The matching Done
+	// stays the caller's: it wraps its own goroutine inside AutoIndex and calls
+	// Done there. Nil (server, tests) leaves fire-and-forget exactly as before.
+	AutoIndexTrack func()
 	// TurnResources, when set, reports what the process consumed while one turn
 	// ran — resident memory, CPU, goroutines — to telemetry. It is called once
 	// where the turn starts and returns the finisher the loop defers for the end
@@ -465,9 +474,12 @@ type LoopRunner struct {
 	// tests) records nothing.
 	TurnResources func(agentID string) func()
 	// Permissions gates mutating tool calls (bash/write/edit) behind user
-	// approval. nil disables gating entirely (CLI, tests). Even when set, a loop
-	// only prompts when its context carries WithPermissionGating — so headless
-	// runs (task, note, search) never block on an approval UI.
+	// approval. nil disables gating entirely (tests, legacy callers). Even
+	// when set, a loop only prompts when its context carries
+	// WithPermissionGating — so headless runs never block on an approval UI.
+	// A headless CLI run (ogcode run without --yes) instead carries
+	// WithHeadlessPermissions: Ask resolves without prompting (see
+	// requestPermissionHeadless), Deny rules and the Auto gate still apply.
 	Permissions *permission.Manager
 	// Questions carries the ask_user round trip: a batch of questions the agent
 	// cannot answer itself, put to the user through the UI, blocking until they
@@ -528,6 +540,12 @@ type LoopRunner struct {
 	// override for image analysis (the analyze_image pipeline). Returning an
 	// empty model inherits the parent session's model and provider.
 	ImageModel func() (model, providerID string)
+	// AudioPrefs, when set, returns the machine-wide audio settings for the
+	// analyze_audio pipeline: the engine mode (auto/native/transcribe) and
+	// each engine's model picker. Empty pickers mean auto for that engine.
+	// nil (tests) is auto everywhere with the session model as the native
+	// fallback.
+	AudioPrefs func() AudioPrefsValue
 }
 
 // resolveBackgroundModel returns the (model, providerID) to use for a
@@ -1581,7 +1599,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// only, so anything that changes mid-session must stay out of it.
 		// Recall guidance appears when turn-memory is active and the agent holds
 		// the recall tools.
-		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch)
+		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch, HeadlessPromptEnabled(ctx))
 		// Only the current user turn goes on the wire — from the last text-user
 		// message forward — unless the agent narrowed it itself via compact_context.
 		// Earlier turns live on disk as summaries reachable through recall, with
@@ -1649,7 +1667,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// here rather than folded into entry [0] so the cached prefix never
 		// depends on the host the client happened to use. Build-only, matching
 		// the preview and public sections it explains.
-		if agent.canHostPublicFiles() {
+		if agent.canHostPublicFiles() && !HeadlessPromptEnabled(ctx) {
 			if u := ServerURLFromContext(ctx); u != "" {
 				systemPrompts = appendSystemEntry(systemPrompts, agent, strings.TrimSpace(serverURLPrompt(u)))
 			}
@@ -2115,17 +2133,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			finish := "error"
 			assistantMsg.Finish = &finish
 			assistantMsg.Interrupted = classifyInterruption(streamErr, step)
-			// When the model rejects an image it does not support, invalidate the
-			// cached capability so the next run (or resume) re-probes and resolves
-			// to false — convertMessages then strips tool-result images and the
-			// retried request succeeds.
-			if assistantMsg.Interrupted != nil && assistantMsg.Interrupted.Reason == session.InterruptModelCapability {
-				if derr := session.DeleteModelCapability(lr.Store.DB(), modelID); derr != nil {
-					slog.Warn("invalidate model capability after image rejection", "model", modelID, "err", derr)
-				} else {
-					slog.Info("invalidated model image capability after rejection", "model", modelID)
-				}
-			}
 			lr.Store.UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
 			// Close any tool call this turn left unanswered before leaving. A
@@ -2143,11 +2150,6 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			finish := "error"
 			assistantMsg.Finish = &finish
 			assistantMsg.Interrupted = classifyInterruption(streamErr, step)
-			if assistantMsg.Interrupted != nil && assistantMsg.Interrupted.Reason == session.InterruptModelCapability {
-				if derr := session.DeleteModelCapability(lr.Store.DB(), modelID); derr != nil {
-					slog.Warn("invalidate model capability after image rejection", "model", modelID, "err", derr)
-				}
-			}
 			lr.Store.UpdateMessage(assistantMsg)
 			lr.Bus.Publish("message.updated", assistantMsg)
 			if _, rerr := lr.ReconcileSession(sessionID); rerr != nil {
@@ -4130,6 +4132,12 @@ func (lr *LoopRunner) autoIndexTurn(agentID string, sessionID session.SessionID,
 		return
 	}
 
+	// Track synchronously, before the goroutine: a draining caller (headless
+	// run) must have its counter non-zero before this turn publishes
+	// loop.done, or its wait returns instantly and the DB closes mid-index.
+	if lr.AutoIndexTrack != nil {
+		lr.AutoIndexTrack()
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -4432,10 +4440,6 @@ func firstMarkdownH1(md string) string {
 	return ""
 }
 
-// probeImageTimeout bounds the one-time capability probe so a slow/unreachable
-// provider can't stall the first turn for long.
-const probeImageTimeout = 15 * time.Second
-
 // resolveRunModel picks the provider and model for a run and resolves the two
 // fixed per-run model attributes the loop needs (image support, context window).
 // It prefers the session's model, falling back to the registry's current default
@@ -4482,57 +4486,16 @@ func (lr *LoopRunner) resolveRunModel(ctx context.Context, sess *session.Session
 	return p, modelID, supportsImages, contextWindow
 }
 
-// resolveImageSupport determines whether modelID accepts image input, in order:
-//  1. a persisted capability record (probed once, permanent until manual refresh);
-//  2. the static catalog for Anthropic/OpenAI, which is authoritative (no probe);
-//  3. a one-time live probe for dynamic providers (OpenRouter/Ollama), cached on success;
-//  4. the name heuristic as a last resort when the probe is inconclusive (not cached).
+// resolveImageSupport determines whether modelID accepts image input as served
+// by provider p: the user's own setting wins, then the built-in catalogue, then
+// the provider's live listing (see Registry.ModelSupportsImagesOn). Nothing is
+// sent to the model — an unknown model resolves to false, and the user can
+// force it on from settings.
 func (lr *LoopRunner) resolveImageSupport(ctx context.Context, p provider.Provider, modelID string) bool {
 	if modelID == "" || p == nil {
 		return false
 	}
-	database := lr.Store.DB()
-
-	if cap, ok, err := session.GetModelCapability(database, modelID); err == nil && ok {
-		return cap.SupportsImages
-	}
-
-	// A catalogued model's image support is known, whichever provider serves it
-	// and whether or not the user added it by hand — trust it rather than
-	// spending a probe call. (Not for a model running on this machine: what it
-	// accepts depends on the build that was pulled, so it is probed.)
-	if cm, ok := lr.Registry.CatalogModel(modelID); ok {
-		return cm.SupportsImages
-	}
-	// Anthropic and OpenAI list only catalogued models, so this is a fallback for
-	// anything they serve beyond it. A *custom* model added under the
-	// anthropic/openai slot must be probed like any dynamic model; only
-	// short-circuit for the providers' own listings.
-	if !lr.Registry.IsCustomModel(modelID) {
-		switch p.ID() {
-		case "anthropic", "openai":
-			return lr.Registry.ModelSupportsImages(modelID)
-		}
-	}
-
-	pctx, cancel := context.WithTimeout(ctx, probeImageTimeout)
-	defer cancel()
-	supports, definitive, err := provider.ProbeImageSupport(pctx, p, modelID)
-	if err != nil || !definitive {
-		slog.Warn("image-support probe inconclusive; using name heuristic",
-			"model", modelID, "err", err)
-		return lr.Registry.ModelSupportsImages(modelID)
-	}
-
-	if serr := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID:        modelID,
-		SupportsImages: supports,
-		ProbedAt:       session.Now(),
-	}); serr != nil {
-		slog.Warn("failed to persist model capability", "model", modelID, "err", serr)
-	}
-	slog.Info("probed model image support", "model", modelID, "supportsImages", supports)
-	return supports
+	return lr.Registry.ModelSupportsImagesOn(p.ID(), modelID)
 }
 
 // executeTool runs one tool call and returns the result plus the call's
@@ -4561,6 +4524,23 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 				Denied: true,
 				Title:  tc.Name,
 				Output: fmt.Sprintf("Permission denied by the user — the %s call was not run. Do not retry it; ask the user how to proceed or take a different approach.", tc.Name),
+			}, toolOutcomeDenied, nil
+		}
+	} else if lr.Permissions != nil && HeadlessPermissionsEnabled(ctx) {
+		// Headless run (ogcode run without --yes): nobody can answer a prompt,
+		// so resolve without ever publishing one — Deny rules and the Auto
+		// risk gate still apply, an unresolved Ask denies with a reason the
+		// model can act on instead of blocking forever.
+		action, err := lr.requestPermissionHeadless(ctx, sessionID, tc, model, providerID)
+		if err != nil {
+			return tool.Result{}, toolOutcomeCancelled, err // context cancelled resolving the call
+		}
+		if action == permission.Deny {
+			slog.Info("tool call denied headlessly", "session", sessionID, "tool", tc.Name)
+			return tool.Result{
+				Denied: true,
+				Title:  tc.Name,
+				Output: fmt.Sprintf("Permission denied headlessly — the %s call was not run (no --yes). Do not retry it; take a different approach or tell the user to re-run with --yes.", tc.Name),
 			}, toolOutcomeDenied, nil
 		}
 	}
@@ -5065,6 +5045,43 @@ func (lr *LoopRunner) requestPermission(ctx context.Context, sessionID session.S
 			return permission.Deny, nil
 		}
 	}
+}
+
+// requestPermissionHeadless resolves a tool call for a headless run, where
+// there is no UI to answer a prompt: it never creates a pending request,
+// never publishes, and never blocks. Stored rules pass through (Allow and
+// Deny alike); an Ask falls back to the session mode — Yolo allows, Auto
+// allows only what the risk classifier judges safe, and anything else
+// denies. A nil manager keeps the legacy ungated behaviour (tests and
+// other non-CLI callers), mirroring the gated branch's condition.
+func (lr *LoopRunner) requestPermissionHeadless(ctx context.Context, sessionID session.SessionID, tc pendingToolCall, model, providerID string) (permission.Action, error) {
+	if err := ctx.Err(); err != nil {
+		return permission.Deny, err
+	}
+	if lr.Permissions == nil {
+		return permission.Allow, nil
+	}
+	pattern := permissionPattern(tc)
+	action := lr.Permissions.Ruleset(string(sessionID)).Evaluate(tc.Name, pattern)
+	if action == permission.Allow || action == permission.Deny {
+		return action, nil
+	}
+
+	// action == Ask, and there is nobody to ask. The session mode decides:
+	// Yolo is the user's explicit "no guardrails" choice, Auto auto-approves
+	// only the calls its risk classifier judges safe, and Ask (the default)
+	// denies rather than strands the run on a prompt nobody can see.
+	if sess, _ := lr.Store.Get(sessionID); sess != nil {
+		switch sess.Permission {
+		case permission.ModeYolo:
+			return permission.Allow, nil
+		case permission.ModeAuto:
+			if lr.assessAutoRisk(ctx, sess, tc, pattern, model, providerID) == permission.RiskSafe {
+				return permission.Allow, nil
+			}
+		}
+	}
+	return permission.Deny, nil
 }
 
 // parentSessionOf asks the server where a permission request raised by this
@@ -6352,7 +6369,7 @@ func buildSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryF
 func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string) string {
 	// hasDeepSearch=true: these callers have no registry in hand, and the prompt
 	// they want is the full one.
-	return strings.Join(buildSystemPromptEntries(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, family, -1, true), "\n\n")
+	return strings.Join(buildSystemPromptEntries(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, family, -1, true, false), "\n\n")
 }
 
 // buildSystemPromptEntries returns the system-prompt entries in wire order:
@@ -6380,8 +6397,8 @@ func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFile
 // while the session is open.
 //
 // indexedFiles < 0 means no count was reported and the status line is omitted.
-func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool) []string {
-	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch)}
+func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool, headless bool) []string {
+	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch, headless)}
 
 	// Ordered stable -> volatile, which is a caching decision and not a cosmetic
 	// one. OpenAI, Ollama and OpenRouter join EVERY system entry into a single
@@ -6422,12 +6439,19 @@ func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles 
 // plus everything that is fixed for the whole session. The model-family
 // working-style block belongs here — the model is fixed per session, so it stays
 // byte-identical across turns.
-func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool) string {
+func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool, headless bool) string {
 	// Project context (working dir, host env, memory files) is only relevant to
 	// agents that operate on the user's codebase. Utility agents — the keyword
 	// indexer and web-research agent — skip it to keep their prompt lean, which
 	// also avoids referencing files and tools they don't have.
 	prompt := a.System
+	// A headless run has no board or teammates to read about and no live
+	// conversation to hand a report back into, so the dedicated board section
+	// embedded in the agent's System is stripped. This removes only that
+	// section; a passing mention elsewhere (step 1 of codingAgentSystem) stays.
+	if headless {
+		prompt = strings.Replace(prompt, boardPrompt(), "", 1)
+	}
 	if a.projectScoped() {
 		if style := modelFamilyStylePrompt(family); style != "" {
 			prompt += "\n\n" + style
@@ -6454,8 +6478,15 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		// this section exists for — the rule deciding which fact goes in the
 		// project file and which stays with the conversation. The path is passed
 		// even when the file does not exist: it is what the writable agent is
-		// told to create.
-		prompt += "\n\n" + sessionMemoryPrompt(canWriteFiles, memFiles.sessionMD)
+		// told to create. Headless (audit #2 #12) swaps in the pointer-only
+		// variant: a one-shot run's session memory dies with the process, so
+		// the upkeep teach is pure prompt cost there. It stays AFTER the
+		// pre-task check either way — that section leads the memory pointers.
+		if headless {
+			prompt += "\n\n" + headlessSessionMemoryPrompt(memFiles.sessionMD)
+		} else {
+			prompt += "\n\n" + sessionMemoryPrompt(canWriteFiles, memFiles.sessionMD)
+		}
 
 		// HISTORY.md pointer: the log MEMORY.md is not. Nothing is loaded and
 		// no existence check is made, so the section stays constant and the
@@ -6471,8 +6502,15 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		// Plan documents: the durable copy of a planning turn's reasoning,
 		// saved under .ogcode/plans/ beside the session memory file and
 		// named by the same root session key. Constant text plus the key, so
-		// editing a plan never rewrites entry [0].
-		prompt += "\n\n" + planDocumentsPrompt(canWriteFiles, memFiles.sessionKey)
+		// editing a plan never rewrites entry [0]. Headless (audit #2 #12)
+		// keeps only the check-first pointer: a one-shot run's reply IS the
+		// deliverable its caller reads, so the save-a-plan teach is dropped
+		// with the session-memory upkeep.
+		if headless {
+			prompt += "\n\n" + headlessPlanDocumentsPrompt()
+		} else {
+			prompt += "\n\n" + planDocumentsPrompt(canWriteFiles, memFiles.sessionKey)
+		}
 
 		// Project notes, gated on notesScoped, which is projectScoped minus the
 		// Subagent: a utility agent has no .ogcode/notes/, and the Subagent works
@@ -6498,7 +6536,7 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		// that is served is the server's, and only the interactive Build session
 		// runs in it (see canHostPublicFiles). Lives in the cacheable base
 		// because the dir is fixed for the session.
-		if a.canHostPublicFiles() {
+		if a.canHostPublicFiles() && !headless {
 			if pp := publicServingPrompt(dir); pp != "" {
 				prompt += "\n\n" + strings.TrimSpace(pp)
 			}

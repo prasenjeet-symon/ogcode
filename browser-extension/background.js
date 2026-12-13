@@ -570,7 +570,8 @@ async function loadHubConfig() {
   return hubConfig;
 }
 
-// One socket, one credential: ws(s)://<hub host>/api/hub?key=<key>.
+// One socket, one credential: ws(s)://<hub host>/api/hub. The key never rides
+// in the URL — openSocket presents it as the ogcode-key-<key> subprotocol.
 function buildHubUrl(hub) {
   let u;
   try { u = new URL(hub.origin); } catch (e) { return null; }
@@ -581,7 +582,7 @@ function buildHubUrl(hub) {
   const host = (m && m[1]) || u.host;
   if (!host || !hub.key) return null;
   const scheme = u.protocol === "https:" ? "wss:" : "ws:";
-  return scheme + "//" + host + "/api/hub?key=" + encodeURIComponent(hub.key);
+  return scheme + "//" + host + "/api/hub";
 }
 
 function hubLabel(hub) {
@@ -640,7 +641,9 @@ async function openSocket() {
     setStatus("connecting", hubLabel(hub));
     let opened = false;
     let sock;
-    try { sock = new WebSocket(url); } catch (e) {
+    // The hub key travels as a WebSocket subprotocol (ogcode-key-<key>), not
+    // the URL query: URLs land in logs and history, subprotocols do not.
+    try { sock = new WebSocket(url, ["ogcode-key-" + hub.key]); } catch (e) {
       scheduleReconnect("hub socket open failed: " + asMsg(e));
       return;
     }
@@ -860,6 +863,19 @@ function onWsMessage(ev) {
 // card (and its grants) while dropping the ones the hub no longer knows, and
 // greets every connected server we have not greeted yet on this socket.
 function applyHubState(msg) {
+  // Protocol gate: a hub_state naming a protocol this extension does not
+  // speak is refused whole — servers cleared, no greetings. Enforced only
+  // when present AND numeric (an older hub that omits it still works).
+  const rawProto = msg.protocol;
+  const protoNum = typeof rawProto === "number" ? rawProto
+    : (typeof rawProto === "string" && rawProto.trim() !== "" ? Number(rawProto) : NaN);
+  if (Number.isFinite(protoNum) && protoNum !== HUB_PROTOCOL_VERSION) {
+    servers = new Map();
+    greeted.clear();
+    setStatus("error", "hub protocol " + protoNum + " is not supported by this extension (protocol " + HUB_PROTOCOL_VERSION + ")");
+    broadcastServers();
+    return;
+  }
   const list = Array.isArray(msg.servers) ? msg.servers : [];
   const next = new Map();
   for (const raw of list) {
@@ -1020,8 +1036,16 @@ async function executeOpInner(op) {
   // opened the dialog is itself still awaiting its input dispatch and holds
   // the lock until the dialog is answered — this op is the only one that can
   // answer it, so queueing it behind that lock deadlocks the tab.
-  if (op.op === "dialog") return run(tab, args, tabInfo, server);
-  return withTabLock(tab, () => run(tab, args, tabInfo, server));
+  // Re-check the grant when the op RUNS, not only when it queued: a revoke
+  // that lands while this op waits behind the tab lock (or in the awaits
+  // above) must cancel it. orphanClose keeps the one ungranted exception.
+  const assertGrantedNow = () => {
+    if (!orphanClose && !hasGrant(server, tab)) {
+      throw new Error("tab " + tab + " " + NOT_GRANTED_MSG);
+    }
+  };
+  if (op.op === "dialog") { assertGrantedNow(); return run(tab, args, tabInfo, server); }
+  return withTabLock(tab, () => { assertGrantedNow(); return run(tab, args, tabInfo, server); });
 }
 
 function withTabLock(tabId, fn) {
@@ -2506,11 +2530,16 @@ async function opSnapshot(tab, args, tabInfo, server) {
   }
   return withDebugger(tab, async () => {
     let parsed;
+    let emuApplied = !!emu;
     try {
       if (emu) {
-        await dbgSend(tab, "Emulation.setDeviceMetricsOverride", {
+        const override = await dbgSend(tab, "Emulation.setDeviceMetricsOverride", {
           width: emu.w, height: emu.h, deviceScaleFactor: emu.dpr, mobile: false,
         });
+        // A driver without emulation says so ({unsupported:true}: Firefox)
+        // instead of pretending — the snapshot must not claim emulated.
+        // Chrome CDP resolves {} here, so Chrome stays emulated:true.
+        if (override && override.unsupported === true) emuApplied = false;
       }
       const raw = await evalIn(tab, snapshotExpression(query, limit, rects, viewportOnly, wantScroll));
       if (typeof raw === "string") {
@@ -2539,9 +2568,9 @@ async function opSnapshot(tab, args, tabInfo, server) {
     snapshots.set(snapKey(server, tab), { refToSel: refToSel, refMeta: refMeta, url: parsed.url || "", at: Date.now() });
     if (parsed && typeof parsed === "object" && parsed.viewport && typeof parsed.viewport === "object") {
       if (typeof parsed.viewport.dpr !== "number" || !isFinite(parsed.viewport.dpr)) {
-        parsed.viewport.dpr = emu ? emu.dpr : 1;
+        parsed.viewport.dpr = emuApplied ? emu.dpr : 1;
       }
-      parsed.viewport.emulated = !!emu;
+      parsed.viewport.emulated = emuApplied;
       if (wantScroll && wantScroll.x !== null) parsed.viewport.wantScrollX = wantScroll.x;
       if (wantScroll && wantScroll.y !== null) parsed.viewport.wantScrollY = wantScroll.y;
     }
@@ -3213,10 +3242,17 @@ function disarmDownloadIntercept() {
 // onDeterminingFilename listener matches urls, cancels the page download,
 // re-downloads the url into the armed filename, and resolves the op with
 // the new download id. Cleared after use or after DOWNLOAD_INTERCEPT_TTL_MS.
-function armDownloadIntercept(url, filename) {
+// Scoped to the arming op's tab (and server): a same-url download from any
+// other tab passes through untouched — see the listener below.
+function armDownloadIntercept(url, filename, scope) {
   disarmDownloadIntercept();
+  const sc = scope && typeof scope === "object" ? scope : {};
   return new Promise((resolve) => {
-    const armed = { url: url, filename: filename, resolve: resolve, timer: null };
+    const armed = {
+      url: url, filename: filename, resolve: resolve, timer: null,
+      tabId: typeof sc.tabId === "number" ? sc.tabId : null,
+      server: typeof sc.server === "string" ? sc.server : "",
+    };
     armed.timer = setTimeout(() => {
       if (downloadInterceptArmed === armed) disarmDownloadIntercept();
       resolve(null);
@@ -3281,7 +3317,7 @@ async function pollDownload(getId, waitMs, waitFor, adopt) {
   return { item: item, waitedMs: Date.now() - t0 };
 }
 
-async function opDownload(tab, args) {
+async function opDownload(tab, args, _tabInfo, server) {
   const a = args && typeof args === "object" ? args : {};
   if (a.clear === true) {
     downloadState.clear();
@@ -3308,7 +3344,7 @@ async function opDownload(tab, args) {
   const notes = [];
   let armedPromise = null;
   if (intercept) {
-    armedPromise = armDownloadIntercept(url, filename || "");
+    armedPromise = armDownloadIntercept(url, filename || "", { tabId: tab, server: typeof server === "string" ? server : "" });
     notes.push("interceptor armed");
   }
   const options = { url: url, saveAs: false, conflictAction: "uniquify" };
@@ -3398,6 +3434,9 @@ async function opDownload(tab, args) {
           // self-match would cancel the very download the op is polling.
           if (item && typeof item.id === "number" && ownDownloadIds.has(item.id)) { suggest(); return; }
           const armed = downloadInterceptArmed;
+          // Tab-scoped: a download from a different tab than the arming op's
+          // is not that op's page download — let it proceed untouched.
+          if (armed && typeof armed.tabId === "number" && item && typeof item.tabId === "number" && item.tabId !== armed.tabId) { suggest(); return; }
           const matches = armed && item && typeof item.url === "string" && item.url === armed.url;
           if (!matches) { suggest(); return; }
           const filename = armed.filename || item.filename || "";
@@ -3748,6 +3787,10 @@ function applyCaptureSettings(raw) {
 async function revokeAllGrants(server) {
   if (server) grants.delete(String(server));
   else grants = new Map();
+  // An armed page-download interceptor belongs to the grant that armed it:
+  // revoking that grant (or every grant) disarms it at once.
+  const armedNow = downloadInterceptArmed;
+  if (armedNow && (!server || !armedNow.server || armedNow.server === String(server))) disarmDownloadIntercept();
   const live = grantedUnion();
   for (const tabId of [...watchedTabs]) if (!live.has(tabId)) dropWatch(tabId);
   for (const tabId of [...dialogTabs.keys()]) if (!live.has(tabId)) dialogTabs.delete(tabId);
@@ -3879,7 +3922,9 @@ chrome.runtime.onStartup.addListener(() => {
   grants = new Map();
   saveGrants();
   snapshots.clear();
-  tabLocks.clear();
+  disarmDownloadIntercept(); // an armed interceptor must not outlive the grants it served
+  // tabLocks deliberately NOT cleared: dropping queued lock tails would let
+  // two ops hold one tab at once (mutual exclusion is the map's whole point).
   orphanTabs.clear();
   watchedTabs.clear();
   netRings.clear();

@@ -19,8 +19,10 @@ steps and the parity gaps.
 
 **Connect it:**
 
-1. Start ogcode in a project (`ogcode serve`, or any tool command). It brings
-   up the hub on `127.0.0.1:7800` if it is not already running.
+1. Start ogcode in a project (`ogcode serve`). `serve` brings the hub up on
+   `127.0.0.1:7800` if it is not already running — a one-shot `ogcode run`
+   does not. The hub also comes up on demand: opening the panel asks the
+   native host for the hub, and the host spawns it when it is not answering.
 2. Open the side panel. The extension asks the ogcode native messaging host
    (`com.ogcode`) for the hub's port and key — no token to paste, no scan.
    The hook reads `~/.ogcode/hub.json` and spawns `ogcode hub` if needed, so
@@ -248,8 +250,9 @@ when the tab closes or is replaced.
   and key by itself. After `ogcode hub rotate-key`, press **Re-pair**: it keeps
   the project grants, clears the stored hub, and asks the app again.
 - **No project cards** — the hub only lists projects whose servers are
-  registered: run `ogcode serve` (or any ogcode tool command) in the project
-  directories you want listed.
+  registered: run `ogcode serve` in the project directories you want listed
+  (a one-shot `ogcode run` does not start the hub; the panel's native-host
+  request does, via `hub.Ensure`).
 
 ### Files
 

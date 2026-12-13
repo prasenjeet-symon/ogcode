@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -25,11 +26,36 @@ const browserBridgePath = "/api/browser/bridge"
 // its own instead of 401ing in its retry loop after every restart.
 const browserPairTokenFile = "browser-pair-token"
 
+// peerAddrKey carries the request's original RemoteAddr — the address of
+// the socket that dialed us — into the handler chain. capturePeerAddr
+// stamps it before chi's RealIP middleware rewrites RemoteAddr from
+// X-Forwarded-For, so peer gates can judge the client that actually
+// connected rather than a header it typed in.
+type peerAddrKey struct{}
+
+// capturePeerAddr records r.RemoteAddr in the request context. It must run
+// before middleware.RealIP (see routes()); RealIP stays for its other
+// consumers, but anything gating on the peer reads the captured value.
+func capturePeerAddr(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), peerAddrKey{}, r.RemoteAddr)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // handleBrowserStatus reports the takeover bridge: whether an extension is
-// connected, its version and the tabs it announced. A server without the
-// bridge wired answers a clean disconnected shape rather than a 500, the way
-// the other nil-tolerated surfaces do.
-func (s *Server) handleBrowserStatus(w http.ResponseWriter, _ *http.Request) {
+// connected, its version and the tabs it announced — including tab URLs and
+// titles — so it answers this machine only, like the pair endpoints. The web
+// UI has no caller here (verified: no web/src reference to
+// /api/browser/status); the hub sweep probes it over 127.0.0.1, which passes
+// as a loopback peer, and a tunneled client arrives on loopback too. A server
+// without the bridge wired answers a clean disconnected shape rather than a
+// 500, the way the other nil-tolerated surfaces do.
+func (s *Server) handleBrowserStatus(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackPeer(r) {
+		refuseForeignPeer(w, "the browser status endpoint")
+		return
+	}
 	if s.browserBridge == nil {
 		writeJSON(w, http.StatusOK, browser.Status{})
 		return
@@ -148,7 +174,15 @@ func (s *Server) handleBrowserBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.browserBridge.MatchesToken(r.URL.Query().Get("token")) {
+	// The token rides either the Authorization header (preferred: it never
+	// lands in a URL, a log line or a Referer) or the legacy ?token= query
+	// the manual side-panel pairing used. The header wins when both are
+	// present, so a stale query token cannot shadow a rotated header one.
+	presented := bearerToken(r)
+	if presented == "" {
+		presented = r.URL.Query().Get("token")
+	}
+	if !s.browserBridge.MatchesToken(presented) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{
 			"error": "pairing token missing or wrong — fetch a fresh one from GET /api/browser/pair",
 		})
@@ -166,18 +200,40 @@ func (s *Server) handleBrowserBridge(w http.ResponseWriter, r *http.Request) {
 	s.browserBridge.Serve(r.Context(), conn)
 }
 
+// bearerToken extracts the token from an `Authorization: Bearer <token>`
+// header, or "" when the request carries no bearer credential. The scheme
+// match is case-insensitive; anything else in the header reads as absent,
+// so a malformed header falls back to the query token rather than matching
+// nothing at all.
+func bearerToken(r *http.Request) string {
+	value := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, token, found := strings.Cut(value, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
+}
+
 // isLoopbackPeer reports whether the request's connection peer names this
 // machine: the loopback v4 range, ::1, or a bracketed IPv6 literal. Unlike
 // the Host header, the peer address comes off the accepted socket and cannot
 // be typed in — so the pair token and the bridge are only served to requests
-// that reach this machine, however the request frames itself.
+// that reach this machine, however the request frames itself. The peer is
+// the original RemoteAddr capturePeerAddr recorded before RealIP, when
+// present: RealIP rewrites RemoteAddr from X-Forwarded-For, and a public
+// peer spoofing a loopback XFF (or a tunnel arriving on loopback behind a
+// public XFF) must be judged on the socket that dialed, not the header.
 func isLoopbackPeer(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	peer := r.RemoteAddr
+	if captured, ok := r.Context().Value(peerAddrKey{}).(string); ok {
+		peer = captured
+	}
+	host, _, err := net.SplitHostPort(peer)
 	if err != nil {
 		// A peer address without a port keeps its whole value; a parseable
 		// bare address still answers the gate, and anything unparseable
 		// falls through to a refusal below.
-		host = r.RemoteAddr
+		host = peer
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()

@@ -1,4 +1,4 @@
-import { Index, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { Index, Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ToolState, ReasoningPartData, ImagePartData, AgentPartData, Interruption, InterruptReason } from '../api/client';
 import AgentPart from './agent-part';
@@ -13,6 +13,7 @@ import { taskLabel } from '../lib/task-label';
 import { editDiffTexts } from '../lib/edit-diff';
 import { AskUserPrompt, AskUserAnswers, askUserMeta } from './ask-user-card';
 import { isBareReceipt } from '../lib/board-posts';
+import { createElapsedTicker } from '../lib/elapsed-ticker';
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -259,18 +260,16 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
   // as working, where a bare spinner reads as stuck. deep_search (the one tool
   // that is slow by design) also keeps its exact total once it finishes, from
   // the persisted start/end timestamps.
-  const [nowTick, setNowTick] = createSignal(Date.now());
-  createEffect(() => {
-    if (status() === 'running' && state().time?.start) {
-      const id = setInterval(() => setNowTick(Date.now()), 1000);
-      onCleanup(() => clearInterval(id));
-    }
-  });
+  // The tick is the shared transcript clock (lib/elapsed-ticker): one
+  // ref-counted interval for every running row instead of one per row.
+  // Subscribing is unconditional — elapsedMs only reads it while running, so
+  // a settled row costs a refcount, not a timer.
+  const ticker = createElapsedTicker();
   const elapsedMs = (): number | null => {
     const t = state().time;
     if (!t?.start) return null;
     if (t.end) return t.end - t.start;
-    if (status() === 'running') return nowTick() - t.start;
+    if (status() === 'running') return ticker.now() - t.start;
     return null;
   };
   const durationLabel = (): string => {
@@ -550,7 +549,13 @@ function samePaneSegment(a: PaneSegment, b: PaneSegment): boolean {
 // tool rows (codebase_map, file_map, …), a line is a flat record with nothing
 // to open: not clickable, not focusable, no disclosure panel.
 export function TeammatePane(props: { parts: Part[] }) {
-  const [nowTick, setNowTick] = createSignal(Date.now());
+  // Component-scope subscription to the shared clock. It must live here, not
+  // in an effect: the lines memo below re-runs whenever a part settles, and
+  // an effect keyed on it would tear down and rebuild the subscription (and
+  // its interval) on every chunk. The memo and the bar clock simply read
+  // ticker.now() while a line runs, so they re-run with the tick and with
+  // part changes alike — no effect, and no read/write loop to guard against.
+  const ticker = createElapsedTicker();
 
   // Re-read every second while any line is running so its elapsed read ticks
   // (the same clock every tool row shows, one interval for the whole pane).
@@ -583,9 +588,9 @@ export function TeammatePane(props: { parts: Part[] }) {
       }
       const t = st.time;
       // A settled line's span from its own timestamps; a running one reads the
-      // shared nowTick. No clock where the tool never stamped a start.
+      // shared ticker. No clock where the tool never stamped a start.
       const ms = t?.start != null
-        ? (t.end ?? (st.status === 'running' ? nowTick() : undefined) ?? 0) - t.start
+        ? (t.end ?? (st.status === 'running' ? ticker.now() : undefined) ?? 0) - t.start
         : null;
       let ledClass = '';
       let stateClass = '';
@@ -615,15 +620,6 @@ export function TeammatePane(props: { parts: Part[] }) {
     });
   });
 
-  const anyRunning = createMemo(() => lines().some((l) => l.status === 'running'));
-  createEffect(() => {
-    if (!anyRunning()) return;
-    // The write must not be read back by this effect through lines() → nowTick,
-    // or the effect re-runs (and rebuilds its interval) on every tick.
-    untrack(() => setNowTick(Date.now()));
-    const id = setInterval(() => setNowTick(Date.now()), 1000);
-    onCleanup(() => clearInterval(id));
-  });
 
   const barLabel = () => {
     const l = lines();
@@ -650,7 +646,7 @@ export function TeammatePane(props: { parts: Part[] }) {
       const t = l.state.time;
       if (t?.start == null) continue;
       min = Math.min(min, t.start);
-      if (l.status === 'running') max = Math.max(max, nowTick());
+      if (l.status === 'running') max = Math.max(max, ticker.now());
       else if (t.end != null) max = Math.max(max, t.end);
     }
     if (min === Infinity || max <= min) return '';
@@ -929,6 +925,8 @@ export function UserMessage(props: { msg: MessageWithParts }) {
 function UserBubble(props: { msg: MessageWithParts }) {
   const timestamp = () => formatTime(props.msg.info.createdAt);
   const [expanded, setExpanded] = createSignal(false);
+  // Seeded below from likelyOverflow() once it exists; the ResizeObserver
+  // corrects it on first observation (and on every later resize).
   const [overflow, setOverflow] = createSignal(false);
   const [sendingToNote, setSendingToNote] = createSignal(false);
   const [noteSaved, setNoteSaved] = createSignal(false);
@@ -981,28 +979,60 @@ function UserBubble(props: { msg: MessageWithParts }) {
   // + vertical padding). Long pastes collapse; ordinary prompts never do.
   const CLAMP_HEIGHT = 140;
 
-  function checkOverflow() {
+  // Cheap first-paint guess at overflow, from characters alone: ~5 lines are
+  // visible and a chat line averages ~70 chars at this width, so 600 chars is
+  // safely over the clamp. Seeding the signal with it puts the Show more
+  // button in place from the first paint for long prompts (instead of it
+  // popping in a frame later and changing the row height), and the observer
+  // below only has to correct the edge cases — a prompt with long unbreakable
+  // words, a narrow phone column, an image part.
+  const likelyOverflow = createMemo(() => {
+    let chars = 0;
+    for (const p of props.msg.parts) {
+      if (p.type !== 'text') continue;
+      const d = parsePartData<TextPartData>(p.data);
+      if (d.text) chars += d.text.length;
+    }
+    return chars > 600;
+  });
+  setOverflow(likelyOverflow());
+
+  // A ResizeObserver replaces the old double-rAF scrollHeight measurement:
+  // the callback fires once per mount and per size change, never per flick
+  // through the virtual list (scrolling does not resize bubble content).
+  // Reading scrollHeight in it is same-frame layout, but only on those rare
+  // deliveries. Wired in the ref callback — the element exists there, before
+  // first paint — and disconnected on unmount.
+  const measureOverflow = () => {
     if (!contentRef) return;
     // While expanded the clamp is lifted, so a measurement now would always say
     // "no overflow" and hide the very button that restores the clamp. Keep the
-    // result measured while collapsed.
+    // last result measured while collapsed.
     if (expanded()) return;
     setOverflow(contentRef.scrollHeight > CLAMP_HEIGHT + 1);
-  }
+  };
 
-  onMount(() => {
-    // Defer so the DOM layout settles before measuring.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(checkOverflow);
-    });
-  });
+  let overflowObserver: ResizeObserver | undefined;
+  const observeContent = (el: HTMLDivElement) => {
+    contentRef = el;
+    overflowObserver?.disconnect();
+    overflowObserver = undefined;
+    if (!window.ResizeObserver) {
+      // No observer (ancient engine): one deferred measurement, as before.
+      requestAnimationFrame(measureOverflow);
+      return;
+    }
+    overflowObserver = new ResizeObserver(measureOverflow);
+    overflowObserver.observe(el);
+  };
+  onCleanup(() => overflowObserver?.disconnect());
 
   return (
     <div data-role="user" class="flex justify-end animate-msg-in group">
       <div class="max-w-[92%] sm:max-w-[82%] flex flex-col items-end min-w-0">
         <div class="relative min-w-0 max-w-full">
           <div
-            ref={contentRef}
+            ref={observeContent}
             classList={{
               // border-default rather than -subtle: with a neutral custom accent
               // the tint alone is nearly invisible, and the bubble still has to
@@ -1032,7 +1062,7 @@ function UserBubble(props: { msg: MessageWithParts }) {
         <Show when={overflow() || expanded()}>
           <button
             type="button"
-            onClick={() => { setExpanded(!expanded()); requestAnimationFrame(checkOverflow); }}
+            onClick={() => setExpanded(!expanded())}
             class="text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] mt-1 mr-1 inline-flex items-center pointer-coarse:min-h-10 transition-colors"
           >
             {expanded() ? 'Show less' : 'Show more'}

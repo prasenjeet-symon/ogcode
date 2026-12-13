@@ -3,13 +3,18 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/prasenjeet-symon/ogcode/internal/agent"
 	"github.com/prasenjeet-symon/ogcode/internal/bus"
@@ -17,10 +22,13 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/db"
 	"github.com/prasenjeet-symon/ogcode/internal/docindex"
 	"github.com/prasenjeet-symon/ogcode/internal/filechange"
+	"github.com/prasenjeet-symon/ogcode/internal/indexer"
 	"github.com/prasenjeet-symon/ogcode/internal/logging"
 	"github.com/prasenjeet-symon/ogcode/internal/mcp"
+	"github.com/prasenjeet-symon/ogcode/internal/memfile"
 	"github.com/prasenjeet-symon/ogcode/internal/modelcatalog"
 	"github.com/prasenjeet-symon/ogcode/internal/note"
+	"github.com/prasenjeet-symon/ogcode/internal/permission"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/search"
 	"github.com/prasenjeet-symon/ogcode/internal/server"
@@ -37,11 +45,27 @@ var (
 	runMaxTurns     int
 	runModel        string
 	runEffort       string
+	runYes          bool
+	runTimeout      time.Duration
+	runEphemeral    bool
 )
+
+// errRunReported marks an error printResult (or a branch that already printed
+// its own line) has described on stderr. runPrompt's wrapper stays silent for
+// it, so a failed run prints exactly one error line — printResult's, which
+// carries the Logs pointer — instead of that plus cobra's (audit #2 #8).
+var errRunReported = errors.New("run already reported")
 
 var runCmd = &cobra.Command{
 	Use:   "run [prompt]",
 	Short: "Run a one-shot agent prompt non-interactively (prints to stdout)",
+	// A failed run is not a usage mistake: printResult already wrote the
+	// result and the error to stderr, so cobra's usage dump would only
+	// bury them. Matches the other long-running commands.
+	SilenceUsage: true,
+	// runPrompt's wrapper prints the single error line itself (see
+	// errRunReported); cobra's would only duplicate printResult's.
+	SilenceErrors: true,
 	Example: `  ogcode run "add unit tests for auth.go"
   echo "explain this codebase" | ogcode run
   git diff | ogcode run --agent note "summarize these changes"`,
@@ -49,15 +73,51 @@ var runCmd = &cobra.Command{
 }
 
 func init() {
-	runCmd.Flags().StringVarP(&runAgentName, "agent", "a", "build", "Agent type: build, note, index, subagent or memory-recall (unknown names default to build)")
+	runCmd.Flags().StringVarP(&runAgentName, "agent", "a", "build", "Agent type: build, note, index, subagent or memory-recall")
 	runCmd.Flags().StringVarP(&runOutputFormat, "output-format", "o", "text", "Output format: text or json")
 	runCmd.Flags().IntVar(&runMaxTurns, "max-turns", 0, "Maximum agent loop iterations; 0 means no limit")
+	runCmd.Flags().BoolVar(&runYes, "yes", false, "Run without permission prompts: no headless permission gate (legacy ungated behaviour; stored deny rules are not honoured)")
 	runCmd.Flags().StringVar(&runModel, "model", "", "Model ID override (e.g. claude-sonnet-4-5)")
 	runCmd.Flags().StringVar(&runEffort, "effort", "", "Reasoning effort: none, on, minimal, low, medium, high, xhigh or max; a level the model does not take runs it at its default")
+	runCmd.Flags().DurationVar(&runTimeout, "timeout", 0, "Wall-clock bound for the run (e.g. 30s, 2m); 0 means no bound. On expiry the run is drained and reported as aborted")
+	runCmd.Flags().BoolVar(&runEphemeral, "ephemeral", false, "Delete the run's session when it ends, leaving no row in the project DB (notes it created still persist)")
 	rootCmd.AddCommand(runCmd)
 }
 
+// runAgents is the set of agent ids `ogcode run --agent` accepts, in the
+// order help and errors list them.
+var runAgents = []string{"build", "note", "index", "subagent", "memory-recall"}
+
+// resolveRunAgent validates a --agent name (case-insensitive, surrounding
+// space ignored) against runAgents and returns the resolved agent id the run
+// stores on its session. An unknown name is an error rather than a silent
+// fall-back to build: a harness that asked for a note agent must not quietly
+// get a build agent's permissions and tools.
+func resolveRunAgent(name string) (string, error) {
+	id := strings.ToLower(strings.TrimSpace(name))
+	for _, valid := range runAgents {
+		if id == valid {
+			return valid, nil
+		}
+	}
+	return "", fmt.Errorf("unknown --agent %q: use one of %s", name, strings.Join(runAgents, ", "))
+}
+
 func runPrompt(cmd *cobra.Command, args []string) error {
+	if err := runPromptInner(cmd, args); err != nil {
+		// Single error line (audit #2 #8): branches that already printed their
+		// own line — printResult's, with its Logs pointer — stay silent here;
+		// SilenceErrors keeps cobra from adding a second.
+		if !errors.Is(err, errRunReported) {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		return err
+	}
+	return nil
+}
+
+func runPromptInner(cmd *cobra.Command, args []string) error {
+	runStart := time.Now()
 	// Collect prompt: positional args + piped stdin
 	var parts []string
 	if len(args) > 0 {
@@ -78,6 +138,27 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	}
 	if runEffort != "" && !provider.IsEffort(runEffort) {
 		return fmt.Errorf("unknown --effort %q: use none, on, minimal, low, medium, high, xhigh or max", runEffort)
+	}
+	if runOutputFormat != "text" && runOutputFormat != "json" {
+		return fmt.Errorf("unknown --output-format %q: use text or json", runOutputFormat)
+	}
+	if runMaxTurns < 0 {
+		return fmt.Errorf("--max-turns must be >= 0 (0 means no limit), got %d", runMaxTurns)
+	}
+	if runTimeout < 0 {
+		return fmt.Errorf("--timeout must be >= 0 (0 means no bound), got %s", runTimeout)
+	}
+	resolvedAgent, err := resolveRunAgent(runAgentName)
+	if err != nil {
+		return err
+	}
+	// --agent index as a top-level run is near-useless (audit #2 #13): the
+	// indexer drives its own sessions with supplied corpora, and the result
+	// text is usually empty because the answer IS the tool call. Reject it
+	// with a pointer to the real door instead of spending a run producing
+	// nothing parseable. (The index AGENT still runs inside `ogcode index`.)
+	if resolvedAgent == "index" {
+		return fmt.Errorf("--agent index is not a runnable one-shot agent — use `ogcode index` to build the project index")
 	}
 
 	dir, err := os.Getwd()
@@ -125,112 +206,108 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		slog.Warn("apply provider concurrency", "err", err)
 	}
 
-	// Build provider registry — env vars take precedence over DB-stored keys
-	dbProviderCfgs, _ := session.GetAllProviderConfigs(globalDatabase)
-	dbProviderMap := make(map[string]*session.ProviderConfig)
-	for _, c := range dbProviderCfgs {
-		dbProviderMap[c.ProviderID] = c
-	}
-	resolveKey := func(envKey, providerID string) string {
-		if envKey != "" {
-			return envKey
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.APIKey
-		}
-		return ""
-	}
-	resolveBaseURL := func(envURL, providerID string) string {
-		if envURL != "" {
-			return envURL
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.BaseURL
-		}
-		return ""
-	}
-
-	// ogcode.json is read once, ahead of the registry built here — its
-	// provider settings fill in below and its skills section is used further down.
+	// ogcode.json is read once, ahead of the registry built here — its skills
+	// section is used further down; its provider settings are read by the shared
+	// loader below, exactly as the server reads them. The loader is the server's
+	// own, so a headless run resolves the same providers, custom models and
+	// model preferences an interactive session would.
 	fullCfg := config.Load(dir)
 	registry := provider.NewRegistry()
-	if key := resolveKey(os.Getenv("ANTHROPIC_API_KEY"), "anthropic"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("ANTHROPIC_BASE_URL"), "anthropic")
-		if p, e := provider.NewProviderWithConfig("anthropic", key, baseURL); e == nil {
+	for _, p := range server.LoadProviders(globalDatabase, dir) {
+		if p != nil {
 			registry.Register(p)
 		}
 	}
-	if key := resolveKey(os.Getenv("OPENAI_API_KEY"), "openai"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("OPENAI_BASE_URL"), "openai")
-		if p, e := provider.NewProviderWithConfig("openai", key, baseURL); e == nil {
-			registry.Register(p)
-		}
-	}
-	if key := resolveKey(os.Getenv("OPENROUTER_API_KEY"), "openrouter"); key != "" {
-		if p, e := provider.NewProviderWithConfig("openrouter", key, ""); e == nil {
-			registry.Register(p)
-		}
-	}
-	if key := resolveKey(os.Getenv("XAI_API_KEY"), provider.XAIProviderID); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("XAI_BASE_URL"), provider.XAIProviderID)
-		if p, e := provider.NewProviderWithConfig(provider.XAIProviderID, key, baseURL); e == nil {
-			registry.Register(p)
-		}
-	}
-	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
-	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
-	// Same fallback the server applies: a stale persisted endpoint yields to a
-	// live one, and a machine with no local Ollama still finds a router.
-	if os.Getenv("OLLAMA_BASE_URL") == "" {
-		ollamaBaseURL = provider.PreferLiveOllamaEndpoint(ollamaBaseURL, provider.DetectOllama())
-	}
-	if ollamaKey != "" || ollamaBaseURL != "" {
-		if p, e := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL); e == nil {
-			registry.Register(p)
-		}
-	}
-	// A connected OG Lab account runs inference through its gateway. Registered
-	// whenever the link exists, not only with a plan: the gateway serves
-	// ogx-free to every signed-in account. An empty model list is the only
-	// unusable state, and it is not known here — the catalogue is fetched
-	// asynchronously. ogx ranks last in ProviderPriority, so it never displaces
-	// a provider the user configured.
-	if acct, e := session.GetOGXAccount(globalDatabase); e == nil && acct != nil {
-		if p, e := provider.NewOGXProvider(acct.Token); e == nil {
-			registry.Register(p)
-		}
-	}
-
-	// Extra OpenAI-compatible providers named in ogcode.json — an id beyond
-	// the four first-party slots, connected by a baseUrl (config.CustomProviders).
-	// Sorted for deterministic order; like every other provider here, an entry
-	// that refuses to build is skipped with a warning, not fatal.
-	customs := fullCfg.CustomProviders()
-	customIDs := make([]string, 0, len(customs))
-	for id := range customs {
-		customIDs = append(customIDs, id)
-	}
-	sort.Strings(customIDs)
-	for _, id := range customIDs {
-		pc := customs[id]
-		if p, err := provider.NewOpenAICompatibleProvider(id, pc.APIKey, pc.BaseURL, pc.Model, pc.Label); err == nil {
-			registry.Register(p)
-			slog.Info("registered custom provider", "id", id, "baseUrl", pc.BaseURL)
-		} else {
-			slog.Warn("skipped custom provider", "id", id, "err", err)
-		}
-	}
+	server.RegisterModelPreferences(registry, globalDatabase)
 
 	// Seed each provider's catalogue from the persisted copy so a headless run
-	// resolves a model without a live fetch. No background refresh here: the run
-	// resolves its model and exits.
+	// resolves a model without a live fetch.
+	seeded := map[string]bool{}
 	if e := modelcatalog.Seed(registry, globalDatabase); e != nil {
 		slog.Warn("seed model catalog failed", "err", e)
+	} else if rows, rerr := session.GetModelCatalog(globalDatabase); rerr == nil {
+		for _, m := range rows {
+			seeded[m.ProviderID] = true
+		}
+	}
+
+	// Bounded live refresh, only where seeding could not answer (audit #2 #6):
+	// a headless-only user (CI image, fresh HOME) whose resolved provider was
+	// never catalogued would otherwise run on the compiled-in placeholder
+	// (gpt-6-sol stamped for an openai-slot custom endpoint that really
+	// serves probe-1) with wrong window/pricing facts — and a real OpenAI key
+	// would 404 after retries. When the seeded list has no rows for the
+	// provider this run will resolve (the named --model's serving provider,
+	// else the default usable), fetch that ONE provider's live catalogue
+	// synchronously, bounded, and persist it like the server does. Providers
+	// with seeded rows are untouched: their list is trusted, and a warm run
+	// pays no network. A provider with no live catalogue (anthropic) or a
+	// failed fetch keeps whatever it had — the run proceeds exactly as before.
+	//
+	// The openai slot needs one nudge (audit #2 #6): its RefreshCatalog
+	// no-ops for a loopback/private base URL (isCloudURL false), treating
+	// {:,, OPENAI_BASE_URL} as a local proxy that needs no catalogue — which
+	// is exactly the headless custom-endpoint case. When the refresh returns
+	// nothing for such a provider, fetch its /models list directly
+	// (fetchOpenAICompatModels, the same wire shape) and install+persist it
+	// via CatalogSetter, so the run resolves the endpoint's real model
+	// instead of the compiled-in placeholder.
+	if target := catalogRefreshTarget(registry, runModel, seeded); target != nil {
+		refreshCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		var models []provider.ModelInfo
+		if refresher, ok := target.(provider.CatalogRefresher); ok {
+			models = refresher.RefreshCatalog(refreshCtx)
+		}
+		if len(models) == 0 {
+			// The provider's own refresh declined (loopback openai slot) or
+			// found nothing: ask the endpoint directly, bounded.
+			models = fetchOpenAICompatModels(refreshCtx, target)
+		}
+		if len(models) > 0 {
+			if setter, ok := target.(provider.CatalogSetter); ok {
+				setter.SetCatalog(models)
+			}
+			refreshed := map[string][]provider.ModelInfo{target.ID(): models}
+			if e := modelcatalog.Persist(globalDatabase, refreshed); e != nil {
+				slog.Warn("persist refreshed model catalog failed", "err", e)
+			}
+			seeded[target.ID()] = true
+		}
+		cancel()
 	}
 
 	defaultProvider := registry.DefaultUsable()
 	if defaultProvider == nil {
 		return fmt.Errorf("no provider configured — set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, XAI_API_KEY, or OLLAMA_BASE_URL")
+	}
+
+	// Resolve the model this run will report and price. Without --model the
+	// provider applies its own default; naming it here (and stamping it on the
+	// session) is what lets the run price itself and tell the caller which
+	// model answered. A named --model resolves its serving provider the same
+	// way pricing does.
+	resolvedModel := runModel
+	resolvedProvider := ""
+	if resolvedModel == "" {
+		if m := server.DefaultModelFor(defaultProvider); m != "" {
+			resolvedModel = m
+			resolvedProvider = defaultProvider.ID()
+		}
+	} else if p := registry.ResolveProvider(resolvedModel); p != nil {
+		resolvedProvider = p.ID()
+	}
+
+	// Validate a named --model fail-fast (audit #2 #4), the way the server
+	// validates preferences with ModelAvailable. Strictness follows what the
+	// registry can actually know: once the serving provider's catalogue is
+	// seeded or refreshed, an unlisted model is an error naming close ones;
+	// a provider the registry cannot yet catalogue a truthful list for (no
+	// seeded rows, refresh found nothing) warns and proceeds — a
+	// valid-but-uncatalogued custom-endpoint model must not false-reject.
+	if runModel != "" {
+		if err := validateRunModel(registry, runModel, seeded[resolvedProvider]); err != nil {
+			return err
+		}
 	}
 
 	// Tool registry. The core set is shared with the server (see
@@ -259,11 +336,13 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 	// eager connect preserves the prior behaviour — the agent's first step has
 	// the tools in hand. Close is deferred so subprocesses are torn down when
 	// runPrompt returns.
-	mcpMgr, mcpErr := mcp.New(context.Background(), fullCfg)
+	mcpConnectCtx, mcpConnectCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer mcpConnectCancel()
+	mcpMgr, mcpErr := mcp.New(mcpConnectCtx, fullCfg)
 	if mcpErr != nil {
 		slog.Warn("mcp: manager construction failed", "err", mcpErr)
 	}
-	mcpTools, connErr := mcpMgr.Connect(context.Background())
+	mcpTools, connErr := mcpMgr.Connect(mcpConnectCtx)
 	if connErr != nil {
 		slog.Warn("mcp: one or more servers failed to connect", "err", connErr)
 	}
@@ -274,19 +353,39 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 
 	b := bus.New(1024)
 	store := session.NewStore(database)
+	// A previous run killed mid-turn (or a server that died with this lock)
+	// leaves its session marked running; clear those rows so the stored
+	// history does not claim a turn is still in flight.
+	if err := store.ResetRunningStatuses(); err != nil {
+		slog.Warn("reset stale running session statuses failed", "err", err)
+	}
 
-	// Create session
+	// Permissions: --yes keeps the legacy ungated run (Yolo session, no headless
+	// gate marker on the loop context, no permission manager on the runner).
+	// Without it the session starts in the machine-wide default mode and the
+	// loop's headless gate honours stored deny rules — an Ask the rules do not
+	// settle is denied with a reason instead of prompting nobody can answer.
+	permMgr := permission.NewManager(permission.NewStore(globalDatabase))
+	sessionPermission := permMgr.DefaultMode()
+	if runYes {
+		sessionPermission = permission.ModeYolo
+	}
+
+	// Create session. The title is cut by rune, not byte, so a multi-byte
+	// prompt is never split mid-character (the old byte cut could).
 	title := prompt
-	if len(title) > 60 {
-		title = title[:60] + "…"
+	if r := []rune(prompt); len(r) > 60 {
+		title = string(r[:60]) + "…"
 	}
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
 		Directory:   dir,
 		Title:       title,
-		Model:       runModel,
+		Model:       resolvedModel,
+		Provider:    resolvedProvider,
 		Effort:      runEffort,
-		SessionType: runAgentName,
+		SessionType: resolvedAgent,
+		Permission:  sessionPermission,
 		CreatedAt:   session.Now(),
 		UpdatedAt:   session.Now(),
 	}
@@ -299,7 +398,7 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		ID:        session.NewMessageID(),
 		SessionID: sess.ID,
 		Role:      session.RoleUser,
-		Agent:     runAgentName,
+		Agent:     resolvedAgent,
 		CreatedAt: session.Now(),
 	}
 	if err := store.CreateMessage(userMsg); err != nil {
@@ -413,6 +512,18 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 			}
 			return len(paths)
 		},
+		// Behind-the-scenes calls (risk gate, compaction, intent matcher,
+		// auto-index, turn summary) consult the machine-wide background model
+		// preference, exactly as the server wires it (audit #2 #11) — without
+		// this every utility call headlessly ran on the session model even
+		// when the user configured a cheap background model.
+		BackgroundModel: func() (string, string) {
+			pref, err := session.GetBackgroundModel(globalDatabase)
+			if err != nil {
+				return "", ""
+			}
+			return pref.Model, pref.ProviderID
+		},
 		// Image analysis (analyze_image) consults the machine-wide image model
 		// preference when set, falling back to the active session's model.
 		ImageModel: func() (string, string) {
@@ -422,11 +533,38 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 			}
 			return pref.Model, pref.ProviderID
 		},
+		// Audio analysis (analyze_audio) consults the machine-wide audio
+		// settings on every call, like the server wires it.
+		AudioPrefs: func() agent.AudioPrefsValue {
+			pref, err := session.GetAudioPrefs(globalDatabase)
+			if err != nil {
+				return agent.AudioPrefsValue{Engine: session.AudioEngineAuto}
+			}
+			return agent.SessionAudioPrefs(pref)
+		},
 	}
 	// The note store rides the project DB the run already opened, so a
 	// create_note delegation lands in the same .ogcode/notes/ the server's
 	// Wiki reads — and the loop's note finalizer has somewhere to write.
 	lr.NoteStore = note.NewStore(database)
+	// Without --yes the loop runs behind the headless permission gate: the
+	// manager carries the stored deny rules and grants, and the ctx marker
+	// (below) turns an unsettled Ask into a deny-with-reason. With --yes
+	// lr.Permissions stays nil — the legacy ungated behaviour.
+	if !runYes {
+		lr.Permissions = permMgr
+	}
+	// Auto-index, wired like the server's per-turn refresh but drained
+	// synchronously before exit (see autoIndexHeadless / waitAutoIndex).
+	// AutoIndexTrack registers the drain synchronous in autoIndexTurn —
+	// before loop.done publishes — so waitAutoIndex can never see a zero
+	// counter while the index goroutine two hops later is still starting
+	// (the "sql: database is closed" race, audit #2 #3). autoIndexHeadless
+	// keeps the matching Done around its own goroutine.
+	lr.AutoIndexTrack = func() { autoIndexWG.Add(1) }
+	lr.AutoIndex = func(dir, model, provider string) {
+		autoIndexHeadless(dir, model, provider, lr, docindexStore)
+	}
 
 	// Register the tools that close over the runner now that it exists (the
 	// build agent advertises both, so they must resolve to avoid an "unknown
@@ -456,30 +594,103 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 		ResolveModel: lr.ResolveVisionModel,
 		Cache:        webCache,
 	})
+	// analyze_audio is the same one-shot shape: local ffmpeg preparation
+	// plus one hearing pass, no bridge to gate on.
+	toolRegistry.Register(tool.AnalyzeAudioTool{
+		Run:          lr.RunAudioSession,
+		ResolvePrefs: lr.ResolveAudioPrefs,
+		Cache:        webCache,
+	})
 	// skill_mcp_tool_matcher is the pull path beside update_intent's push path:
 	// the same catalogue, asked about the work in front of the agent.
 	toolRegistry.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities})
+	// The build agent advertises both of these; without them its calls would
+	// resolve to "unknown tool". The memory-recall pair stays unregistered:
+	// its stores are not wired headless (audit #19).
+	toolRegistry.Register(tool.NewSubmitDocIndexTool(docindexStore))
+	toolRegistry.Register(tool.NewMemoryMapTool(memfile.NewStore(database)))
 
+	// Ctrl-C / SIGTERM cancels the loop's context instead of killing the
+	// process mid-write; the select below drains the loop, the pending notes,
+	// the turn writes and the auto-index, then prints the result — a killed
+	// run still leaves a JSON document (or text) a harness can read. Signals
+	// ride a manual channel (not NotifyContext) so a SECOND press force-quits
+	// (audit #2 #5): a wedged loop ignores a repeat cancel — NotifyContext
+	// has no second act — so the second signal exits 2 at once, like the
+	// server's double-press. --timeout layers a wall-clock deadline on the
+	// same cancel; on expiry the run takes the interrupted path and reports
+	// finish=aborted (never a fake tool_calls).
+	//
+	// Both markers are always set (audit #2 #1): WithHeadlessPrompt strips
+	// the interactive-only prompt sections on every headless run, --yes
+	// included; WithHeadlessPermissions (the gate) only without --yes, where
+	// lr.Permissions is non-nil. --yes nils the manager, so its gate branch
+	// can never fire even with the prompt marker present.
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var timeoutTimer *time.Timer
+	if runTimeout > 0 {
+		timeoutTimer = time.AfterFunc(runTimeout, cancel)
+		defer timeoutTimer.Stop()
+	}
+	go func() {
+		<-sigCh
+		cancel()
+		<-sigCh
+		os.Exit(2)
+	}()
+	ctx = agent.WithHeadlessPrompt(ctx)
+	if !runYes {
+		ctx = agent.WithHeadlessPermissions(ctx)
+	}
 
-	price := runPrice(registry, runModel)
+	price := runPrice(registry, resolvedModel)
 
 	loopDone := make(chan error, 1)
 	go func() {
-		loopDone <- lr.RunLoop(ctx, sess.ID, runAgentName, 0, 0)
+		loopDone <- lr.RunLoop(ctx, sess.ID, resolvedAgent, 0, 0)
 	}()
 
-	// Collect and stream text output from bus events
+	// finishOverride, when set, replaces the stored finish in the result:
+	// "aborted" for a signal/timeout cut (the stored last finish still reads
+	// tool_calls mid-turn), "step_limit" when --max-turns cut the run.
+	var finishOverride string
+	// Streamed-text state, declared ahead of finishRun so the closure can
+	// reach it (Go scopes a closure over variables declared before it).
 	partPrinted := make(map[session.PartID]int) // tracks chars already written per part
+	partPrintedAny := false                     // any text part streamed yet (text-mode separators)
 	var fullText strings.Builder
+	// drainBlocks runs every exit drain before a result is printed, so process
+	// exit cannot orphan a half-written note, a streaming turn summary or the
+	// auto-index the finished turn kicked off.
+	drainBlocks := func() {
+		lr.WaitPendingNotes()
+		agent.WaitForTurnWrites(5 * time.Second)
+		waitAutoIndex()
+	}
+	// finishRun drains, optionally deletes an ephemeral session, prints the
+	// result exactly once, and maps the outcome onto the exit error. The
+	// session delete happens AFTER printResult (the result reads the store)
+	// and before return, so --ephemeral leaves no row behind.
+	finishRun := func() error {
+		drainBlocks()
+		err := printResult(&fullText, store, sess.ID, resolvedModel, price, runOutputFormat, finishOverride, time.Since(runStart))
+		if runEphemeral {
+			deleteEphemeralSession(database, store, sess.ID)
+		}
+		return err
+	}
+
+	// Collect and stream text output from bus events (state declared above).
 
 	for {
 		select {
 		case evt, ok := <-events:
 			if !ok {
-				lr.WaitPendingNotes()
-				return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
+				return finishRun()
 			}
 			switch evt.Type {
 			case "message.part.updated":
@@ -501,7 +712,16 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 				prev := partPrinted[part.ID]
 				if newChars := td.Text[prev:]; newChars != "" {
 					if runOutputFormat == "text" {
+						// Part boundary (audit #2 #10): text mode streams raw
+						// deltas with no separator, welding step narration to
+						// the answer ("Narration. FINAL") for anything piping
+						// stdout. A newline at each new part keeps steps
+						// apart; JSON mode is unaffected.
+						if prev == 0 && partPrintedAny {
+							fmt.Print("\n")
+						}
 						fmt.Print(newChars)
+						partPrintedAny = true
 					}
 					fullText.WriteString(newChars)
 					partPrinted[part.ID] = len(td.Text)
@@ -509,21 +729,38 @@ func runPrompt(cmd *cobra.Command, args []string) error {
 			case "loop.done":
 				var props struct {
 					SessionID string `json:"sessionId"`
+					Reason    string `json:"reason"`
 				}
 				if json.Unmarshal(evt.Properties, &props) != nil {
 					continue
 				}
 				if props.SessionID == string(sess.ID) {
-					lr.WaitPendingNotes()
-					return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
+					if props.Reason == "step_limit" {
+						finishOverride = "step_limit"
+					}
+					return finishRun()
 				}
 			}
-		case err := <-loopDone:
-			if err != nil {
-				return err
+		case <-ctx.Done():
+			// Signal or --timeout fired: the cancelled context ends the loop.
+			// Report finish=aborted (the stored last finish still reads
+			// tool_calls mid-turn — indistinguishable from a --max-turns cut
+			// without this, audit #2 #7), drain, print, and fail the exit.
+			loopErr := <-loopDone
+			_ = loopErr // printResult already named the failure; aborted is the contract
+			finishOverride = "aborted"
+			if perr := finishRun(); perr != nil {
+				return perr
 			}
-			lr.WaitPendingNotes()
-			return printResult(&fullText, store, sess.ID, runModel, price, runOutputFormat)
+			fmt.Fprintf(os.Stderr, "run interrupted: %v\n", ctx.Err())
+			return errRunReported
+		case loopErr := <-loopDone:
+			// The result is printed before the loop error is returned, so a
+			// JSON caller still gets its document on a failed run.
+			if perr := finishRun(); perr != nil {
+				return perr
+			}
+			return loopErr
 		}
 	}
 }
@@ -561,6 +798,13 @@ type runResult struct {
 	// CostUSD is null rather than 0 when it cannot be established, so a
 	// consumer can tell "not priced" from "free".
 	CostUSD *float64 `json:"cost_usd"`
+	// Error names the failure when finish is "error", scrubbed the same way
+	// the text summary scrubs it; omitted on every other finish.
+	Error string `json:"error,omitempty"`
+	// DurationMs is the run's wall-clock length, set-up included, so a
+	// harness can see how long the run actually took without timing the
+	// process itself (audit #2 #5).
+	DurationMs int64 `json:"duration_ms"`
 }
 
 // Cache-token prices as a multiple of the model's base input price, used only
@@ -576,15 +820,25 @@ const (
 // roughly half a million steps (two messages each) to reach it.
 const allTurnsLimit = 1_000_000
 
-// collectUsage sums the per-turn counts the loop recorded on assistant
-// messages and returns the last finish reason, which distinguishes a run that
-// stopped because the model was done from one that hit --max-turns.
-func collectUsage(store *session.Store, sessionID session.SessionID) (tokens runTokens, turns int, finish string) {
+// loadRunMessages reads the session transcript once. printResult used to
+// load it four times (usage, finish error, recorded error, final text) —
+// every tool output included, on an uncapped-step run (audit #2 #9). One
+// load now feeds all four derivations.
+func loadRunMessages(store *session.Store, sessionID session.SessionID) []*session.MessageWithParts {
 	msgs, err := store.GetMessages(sessionID, "", allTurnsLimit)
 	if err != nil {
 		slog.Warn("usage: could not read messages", "err", err)
-		return tokens, 0, ""
+		return nil
 	}
+	return msgs
+}
+
+// collectUsage sums the per-turn counts the loop recorded on assistant
+// messages and returns the last finish reason, which distinguishes a run that
+// stopped because the model was done from one that hit --max-turns. msgs is
+// the transcript loadRunMessages already fetched; the utility fold still
+// reads the session row.
+func collectUsage(store *session.Store, sessionID session.SessionID, msgs []*session.MessageWithParts) (tokens runTokens, turns int, finish string) {
 	for _, m := range msgs {
 		if m.Info.Role != session.RoleAssistant {
 			continue
@@ -646,34 +900,74 @@ func runPrice(reg *provider.Registry, modelID string) *provider.ModelPrice {
 	return &price
 }
 
-// estimateCost prices a run, or returns nil when there is no price. Reasoning
-// tokens are not added separately — providers bill them inside the output
-// count, which is why TokenCounts.Total excludes them too.
+// estimateCost prices a run, or returns nil when there is no price — or when
+// the run spent no tokens at all, which reports null ("not priced / nothing
+// spent") rather than a misleading $0. Reasoning tokens are not added
+// separately — providers bill them inside the output count, which is why
+// TokenCounts.Total excludes them too.
 func estimateCost(t runTokens, price *provider.ModelPrice) *float64 {
-	if price == nil {
+	if price == nil || t.Total == 0 {
 		return nil
 	}
 	cost := price.Cost(t.Input, t.Output, t.CacheRead, t.CacheWrite)
 	return &cost
 }
 
-func printResult(text *strings.Builder, store *session.Store, sessionID session.SessionID, modelID string, price *provider.ModelPrice, format string) error {
-	tokens, turns, finish := collectUsage(store, sessionID)
+// printResult writes the run's result (stdout stays the contract) and
+// returns the error that makes a failed run exit non-zero. finishOverride
+// replaces the stored finish when the caller knows better — "aborted" for a
+// signal/timeout cut, whose stored last finish still reads tool_calls
+// mid-turn (audit #2 #7); "" keeps the stored finish. duration is the
+// wall-clock length reported as duration_ms. The transcript is loaded once
+// and threaded through every derivation (audit #2 #9).
+func printResult(text *strings.Builder, store *session.Store, sessionID session.SessionID, modelID string, price *provider.ModelPrice, format string, finishOverride string, duration time.Duration) error {
+	msgs := loadRunMessages(store, sessionID)
+	tokens, turns, finish := collectUsage(store, sessionID, msgs)
+	if finishOverride != "" {
+		finish = finishOverride
+	}
 	cost := estimateCost(tokens, price)
+
+	// A run whose last turn finished in error is a failed run however cleanly
+	// the loop returned: print first, then report the failure so the exit
+	// code is non-zero. Already described on stderr here, so the returned
+	// error carries errRunReported and the wrapper stays silent (audit #2 #8).
+	recordedErr := runErrorFrom(msgs)
+	finishErr := runFinishError(finish, recordedErr)
 
 	switch format {
 	case "json":
+		errMsg := ""
+		if finish == "error" {
+			errMsg = logging.Scrub(recordedErr)
+			if errMsg == "" {
+				errMsg = "run finished with error"
+			}
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(runResult{
-			Result:    text.String(),
-			SessionID: string(sessionID),
-			Model:     modelID,
-			NumTurns:  turns,
-			Finish:    finish,
-			Tokens:    tokens,
-			CostUSD:   cost,
-		})
+		if err := enc.Encode(runResult{
+			Result:     finalResultTextFrom(msgs, text.String()),
+			SessionID:  string(sessionID),
+			Model:      modelID,
+			NumTurns:   turns,
+			Finish:     finish,
+			Tokens:     tokens,
+			CostUSD:    cost,
+			Error:      errMsg,
+			DurationMs: duration.Milliseconds(),
+		}); err != nil {
+			return err
+		}
+		if finish == "error" {
+			// Stdout stays pure JSON; the human-facing detail goes to stderr,
+			// as in text mode.
+			fmt.Fprintf(os.Stderr, "error: %s\n", errMsg)
+			if p := logPath(); p != "" {
+				fmt.Fprintf(os.Stderr, "Logs: %s\n", p)
+			}
+		}
+		return finishErr
 	default: // text
 		fmt.Println() // trailing newline after streamed output
 		// Summary goes to stderr: stdout is the agent's answer, and a caller
@@ -688,23 +982,357 @@ func printResult(text *strings.Builder, store *session.Store, sessionID session.
 		// it, and the retries that led there went to the log file, so name the
 		// failure here and point at the file for the rest.
 		if finish == "error" {
-			if msg := runError(store, sessionID); msg != "" {
-				fmt.Fprintf(os.Stderr, "error: %s\n", logging.Scrub(msg))
+			if recordedErr != "" {
+				fmt.Fprintf(os.Stderr, "error: %s\n", logging.Scrub(recordedErr))
 			}
 			if p := logPath(); p != "" {
 				fmt.Fprintf(os.Stderr, "Logs: %s\n", p)
 			}
 		}
-		return nil
+		return finishErr
 	}
 }
 
-// runError is the error the run's last failed assistant message recorded.
-func runError(store *session.Store, sessionID session.SessionID) string {
-	msgs, err := store.GetMessages(sessionID, "", allTurnsLimit)
-	if err != nil {
-		return ""
+// runFinishError is the error a run reports when its last assistant turn
+// finished in error: the recorded failure, scrubbed, or a generic line when
+// the message recorded none. Nil for every other finish — including a run
+// with no assistant message at all. The returned error wraps errRunReported:
+// printResult has already written the failure (and the Logs pointer) to
+// stderr, so the runPrompt wrapper must not print it a second time.
+func runFinishError(finish, recordedErr string) error {
+	if finish != "error" {
+		return nil
 	}
+	if recordedErr != "" {
+		return fmt.Errorf("run failed: %s: %w", logging.Scrub(recordedErr), errRunReported)
+	}
+	return fmt.Errorf("run failed: run finished with error: %w", errRunReported)
+}
+
+// finalResultText is the final answer the run reports in JSON mode: the last
+// assistant text after the session's (single) user message that carries no
+// tool parts — the same rule the loop's own extractLastAssistantText applies —
+// so mid-loop narration never passes for the answer. The streamed text stands
+// in when the store has none (an interrupted run, a read failure): the caller
+// still gets everything that was printed.
+func finalResultTextFrom(msgs []*session.MessageWithParts, streamed string) string {
+	userIdx := -1
+	for i, m := range msgs {
+		if m.Info.Role == session.RoleUser {
+			userIdx = i
+			break
+		}
+	}
+	if userIdx < 0 {
+		return streamed
+	}
+	for i := len(msgs) - 1; i > userIdx; i-- {
+		msg := msgs[i]
+		if msg.Info.Role != session.RoleAssistant {
+			continue
+		}
+		var text, reasoning string
+		hasTool := false
+		for _, p := range msg.Parts {
+			switch p.Type {
+			case session.PartTool:
+				hasTool = true
+			case session.PartText:
+				var data session.TextPartData
+				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+					text = data.Text
+				}
+			case session.PartReasoning:
+				var data session.ReasoningPartData
+				if json.Unmarshal(p.Data, &data) == nil && data.Text != "" {
+					reasoning = data.Text
+				}
+			}
+		}
+		if hasTool {
+			continue
+		}
+		if text != "" {
+			return text
+		}
+		if reasoning != "" {
+			return reasoning
+		}
+	}
+	return streamed
+}
+
+// catalogRefreshTarget returns the one provider whose live catalogue this run
+// should fetch when seeding left it uncatalogued (audit #2 #6): the serving
+// provider of a named --model when it resolves, else the default usable
+// provider. Nil when that provider already has seeded rows, when the target
+// has no live catalogue to fetch (not a CatalogRefresher — anthropic keeps
+// its compiled-in list), or when nothing resolves. The refresh is bounded by
+// the caller and persisted like the server's.
+func catalogRefreshTarget(registry *provider.Registry, namedModel string, seeded map[string]bool) provider.Provider {
+	var target provider.Provider
+	if namedModel != "" {
+		target = registry.ResolveProvider(namedModel)
+	}
+	if target == nil {
+		target = registry.DefaultUsable()
+	}
+	if target == nil || seeded[target.ID()] {
+		return nil
+	}
+	if _, ok := target.(provider.CatalogRefresher); !ok {
+		return nil
+	}
+	return target
+}
+
+// validateRunModel fails a named --model fast when the registry can actually
+// know it is wrong (audit #2 #4), the way the server validates preferences
+// with ModelAvailable. knownCatalogue is true when the serving provider's
+// list is seeded or freshly refreshed: an unlisted model then errors naming
+// close matches from that provider's list. Without a known catalogue the
+// registry cannot tell a typo from a valid-but-uncatalogued custom-endpoint
+// model, so it warns and proceeds rather than false-rejecting.
+func validateRunModel(registry *provider.Registry, modelID string, knownCatalogue bool) error {
+	if registry.ModelAvailable(modelID, "") {
+		return nil
+	}
+	if !knownCatalogue {
+		slog.Warn("--model is not in any known catalogue; proceeding (the endpoint may still serve it)", "model", modelID)
+		return nil
+	}
+	p := registry.ResolveProvider(modelID)
+	var close []string
+	if p != nil {
+		needle := strings.ToLower(modelID)
+		for _, m := range p.Models() {
+			id := strings.ToLower(m.ID)
+			// Substring either way catches a missing/extra segment; edit
+			// distance <= 3 catches the one-char typo (claude-sonet-4-5).
+			if strings.Contains(id, needle) || strings.Contains(needle, id) || editDistance(needle, id) <= 3 {
+				close = append(close, m.ID)
+				if len(close) >= 5 {
+					break
+				}
+			}
+		}
+	}
+	if len(close) > 0 {
+		return fmt.Errorf("unknown --model %q (provider %s serves e.g. %s)", modelID, p.ID(), strings.Join(close, ", "))
+	}
+	return fmt.Errorf("unknown --model %q: no registered provider serves it", modelID)
+}
+
+// editDistance is the Levenshtein distance between two short model ids —
+// only ever used for the close-match hint above, never for validation.
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 0
+			if ra[i-1] != rb[j-1] {
+				cost = 1
+			}
+			cur[j] = min3(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
+}
+
+func min3(a, b, c int) int {
+	m := a
+	if b < m {
+		m = b
+	}
+	if c < m {
+		m = c
+	}
+	return m
+}
+
+// fetchOpenAICompatModels asks an OpenAI-compatible endpoint for its model
+// list directly — the fallback for a provider whose own RefreshCatalog
+// declined (the openai slot at a loopback/private base URL, audit #2 #6).
+// Bounded by ctx; any failure returns nil and the caller keeps the compiled-
+// in list, exactly as a failed server refresh does. Only providers exposing
+// a BaseURL are asked; anything else has no endpoint to call.
+func fetchOpenAICompatModels(ctx context.Context, p provider.Provider) []provider.ModelInfo {
+	bp, ok := p.(interface{ BaseURL() string })
+	if !ok || bp.BaseURL() == "" {
+		return nil
+	}
+	url := strings.TrimRight(bp.BaseURL(), "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("headless catalog fetch failed", "provider", p.ID(), "err", err)
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		slog.Warn("headless catalog fetch non-200", "provider", p.ID(), "status", resp.StatusCode)
+		return nil
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		slog.Warn("headless catalog fetch decode failed", "provider", p.ID(), "err", err)
+		return nil
+	}
+	var models []provider.ModelInfo
+	for _, m := range list.Data {
+		if m.ID == "" {
+			continue
+		}
+		models = append(models, provider.ModelInfo{ID: m.ID, ProviderID: p.ID(), ActiveByDefault: true})
+	}
+	if len(models) == 1 {
+		models[0].Default = true
+	}
+	return models
+}
+
+// deleteEphemeralSession removes a finished --ephemeral run's session and the
+// session-keyed rows the server's delete handler reaps (audit #2 #13), so a
+// one-shot run leaves no row behind. Best-effort like the handler's orphan
+// cleanup: the run is already over and its result already printed, so a
+// failure warns rather than failing the exit. The session-memory file is
+// keyed to the session id and dies with the run for the same reason.
+func deleteEphemeralSession(database *db.DB, store *session.Store, id session.SessionID) {
+	sess, _ := store.Get(id)
+	if err := store.Delete(id); err != nil {
+		slog.Warn("ephemeral: delete session failed", "session", id, "err", err)
+		return
+	}
+	if database != nil {
+		for _, q := range []string{
+			`DELETE FROM board_agent WHERE session_id = ?`,
+			`DELETE FROM agent_timer WHERE session_id = ?`,
+			`DELETE FROM memory_search_fts WHERE rowid IN (SELECT rowid FROM memory_search WHERE session_id = ?)`,
+			`DELETE FROM memory_search WHERE session_id = ?`,
+			`DELETE FROM memory_turn_index WHERE session_id = ?`,
+			`DELETE FROM file_bookmark WHERE session_id = ?`,
+		} {
+			if _, err := database.Exec(q, string(id)); err != nil {
+				slog.Warn("ephemeral: orphan cleanup failed", "session", id, "err", err)
+			}
+		}
+	}
+	if sess != nil && sess.Directory != "" {
+		if err := memfile.DeleteSessionMemory(sess.Directory, string(id)); err != nil {
+			slog.Warn("ephemeral: delete session memory failed", "session", id, "err", err)
+		}
+	}
+}
+
+// autoIndexWG tracks the headless auto-index runs waitAutoIndex drains before
+// exit. Package-level because the AutoIndex closure the loop calls and the
+// drain at the end of runPrompt are both package seams; a `run` is one-shot,
+// so at most one run's worth of work is ever in flight here.
+var autoIndexWG sync.WaitGroup
+
+// autoIndexHeadless mirrors the server's autoIndexDir without its consent
+// publish: seed the shipped excludes, count indexable files up to the limit,
+// and run the refresh synchronously-tracked (goroutine + WaitGroup) when the
+// project is under the limit or has consented. model/provider are the
+// endpoint the finished turn resolved to, inherited by the index sessions.
+// The indexer runs on context.Background() — the bounded waitAutoIndex drain
+// is the budget, and process exit cuts whatever outlives it.
+// Tracking contract (audit #2 #3): autoIndexTurn calls AutoIndexTrack
+// synchronously before its goroutine, so this call already holds one Add(1)
+// BEFORE loop.done publishes; autoIndexHeadless must NOT Add again (it would
+// deadlock the drain) — it only Dones around its own goroutine. The early
+// returns below (disabled, over-limit without consent) never spawn work, so
+// they release the registration here.
+func autoIndexHeadless(dir, model, provider string, lr *agent.LoopRunner, docindexStore *docindex.Store) {
+	if dir == "" || !indexer.AutoIndexEnabled() {
+		// No work will spawn; release the synchronous registration so the
+		// drain does not wait on a goroutine that never starts.
+		autoIndexWG.Done()
+		return
+	}
+	if err := docindexStore.SeedDefaultExcludes(dir); err != nil {
+		slog.Warn("autoIndex: seed default excludes failed", "dir", dir, "err", err)
+	}
+	var patterns []string
+	if excludes, err := docindexStore.ListExcludes(dir); err != nil {
+		slog.Warn("autoIndex: fetch excludes failed, indexing without them", "dir", dir, "err", err)
+	} else {
+		for _, e := range excludes {
+			patterns = append(patterns, e.Pattern)
+		}
+	}
+
+	limit := indexer.AutoIndexFileLimit()
+	count, err := indexer.New(dir, docindexStore, lr).WithExcludes(patterns).IndexableCount(limit + 1)
+	if err != nil {
+		slog.Warn("autoIndex: counting indexable files failed, indexing anyway", "dir", dir, "err", err)
+		count = 0
+	}
+	if count > limit {
+		allowed, cerr := docindexStore.AutoIndexAllowed(dir)
+		if cerr != nil {
+			slog.Warn("autoIndex: reading index consent failed, skipping", "dir", dir, "err", cerr)
+		}
+		if !allowed {
+			slog.Info("autoIndex: project is over the file limit and has not consented, skipping", "dir", dir, "files", count, "limit", limit)
+			autoIndexWG.Done()
+			return
+		}
+	}
+
+	// The Add already happened synchronously in autoIndexTurn (AutoIndexTrack);
+	// this goroutine only balances it with Done.
+	go func() {
+		defer autoIndexWG.Done()
+		idx := indexer.New(dir, docindexStore, lr).WithExcludes(patterns)
+		if model != "" {
+			idx = idx.WithModel(model)
+		}
+		if provider != "" {
+			idx = idx.WithProvider(provider)
+		}
+		if err := idx.Run(context.Background()); err != nil {
+			slog.Error("autoIndex: headless index run failed", "dir", dir, "err", err)
+		}
+	}()
+}
+
+// waitAutoIndex drains the tracked auto-index runs, bounded so a wedged
+// indexer cannot hold a finished run open forever. The bound is generous —
+// an index the user asked for by running a turn is worth finishing — and
+// process exit cuts whatever outlives it.
+func waitAutoIndex() {
+	done := make(chan struct{})
+	go func() {
+		autoIndexWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(120 * time.Second):
+		slog.Warn("autoIndex: timed out draining headless index run at exit")
+	}
+}
+
+// runErrorFrom is the error the run's last failed assistant message recorded,
+// read from the transcript printResult already loaded (audit #2 #9).
+func runErrorFrom(msgs []*session.MessageWithParts) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if m := msgs[i].Info; m.Role == session.RoleAssistant && m.Error != nil && *m.Error != "" {
 			return *m.Error

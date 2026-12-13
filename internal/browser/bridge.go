@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -35,9 +36,10 @@ const (
 
 	// maxResultFrameBytes bounds one inbound result frame. A screenshot reply
 	// is a base64 image — comfortably past coder/websocket's 32 KiB default —
-	// so the bridge must raise its own read limit. 4 MiB is several times the
-	// largest frame the extension sends (a 1024px JPEG is well under 1 MB).
-	maxResultFrameBytes = 4 << 20
+	// so the bridge must raise its own read limit. Aligned at 8 MiB with the
+	// hub's maxFrameBytes (internal/hub): the two legs of one frame must not
+	// disagree about the largest reply either side will carry.
+	maxResultFrameBytes = 8 << 20
 
 	// pingInterval and pingTimeout drive the server's own liveness probe. The
 	// extension pings the server, but a link that died silently (a laptop that
@@ -99,21 +101,54 @@ type Dispatcher interface {
 	Dispatch(ctx context.Context, op string, tab *int64, args map[string]any) (map[string]any, error)
 }
 
-// TabInfo is one tab the extension announced in hello.
+// TabInfo is one tab the extension announced in hello. The hub stamps
+// Browser/BrowserID on every tab it merges, so a project never has to guess
+// which browser owns a tab id; a direct (pre-hub) pairing leaves them empty.
 type TabInfo struct {
-	ID      int64  `json:"id"`
-	URL     string `json:"url"`
-	Title   string `json:"title"`
-	Granted bool   `json:"granted"`
+	ID        int64  `json:"id"`
+	Browser   string `json:"browser,omitempty"`   // "chrome" | "firefox"
+	BrowserID string `json:"browserId,omitempty"` // stable short id of that browser
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Granted   bool   `json:"granted"`
+	// Available is nil for a tab a connected browser announced, and false
+	// while the hub holds a browser's last inventory across a reconnect
+	// (a Firefox MV3 worker restarts every ~30s).
+	Available *bool `json:"available,omitempty"`
 }
+
+// BrowserInfo is one browser that announced tabs for a project, as the merged
+// hello reports it. Connected false means the hub is holding that browser's
+// last inventory while it reconnects.
+type BrowserInfo struct {
+	Browser   string `json:"browser"`   // "chrome" | "firefox"
+	BrowserID string `json:"browserId"` // stable short id of that browser
+	Version   string `json:"version,omitempty"`
+	Protocol  int    `json:"protocol,omitempty"`
+	Tabs      int    `json:"tabs"`
+	Granted   int    `json:"granted"`
+	Connected bool   `json:"connected"`
+}
+
+// Bridge states reported in Status.State. Connected stays the back-compat
+// bit; State says which leg of the pairing the bridge is actually on.
+const (
+	StateNoExtension    = "no-extension"      // no link at all
+	StateAwaitingHello  = "awaiting-hello"    // linked, but no hello yet
+	StateReady          = "ready"             // greeted with at least one granted tab
+	StateGreetedNoGrant = "greeted-no-grants" // greeted, but nothing ticked allow
+)
 
 // Status is what GET /api/browser/status and the browser_status tool report.
 type Status struct {
-	Connected bool      `json:"connected"`
-	Version   string    `json:"version,omitempty"`  // extension version (semver)
-	Protocol  int       `json:"protocol,omitempty"` // wire revision the extension speaks
-	Ops       []string  `json:"ops,omitempty"`      // ops this extension accepts
-	Tabs      []TabInfo `json:"tabs"`
+	Connected bool          `json:"connected"`
+	Greeted   bool          `json:"greeted"`
+	State     string        `json:"state"`
+	Version   string        `json:"version,omitempty"`  // extension version (semver)
+	Protocol  int           `json:"protocol,omitempty"` // wire revision the extension speaks
+	Ops       []string      `json:"ops,omitempty"`      // ops this extension accepts
+	Tabs      []TabInfo     `json:"tabs"`
+	Browsers  []BrowserInfo `json:"browsers,omitempty"` // per-browser owner of Tabs
 }
 
 // GrantedCount counts the granted tabs the latest hello announced — the one
@@ -148,11 +183,12 @@ type resultFrame struct {
 
 // helloFrame announces the extension and its granted tabs.
 type helloFrame struct {
-	Type     string    `json:"type"`
-	Version  any       `json:"version"`
-	Protocol any       `json:"protocol"`
-	Ops      []string  `json:"ops"`
-	Tabs     []TabInfo `json:"tabs"`
+	Type     string        `json:"type"`
+	Version  any           `json:"version"`
+	Protocol any           `json:"protocol"`
+	Ops      []string      `json:"ops"`
+	Tabs     []TabInfo     `json:"tabs"`
+	Browsers []BrowserInfo `json:"browsers"`
 }
 
 // versionString normalises the hello version: current builds send the extension
@@ -174,9 +210,14 @@ func versionString(v any) string {
 
 // protocolNumber normalises the hello protocol revision. The extension sends a
 // bare JSON number; an older build sends nothing, which reads as 0 (unknown).
+// A non-whole float64 (1.9) also reads as 0 rather than truncating to a
+// revision the extension never claimed.
 func protocolNumber(v any) int {
 	switch x := v.(type) {
 	case float64:
+		if x != float64(int(x)) {
+			return 0
+		}
 		return int(x)
 	case string:
 		n, _ := strconv.Atoi(x)
@@ -197,10 +238,12 @@ type Bridge struct {
 	mu       sync.Mutex
 	token    []byte
 	conn     *websocket.Conn
+	greeted  bool
 	version  string
 	protocol int
 	ops      []string
 	tabs     []TabInfo
+	browsers []BrowserInfo
 	pending  pendingOps
 	writeMu  sync.Mutex // one writer at a time; Conn rejects concurrent writes
 	opSeq    uint64
@@ -268,13 +311,32 @@ func (b *Bridge) RotateToken() string {
 	return hex.EncodeToString(b.token)
 }
 
-// Status implements Dispatcher.
+// Status implements Dispatcher. State is computed here, never stored:
+// no-extension (no link), awaiting-hello (linked, no hello yet), ready
+// (greeted with at least one granted tab) or greeted-no-grants (greeted,
+// nothing ticked allow).
 func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	st := Status{Connected: b.conn != nil, Version: b.version, Protocol: b.protocol}
+	st := Status{
+		Connected: b.conn != nil,
+		Greeted:   b.greeted,
+		Version:   b.version,
+		Protocol:  b.protocol,
+	}
 	st.Ops = append([]string(nil), b.ops...)
 	st.Tabs = append([]TabInfo(nil), b.tabs...)
+	st.Browsers = append([]BrowserInfo(nil), b.browsers...)
+	switch {
+	case !st.Connected:
+		st.State = StateNoExtension
+	case !st.Greeted:
+		st.State = StateAwaitingHello
+	case st.GrantedCount() > 0:
+		st.State = StateReady
+	default:
+		st.State = StateGreetedNoGrant
+	}
 	return st
 }
 
@@ -375,10 +437,14 @@ func (b *Bridge) swapConn(conn *websocket.Conn) (*websocket.Conn, pendingOps) {
 	stale := b.pending
 	b.conn = conn
 	b.pending = pendingOps{}
-	// Capabilities belong to the link that announced them; a new link must
-	// not inherit the old extension's protocol/ops before its own hello.
+	// Everything the old link announced belongs to that link: a new link
+	// must not report the old extension's version, tabs or inventory
+	// before its own hello lands.
+	b.greeted = false
+	b.version = ""
 	b.protocol = 0
 	b.ops = nil
+	b.tabs = nil
 	return old, stale
 }
 
@@ -393,6 +459,7 @@ func (b *Bridge) dropConn(conn *websocket.Conn) {
 		return
 	}
 	b.conn = nil
+	b.greeted = false
 	b.version = ""
 	b.protocol = 0
 	b.ops = nil
@@ -424,10 +491,12 @@ func (b *Bridge) handleFrame(ctx context.Context, conn *websocket.Conn, data []b
 			return
 		}
 		b.mu.Lock()
+		b.greeted = true
 		b.version = versionString(hello.Version)
 		b.protocol = protocolNumber(hello.Protocol)
 		b.ops = append([]string(nil), hello.Ops...)
 		b.tabs = hello.Tabs
+		b.browsers = hello.Browsers
 		b.mu.Unlock()
 		slog.Info("browser extension paired", "version", hello.Version,
 			"protocol", hello.Protocol, "ops", len(hello.Ops), "tabs", len(hello.Tabs))
@@ -500,8 +569,23 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 		}
 		return nil, fmt.Errorf("browser extension %s does not support op %q — update the extension", version, op)
 	}
-	b.opSeq++
-	id := fmt.Sprintf("op_%d_%s", b.opSeq, randSuffix())
+	// opSeq makes ids unique within this process; the random suffix covers
+	// a restored/hand-crafted pending set. Regenerate while the id is
+	// somehow already in flight (bounded, so a broken rand never spins),
+	// rather than overwriting a live waiter's channel and stranding it.
+	var id string
+	for tries := 0; tries < 16; tries++ {
+		b.opSeq++
+		candidate := fmt.Sprintf("op_%d_%s", b.opSeq, randSuffix())
+		if _, taken := b.pending[candidate]; !taken {
+			id = candidate
+			break
+		}
+	}
+	if id == "" {
+		b.mu.Unlock()
+		return nil, errors.New("browser: could not mint a unique op id")
+	}
 	ch := make(chan resultFrame, 1)
 	b.pending[id] = ch
 	conn := b.conn
@@ -599,14 +683,19 @@ func containsOp(ops []string, op string) bool {
 }
 
 func isNormalWSClose(err error) bool {
+	// A peer that drops the TCP connection without a close frame — the hub
+	// retiring a link, a killed process — surfaces as a bare EOF from the
+	// frame reader. That is a disconnect, not a fault worth a WARN.
 	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, io.EOF) ||
 		websocket.CloseStatus(err) == websocket.StatusNormalClosure ||
 		websocket.CloseStatus(err) == websocket.StatusGoingAway
 }
 
 // randSuffix is a lowercase-hex discriminator so op ids cannot collide across
-// restarts or hand-crafted frames.
-func randSuffix() string {
+// restarts or hand-crafted frames. A var so a test can force a collision and
+// pin the Dispatch skip (see TestDispatchSkipsAnOpIDAlreadyInFlight).
+var randSuffix = func() string {
 	var buf [4]byte
 	_, _ = rand.Read(buf[:])
 	return hex.EncodeToString(buf[:])

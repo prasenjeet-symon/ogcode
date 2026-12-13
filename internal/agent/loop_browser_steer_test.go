@@ -88,7 +88,7 @@ func runSteerTurnForAgent(t *testing.T, agentName string, status func() (bool, i
 
 	// Pre-seed the capability record so resolveImageSupport doesn't spend a
 	// probe StreamChat call, which would offset the first-recorded prompt.
-	if err := session.SetModelCapability(database, &session.ModelCapability{ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
+	if err := session.SetModelCapability(database, &session.ModelCapability{ImagesProbed: true, ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now()}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 

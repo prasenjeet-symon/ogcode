@@ -292,7 +292,7 @@ func TestBuildSystemPrompt_NoCurrentDate(t *testing.T) {
 	// cache_control — must NOT contain the current date. It is injected as a
 	// separate system-reminder entry so the cached prefix stays byte-for-byte
 	// identical across turns.
-	prompt := buildSystemPromptEntries(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, "", -1, true)[0]
+	prompt := buildSystemPromptEntries(BuildAgent, "/tmp/test", false, memoryFiles{}, 1920, 1080, "", -1, true, false)[0]
 	if strings.Contains(prompt, "Current date:") {
 		t.Error("did not expect 'Current date:' in the base system prompt (it should be in a separate system-reminder entry)")
 	}
@@ -751,7 +751,7 @@ func TestCodingAgents_ReviewAndEndToEndVerification(t *testing.T) {
 // TestBuildAgent_SystemPrompt_ContainsPublicServing verifies writing agents are
 // told about the workspace public/ folder served over HTTP at /public.
 func TestBuildAgent_SystemPrompt_ContainsPublicServing(t *testing.T) {
-	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true)
+	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true, false)
 	if !strings.Contains(p, "Public file hosting") {
 		t.Error("BuildAgent prompt should include the public file hosting section")
 	}
@@ -771,7 +771,7 @@ func TestBuildAgent_SystemPrompt_ContainsPublicServing(t *testing.T) {
 // gated on writing ability: a read-only agent (no write/edit) must never be
 // told about a /public hosting capability it cannot use.
 func TestReadOnlyAgent_SystemPrompt_OmitsPublicServing(t *testing.T) {
-	p := staticSystemPrompt(NoteAgent, "/tmp/testproj", false, memoryFiles{}, "", true)
+	p := staticSystemPrompt(NoteAgent, "/tmp/testproj", false, memoryFiles{}, "", true, false)
 	if strings.Contains(p, "Public file hosting") {
 		t.Error("read-only agent must not be offered the public file hosting section")
 	}
@@ -781,7 +781,7 @@ func TestReadOnlyAgent_SystemPrompt_OmitsPublicServing(t *testing.T) {
 // Build session is told how to hand the user a URL for a service it started on
 // a loopback port.
 func TestBuildAgent_SystemPrompt_ContainsPreviewServing(t *testing.T) {
-	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true)
+	p := staticSystemPrompt(BuildAgent, "/tmp/testproj", false, memoryFiles{}, "anthropic", true, false)
 	if !strings.Contains(p, "Live service preview") {
 		t.Error("BuildAgent prompt should include the live service preview section")
 	}
@@ -834,7 +834,7 @@ func TestPreviewServingPrompt_BrowserNoteOnlyForLocalhost(t *testing.T) {
 
 // The project-notes section appears only in a project-scoped agent's prompt.
 func TestBuildSystemPrompt_NotesGate(t *testing.T) {
-	on := strings.Join(buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true), "\n\n")
+	on := strings.Join(buildSystemPromptEntries(BuildAgent, "/tmp/proj", false, memoryFiles{}, 1920, 1080, "", -1, true, false), "\n\n")
 	if !strings.Contains(on, "Project notes") {
 		t.Error("assembled prompt must carry project notes")
 	}
@@ -847,7 +847,7 @@ func TestBuildSystemPrompt_NotesGate(t *testing.T) {
 // never see it either.
 func TestBuildSystemPrompt_NotesScope(t *testing.T) {
 	entries := func(a Agent) string {
-		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
+		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, memoryFiles{}, 0, 0, "", -1, true, false), "\n\n")
 	}
 
 	for _, a := range []Agent{BuildAgent, NoteAgent} {
@@ -1035,9 +1035,9 @@ func TestBuildSystemPrompt_InjectsLatexInfo(t *testing.T) {
 // entry [0] is the only block providers mark cacheable, and the browser resends
 // its window size with every prompt, so a resize must not change [0] by one byte.
 func TestBuildSystemPromptEntries_CacheablePrefixIsViewportInvariant(t *testing.T) {
-	desktop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true)
-	laptop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1280, 720, "", -1, true)
-	none := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 0, 0, "", -1, true)
+	desktop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, false)
+	laptop := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1280, 720, "", -1, true, false)
+	none := buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 0, 0, "", -1, true, false)
 
 	if desktop[0] != laptop[0] {
 		t.Error("resizing the window changed the cacheable prefix — the tools+system cache is invalidated on every resize")
@@ -1066,12 +1066,12 @@ func TestBuildSystemPromptEntries_CacheablePrefixIsViewportInvariant(t *testing.
 // that moving the viewport could have broken: an output-only agent's format
 // constraint must stay the last thing the model reads.
 func TestBuildSystemPromptEntries_FinalInstructionIsLastEntry(t *testing.T) {
-	entries := buildSystemPromptEntries(NoteAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true)
+	entries := buildSystemPromptEntries(NoteAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, false)
 	if got := entries[len(entries)-1]; got != NoteAgent.FinalInstruction {
 		t.Errorf("last entry = %q, want the agent's FinalInstruction", got)
 	}
 	// An agent without one must not gain an empty trailing entry.
-	for _, e := range buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true) {
+	for _, e := range buildSystemPromptEntries(BuildAgent, "/tmp/proj", true, memoryFiles{}, 1920, 1080, "", -1, true, false) {
 		if strings.TrimSpace(e) == "" {
 			t.Error("assembled entries contain an empty block")
 		}
@@ -1181,7 +1181,7 @@ func TestMarkdownCapabilities_DoesNotPointAtAnAbsentViewport(t *testing.T) {
 	}
 
 	// End to end: a client that reports no viewport gets neither.
-	bare := strings.Join(buildSystemPromptEntries(BuildAgent, "/proj", false, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
+	bare := strings.Join(buildSystemPromptEntries(BuildAgent, "/proj", false, memoryFiles{}, 0, 0, "", -1, true, false), "\n\n")
 	if strings.Contains(bare, "viewport dimensions provided below") {
 		t.Error("assembled prompt references viewport dimensions that were never supplied")
 	}
@@ -1235,7 +1235,7 @@ func TestMemoryMDPrompt_DoesNotNameRecallTools(t *testing.T) {
 	// assembled prompt names that tool — in the recall block, gated on
 	// holding it, not in the MEMORY.md section above — and never names
 	// memory_recall, which it does not hold.
-	note := strings.Join(buildSystemPromptEntries(NoteAgent, "/proj", true, memoryFiles{}, 0, 0, "", -1, true), "\n\n")
+	note := strings.Join(buildSystemPromptEntries(NoteAgent, "/proj", true, memoryFiles{}, 0, 0, "", -1, true, false), "\n\n")
 	if !strings.Contains(note, "project_memory_recall") {
 		t.Error("assembled Note prompt should name project_memory_recall, which it holds")
 	}
@@ -1540,9 +1540,46 @@ func TestPlanDocumentsPrompt_WritableTeachesTheConvention(t *testing.T) {
 		"Never a second copy",
 		"status: superseded",
 		"naming the saved or updated plan path",
+		// The 2026-12-11 trigger: actionability, not effort. A plan is saved
+		// when the turn leaves something the user or a future agent can act
+		// on — even if short — and not on how many steps, files or streams
+		// the turn had; fully closed turns need none. The effort proxies
+		// from the first pass that day (≥3 intent steps, ≥2 files) are
+		// banned below so they do not return.
+		"leaves something for the user",
+		"even if the work itself was short",
+		"or another agent picks this up",
+		"would they need the reasoning, the rejected alternatives, and the open decisions",
+		"If you think or even suspect the user can act on or follow up this result, that is enough",
+		"The size of the work does not decide this",
+		"Default to saving",
+		"If you are deciding whether the turn qualifies, save it",
+		"Save nothing only for a fully closed, trivial or purely informational turn",
+		"Timing: before the final reply, not after it",
+		"do not treat a stated `update_intent` as satisfying this",
+		"the chip is turn-scoped progress and dies with the turn",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("writable plan-documents section missing %q", want)
+		}
+	}
+	// The old self-judged threshold and its wide-open escape hatch are gone:
+	// "when a turn involves planning" alone let ordinary multi-step turns
+	// talk themselves out of saving anything (2026-12-11), as did the
+	// effort proxies tried later that day — step counts and file counts
+	// measure how hard the agent worked, not whether the user can act on
+	// the result, so a short review qualifies and a large closed change
+	// may not.
+	for _, gone := range []string{
+		"When a turn involves planning",
+		"Trivial turns — a lookup, a one-line answer, a single obvious change — save nothing",
+		"Decide by what this turn observably did",
+		"Save when any of these is true",
+		"three or more steps",
+		"two or more files, packages or areas",
+	} {
+		if strings.Contains(p, gone) {
+			t.Errorf("plan-documents section still carries the vague trigger %q", gone)
 		}
 	}
 }
@@ -1584,7 +1621,7 @@ func TestPlanDocumentsPrompt_NoSessionKeyUsesPlaceholder(t *testing.T) {
 // and utility agents that never see project context never see it.
 func TestBuildSystemPrompt_PlanDocumentsScope(t *testing.T) {
 	entries := func(a Agent) string {
-		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, discoverMemoryFiles("/tmp/proj", "ses_scope"), 0, 0, "", -1, true), "\n\n")
+		return strings.Join(buildSystemPromptEntries(a, "/tmp/proj", false, discoverMemoryFiles("/tmp/proj", "ses_scope"), 0, 0, "", -1, true, false), "\n\n")
 	}
 
 	build := entries(BuildAgent)

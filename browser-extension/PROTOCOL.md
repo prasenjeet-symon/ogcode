@@ -18,13 +18,44 @@ frames, or another project's tab grants.
 
 ## Extension ↔ hub (v2)
 
-Transport: `ws://127.0.0.1:<port>/api/hub?key=<hex key>` (`wss://` when the hub
-origin is https). The port and key arrive from the native host once
+Transport: `ws://127.0.0.1:<port>/api/hub` (`wss://` when the hub origin is
+https), authenticated with the subprotocol `ogcode-key-<hex key>` (see § Hub
+HTTP API for the order). The port and key arrive from the native host once
 (`{type:"hub"}`, below) and are stored in `chrome.storage.local` under `hub` =
 `{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}`. One socket per
 browser, one credential, for every project on the machine. The hub accepts only
 loopback peers, the right key, and a `chrome-extension://*` or
 `moz-extension://*` origin.
+
+**Frame cap: 8 MiB on both legs.** The hub caps every frame it reads at
+`8 << 20` bytes on the extension leg and the project leg alike, and the
+project bridge caps a result frame at the same 8 MiB — a screenshot result
+(base64 image) is the payload that needs it, and the two legs never disagree
+about the largest frame either side will carry. An oversized frame is a dead
+link: the read fails and the socket closes.
+
+### Hub HTTP API
+
+The hub listens on loopback only (default `127.0.0.1:7800`, walking up a few
+ports when taken). Every endpoint is loopback-gated first (403 for a foreign
+peer); keyed endpoints then require the hub key (401 on mismatch). Key
+transports, in order: `Authorization: Bearer <key>`, then
+`Sec-WebSocket-Protocol: ogcode-key-<key>`, then the legacy `?key=` query
+(deprecated fallback, kept so an older extension keeps working against a
+newer hub).
+
+| route | method | gate | replies |
+|---|---|---|---|
+| `GET /api/hub/health` | GET | loopback only (no key) | `{ok:true, protocol:2, servers:<n>, version}` |
+| `GET /api/hub/status` | GET | loopback + key | `{ok:true, servers:[…]}` — one row per known project (same shape as `hub_state.servers`) |
+| `POST /api/hub/key?action=rotate` | POST | loopback + key | rotates the permanent key (persisted first); live extension sockets are closed so they re-pair via the native host; `{ok:true}` |
+| `POST /api/hub/stop` | POST | loopback + key | `{ok:true}`, then the hub shuts down |
+| `WS /api/hub` | GET (upgrade) | loopback + key + extension origin | the v2 socket described below |
+
+`Health()` (the autostart probe) requires `ok && protocol == 2`; `Ensure()`
+additionally bounces a live hub whose reported `version` differs from the
+running binary's (POST `/api/hub/stop` with the stored key, then respawn), so
+a stale hub never keeps serving an old binary's protocol.
 
 **Browsers do not evict each other.** The socket's `Origin` is the browser's
 identity: the hub keeps one socket per origin, so Chrome and Firefox can both
@@ -83,9 +114,28 @@ keeps `7`, a second browser's tab 7 becomes e.g. `1000000`). The mapping is
 keyed by extension origin, so a browser that reconnects finds its tabs under
 the same ids. Ops sent back to a browser carry that browser's raw id again, and
 `tabId`/`openedTabs` in its results are mapped back to the hub-wide id before
-they reach the project. A browser disconnecting sends the project a fresh
-merged hello without its tabs, so the agent never keeps driving ids nobody
-owns.
+they reach the project.
+
+Every merged tab names its owner: `browser` is `chrome` or `firefox` (derived
+from the WebSocket Origin, never from the extension's JSON) and `browserId` is
+a stable short id of that browser — the first 8 characters (`lgecpjpm`,
+`c7056cbe`). The hello also carries
+`browsers`, one entry per browser that announced this project:
+
+```json
+"browsers":[{"browser":"chrome","browserId":"lgecpjpm","version":"2.1.0",
+             "protocol":2,"tabs":2,"granted":2,"connected":true}]
+```
+
+A browser that drops keeps its tabs in the project's inventory for a grace
+window (2 minutes) with `"available":false`, and its `browsers` entry reads
+`"connected":false` — a Firefox MV3 worker restart (~30 s) no longer removes
+the agent's tabs or changes their ids. An op for one of those tabs is answered
+at once with `tab <id> belongs to firefox (<browserId>), which is disconnected
+right now — it reconnects on its own; retry in a moment or run browser_status`.
+After the grace window the tabs and their ids are dropped and the project gets
+a fresh merged hello. An op for an id no browser ever announced still answers
+`tab <id> is not announced by any connected browser — run browser_status`.
 
 The inventory is that server's alone: a tab granted to another project is
 announced with `id` + `granted:false` only, never its url/title, and another
@@ -147,8 +197,16 @@ for them.
 The hub is a client to each project's existing bridge: it reads
 `GET /api/browser/pair`, dials
 `ws://127.0.0.1:<port>/api/browser/bridge?token=…`, forwards the per-server
-hello verbatim (minus `server`), routes results back by op id, keeps its own
-15 s ping per project, and reconnects on a ~2 s sweep. Nothing below changed.
+hello verbatim (minus `server`), routes results back by op id, and
+reconnects on a ~2 s sweep (a project that fails to pair/dial backs off
+2 s → 5 min before the sweep retries it). The hub never originates a
+project-leg ping of its own: it answers the project's protocol `ping` with a
+`pong` itself (the ping never reaches the extension), and a ws-level ping
+watchdog closes a project link that goes silent for >45 s. Frame types
+outside the allowlist are dropped in both directions — a project frame
+that is not `ping`/`pong`/`op`/`hello`/`result` is dropped, and an
+extension frame that is not `ping`/`pong`/`hello`/`result` is dropped;
+neither is broadcast verbatim any more. Nothing below changed.
 
 ### hello — on connect, and whenever tabs change
 
@@ -373,6 +431,7 @@ Reply — failure:
 
 On success the extension stores `hub = {origin:"http://127.0.0.1:<port>",
 key:"<key>", mode:"native"}`, disconnects from the port, and dials
-`/api/hub?key=<key>` with the retry/backoff described above. An `ok:false`
+`/api/hub` with the `ogcode-key-<key>` subprotocol (no key in the URL) with
+the retry/backoff described above. An `ok:false`
 reply, a reply without a usable port + key, 8 s of silence, or a host that is
 not installed leaves the extension on "no ogcode app" until the next attempt.

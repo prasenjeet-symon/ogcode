@@ -27,6 +27,3 @@ export function getScroll(key: string): SavedScroll | undefined {
   return saved.get(key);
 }
 
-export function clearScroll(key: string): void {
-  saved.delete(key);
-}

@@ -236,7 +236,8 @@ func runStepReminderScript(t *testing.T, rounds int) [][]provider.ModelMessage {
 	t.Cleanup(func() { database.Close() })
 
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

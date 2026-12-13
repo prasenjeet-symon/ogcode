@@ -45,6 +45,9 @@ func TestStreamHTTPClientIdleConnTimeout(t *testing.T) {
 	if tr.ResponseHeaderTimeout <= 0 {
 		t.Error("ResponseHeaderTimeout = 0 — a peer that never answers would hang until the caller gives up")
 	}
+	if want := resolveHeaderTimeout(); tr.ResponseHeaderTimeout != want {
+		t.Errorf("ResponseHeaderTimeout = %s, want %s — the client must honour OGCODE_STREAM_HEADER_TIMEOUT", tr.ResponseHeaderTimeout, want)
+	}
 }
 
 // localWriteErr is the shape net/http hands back when a network extension on

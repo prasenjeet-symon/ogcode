@@ -23,6 +23,9 @@ type effortHost int
 
 const (
 	hostUnknown effortHost = iota
+	// hostMeta is Meta's own Model API (api.meta.ai): it takes graded levels
+	// in reasoning_effort for its muse models.
+	hostMeta
 	hostOpenAI
 	hostGemini
 	hostOpenRouter
@@ -74,6 +77,8 @@ func (p *OpenAIProvider) effortHost() effortHost {
 		return hostMiniMax
 	case strings.Contains(u, "dashscope"), strings.Contains(u, "qwencloud"):
 		return hostQwen
+	case strings.Contains(u, "api.meta.ai"):
+		return hostMeta
 	case strings.Contains(u, "api.x.ai"):
 		return hostXAI
 	case p.id == XAIProviderID:
@@ -324,7 +329,7 @@ func (p *OpenAIProvider) effortPlan(model string) (EffortSpec, effortWriter) {
 	case hostXAI:
 		return xaiEffortPlan(p, model)
 
-	case hostGroq, hostCerebras, hostTogether, hostFireworks, hostSambaNova, hostNVIDIA:
+	case hostGroq, hostCerebras, hostTogether, hostFireworks, hostSambaNova, hostNVIDIA, hostMeta:
 		return inferenceHostEffortPlan(host, model)
 	}
 	return EffortSpec{}, nil
@@ -391,6 +396,13 @@ type hostEffortRule struct {
 // Fireworks reject a value outside a model's set with a 400, so a guess costs a
 // failed turn, and a model a host does not document gets no picker.
 var inferenceHostRules = map[effortHost][]hostEffortRule{
+	// Meta's own API documents the same ladder for muse-spark and muse-ember:
+	// minimal..max in reasoning_effort, and "none" is refused outright. The
+	// models are Meta's own, so an id from another vendor gets no picker here
+	// even when Meta hosts it.
+	hostMeta: {
+		{models: []string{"muse-spark", "muse-ember"}, levels: minimalToMaxEfforts},
+	},
 	hostGroq: {
 		{models: []string{"gpt-oss"}, levels: lowToHighEfforts, def: EffortMedium},
 		// Groq calls Qwen3.8's top level "high".

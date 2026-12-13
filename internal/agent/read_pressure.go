@@ -434,6 +434,7 @@ var contentReturningTools = map[string]bool{
 	"view_image":            true,
 	"analyze_image":         true,
 	"analyze_video":         true,
+	"analyze_audio":         true,
 	"skill":                 true,
 	"task":                  true,
 }

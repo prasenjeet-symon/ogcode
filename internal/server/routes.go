@@ -20,6 +20,11 @@ func (s *Server) routes() http.Handler {
 	// real peer rather than one RealIP took from a client header. See
 	// previewHostDispatch.
 	r.Use(s.previewHostDispatch)
+	// Capture the connection's peer before RealIP rewrites RemoteAddr from
+	// X-Forwarded-For: isLoopbackPeer gates the browser pair/bridge/status
+	// surfaces on the peer that actually dialed, which no header can forge.
+	// RealIP stays for its other consumers (logs, routing).
+	r.Use(capturePeerAddr)
 	r.Use(middleware.RealIP)
 	r.Use(accessLog(slog.LevelDebug))
 	r.Use(recoverer)
@@ -61,11 +66,12 @@ func (s *Server) routes() http.Handler {
 
 		r.Post("/models/preference", s.handleSetModelPreference)
 		r.Delete("/models/preference/{id}", s.handleDeleteModelPreference)
-		r.Post("/models/capability/clear", s.handleClearModelCapability)
 		r.Get("/models/background", s.handleGetBackgroundModel)
 		r.Post("/models/background", s.handleSetBackgroundModel)
 		r.Get("/models/image", s.handleGetImageModel)
 		r.Post("/models/image", s.handleSetImageModel)
+		r.Get("/audio-prefs", s.handleGetAudioPrefs)
+		r.Post("/audio-prefs", s.handleSetAudioPrefs)
 
 		r.Get("/theme", s.handleGetTheme)
 		r.Post("/theme", s.handleSetTheme)

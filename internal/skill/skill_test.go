@@ -256,7 +256,7 @@ func TestEmbedded_KnowledgeSkillDocumentsRequires(t *testing.T) {
 	if knowledge == nil {
 		t.Fatal("the built-in ogcode-knowledge skill is missing")
 	}
-	for _, want := range []string{"requires", "skills.env"} {
+	for _, want := range []string{"requires", "skills.env", "XAI_API_KEY", "OPENCODE_GO_GATEWAY_URL", "OGCODE_MCP_TOKEN_DIR"} {
 		if !strings.Contains(knowledge.Content, want) {
 			t.Errorf("ogcode-knowledge does not document %q; an agent could not tell a user how to supply a missing credential", want)
 		}
@@ -305,7 +305,7 @@ func TestEmbedded_KnowledgeSkillDocumentsUI(t *testing.T) {
 	if knowledge == nil {
 		t.Fatal("the built-in ogcode-knowledge skill is missing")
 	}
-	for _, want := range []string{"/agents", "/preview", "/docindex", "/settings", "Model catalogue", "context window", "approval mode", "Ask", "Auto", "Yolo", "public/", "ports.json"} {
+	for _, want := range []string{"/agents", "/preview", "/docindex", "/settings", "Model catalogue", "context window", "approval mode", "Ask", "Auto", "Yolo", "public/", "ports.json", "/wiki", "device-panel"} {
 		if !strings.Contains(knowledge.Content, want) {
 			t.Errorf("ogcode-knowledge does not document the web UI %q", want)
 		}
@@ -332,7 +332,7 @@ func TestEmbedded_KnowledgeSkillDocumentsTunnel(t *testing.T) {
 	if knowledge == nil {
 		t.Fatal("the built-in ogcode-knowledge skill is missing")
 	}
-	for _, want := range []string{"ogcode tunnel install", "ogcode tunnel login", "ogcode tunnel init", "ogcode tunnel start", "tunnelDomain", ".ogcode/tunnel/"} {
+	for _, want := range []string{"ogcode tunnel install", "ogcode tunnel login", "ogcode tunnel init", "ogcode tunnel start", "tunnelDomain", ".ogcode/tunnel/", "ogcode tunnel sync", "ogcode tunnel stop", "CLOUDFLARE_API_TOKEN", "launchctl kickstart"} {
 		if !strings.Contains(knowledge.Content, want) {
 			t.Errorf("ogcode-knowledge does not document the tunnel %q", want)
 		}
@@ -349,6 +349,25 @@ func TestEmbedded_KnowledgeSkillDocumentsTunnel(t *testing.T) {
 // move the expectation with it. It also pins the outline contract: every
 // skill must carry headed sections, or file_map has nothing to navigate to
 // and a whole-body read becomes the only way in.
+func TestEmbedded_KnowledgeSkillDocumentsToolsAndCLI(t *testing.T) {
+	skills, _ := Embedded()
+	var knowledge *Skill
+	for i := range skills {
+		if skills[i].Name == "ogcode-knowledge" {
+			knowledge = &skills[i]
+			break
+		}
+	}
+	if knowledge == nil {
+		t.Fatal("the built-in ogcode-knowledge skill is missing")
+	}
+	for _, want := range []string{"analyze_audio", "analyze_video", "create_note", ".ogcode/plans/", "ogcode hub", "ogcode run", "OGCODE_SEARCH_ENABLED", "memory_recall"} {
+		if !strings.Contains(knowledge.Content, want) {
+			t.Errorf("ogcode-knowledge does not document %q", want)
+		}
+	}
+}
+
 func TestEmbedded_FilesMatchEmbeddedBytesAndOutline(t *testing.T) {
 	skills, errs := Embedded()
 	if len(errs) > 0 {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -365,13 +366,13 @@ func TestPairFromBodyAcceptsAGoodBodyAndRefusesTheRest(t *testing.T) {
 		{"array body", `[]`, false},
 	}
 	for _, c := range cases {
-		token, url, ok := pairFromBody([]byte(c.body))
+		token, ok := pairFromBody([]byte(c.body))
 		if ok != c.want {
 			t.Errorf("%s: ok = %v, want %v", c.name, ok, c.want)
 			continue
 		}
-		if ok && (token != "tok" || url == "") {
-			t.Errorf("%s: token %q url %q, want the body's values", c.name, token, url)
+		if ok && token != "tok" {
+			t.Errorf("%s: token %q, want \"tok\"", c.name, token)
 		}
 	}
 }
@@ -413,12 +414,41 @@ func TestHTTPProberProbesThePairEndpoint(t *testing.T) {
 	prober := httpProber(good.Client(), base)
 
 	got, ok := prober(5010)
-	if !ok || got.token != "tok" || got.url != "ws://127.0.0.1:9595/api/browser/bridge?token=tok" {
-		t.Fatalf("prober(5010) = %+v %v, want the body's token and url", got, ok)
+	// The body named port 9595; the prober rebuilds the URL on the probed
+	// port (5010), never trusting the payload's host/port verbatim.
+	if !ok || got.token != "tok" || got.url != "ws://127.0.0.1:5010/api/browser/bridge?token=tok" {
+		t.Fatalf("prober(5010) = %+v %v, want the body's token and a rebuilt loopback url", got, ok)
 	}
 	for _, port := range []int{5011, 5012, 5013} {
 		if _, ok := prober(port); ok {
 			t.Errorf("prober(%d) reported a usable pair, want false", port)
 		}
+	}
+}
+
+// A pair payload naming a bogus (or public/tunnelled) host must never be
+// handed to the extension verbatim: the prober rebuilds the bridge URL on
+// loopback from the probed port and the token.
+func TestHTTPProberRebuildsThePairURLOnLoopback(t *testing.T) {
+	bogus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"token":"tok","url":"wss://evil.example.com:9999/api/browser/bridge?token=tok"}`)
+	}))
+	t.Cleanup(bogus.Close)
+	base := func(port int) string { return bogus.URL }
+	prober := httpProber(bogus.Client(), base)
+
+	got, ok := prober(5014)
+	if !ok {
+		t.Fatalf("prober(5014) not ok, want a usable pair")
+	}
+	if got.token != "tok" {
+		t.Errorf("token = %q, want tok", got.token)
+	}
+	want := "ws://127.0.0.1:5014/api/browser/bridge?token=tok"
+	if got.url != want {
+		t.Errorf("url = %q, want rebuilt loopback %q", got.url, want)
+	}
+	if strings.Contains(got.url, "evil") {
+		t.Errorf("url %q still names the payload's bogus host", got.url)
 	}
 }

@@ -14,9 +14,32 @@ function splitLines(value: string): string[] {
   return lines;
 }
 
+// Counts already worked out, by new text then old text. A turn's header shows
+// the totals for every file it touched, so each mount of a transcript row ran
+// a full line diff per edit — the same diffs again every time the row
+// scrolled back into the window. Keyed on the strings themselves: the engine
+// keeps each string's hash, so a hit costs a comparison, not a diff.
+const STAT_CACHE_MAX = 600;
+const statCache = new Map<string, Map<string, DiffStat>>();
+let statCacheSize = 0;
+
 // diffStat returns the added/removed line counts between two texts.
 export function diffStat(oldText: string, newText: string): DiffStat {
-  return diffStatFromParts(diffLines(oldText || '', newText || ''));
+  const a = oldText || '';
+  const b = newText || '';
+  let byOld = statCache.get(b);
+  const hit = byOld?.get(a);
+  if (hit) return hit;
+  const stat = diffStatFromParts(diffLines(a, b));
+  if (statCacheSize >= STAT_CACHE_MAX) {
+    statCache.clear();
+    statCacheSize = 0;
+    byOld = undefined;
+  }
+  if (!byOld) statCache.set(b, (byOld = new Map()));
+  byOld.set(a, stat);
+  statCacheSize++;
+  return stat;
 }
 
 function diffStatFromParts(parts: { added?: boolean; removed?: boolean; value: string }[]): DiffStat {

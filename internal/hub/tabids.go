@@ -61,6 +61,20 @@ func (t *tabTable) freeID() int64 {
 	}
 }
 
+// removeOrigin drops every mapping for one browser, so its hub-wide ids
+// become available again (and stop answering ops). A browser that reconnects
+// simply re-announces its tabs and mints fresh ids.
+func (t *tabTable) removeOrigin(origin string) {
+	ids, ok := t.byExt[origin]
+	if !ok {
+		return
+	}
+	for _, syn := range ids {
+		delete(t.bySyn, syn)
+	}
+	delete(t.byExt, origin)
+}
+
 // owner reports which browser and raw id a hub-wide tab id belongs to.
 func (t *tabTable) owner(synthetic int64) (tabOwner, bool) {
 	o, ok := t.bySyn[synthetic]

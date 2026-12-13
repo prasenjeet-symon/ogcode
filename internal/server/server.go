@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -735,6 +734,15 @@ func (s *Server) serve(ctx context.Context) error {
 			}
 			return pref.Model, pref.ProviderID
 		},
+		// Audio analysis (analyze_audio) consults the machine-wide audio
+		// settings (engine mode + both pickers) on every call.
+		AudioPrefs: func() agent.AudioPrefsValue {
+			pref, err := session.GetAudioPrefs(s.globalDB)
+			if err != nil {
+				return agent.AudioPrefsValue{Engine: session.AudioEngineAuto}
+			}
+			return agent.SessionAudioPrefs(pref)
+		},
 	}
 
 	// Index whatever the memory corpus already holds, once per project per boot,
@@ -797,6 +805,17 @@ func (s *Server) serve(ctx context.Context) error {
 		Cache:        s.webCache,
 	})
 	slog.Info("analyze_video tool registered")
+
+	// Register analyze_audio after loopRunner is built (needs
+	// RunAudioSession). Same one-shot shape — local ffmpeg preparation plus
+	// one hearing pass — so there is no bridge to gate on and the cache is
+	// optional.
+	toolRegistry.Register(tool.AnalyzeAudioTool{
+		Run:          s.loopRunner.RunAudioSession,
+		ResolvePrefs: s.loopRunner.ResolveAudioPrefs,
+		Cache:        s.webCache,
+	})
+	slog.Info("analyze_audio tool registered")
 
 	// Register skill_mcp_tool_matcher after loopRunner is built (needs
 	// MatchCapabilities). It is the agent-initiated twin of the plan matcher:
@@ -1117,242 +1136,7 @@ func (s *Server) serve(ctx context.Context) error {
 // at startup and by reloadProviders to apply credential changes without a
 // restart. Requires s.globalDB to be initialized.
 func (s *Server) loadProviderMap() map[string]provider.Provider {
-	providers := make(map[string]provider.Provider)
-
-	dbProviderCfgs, err := session.GetAllProviderConfigs(s.globalDB)
-	if err != nil {
-		slog.Warn("failed to load provider configs from DB", "err", err)
-	}
-	dbProviderMap := make(map[string]*session.ProviderConfig)
-	for _, c := range dbProviderCfgs {
-		dbProviderMap[c.ProviderID] = c
-	}
-	resolveKey := func(envKey, providerID string) string {
-		if envKey != "" {
-			return envKey
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.APIKey
-		}
-		return ""
-	}
-	resolveBaseURL := func(envURL, providerID string) string {
-		if envURL != "" {
-			return envURL
-		}
-		if c, ok := dbProviderMap[providerID]; ok {
-			return c.BaseURL
-		}
-		return ""
-	}
-
-	for _, lane := range []struct{ id, envKey, envGatewayURL string }{
-		{provider.OpenCodeProviderID, "OPENCODE_GO_API_KEY", "OPENCODE_GO_GATEWAY_URL"},
-		{provider.OpenCodeZenProviderID, "OPENCODE_ZEN_API_KEY", "OPENCODE_ZEN_GATEWAY_URL"},
-	} {
-		// Env wins over the DB row, like every other first-party slot: a
-		// headache-free OPENCODE_*_API_KEY export needs no settings click.
-		// Key and endpoint resolve independently: an env key must not
-		// discard a saved endpoint, and an env endpoint must not need an
-		// env key alongside it.
-		key := os.Getenv(lane.envKey)
-		if key == "" {
-			if c, ok := dbProviderMap[lane.id]; ok {
-				key = c.APIKey
-			}
-		}
-		baseURL := os.Getenv(lane.envGatewayURL)
-		if baseURL == "" {
-			if c, ok := dbProviderMap[lane.id]; ok {
-				baseURL = c.BaseURL
-			}
-		}
-		// The vendor documents a single OPENCODE_API_KEY for both lanes — a
-		// Console key reaches every model it can serve. Either lane-specific
-		// key wins over it; without one the shared key serves both.
-		if key == "" {
-			key = os.Getenv("OPENCODE_API_KEY")
-		}
-		if key == "" {
-			continue
-		}
-		if p, err := provider.NewProviderWithConfig(lane.id, key, baseURL); err == nil {
-			providers[lane.id] = p
-			slog.Info("registered opencode provider", "id", lane.id)
-		} else {
-			slog.Warn("skipped opencode provider", "id", lane.id, "err", err)
-		}
-	}
-	if key := resolveKey(os.Getenv("ANTHROPIC_API_KEY"), "anthropic"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("ANTHROPIC_BASE_URL"), "anthropic")
-		p, _ := provider.NewProviderWithConfig("anthropic", key, baseURL)
-		providers["anthropic"] = p
-		slog.Info("registered anthropic provider")
-	}
-	if key := resolveKey(os.Getenv("OPENAI_API_KEY"), "openai"); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("OPENAI_BASE_URL"), "openai")
-		p, _ := provider.NewProviderWithConfig("openai", key, baseURL)
-		providers["openai"] = p
-		slog.Info("registered openai provider")
-	}
-	if key := resolveKey(os.Getenv("OPENROUTER_API_KEY"), "openrouter"); key != "" {
-		p, _ := provider.NewProviderWithConfig("openrouter", key, "")
-		providers["openrouter"] = p
-		slog.Info("registered openrouter provider")
-	}
-	// xAI's own slot: XAI_API_KEY (env) or the DB row the settings page saved
-	// for it. Registered before the vendor-slot pass below, which skips ids
-	// already claimed — so a pre-existing xai vendor tab keeps its saved
-	// endpoint/key and this slot only takes the id when nothing else holds it.
-	// The base URL resolves like the key: XAI_BASE_URL / DB row, else the
-	// xAI default the constructor ships.
-	if key := resolveKey(os.Getenv("XAI_API_KEY"), provider.XAIProviderID); key != "" {
-		baseURL := resolveBaseURL(os.Getenv("XAI_BASE_URL"), provider.XAIProviderID)
-		p, _ := provider.NewProviderWithConfig(provider.XAIProviderID, key, baseURL)
-		providers[provider.XAIProviderID] = p
-		slog.Info("registered xai provider")
-	}
-	ollamaKey := resolveKey(os.Getenv("OLLAMA_API_KEY"), "ollama")
-	ollamaBaseURL := resolveBaseURL(os.Getenv("OLLAMA_BASE_URL"), "ollama")
-	// Detect a running/installed local Ollama instance. Registration is
-	// driven by the live health probe + $PATH binary lookup (cross-platform),
-	// replacing the old hardcoded /usr/local/bin + /opt/homebrew path checks.
-	// The provider is registered when any of: an explicit key/base URL is set,
-	// the binary is on $PATH, or the Ollama server responds to a health probe.
-	ollamaStatus := provider.DetectOllama()
-	// A base URL persisted from an earlier launch must not permanently shadow a
-	// live endpoint that detection just found. Without this, a row written when
-	// local Ollama was installed keeps pointing at a dead localhost:11434 even
-	// after the user has moved to a router. An explicit OLLAMA_BASE_URL stays
-	// authoritative and is never second-guessed.
-	if os.Getenv("OLLAMA_BASE_URL") == "" {
-		if live := provider.PreferLiveOllamaEndpoint(ollamaBaseURL, ollamaStatus); live != ollamaBaseURL {
-			slog.Info("persisted ollama endpoint is not responding; using detected endpoint",
-				"stale", ollamaBaseURL, "detected", live)
-			ollamaBaseURL = live
-		}
-	}
-	ollamaDetected := ollamaKey != "" || ollamaBaseURL != "" || ollamaStatus.Installed || ollamaStatus.Running
-	if ollamaDetected {
-		if ollamaBaseURL == "" {
-			ollamaBaseURL = ollamaStatus.BaseURL
-		}
-		if ollamaKey != "" && ollamaBaseURL == "" {
-			slog.Warn("Ollama API key is set but no base URL configured; using http://localhost:11434/v1")
-		}
-		p, _ := provider.NewProviderWithConfig("ollama", ollamaKey, ollamaBaseURL)
-		providers["ollama"] = p
-		slog.Info("registered ollama provider",
-			"installed", ollamaStatus.Installed, "running", ollamaStatus.Running, "baseUrl", ollamaBaseURL)
-
-		// Auto-persist a lightweight Ollama config (base URL only, no API key) on
-		// first detection so that subsequent launches treat Ollama as already
-		// "configured" even when the server is not currently running. This prevents
-		// the onboarding gate from bouncing the user back to the wizard when Ollama
-		// is merely stopped (not uninstalled). We only insert when no row exists yet
-		// so we never clobber a user-saved key or custom base URL.
-		// A row may exist for its per-provider settings (max concurrency) with
-		// an empty base URL; treat that as nothing saved yet so detection still
-		// persists the endpoint without clobbering a user-saved key.
-		if c, exists := dbProviderMap["ollama"]; (!exists || c.BaseURL == "") && ollamaBaseURL != "" {
-			if err := session.SetProviderConfig(s.globalDB, &session.ProviderConfig{
-				ProviderID: "ollama",
-				APIKey:     "",
-				BaseURL:    ollamaBaseURL,
-			}); err != nil {
-				slog.Warn("failed to auto-persist ollama config", "err", err)
-			} else {
-				slog.Info("auto-persisted ollama provider config (base URL only)")
-			}
-		}
-	}
-	// OGX: a connected OG Lab account, whose gateway serves the models the plan
-	// grants plus ogx-free, the model every signed-in account is served plan or
-	// not. Registered whenever the link exists: a planless link is usable now,
-	// and an empty model list — the only unusable state — is not known here,
-	// because the catalogue is fetched asynchronously. Nothing is lost by
-	// registering early: ogx ranks last in ProviderPriority, so it never
-	// displaces a provider the user configured.
-	if acct, err := session.GetOGXAccount(s.globalDB); err != nil {
-		slog.Warn("failed to load ogx account", "err", err)
-	} else if acct != nil {
-		if p, err := provider.NewOGXProvider(acct.Token); err == nil {
-			providers[provider.OGXProviderID] = p
-			slog.Info("registered ogx provider", "plan", acct.Plan)
-		}
-	}
-
-	// Extra OpenAI-compatible providers named in ogcode.json — an id beyond
-	// the four first-party slots, connected by a baseUrl (see
-	// config.Config.CustomProviders). Sorted for deterministic log order; like
-	// every other provider here, an entry that refuses to build is skipped
-	// with a warning, not fatal. Reloaded together with the rest, so an edit
-	// to the file takes effect on the next reloadProviders.
-	customs := config.Load(s.dir).CustomProviders()
-	customIDs := make([]string, 0, len(customs))
-	for id := range customs {
-		customIDs = append(customIDs, id)
-	}
-	sort.Strings(customIDs)
-	for _, id := range customIDs {
-		pc := customs[id]
-		if _, taken := providers[id]; taken {
-			continue // the first-party xai slot above already claimed this id
-		}
-		p, err := provider.NewOpenAICompatibleProvider(id, pc.APIKey, pc.BaseURL, pc.Model, pc.Label)
-		if err != nil {
-			slog.Warn("skipped custom provider", "id", id, "err", err)
-			continue
-		}
-		providers[id] = p
-		slog.Info("registered custom provider", "id", id, "baseUrl", pc.BaseURL)
-	}
-
-	// Vendor slots saved in the DB — OpenAI-compatible endpoints the settings
-	// page stored under their own id, beyond the first-party slots and ogx.
-	// Unlike the ogcode.json customs above they may carry no API key (a local
-	// vLLM or LM Studio answers without one), but like everything else here
-	// they need a base URL: without one there is nothing to point at. A
-	// first-party id is never re-claimed from this table — its builtin
-	// registration above owns the id — and an ogcode.json custom of the same
-	// id keeps its earlier registration, the file entry outranking a stale DB
-	// row. Sorted for a deterministic log order; an entry that refuses to
-	// build is skipped with a warning, not fatal, like the customs loop.
-	firstParty := make(map[string]bool, len(knownProviders)+1)
-	for _, id := range knownProviders {
-		firstParty[id] = true
-	}
-	vendorIDs := make([]string, 0, len(dbProviderMap))
-	for id, c := range dbProviderMap {
-		if firstParty[id] || id == provider.OGXProviderID || c.BaseURL == "" {
-			continue
-		}
-		if _, already := providers[id]; already {
-			continue
-		}
-		vendorIDs = append(vendorIDs, id)
-	}
-	sort.Strings(vendorIDs)
-	for _, id := range vendorIDs {
-		c := dbProviderMap[id]
-		// The collection groups this slot's models in the picker: the preset
-		// name the endpoint implies (CollectionForBaseURL) when the host is
-		// one, else the slot's own id — an arbitrary endpoint still gets a
-		// grouping, and all its models under one.
-		label := provider.CollectionForBaseURL(c.BaseURL)
-		if label == "" {
-			label = id
-		}
-		p, err := provider.NewOpenAICompatibleProvider(id, c.APIKey, c.BaseURL, "", label)
-		if err != nil {
-			slog.Warn("skipped vendor provider", "id", id, "err", err)
-			continue
-		}
-		providers[id] = p
-		slog.Info("registered vendor provider", "id", id, "baseUrl", c.BaseURL)
-	}
-
-	return providers
+	return LoadProviders(s.globalDB, s.dir)
 }
 
 // changes from the settings/onboarding UI take effect without a restart. The

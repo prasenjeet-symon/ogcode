@@ -57,7 +57,8 @@ func runReasoningScript(t *testing.T, script []provider.StreamEvent) []session.R
 	t.Cleanup(func() { database.Close() })
 
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-reasoning-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-reasoning-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

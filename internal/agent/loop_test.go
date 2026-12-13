@@ -112,7 +112,7 @@ func TestBuildSystemPrompt_ChecksMemoryBeforeTheTask(t *testing.T) {
 // it with, so the section stays out of their prompt.
 func TestBuildSystemPrompt_UtilityAgentsSkipPreTaskCheck(t *testing.T) {
 	for _, a := range []Agent{IndexAgent} {
-		p := staticSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, "", true)
+		p := staticSystemPrompt(a, "/tmp/proj", true, memoryFiles{}, "", true, false)
 		if strings.Contains(p, "## Before you start") {
 			t.Errorf("%s prompt carries the project memory check", a.ID)
 		}

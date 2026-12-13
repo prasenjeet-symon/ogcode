@@ -81,7 +81,8 @@ func TestRunLoop_LearnsContextWindowFromOverflowError(t *testing.T) {
 	}
 	t.Cleanup(func() { database.Close() })
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-learn", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-learn", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("seed capability: %v", err)
 	}
@@ -189,7 +190,8 @@ func TestResolveRunModel_ContextWindowPreference(t *testing.T) {
 	// on a fresh model, so this is the real-world shape.
 	for model, window := range map[string]int{"ctx-model": 0, "overstated-model": 32000, "zero-model": 123456, "unseeded-model": 0} {
 		if err := session.SetModelCapability(database, &session.ModelCapability{
-			ModelID: model, SupportsImages: false, ProbedAt: session.Now(), ContextWindow: window,
+			ImagesProbed: true,
+			ModelID:      model, SupportsImages: false, ProbedAt: session.Now(), ContextWindow: window,
 		}); err != nil {
 			t.Fatalf("seed capability %s: %v", model, err)
 		}

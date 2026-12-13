@@ -1237,8 +1237,14 @@ async function main() {
   {
     const w = makeWorld();
     await settle(); // boot seeded grantedIds = {TAB}
+    inWorld(w, "tabLocks.set(" + TAB + ", new Promise(function () {})); 'held'");
+    inWorld(w, "armDownloadIntercept('https://e/x.bin', '', { tabId: " + TAB + ", server: 'srvA' }); 'armed'");
     for (const fn of w.startupHandlers) fn();
     await settle();
+    check("onStartup keeps tabLocks (dropping tails would break mutual exclusion)",
+      inWorld(w, "tabLocks.has(" + TAB + ")") === true);
+    check("onStartup disarms an armed download interceptor",
+      inWorld(w, "downloadInterceptArmed === null") === true);
     check("onStartup cleared the persisted grants",
       deepEqual(w.storage.grants, {})
       && w.storageSetCalls.some((c) => deepEqual(c, { grants: {} })), [w.storage.grants, w.storageSetCalls]);
@@ -2751,6 +2757,33 @@ async function main() {
     check("panel-state reports protocol 2, the hub port and the server list",
       ps.protocol === 2 && ps.hubPort === 7800 && ps.servers.length === 3,
       { protocol: ps.protocol, port: ps.hubPort, n: ps.servers && ps.servers.length });
+
+    // Protocol gate: hub_state protocol present + numeric + != 2 is refused
+    // whole (servers cleared, status error naming both, no greetings);
+    // an absent protocol is tolerated.
+    w.frames.length = 0;
+    w.statusMessages.length = 0;
+    w.context.onWsMessage({ data: JSON.stringify({
+      type: "hub_state", protocol: 1, version: "0.0.1", port: 9999,
+      servers: [{ server: "srvZ", project: "zeta", dir: "/w/zeta", port: 1, status: "connected", version: "", tabs: [] }],
+    }) });
+    await settle();
+    const gateErr = w.statusMessages.filter((m) => m.type === "state" && m.state === "error").pop();
+    check("protocol gate: hub protocol 1 -> error status naming 1 and 2",
+      !!gateErr && gateErr.detail.indexOf("protocol 1") !== -1 && gateErr.detail.indexOf("(protocol 2)") !== -1, gateErr);
+    check("protocol gate: servers cleared, panel broadcast empty",
+      inWorld(w, "servers.size") === 0
+      && w.statusMessages.filter((m) => m.type === "servers").pop().servers.length === 0);
+    check("protocol gate: no greetings for the refused hub_state",
+      w.frames.map((s) => JSON.parse(s)).filter((f) => f.type === "hello").length === 0, w.frames);
+    w.context.onWsMessage({ data: JSON.stringify({
+      type: "hub_state", version: "9.9.9", port: 7800,
+      servers: [{ server: "srvA", project: "alpha", dir: "/w/alpha", port: 9595, status: "connected", version: "", tabs: [] }],
+    }) });
+    await settle();
+    check("protocol gate: absent protocol tolerated (srvA back, greeted)",
+      inWorld(w, "servers.size") === 1
+      && w.frames.map((s) => JSON.parse(s)).some((f) => f.type === "hello" && f.server === "srvA"));
     vm.runInContext("ws = null", w.context);
   }
 
@@ -2883,6 +2916,66 @@ async function main() {
       w.downloads.cancels.indexOf(555) !== -1
       && w.downloads.calls.some((c) => c.url === "https://e/page.bin" && c.filename === "picked.bin" && c.saveAs === false),
       { cancels: w.downloads.cancels, calls: w.downloads.calls });
+  }
+  {
+    // Interceptor tab scoping: armed for TAB, a same-url download starting
+    // in ANOTHER tab passes through untouched (bare suggest, no cancel);
+    // the arming tab's own same-url download is still intercepted.
+    const w = makeWorld();
+    await settle();
+    w.downloads.holdNext = true; // keep the op polling so the listener can fire mid-op
+    const suggests = [];
+    const armedNow = () => vm.runInContext("downloadInterceptArmed !== null", w.context);
+    const p = runOp(w, "download", { url: "https://e/page.bin", filename: "picked.bin", waitMs: 2000, interceptPageDownloads: true });
+    for (let i = 0; i < 50 && !armedNow(); i++) await settle();
+    w.downloads.determining[0]({ id: 556, url: "https://e/page.bin", filename: "page.bin", tabId: 999 }, (o) => suggests.push({ id: 556, o: o }));
+    check("download: another tab's same-url download passes through (bare suggest, no cancel)",
+      suggests.length === 1 && suggests[0].o === undefined && w.downloads.cancels.indexOf(556) === -1 && armedNow());
+    w.downloads.determining[0]({ id: 557, url: "https://e/page.bin", filename: "page.bin", tabId: TAB }, (o) => suggests.push({ id: 557, o: o }));
+    const r = await caught(p);
+    await settle();
+    check("download: the arming tab's same-url download is intercepted",
+      r.ok && suggests.length === 2 && suggests[1].o && suggests[1].o.filename === "picked.bin"
+      && w.downloads.cancels.indexOf(557) !== -1
+      && r.data.notes.indexOf("page download intercepted and re-downloaded") !== -1,
+      { r: r, suggests: suggests, cancels: w.downloads.cancels });
+  }
+  {
+    // Grant re-check inside the lock: a revoke landing while an op waits
+    // behind the tab lock cancels the queued op before its handler runs;
+    // granting intact lets it run. revoke-server also disarms an armed
+    // download interceptor for that server.
+    const holdLock = (w) => inWorld(w,
+      "globalThis.__releaseQ = null; tabLocks.set(" + TAB + ", new Promise(function (r) { globalThis.__releaseQ = r; })); 'held'");
+    const releaseLock = (w) => inWorld(w, "globalThis.__releaseQ(); 'go'");
+    {
+      const w = makeWorld();
+      await settle();
+      w.evalScript.push({ value: { url: "http://a/", title: "A", text: "hi", offset: 0, totalChars: 2, truncated: false, nextOffset: null } });
+      holdLock(w);
+      const p = runOp(w, "content", {});
+      await settle();
+      await settle();
+      releaseLock(w);
+      const r = await caught(p);
+      check("queued op runs when the grant is intact at lock acquisition", r.ok === true, r);
+    }
+    {
+      const w = makeWorld();
+      await settle();
+      holdLock(w);
+      const p = runOp(w, "content", {});
+      await settle();
+      await settle();
+      inWorld(w, "armDownloadIntercept('https://e/x.bin', '', { tabId: " + TAB + ", server: 'srvA' }); 'armed'");
+      await panelMessage(w, { type: "revoke-server", server: "srvA" });
+      check("revoke-server disarms that server's armed download interceptor",
+        inWorld(w, "downloadInterceptArmed === null") === true);
+      releaseLock(w);
+      const r = await caught(p);
+      check("revoked while queued: the inside-lock re-check cancels the op",
+        !r.ok && r.message.indexOf("not granted for takeover") !== -1, r.message);
+    }
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed"

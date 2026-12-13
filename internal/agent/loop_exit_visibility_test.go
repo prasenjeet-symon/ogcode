@@ -134,7 +134,8 @@ func runFinishScript(t *testing.T, finish string, prepare ...func(store *session
 	t.Cleanup(func() { database.Close() })
 	// Pre-seed so no capability probe inserts an extra model call.
 	if err := session.SetModelCapability(database, &session.ModelCapability{
-		ModelID: "mock-model", SupportsImages: false, ProbedAt: session.Now(),
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ProbedAt: session.Now(),
 	}); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}

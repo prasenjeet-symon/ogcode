@@ -45,6 +45,11 @@ const (
 	// gigabyte recording to answer a cache question costs more than the lookup
 	// saves, so the key carries path, size and modification time instead.
 	KindVideo Kind = "video"
+	// KindAudio is the transcript (or answer) an audio analysis produced. Keyed
+	// like KindImage — by content hash while the file is small enough for
+	// hashing to be affordable — plus mode, question, engine and the resolved
+	// models, so a native hearing never serves a transcription-configured call.
+	KindAudio Kind = "audio"
 )
 
 // Default TTLs per kind. Search rankings move fastest and are the cheapest to
@@ -56,6 +61,7 @@ const (
 	DefaultAnswerTTL = 6 * time.Hour
 	DefaultImageTTL  = 7 * 24 * time.Hour
 	DefaultVideoTTL  = 7 * 24 * time.Hour
+	DefaultAudioTTL  = 7 * 24 * time.Hour
 )
 
 // Default capacities. Both levels are bounded — an unbounded cache in a
@@ -253,6 +259,8 @@ func defaultTTL(kind Kind) time.Duration {
 		return DefaultImageTTL
 	case KindVideo:
 		return DefaultVideoTTL
+	case KindAudio:
+		return DefaultAudioTTL
 	default:
 		return DefaultSearchTTL
 	}

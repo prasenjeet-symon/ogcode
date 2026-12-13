@@ -14,7 +14,8 @@
 //   insertText        -> execCommand("insertText") with a value-setter fallback
 //   Page.captureScreenshot -> activate, captureVisibleTab, restore previous
 //   DOM.setFileInputFiles / Network.getResponseBody -> documented rejections
-//   Emulation.* / *.enable -> resolve {}
+//   Emulation.setDeviceMetricsOverride -> {unsupported:true} sentinel;
+//   Emulation.clearDeviceMetricsOverride / *.enable -> resolve {}
 //   Page.handleJavaScriptDialog -> reports the AUTO answer, never the request
 //   ensureWatch       -> webRequest ring + page-script registration, idempotent,
 //                        inert when capture is off
@@ -64,6 +65,7 @@ function makeWorld(storage, opts) {
     storageSession: {},
     scriptCalls: [],        // every chrome.scripting.executeScript call
     scriptCalls_: [],       // every chrome.scripting.registerContentScripts call
+    scriptUnregCalls: [],   // every chrome.scripting.unregisterContentScripts call (ids)
     scriptResults: [],      // FIFO of canned page-eval answers: {value}|{error}|{transport}
     webRequest: { onBeforeRequest: [], onHeadersReceived: [], onCompleted: [], onErrorOccurred: [] },
     downloads: { calls: [], items: new Map(), nextId: 61 }, // chrome.downloads stub state (Firefox has the API, no interceptor/UI)
@@ -217,6 +219,10 @@ function makeWorld(storage, opts) {
         world.scriptCalls_.push(defs);
         if (typeof cb === "function") cb();
       },
+      unregisterContentScripts(details, cb) {
+        world.scriptUnregCalls.push(details && details.ids ? details.ids.slice() : details);
+        if (typeof cb === "function") cb();
+      },
     },
     downloads: {
       // Firefox shape: download/search exist; NO onDeterminingFilename and
@@ -360,6 +366,41 @@ async function main() {
     const transport = await caught(world.context.evalIn(TAB, "1"));
     check("evalIn rejects when executeScript itself fails",
       transport.ok === false && /page evaluation failed: Cannot access/.test(transport.message), transport);
+  }
+  // --------------------------------------------------------------- 2b ---
+  // A strict page CSP refuses the injected eval in Firefox. The bare
+  // "blocked by CSP" text gains the way out exactly once on both paths; an
+  // ordinary page error is left exactly as it was.
+  {
+    const world = makeWorld();
+    await settle();
+    const HINT = " \u2014 the page's Content-Security-Policy refuses extension eval in Firefox; " +
+      "drive this page in Chrome (browser_navigate it in a Chrome tab) or use ops that do not " +
+      "evaluate, such as browser_navigate and browser_screenshot.";
+
+    world.scriptResults.push({ error: "call to eval() blocked by CSP" });
+    const blocked = await caught(world.context.evalIn(TAB, "document.title"));
+    check("a CSP-blocked in-page eval gains the Chrome/ops guidance exactly once",
+      blocked.ok === false &&
+      blocked.message === "page evaluation failed: call to eval() blocked by CSP" + HINT &&
+      blocked.message.split("Content-Security-Policy").length === 2, blocked);
+
+    world.scriptResults.push({ transport: "call to eval() blocked by CSP" });
+    const viaTransport = await caught(world.context.evalIn(TAB, "document.title"));
+    check("the runtime.lastError/transport path gains the same guidance exactly once",
+      viaTransport.ok === false &&
+      viaTransport.message === "page evaluation failed: call to eval() blocked by CSP" + HINT &&
+      viaTransport.message.split("Content-Security-Policy").length === 2, viaTransport);
+
+    world.scriptResults.push({ transport: "Content Security Policy: call to eval() blocked by CSP" + HINT });
+    const twice = await caught(world.context.evalIn(TAB, "document.title"));
+    check("an already-annotated CSP error is not given the guidance a second time",
+      twice.ok === false && twice.message.split("Content-Security-Policy").length === 2, twice);
+
+    world.scriptResults.push({ error: "element not found" });
+    const plain = await caught(world.context.evalIn(TAB, "document.title"));
+    check("an ordinary page error is unchanged by the CSP guidance",
+      plain.ok === false && plain.message === "page evaluation failed: element not found", plain);
   }
 
   // ---------------------------------------------------------------- 3 ---
@@ -539,7 +580,8 @@ async function main() {
     const clear = await world.context.dbgSend(TAB, "Emulation.clearDeviceMetricsOverride", {});
     const page = await world.context.dbgSend(TAB, "Page.enable", {});
     const net = await world.context.dbgSend(TAB, "Network.enable", {});
-    check("Emulation.setDeviceMetricsOverride resolves {}", JSON.stringify(set) === "{}", set);
+    check("Emulation.setDeviceMetricsOverride resolves the {unsupported:true} sentinel (never a fake {})",
+      set && set.unsupported === true, set);
     check("Emulation.clearDeviceMetricsOverride resolves {}", JSON.stringify(clear) === "{}", clear);
     check("Page.enable / Network.enable resolve {}", JSON.stringify(page) === "{}" && JSON.stringify(net) === "{}");
   }
@@ -571,6 +613,11 @@ async function main() {
     const snap = await caught(runOp(world, "snapshot", {}));
     check("opSnapshot parses the scripting result", snap.ok && snap.data.elements[0].ref === 1, snap);
     check("opSnapshot reuses the existing emulated:false path", snap.ok && snap.data.viewport.emulated === false, snap.data && snap.data.viewport);
+    world.scriptResults.push({ value: JSON.stringify(SNAPSHOT) });
+    const emuSnap = await caught(runOp(world, "snapshot", { viewport: { w: 800, h: 600, dpr: 2 } }));
+    check("a viewport snapshot on Firefox reports emulated:false with the live dpr (never claims the override)",
+      emuSnap.ok && emuSnap.data.viewport.emulated === false && emuSnap.data.viewport.dpr === 1,
+      emuSnap.data && emuSnap.data.viewport);
 
     world.scriptResults.push({ value: { url: "http://a/", title: "A", text: "hello", offset: 0, totalChars: 5, truncated: false, nextOffset: null } });
     const content = await caught(runOp(world, "content", {}));
@@ -584,10 +631,11 @@ async function main() {
     const world = makeWorld();
     await settle();
     await world.context.ensureWatch(TAB);
-    check("ensureWatch does nothing while capture is off",
+    check("ensureWatch does nothing while capture is off (and unregisters nothing never installed)",
       inWorld(world, "watchedTabs.has(" + TAB + ")") === false &&
       world.webRequest.onBeforeRequest.length === 0 &&
       world.scriptCalls_.length === 0 &&
+      world.scriptUnregCalls.length === 0 &&
       world.scriptCalls.length === 0,
       { watched: inWorld(world, "watchedTabs.has(" + TAB + ")"), regs: world.scriptCalls_.length, injects: world.scriptCalls.length });
   }
@@ -623,6 +671,29 @@ async function main() {
       world.scriptCalls_.length === 1 && world.scriptCalls.length === 2 &&
       world.webRequest.onBeforeRequest.length === 1,
       { regs: world.scriptCalls_.length, injects: world.scriptCalls.length, be: world.webRequest.onBeforeRequest.length });
+  }
+  {
+    // Capture toggled back off: the next ensureWatch must UNREGISTER the
+    // page scripts (previously they stayed registered forever). Documents
+    // already injected keep the patch until navigation — only registration
+    // for NEW documents is revoked.
+    const world = makeWorld(CAPTURE_ON);
+    await settle();
+    await world.context.ensureWatch(TAB);
+    check("capture on: page scripts registered",
+      world.scriptCalls_.length === 1 && inWorld(world, "ogfxPageScriptsInstalled") === true);
+    inWorld(world, "applyCaptureSettings({ enabled: false, max: 300, network: false, console: false }); 'off'");
+    await world.context.ensureWatch(TAB);
+    check("capture off: ensureWatch unregisters both page scripts and clears the installed flag",
+      world.scriptUnregCalls.length === 1
+      && JSON.stringify(world.scriptUnregCalls[0]) === JSON.stringify(["ogfx-page-main", "ogfx-page-bridge"])
+      && inWorld(world, "ogfxPageScriptsInstalled") === false,
+      world.scriptUnregCalls);
+    inWorld(world, "applyCaptureSettings({ enabled: true, max: 300, network: true, console: true }); 'on'");
+    await world.context.ensureWatch(TAB);
+    check("capture back on: page scripts re-register",
+      world.scriptCalls_.length === 2 && inWorld(world, "ogfxPageScriptsInstalled") === true,
+      { regs: world.scriptCalls_.length, unregs: world.scriptUnregCalls.length });
   }
 
   // ---------------------------------------------------------------- 9 ---

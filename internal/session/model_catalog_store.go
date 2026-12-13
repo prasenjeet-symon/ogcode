@@ -17,6 +17,7 @@ type CatalogModel struct {
 	ProviderID      string  `json:"providerId"`
 	ActiveByDefault bool    `json:"activeByDefault"`
 	SupportsImages  bool    `json:"supportsImages"`
+	SupportsAudio   bool    `json:"supportsAudio"`
 	ContextWindow   int     `json:"contextWindow"`
 	MaxOutputTokens int     `json:"maxOutputTokens"`
 	Collection      string  `json:"collection"`
@@ -41,7 +42,7 @@ type CatalogModel struct {
 // GetModelCatalog returns every persisted catalogue entry, across all providers.
 func GetModelCatalog(database *db.DB) ([]CatalogModel, error) {
 	rows, err := database.Query(
-		`SELECT provider_id, model_id, name, active_by_default, supports_images,
+		`SELECT provider_id, model_id, name, active_by_default, supports_images, supports_audio,
 		        context_window, max_output_tokens, collection,
 		        input_price_per_m, output_price_per_m,
 		        cache_read_price_per_m, cache_write_price_per_m,
@@ -58,10 +59,10 @@ func GetModelCatalog(database *db.DB) ([]CatalogModel, error) {
 	var out []CatalogModel
 	for rows.Next() {
 		var m CatalogModel
-		var active, images int
+		var active, images, audio int
 		var efforts string
 		if err := rows.Scan(
-			&m.ProviderID, &m.ID, &m.Name, &active, &images,
+			&m.ProviderID, &m.ID, &m.Name, &active, &images, &audio,
 			&m.ContextWindow, &m.MaxOutputTokens, &m.Collection,
 			&m.InputPricePerM, &m.OutputPricePerM,
 			&m.CacheReadPricePerM, &m.CacheWritePricePerM,
@@ -72,6 +73,7 @@ func GetModelCatalog(database *db.DB) ([]CatalogModel, error) {
 		}
 		m.ActiveByDefault = active == 1
 		m.SupportsImages = images == 1
+		m.SupportsAudio = audio == 1
 		if efforts != "" {
 			m.Efforts = strings.Split(efforts, ",")
 		}
@@ -96,24 +98,27 @@ func SetModelCatalog(database *db.DB, providerID string, models []CatalogModel) 
 	}
 	now := Now()
 	for _, m := range models {
-		active, images := 0, 0
+		active, images, audio := 0, 0, 0
 		if m.ActiveByDefault {
 			active = 1
 		}
 		if m.SupportsImages {
 			images = 1
 		}
+		if m.SupportsAudio {
+			audio = 1
+		}
 		if _, err := tx.Exec(
 			`INSERT INTO model_catalog
-			   (provider_id, model_id, name, active_by_default, supports_images,
+			   (provider_id, model_id, name, active_by_default, supports_images, supports_audio,
 			    context_window, max_output_tokens, collection,
 			    input_price_per_m, output_price_per_m,
 			    cache_read_price_per_m, cache_write_price_per_m,
 			    long_context_threshold, input_price_per_m_long,
 			    output_price_per_m_long, cache_read_price_per_m_long,
 			    efforts, default_effort, fetched_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			providerID, m.ID, m.Name, active, images,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			providerID, m.ID, m.Name, active, images, audio,
 			m.ContextWindow, m.MaxOutputTokens, m.Collection,
 			m.InputPricePerM, m.OutputPricePerM,
 			m.CacheReadPricePerM, m.CacheWritePricePerM,

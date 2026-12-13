@@ -99,13 +99,10 @@ func (lr *LoopRunner) RunVisionSession(ctx context.Context, imageBytes []byte, m
 	}
 
 	// Vision capability is mandatory, never a silent fallback: handed a
-	// model that cannot see, fail loudly with the fix. Check the static
-	// registry/user overrides first, then probed capabilities / live probe
-	// when a session store is wired.
-	supportsImages := lr.Registry == nil || lr.Registry.ModelSupportsImages(model)
-	if !supportsImages && lr.Store != nil {
-		supportsImages = lr.resolveImageSupport(ctx, p, model)
-	}
+	// model that cannot see, fail loudly with the fix. The answer comes from
+	// the user's setting, the catalogue and the provider's listing — the
+	// same probe-free resolution the run loop uses.
+	supportsImages := lr.Registry == nil || lr.Registry.ModelSupportsImagesOn(providerIDOf(p), model)
 	if !supportsImages {
 		return "", fmt.Errorf("model %q cannot accept images — analyze_image needs a vision-capable model. Pick one in Settings → General → Background tasks (\"Image analysis model\"), or switch the session to a model that supports images", model)
 	}
