@@ -5,15 +5,15 @@ description: "Reach a remote server safely: run it directly, an SSH tunnel, a re
 
 ogcode runs as a normal web server: one Go binary with the UI embedded, listening on a port (9595 by default). Running it on the machine where your code lives and reaching it from a browser elsewhere is a supported setup, but the agent can read and modify files and execute shell commands, so the way you expose it matters.
 
-This guide covers the four most common ways to reach a remote ogcode safely:
+This guide covers the most common ways to reach a remote ogcode safely:
 
 1. [Run it directly on a remote machine](#1-run-it-directly-on-a-remote-machine): reach it at the host's address; only behind a firewall or on a private network, since there is no authentication.
 2. [SSH tunnel](#2-ssh-tunnel): nothing exposed; reach it as if it were local.
 3. [Reverse proxy with HTTPS and authentication](#3-reverse-proxy-with-https-and-authentication): a public URL, gated by a password.
 4. [Docker](#4-docker): run it in a container, compose with either of the above.
-5. [Stable public URL with Cloudflare Tunnel](#5-stable-public-url-with-cloudflare-tunnel): your own domain, one stable URL per project, sign-in in the browser.
+5. [Stable public URL with Cloudflare Tunnel](#5-stable-public-url-with-cloudflare-tunnel): your own domain, one stable URL per project, gated by Cloudflare Access.
 
-It is about the **standalone server only**. If you are hosting ogcode for several people, with per-user accounts, workspace allowlists, and isolated workers, that is the control plane. See [controlplane/docs/deploy.md](https://github.com/prasenjeet-symon/ogcode/blob/main/controlplane/docs/deploy.md). The two are different things: the control plane authenticates and scopes users itself; the standalone server does not.
+It is about the **standalone server only**. If you are hosting ogcode for several people, with per-user accounts, workspace allowlists, and isolated workers, that is the control plane — built from source, with its own [deploy guide](https://github.com/prasenjeet-symon/ogcode/blob/main/controlplane/docs/deploy.md) (note: its login currently has no rate limiting, so front it with a VPN, Tailscale or an IP allowlist). The two are different things: the control plane authenticates and scopes users itself; the standalone server does not.
 
 
 ## Before you start: what ogcode exposes
@@ -46,9 +46,9 @@ Then browse to `http://your-server:9595` from a machine that can reach that port
 
 ## 2. SSH tunnel
 
-The simplest and safest option: ogcode listens on the remote host's loopback only, and you forward the port over SSH. Nothing is exposed to the network.
+The simplest and safest option: nothing needs to be exposed to the network at all — only SSH is reachable, and the ogcode port stays behind it.
 
-On the remote host, start ogcode bound to localhost. The server binds all interfaces, so keep the firewall closed to the port (or run it behind a proxy), and forward from your machine:
+On the remote host, start the server. It still binds all interfaces, so keep the port firewalled off everything except SSH (or run it behind a proxy), and forward from your machine:
 
 ```bash
 # On the remote host
@@ -74,7 +74,7 @@ The one limitation is reach: it works from the machine you run `ssh` on. For a b
 
 ## 3. Reverse proxy with HTTPS and authentication
 
-Put nginx or Caddy in front: it terminates TLS and asks for a password before anything reaches ogcode. ogcode keeps listening on localhost.
+Put nginx or Caddy in front: it terminates TLS and asks for a password before anything reaches ogcode. (ogcode itself still binds all interfaces — keep its port reachable only from the proxy, per the next steps.)
 
 ### Start ogcode
 
@@ -93,6 +93,12 @@ sudo htpasswd -c /etc/nginx/.htpasswd yourname
 ```
 
 ```nginx
+# Lets nginx forward WebSocket upgrades only when the client asked for one.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name ogcode.example.com;
@@ -112,7 +118,7 @@ server {
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        "";
+        proxy_set_header Connection        $connection_upgrade;  # see map below
 
         # The UI streams live updates over Server-Sent Events. Buffering holds
         # those messages until the buffer fills, so the UI appears frozen.
@@ -171,12 +177,12 @@ docker run -d --name ogcode \
 ```
 
 - `-p 127.0.0.1:9595:9595` publishes on the host's **loopback only**; pair this with an SSH tunnel or a reverse proxy on the host. Use `-p 9595:9595` only if you intend the port to be reachable on the network directly (which, again, has no authentication).
-- `-v ~/.ogcode:/root/.ogcode` persists machine-wide state (providers, model preferences, theme, logs, and MCP tokens) across container restarts.
+- `-v ~/.ogcode:/root/.ogcode` persists machine-wide state (providers, model preferences, theme, logs, and MCP tokens) across container restarts. If you keep provider keys in the global file config instead, also mount `-v ~/.config/ogcode:/root/.config/ogcode` — that path is not under the first volume, and DB-stored keys do not need it.
 - `-v /path/to/your/project:/workspace` mounts the code the agent will work on, and `-w /workspace` starts it there. git is installed in the image, so diffs and status work.
 - The image is also mirrored to Docker Hub as `prasenjeetsimon/ogcode:latest`; either reference works.
 - The container runs as root; `~/.ogcode` inside it is `/root/.ogcode`.
 
-Health: the image ships a `HEALTHCHECK` that probes the running server and expects a `200`. A running container with `(healthy)` is serving.
+Health: the image ships a `HEALTHCHECK` that probes the running server and expects a `200`. A running container with `(healthy)` is serving. The image also defaults the terminal log level to `info` (`OGCODE_LOG_CONSOLE=info`), so `docker logs` shows more than the bare-metal default of warnings and errors.
 
 ### Compose
 
@@ -202,7 +208,7 @@ ogcode keeps machine-wide state in `~/.ogcode` and **per-project** state in `<pr
 
 For a **stable `https://<project>.<your-domain>/` URL per project** that survives restarts and port changes, publish the server through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) instead of a reverse proxy. This uses **your own** free Cloudflare account and domain — nothing to buy from ogcode, and no API token to mint or paste.
 
-**You need:** a Cloudflare account and a domain whose DNS is on Cloudflare (add it in the Cloudflare dashboard and point its nameservers there). [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) itself is fetched by `ogcode tunnel install` below — no package manager or sudo needed; an existing system `cloudflared` on PATH is used unchanged.
+**You need:** a Cloudflare account and a domain whose DNS is on Cloudflare (add it in the Cloudflare dashboard and point its nameservers there). [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) itself is fetched by `ogcode tunnel install` below — no package manager or sudo needed. Resolution order is `$OGCODE_CLOUDFLARED` first, then a system `cloudflared` on PATH (used unchanged), then the managed copy.
 
 ```bash
 ogcode tunnel install             # download cloudflared for this OS/arch
@@ -228,11 +234,11 @@ ogcode tunnel url                 # print (allocating if needed) https://<projec
 ogcode tunnel sync                # refresh the tunnel config when ports change
 ```
 
-**Gate it before you share the URL.** ogcode has file and shell tools, so a public hostname is a public shell unless something authenticates in front. `ogcode tunnel access` prints the steps for one wildcard Cloudflare Access application (`*.<your-domain>`) that covers every current and future project — enable Access on the account first (dashboard → Zero Trust → Access), then add the application with an Allow policy for your email or identity provider. ogcode's own login still applies behind Access.
+**Gate it before you share the URL.** ogcode has file and shell tools, so a public hostname is a public shell unless something authenticates in front — and the standalone server has **no login of its own**, so Cloudflare Access is the *only* gate: anyone Access admits has full agent control. `ogcode tunnel access` prints the steps for one wildcard Cloudflare Access application (`*.<your-domain>`) that covers every current and future project — enable Access on the account first (dashboard → Zero Trust → Access), then add the application with an Allow policy for your email or identity provider.
 
 Notes:
 
-- If DNS routing fails with an authentication error, re-run `ogcode tunnel login` (a stale origin certificate fails with code 10000), or route headlessly with a `CLOUDFLARE_API_TOKEN` that has zone DNS edit rights: `CLOUDFLARE_API_TOKEN=… ogcode tunnel sync --route-dns`. The tunnel itself never needs the token.
+- If DNS routing fails with an authentication error, re-run `ogcode tunnel login` (a stale origin certificate fails with code 10000). Headless DNS routing runs through the `cloudflared` binary itself (`ogcode tunnel sync --route-dns` execs it and inherits your environment), so a `CLOUDFLARE_API_TOKEN` with zone DNS edit rights in that environment is the binary's business — ogcode does not read the token, and the tunnel itself never needs one.
 - A hostname answers only while that project's server is running on its recorded port; otherwise the tunnel returns 502.
 - `ogcode tunnel` (status), `ogcode tunnel list`, `ogcode tunnel logs` and `ogcode tunnel stop` manage the daemon; its log is at `~/.ogcode/logs/tunnel.log`.
 - The domain and tunnel ID can also come from `ogcode.json` (`tunnelDomain` / `tunnelId`) or the environment (`OGCODE_TUNNEL_DOMAIN` / `OGCODE_TUNNEL_ID`), mirroring `previewDomain` below.
@@ -268,7 +274,7 @@ Directories are `0700`, files `0600`, and secrets are redacted. Useful environme
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `OGCODE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `OGCODE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `off` (also stops log shipping) |
 | `OGCODE_LOG_CONSOLE` | `warn` | What also prints to the terminal |
 | `OGCODE_LOG_FORMAT` | `text` | `text` or `json` |
 | `OGCODE_LOG_DIR` | `~/.ogcode/logs` | Where logs are written |
@@ -292,7 +298,7 @@ Log shipping is **on by default**. Records at or above `OGCODE_POSTHOG_LOGS_LEVE
 - [ ] The proxy does not buffer the SSE progress stream: verified by the UI updating live.
 - [ ] The global config volume (`~/.ogcode`) and the workspace are mounted at **stable paths**.
 - [ ] For remotely-viewable service previews, `OGCODE_PREVIEW_DOMAIN` is set with matching wildcard DNS and TLS.
-- [ ] For more than one user, you are using the [control plane](https://github.com/prasenjeet-symon/ogcode/blob/main/controlplane/docs/deploy.md) instead of the standalone server.
+- [ ] For more than one user, you are using the [control plane](https://github.com/prasenjeet-symon/ogcode/blob/main/controlplane/docs/deploy.md) instead of the standalone server — fronted by a VPN/Tailscale or IP allowlist, since its login has no rate limiting yet.
 
 
 ## See also

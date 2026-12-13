@@ -9,15 +9,15 @@ A handful of ideas explain almost everything Ogcode does. None of them need conf
 
 Ogcode works inside one directory at a time: the **workspace**. It is the directory the agent reads, edits and runs commands in, and the root relative file paths resolve against. Start `ogcode` from a project and that becomes the workspace; start it in another directory to work elsewhere.
 
-A **project** is a workspace Ogcode has seen before. Everything project-scoped (sessions, the index) lives under `.ogcode/` inside it, so the state travels with the checkout and nothing leaks between projects.
+A **project** is a workspace Ogcode has seen before. Project-scoped state (the session database, turn memory, the index) lives under `.ogcode/` inside it and travels with the checkout; machine-wide state — keys saved in the UI, permission grants, the port map — lives in `~/.ogcode/`, so those follow you between projects.
 
 ## Sessions and turns
 
 A **session** is one conversation: a title, a chosen model, and a transcript of turns. A **turn** is one instruction from you and everything the agent does in response until it stops to report back. Sessions are saved and resumable, and you can steer a running turn rather than waiting for it to finish. See [Sessions & modes](/docs/sessions-and-modes/).
 
-## Modes
+## Agents
 
-The mode you launch decides the shape of the work: **Build** for everyday conversation and edits.
+**Build** is the everyday agent: conversation, edits, commands, verification. Around it sit smaller agents for specific jobs — a read-only **Subagent** for investigation, a **Note** agent that researches a topic into a wiki page, an **Index** agent behind `ogcode index`, and **Memory recall** for "what did we decide about X". You mostly meet Build; the others run when the work calls for them. See [Sessions & modes](/docs/sessions-and-modes/) and [Agents & teammates](/docs/agents-and-teammates/).
 
 ## Tools
 
@@ -43,7 +43,7 @@ Ogcode remembers the work: project instructions you write, and short summaries o
 
 ## Permissions
 
-Before a consequential action (a shell command, a file write or an edit) the agent asks, and remembers your answer. The three modes, **Ask**, **Auto** and **Yolo**, control how often it stops. See [Permissions](/docs/permissions/).
+Before a consequential action (a shell command, a file write or an edit) the agent follows your mode — **Ask**, **Auto** or **Yolo** — and an **Always** answer is remembered against that exact command or path, in every session and project. See [Permissions](/docs/permissions/).
 
 ## Rich results and local services
 

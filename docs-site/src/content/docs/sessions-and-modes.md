@@ -11,21 +11,27 @@ Everything in Ogcode happens inside a **session**: one conversation with a title
 - A **turn** is one instruction from you and everything the agent does in response (reads, edits, commands and tool calls) until it stops to report back.
 - Sessions are **saved and resumable**. Close the tab, restart the server, come back later; the transcript is still there, and the agent keeps its memory of what happened.
 
-Start a new session from the sidebar. Each one keeps its own drafts, so a half-written prompt in one is not disturbed by work in another.
+Start a new session from the sidebar. Each one keeps its own draft while you switch between sessions in the same tab, so a half-written prompt in one is not disturbed by work in another — drafts are kept in memory, though, and are not saved across a reload or restart.
 
-## The modes
+## Agents
 
-The mode you launch decides the shape of the work:
+There is one everyday agent and a few specialists. What you pick with `-a`/`--agent` (headless) or meet in the UI:
 
-| Mode | Start it with | What it does |
+| Agent | Where you meet it | What it does |
 | --- | --- | --- |
-| **Build** | `ogcode` | The default. Chat, inspect, edit, run commands, verify: one session, many turns. |
+| **Build** | `ogcode`, `ogcode run` (default) | Chat, inspect, edit, run commands, verify: one session, many turns. Everything this guide describes is Build. |
+| **Subagent** | `--agent subagent`, or spawned by Build as `task` | Read-only investigation: explores the codebase (and the web, when configured) and returns a written answer. It cannot edit files or run shell commands. |
+| **Note** | `--agent note`, or the `create_note` tool | Researches a topic as its own asynchronous agent and lands the result as a wiki page you can read and search. |
+| **Memory-recall** | `--agent memory-recall` | Answers a question from past sessions' summaries instead of re-reading transcripts. |
+| **Index** | `ogcode index` (the `--agent index` spelling is rejected, on purpose) | Builds the searchable project index from source, PDF, Word and spreadsheet files. |
 
-For everyday work you stay in **Build** mode.
+There are no separate Chat, Inspect, Edit or Verify modes to launch into: the web UI always starts **Build** (Ask/Auto/Yolo are *permission* modes, not session modes — see [Permissions](/docs/permissions/)).
+
+For everyday work you stay in **Build**; the specialists run when the work calls for them. See [Agents & teammates](/docs/agents-and-teammates/) for sub-agents and teammates in practice.
 
 ## Watch it work
 
-A Build turn is transparent by design. As the agent works you see each tool call in the transcript: the file it is reading, the exact diff before a change is applied, the command it ran and its output. Nothing happens off-screen.
+A Build turn is transparent by design. As the agent works you see each tool call in the transcript: the file it is reading, the command it ran and its output, and the exact diff of each write or edit once it lands. When approval is needed the prompt itself shows the command or target path it wants approved. Nothing happens off-screen.
 
 You can stop a turn at any point with the stop button, or by pressing <kbd>Esc</kbd>.
 
@@ -39,22 +45,26 @@ The agent folds that into what it is already doing. This is usually faster than 
 
 ## Work without the browser
 
-Anything a session does is available headlessly, which is what makes Ogcode usable in scripts and CI:
+Most Build-agent work runs headlessly, which is what makes Ogcode usable in scripts and CI — but live steering, questions, board/teammate spawning and server turn-memory synthesis have no headless counterpart (see [Quick start](/docs/quick-start/#work-without-the-browser) for the full flag table):
 
 ```bash
 ogcode run "add a --json flag to the CLI and document it"
 ```
 
-`run` prints the transcript to stdout as it goes. Useful flags:
+`run` prints the transcript to stdout as it goes in the default `text` format (the run summary goes to stderr); with `-o json` stdout stays a single JSON document — `result`, `session_id`, `model`, `num_turns`, `finish`, `tokens`, `cost_usd` (null when the model is unpriced or no tokens were spent), optional `error`, and `duration_ms` — and a prompt can be piped in on stdin. Permission rules still apply without prompting: denials block, Auto lets only risk-classified-safe calls through, Ask denies with a reason — pass `--yes` only when you deliberately want the legacy ungated behaviour. Useful flags:
 
 | Flag | Meaning |
 | --- | --- |
-| `-a, --agent` | Agent to run: `build` (default), plus a few internal agent types |
+| `-a, --agent` | Agent to run: `build` (default), `note`, `subagent` or `memory-recall` |
 | `-o, --output-format` | `text` (default) or `json` |
 | `--max-turns` | Stop after this many steps; `0` (the default) means no limit |
 | `--model` | Override the model for this run |
+| `--effort` | Reasoning effort for this run |
+| `--timeout` | Wall-clock bound (e.g. `30s`, `2m`); on expiry the run reports itself aborted |
+| `--ephemeral` | Delete the run's session when it ends |
+| `--yes` | Run without the headless permission gate (stored deny rules are not honoured) |
 
-A non-zero exit status means the run did not complete, so `run` fits into a pipeline like any other command.
+Exit status is `0` when the run completes (a `--max-turns` stop included), `1` on error or abort, and `2` when interrupted twice — so `run` fits into a pipeline like any other command.
 
 ## Next
 

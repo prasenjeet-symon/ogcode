@@ -65,31 +65,37 @@ The image mounts two volumes: your global config and the workspace the agent wor
 
 ```bash
 docker run -p 9595:9595 \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
   -v ~/.ogcode:/root/.ogcode \
   -v "$(pwd):/workspace" -w /workspace \
   ghcr.io/prasenjeet-symon/ogcode:latest
 ```
 
-The image is also on Docker Hub as `prasenjeetsimon/ogcode:latest`. The container binds all interfaces, so `-p 9595:9595` publishes it on your host; keep that port off the public internet. See [Remote deployment](/docs/deployment/) before exposing it.
+The image is also on Docker Hub as `prasenjeetsimon/ogcode:latest`. The `-e` flag is one way to give the container a model credential; skip it and configure a provider in the web UI on first run (keys saved there persist in the `~/.ogcode` volume). The container binds all interfaces, so `-p 9595:9595` publishes it on your host; keep that port off the public internet. See [Remote deployment](/docs/deployment/) before exposing it.
 
 </div>
 
 ## Point it at a model
 
-Ogcode needs one LLM credential. It reads these from the environment, and you need at least one:
+Ogcode needs one model provider. You can configure it several ways — environment variables, a `.env` file in the working directory, keys saved from the onboarding or Settings UI (stored machine-wide in `~/.ogcode/config.db`), file config, or a linked OGX account — and a running local Ollama needs no key at all, since it is detected automatically. The environment variables for the built-in providers are:
 
 | Variable | Provider |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Anthropic / Claude |
-| `OPENAI_API_KEY` | OpenAI / GPT |
+| `ANTHROPIC_API_KEY` | Anthropic / Claude (`ANTHROPIC_BASE_URL` overrides the endpoint) |
+| `OPENAI_API_KEY` | OpenAI / GPT (`OPENAI_BASE_URL` overrides) |
 | `OPENROUTER_API_KEY` | OpenRouter |
-| `OLLAMA_BASE_URL` | Ollama or any OpenAI-compatible local endpoint |
+| `XAI_API_KEY` | xAI / Grok (`XAI_BASE_URL` overrides) |
+| `OLLAMA_BASE_URL` | Ollama or any OpenAI-compatible local endpoint (`OLLAMA_API_KEY` for a hosted/authenticated one) |
+| `OPENCODE_GO_API_KEY` | OpenCode Go |
+| `OPENCODE_ZEN_API_KEY` | OpenCode Zen |
+
+OpenCode's two lanes also accept one shared `OPENCODE_API_KEY`. Any other OpenAI-compatible provider can be added as a custom provider in `ogcode.json` — see [Agents & teammates](/docs/agents-and-teammates/#custom-openai-compatible-providers).
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-You can also keep keys in `~/.config/ogcode/config.json` for global settings, or `ogcode.json` at a project root for project settings. Environment variables win over both.
+File config works too: `~/.config/ogcode/config.json` for global settings, or `ogcode.json` at a project root for project settings. Keep that file out of git — `ogcode` creates a starter one on first run and adds it to `.gitignore`, because it can hold API keys. Environment variables win over both files and over keys saved in the UI.
 
 For a local model with no API key at all:
 
@@ -97,6 +103,8 @@ For a local model with no API key at all:
 ollama serve
 ogcode
 ```
+
+**Behind a proxy?** Outbound model and search traffic honours the usual `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` environment variables, a proxy you save in Settings, or a `"proxy"` block in `ogcode.json` (`http`, `https`, `all`, `noProxy`, and an `onlyProxy` list that scopes the stored proxy to named hosts). One resolver merges them — the environment wins per scheme — and loopback, including a local Ollama, is never proxied. That is how a provider lane your network blocks can be reached through a local `ssh -D` tunnel or privoxy, with no launch script.
 
 ## Verify it
 
@@ -116,6 +124,6 @@ make build          # builds web/dist, then the Go binary with CGO_ENABLED=1
 make install        # copies to ~/.local/bin and re-signs on macOS
 ```
 
-`CGO_ENABLED=1` is required because the binary links native libraries for PDF rendering and syntax parsing.
+A source build needs Go, Node/npm (for the web UI) and a C compiler. `CGO_ENABLED=1` is required because the binary links native libraries for PDF rendering and syntax parsing.
 
 Next: [Quick start](/docs/quick-start/).

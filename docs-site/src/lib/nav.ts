@@ -65,12 +65,12 @@ const nav: DocGroup[] = [
       {
         title: 'Background model',
         slug: '/background-model',
-        description: 'One machine-wide model for titles, summaries, compaction, recall and sub-agents.',
+        description: 'One machine-wide model for titles, summaries, compaction, recall, sub-agents and media understanding.',
       },
       {
         title: 'Agents & teammates',
         slug: '/agents-and-teammates',
-        description: 'Teammates, task sub-agents and the Agents page, plus the file change gate and custom OpenAI-compatible providers.',
+        description: 'Teammates, task sub-agents and the Agents board, plus the file change gate and custom OpenAI-compatible providers.',
       },
       {
         title: 'Permissions',
@@ -90,7 +90,7 @@ const nav: DocGroup[] = [
       {
         title: 'Rich results & preview',
         slug: '/rich-results',
-        description: 'Diagrams, math, charts, and opening your local services in the browser.',
+        description: 'Diagrams, math, charts, media understanding, notes and the Wiki, and opening your local services in the browser.',
       },
       {
         title: 'Remote deployment',
