@@ -1548,10 +1548,13 @@ func TestEditTool_SchemaAdvertisesPositionedForm(t *testing.T) {
 	if len(schema.Properties.Edits.Items.Required) != 0 {
 		t.Errorf("entry-level required = %v, want none", schema.Properties.Edits.Items.Required)
 	}
-	for _, want := range []string{"path", "edits", "description"} {
+	for _, want := range []string{"path", "edits"} {
 		if !strings.Contains(strings.Join(schema.Required, ","), want) {
 			t.Errorf("top-level required is missing %q", want)
 		}
+	}
+	if strings.Contains(strings.Join(schema.Required, ","), "description") {
+		t.Error("top-level required must not include description — Execute applies without it (generated note)")
 	}
 	if desc := (EditTool{}).Description(); !strings.Contains(desc, "positioned") {
 		t.Error("Description does not mention the positioned form")

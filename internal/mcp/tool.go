@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
@@ -47,6 +48,7 @@ func newMCPTool(id, server string, t *mcp.Tool, session *mcp.ClientSession) tool
 		spec:       t,
 		session:    session,
 		params:     params,
+		stripped:   stripped,
 	}
 }
 
@@ -54,6 +56,22 @@ func newMCPTool(id, server string, t *mcp.Tool, session *mcp.ClientSession) tool
 // a server that returns multi-kilobyte instructions cannot bloat the intent
 // router's catalogue.
 const maxServerDescriptionChars = 400
+
+// maxToolDescriptionRunes caps an external MCP tool's description as offered
+// to a model. A server that returns a multi-kilobyte description otherwise
+// ships it verbatim on every request of every turn; the cap is rune-safe and
+// marks truncation with an ellipsis.
+const maxToolDescriptionRunes = 4000
+
+// capToolDescription truncates s to at most maxToolDescriptionRunes runes,
+// rune-safe, appending an ellipsis marker when it cuts.
+func capToolDescription(s string) string {
+	if utf8.RuneCountInString(s) <= maxToolDescriptionRunes {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:maxToolDescriptionRunes])) + "…"
+}
 
 // serverDescription extracts a compact human-readable summary of an MCP server
 // from its initialize handshake (ServerInfo.Title, ServerInfo.Description, and
@@ -128,10 +146,38 @@ type mcpTool struct {
 	// params is the tool's input schema as offered to a model: the server's own
 	// schema with provider-hostile keywords removed. Computed at construction.
 	params json.RawMessage
+	// stripped names the schema keywords sanitization removed from this
+	// tool's schema. Description() discloses them so the model knows the
+	// offered schema asserts less than the server enforces at call time.
+	stripped []string
 }
 
-func (mt mcpTool) ID() string                   { return mt.id }
-func (mt mcpTool) Description() string          { return mt.spec.Description }
+func (mt mcpTool) ID() string { return mt.id }
+
+// Description returns the server's tool description capped at
+// maxToolDescriptionRunes, with disclosures appended when they apply:
+// schema constraints sanitization stripped, and an empty/fallback schema.
+func (mt mcpTool) Description() string {
+	desc := ""
+	if mt.spec != nil {
+		desc = mt.spec.Description
+	}
+	desc = capToolDescription(desc)
+	var notes []string
+	if len(mt.stripped) > 0 {
+		notes = append(notes, "(some schema constraints omitted by provider sanitization: "+strings.Join(mt.stripped, ", ")+")")
+	}
+	if len(mt.Parameters()) == 0 || string(mt.Parameters()) == "{}" {
+		notes = append(notes, "(parameters per server schema; see tool definition)")
+	}
+	if len(notes) == 0 {
+		return desc
+	}
+	if desc == "" {
+		return strings.Join(notes, " ")
+	}
+	return desc + " " + strings.Join(notes, " ")
+}
 func (mt mcpTool) MCPServer() string            { return mt.server }
 func (mt mcpTool) MCPServerDescription() string { return mt.serverDesc }
 func (mt mcpTool) MCPToolName() string {

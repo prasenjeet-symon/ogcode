@@ -56,6 +56,31 @@ var fallbackPatterns = []fallbackPattern{
 // #s turned it into "Using C".
 var markdownHeading = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t\r]*$`)
 
+// markdownSetextUnderline matches a setext underline: up to three spaces of
+// indent, then a run of = (level 1) or - (level 2) and nothing else.
+var markdownSetextUnderline = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t\r]*$`)
+
+// markdownListItem matches the start of a list item. A list item's text
+// cannot be a setext heading, so the setext guard rejects lines it matches.
+var markdownListItem = regexp.MustCompile(`^(?:[-*+]|\d{1,9}[.)])[ \t]+`)
+
+// The inline patterns cleanMarkdownHeadingText unwraps. Only paired markers
+// are touched — `_italic_` needs space or line boundaries at both ends, so a
+// snake_case identifier's underscores survive, and an unpaired `*.md` glob
+// keeps its asterisk. Strong runs go before single ones so `**bold**` is not
+// half-eaten as two empty emphases.
+var (
+	mdImageRe      = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)
+	mdLinkRe       = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdRefLinkRe    = regexp.MustCompile(`\[([^\]]*)\]\[[^\]]*\]`)
+	mdCodeSpanRe   = regexp.MustCompile("`([^`]+)`")
+	mdStrongStarRe = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	mdStrongUnder  = regexp.MustCompile(`__([^_]+)__`)
+	mdStrikeRe     = regexp.MustCompile(`~~([^~]+)~~`)
+	mdEmStarRe     = regexp.MustCompile(`\*([^*]+)\*`)
+	mdEmUnderRe    = regexp.MustCompile(`(^|\s)_([^_]+)_(\s|$)`)
+)
+
 // fallbackSymbols scans src line by line for declaration-shaped lines.
 func fallbackSymbols(path string, src []byte) []*Symbol {
 	lines := sourceLines(src)
@@ -111,13 +136,28 @@ func sourceLines(src []byte) []string {
 //
 // Lines inside a fenced code block are code, not headings — a shell comment
 // "# install" in a ``` block is not a section — and so is YAML front matter,
-// whose comments start with # as well. A fence opens with three or more
+// whose comments start with # as well.
+//
+// Depth is the heading level minus one, and Signature carries no indent of
+// its own: Render already indents by Depth, and capSymbols drops the deepest
+// entries first. Leaving Depth at 0 for every heading — the old behaviour —
+// made the cap keep the first MaxSymbols headings by position and silently
+// drop the rest of the file, so a long document lost its tail outright.
+//
+// Setext headings (text underlined with === or ---) are recognised under a
+// guard described on markdownSetextLevel. Text before the first heading is
+// reported as a "(preamble)" entry so it belongs to a range a reader can
+// jump to; a file with no headings at all maps to that one whole-file entry
+// rather than to nothing.
+//
+// A fence opens with three or more
 // backticks or tildes and closes with at least as many of the same character;
 // tracking only ``` let a ~~~ block's comments through as headings.
 func markdownSymbols(lines []string) []*Symbol {
+	start := frontMatterEnd(lines)
 	var symbols []*Symbol
 	fence := ""
-	for i := frontMatterEnd(lines); i < len(lines); i++ {
+	for i := start; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 		if fence != "" {
@@ -130,19 +170,116 @@ func markdownSymbols(lines []string) []*Symbol {
 			fence = f
 			continue
 		}
-		m := markdownHeading.FindStringSubmatch(line)
-		if m == nil || strings.TrimSpace(m[2]) == "" {
+		if m := markdownHeading.FindStringSubmatch(line); m != nil {
+			name := cleanMarkdownHeadingText(m[2])
+			if name == "" {
+				continue
+			}
+			level := len(m[1])
+			symbols = append(symbols, &Symbol{
+				Kind:      "h" + strconv.Itoa(level),
+				Name:      name,
+				Signature: capSig(name),
+				Depth:     level - 1,
+				StartLine: i + 1,
+			})
 			continue
 		}
-		symbols = append(symbols, &Symbol{
-			Kind:      "h" + strconv.Itoa(len(m[1])),
-			Name:      m[2],
-			Signature: strings.Repeat("  ", len(m[1])-1) + m[2],
-			StartLine: i + 1,
-		})
+		if level := markdownSetextLevel(lines, i); level > 0 {
+			name := cleanMarkdownHeadingText(lines[i-1])
+			symbols = append(symbols, &Symbol{
+				Kind:      "h" + strconv.Itoa(level),
+				Name:      name,
+				Signature: capSig(name),
+				Depth:     level - 1,
+				StartLine: i, // the text line, one above its underline
+			})
+			i++ // the underline itself begins no heading
+		}
+	}
+	// The preamble: any non-blank text before the first heading belongs to
+	// no heading, so give it an entry of its own rather than leaving the
+	// agent with no range to jump to. Front matter is not preamble.
+	preambleEnd := len(lines)
+	if len(symbols) > 0 {
+		preambleEnd = symbols[0].StartLine - 1
+	}
+	if hasContent(lines, start, preambleEnd) {
+		preamble := &Symbol{
+			Kind:      "preamble",
+			Name:      "(preamble)",
+			Signature: "(preamble)",
+			StartLine: start + 1,
+		}
+		symbols = append([]*Symbol{preamble}, symbols...)
 	}
 	closeRanges(symbols, len(lines))
 	return symbols
+}
+
+// hasContent reports whether lines[from:to] holds anything but blank lines.
+func hasContent(lines []string, from, to int) bool {
+	for i := from; i < to && i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// markdownSetextLevel reports whether lines[i] underlines lines[i-1] as a
+// setext heading — level 1 for ===, level 2 for --- — or 0 when it does
+// not. The same ===/--- line is also a thematic break, a table delimiter
+// row, or a front-matter fence, so only a line that reads as paragraph text
+// qualifies: the line above must be non-blank (which rules out the break
+// after a blank line), not itself an ATX heading or a fence, not a list
+// item, and not part of a table (no `|` in either line). The scan starts
+// after the front matter and outside fences, which settles the remaining
+// two. The previous line is also not a previous underline, so two stacked
+// rules invent no heading.
+func markdownSetextLevel(lines []string, i int) int {
+	if i == 0 {
+		return 0
+	}
+	m := markdownSetextUnderline.FindStringSubmatch(lines[i])
+	if m == nil {
+		return 0
+	}
+	prev := lines[i-1]
+	text := strings.TrimSpace(prev)
+	if text == "" || strings.Contains(prev, "|") || strings.Contains(lines[i], "|") {
+		return 0
+	}
+	if markdownHeading.FindStringSubmatch(prev) != nil || markdownSetextUnderline.FindStringSubmatch(prev) != nil {
+		return 0
+	}
+	if openingFence(text) != "" || closesFence(text, "```") || markdownListItem.MatchString(text) {
+		return 0
+	}
+	if m[1][0] == '=' {
+		return 1
+	}
+	return 2
+}
+
+// cleanMarkdownHeadingText strips the inline formatting a heading carries —
+// `code`, **bold**, *italic*, ~~strike~~, [link](url), ![alt](src) — down to
+// the words the heading actually says, and collapses whitespace. The raw
+// line stays one read away at the heading's range; the name is for scanning
+// and matching, and a raw URL or marker run is noise there. Only paired
+// markers are touched, so `*.md` keeps its asterisk and snake_case keeps its
+// underscores. An empty result means the heading said nothing.
+func cleanMarkdownHeadingText(s string) string {
+	s = mdImageRe.ReplaceAllString(s, "$1")
+	s = mdLinkRe.ReplaceAllString(s, "$1")
+	s = mdRefLinkRe.ReplaceAllString(s, "$1")
+	s = mdCodeSpanRe.ReplaceAllString(s, "$1")
+	s = mdStrongStarRe.ReplaceAllString(s, "$1")
+	s = mdStrongUnder.ReplaceAllString(s, "$1")
+	s = mdStrikeRe.ReplaceAllString(s, "$1")
+	s = mdEmStarRe.ReplaceAllString(s, "$1")
+	s = mdEmUnderRe.ReplaceAllString(s, "$1$2$3")
+	return collapse(s)
 }
 
 // frontMatterEnd returns the index of the first line after a YAML front matter

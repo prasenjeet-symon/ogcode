@@ -37,7 +37,7 @@ type pendingNoteSet struct {
 	wg sync.WaitGroup
 }
 
-func (s *pendingNoteSet) add() { s.wg.Add(1) }
+func (s *pendingNoteSet) add()  { s.wg.Add(1) }
 func (s *pendingNoteSet) done() { s.wg.Done() }
 
 // WaitPendingNotes blocks until every detached note this runner started has

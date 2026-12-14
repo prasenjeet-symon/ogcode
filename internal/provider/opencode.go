@@ -121,7 +121,7 @@ func CheckOpenCodePlan(ctx context.Context, providerID, token string) (int, erro
 	p.setChatHeaders(req)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second, Transport: proxyTransport()}).Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("opencode: reach gateway: %w", err)
 	}

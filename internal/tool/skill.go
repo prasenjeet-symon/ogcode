@@ -31,7 +31,7 @@ func NewSkillTool(l *skill.Loader) SkillTool { return SkillTool{Loader: l} }
 func (SkillTool) ID() string { return "skill" }
 
 func (SkillTool) Description() string {
-	return "Load one skill's full instructions into your context — the skill's body and the paths of any files it ships with — before doing the work that skill describes. Call it with the name of the skill you need: one the plan matcher named for a stated plan's step, one skill_mcp_tool_matcher returned for a description of your work, or one the user names; there is no full listing to ask for. Do not call it with no name."
+	return "Load one skill's full instructions into your context — the skill's body and the paths of any files it ships with (the sibling-file listing is capped at 10) — before doing the work that skill describes. Call it with the name of the skill you need: one the plan matcher named for a stated plan's step, one skill_mcp_tool_matcher returned for a description of your work, or one the user names; there is no full listing to ask for, and a bare call is refused — but in a session without the plan matcher a wrong name returns the available skill names. Do not call it with no name."
 }
 
 func (SkillTool) Parameters() json.RawMessage {

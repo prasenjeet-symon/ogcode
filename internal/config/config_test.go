@@ -9,6 +9,64 @@ import (
 	"testing"
 )
 
+// TestProxyBlockExportsEnv pins the ogcode.json "proxy" block: it
+// exports the standard variables for variables the shell did not set,
+// so a global config line routes every transport through a tunnel with
+// no launch script — and a real environment variable still wins.
+func TestProxyBlockExportsEnv(t *testing.T) {
+	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		os.Unsetenv(name)
+		t.Cleanup(func() { os.Unsetenv(name) })
+	}
+	cfg := &Config{Proxy: ProxyConfig{
+		All:     "socks5://127.0.0.1:1089",
+		NoProxy: "internal.local",
+	}}
+	cfg.ApplyEnv()
+	if got := os.Getenv("ALL_PROXY"); got != "socks5://127.0.0.1:1089" {
+		t.Fatalf("ALL_PROXY = %q, want the config proxy", got)
+	}
+	if got := os.Getenv("NO_PROXY"); got != "internal.local" {
+		t.Fatalf("NO_PROXY = %q, want the config bypass list", got)
+	}
+
+	// A shell-exported variable wins over the file.
+	os.Unsetenv("ALL_PROXY")
+	os.Setenv("ALL_PROXY", "http://env-proxy.example:3128")
+	cfg.ApplyEnv()
+	if got := os.Getenv("ALL_PROXY"); got != "http://env-proxy.example:3128" {
+		t.Fatalf("ALL_PROXY = %q, want the environment to win over ogcode.json", got)
+	}
+}
+
+// TestProxyBlockLoadMerge pins global-to-project merge of the proxy
+// block, field by field, project last.
+func TestProxyBlockLoadMerge(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgDir := filepath.Join(home, ".config", "ogcode")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSON(t, filepath.Join(cfgDir, "config.json"),
+		`{"proxy":{"all":"socks5://127.0.0.1:1089","noProxy":"internal.local"}}`)
+
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "ogcode.json"),
+		`{"proxy":{"https":"http://127.0.0.1:8118"}}`)
+
+	loaded := Load(dir)
+	if loaded.Proxy.All != "socks5://127.0.0.1:1089" {
+		t.Fatalf("merged All = %q, want the global catch-all kept", loaded.Proxy.All)
+	}
+	if loaded.Proxy.HTTPS != "http://127.0.0.1:8118" {
+		t.Fatalf("merged HTTPS = %q, want the project override", loaded.Proxy.HTTPS)
+	}
+	if loaded.Proxy.NoProxy != "internal.local" {
+		t.Fatalf("merged NoProxy = %q, want the global bypass list kept", loaded.Proxy.NoProxy)
+	}
+}
+
 func TestLoadMergesGlobalAndProjectPreferringProject(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

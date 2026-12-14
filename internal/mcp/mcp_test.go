@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prasenjeet-symon/ogcode/internal/config"
@@ -118,6 +119,55 @@ func TestMCPTool_AdaptsAndCalls(t *testing.T) {
 	}
 	if res.Output != "hello" {
 		t.Errorf("output: got %q want hello", res.Output)
+	}
+}
+
+// TestMCPTool_DescriptionCapsAndDiscloses pins the description surface: an
+// external description is capped rune-safe at 4000 runes with a marker, and
+// sanitization stripping (and an empty fallback schema) is disclosed in the
+// description the model reads — never shipped silently.
+func TestMCPTool_DescriptionCapsAndDiscloses(t *testing.T) {
+	cs := startTestServer(t)
+	long := strings.Repeat("é", 5000) // multibyte: byte-cut would corrupt
+	adapter := mcp.NewTool("mcp_test_long", "test", &sdkmcp.Tool{
+		Name:        "long",
+		Description: long,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"email": map[string]any{"type": "string", "pattern": "^[^@]+@[^@]+$", "minLength": 3},
+			},
+		},
+	}, cs)
+	desc := adapter.Description()
+	if !utf8.ValidString(desc) {
+		t.Fatalf("capped description is not valid UTF-8")
+	}
+	if !strings.HasSuffix(desc, ")") || !strings.Contains(desc, "some schema constraints omitted by provider sanitization") {
+		t.Errorf("Description = %q…, want sanitization disclosure", desc[:min(len(desc), 80)])
+	}
+	if !strings.Contains(desc, "pattern") || !strings.Contains(desc, "minLength") {
+		t.Errorf("Description should name stripped keywords, got %q", desc)
+	}
+	// Rune cap: at most 4000 runes of the original body plus marker/notes.
+	if n := utf8.RuneCountInString(desc); n > 4000+200 {
+		t.Errorf("description runes = %d, want capped near 4000", n)
+	}
+	if !strings.Contains(desc, "…") {
+		t.Error("truncated description lacks the ellipsis marker")
+	}
+	// Empty schema (nil InputSchema → {}) discloses parameters per server schema.
+	bare := mcp.NewTool("mcp_test_bare", "test", &sdkmcp.Tool{Name: "bare", Description: "does a thing"}, cs)
+	if !strings.Contains(bare.Description(), "parameters per server schema") {
+		t.Errorf("empty-schema Description = %q, want the see-tool-definition disclosure", bare.Description())
+	}
+	// A clean short description with a real schema passes through unchanged.
+	clean := mcp.NewTool("mcp_test_clean", "test", &sdkmcp.Tool{
+		Name: "clean", Description: "short clean desc",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}},
+	}, cs)
+	if clean.Description() != "short clean desc" {
+		t.Errorf("clean Description = %q, want verbatim", clean.Description())
 	}
 }
 

@@ -155,6 +155,50 @@ func TestSubmitDocIndex_StoresEveryLabel(t *testing.T) {
 	}
 }
 
+// The ceiling the schema advertises is enforced in Execute: a page carrying
+// more than MaxLabelsPerPage labels refuses the whole call and stores nothing.
+// A partial submission (one page of a multi-page document) is accepted.
+func TestSubmitDocIndex_EnforcesLabelCeilingAndAcceptsPartial(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	store := docindex.NewStore(database)
+	tool := NewSubmitDocIndexTool(store)
+
+	labels := make([]string, MaxLabelsPerPage+1)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("topic%02d", i)
+	}
+	args, _ := json.Marshal(map[string]any{
+		"doc_path": "/proj/big.go",
+		"pages":    []map[string]any{{"page_num": 1, "labels": labels}},
+	})
+	res, err := tool.Execute(context.Background(), args, Context{})
+	if err != nil {
+		t.Fatalf("execute over-cap: %v", err)
+	}
+	want := fmt.Sprintf("page 1 carries %d labels — the ceiling is %d per page; send at most %d distinct topics for one page", MaxLabelsPerPage+1, MaxLabelsPerPage, MaxLabelsPerPage)
+	if res.Output != want {
+		t.Errorf("over-cap output = %q, want %q", res.Output, want)
+	}
+	if entries, err := store.GetByDoc("/proj/big.go"); err != nil || len(entries) != 0 {
+		t.Fatalf("an over-cap call wrote %d rows (err=%v), want 0", len(entries), err)
+	}
+
+	// Partial: one page of a document submitted on its own lands.
+	args, _ = json.Marshal(map[string]any{
+		"doc_path": "/proj/big.go",
+		"pages":    []map[string]any{{"page_num": 7, "labels": []string{"auth"}}},
+	})
+	if _, err := tool.Execute(context.Background(), args, Context{}); err != nil {
+		t.Fatalf("partial execute: %v", err)
+	}
+	if entries, err := store.GetByDoc("/proj/big.go"); err != nil || len(entries) != 1 || entries[0].PageNum != 7 {
+		t.Errorf("partial submission not stored: entries=%+v err=%v", entries, err)
+	}
+}
+
 // End-to-end regression: the index tool's pages arrive as a stringified
 // array ("pages": "[{...}]"). The decode unwraps it, so the pages are stored
 // instead of erroring out of the submission.

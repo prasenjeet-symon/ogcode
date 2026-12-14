@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -172,4 +173,37 @@ func itoa(v int) string {
 		v /= 10
 	}
 	return string(b[i:])
+}
+
+// TestServe_FailedBindReleasesWhatItOpened pins the teardown of a start that
+// never gets a listener. By the time serve binds, both databases are open and
+// the subsystems over them are running; returning the bind error alone left
+// all of it behind, for good in a worker that hosts many servers in one
+// process.
+func TestServe_FailedBindReleasesWhatItOpened(t *testing.T) {
+	// A port number no listener can take, and not the "in use" kind of failure
+	// serve walks past.
+	srv := NewWithOptions(70000, t.TempDir(), Options{Loopback: true, NoBrowser: true})
+
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(context.Background()) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "bind port") {
+			t.Fatalf("Serve returned %v, want a bind error", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Serve did not return after a failed bind")
+	}
+
+	if srv.db == nil || srv.globalDB == nil {
+		t.Fatal("the failed start never opened its databases; the test proves nothing")
+	}
+	var one int
+	if err := srv.db.QueryRow(`SELECT 1`).Scan(&one); err == nil {
+		t.Error("the project database is still open after a failed bind")
+	}
+	if err := srv.globalDB.QueryRow(`SELECT 1`).Scan(&one); err == nil {
+		t.Error("the shared database is still open after a failed bind")
+	}
 }

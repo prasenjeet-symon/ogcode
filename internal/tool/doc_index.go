@@ -26,14 +26,14 @@ var (
 	docxIndexKind = docIndexKind{
 		id:              "docx_index",
 		title:           "DOCX Index",
-		description:     "Return the semantic index for a Word document (.docx, .docm or .dotx): for each pseudo-page, the topic labels produced by ogcode index. Use this to understand document structure and locate relevant pages before reading them with read_docx_page.",
+		description:     "Return the semantic index for a Word document (.docx, .docm or .dotx): for each pseudo-page, the topic labels produced by ogcode index. Use this to understand document structure and locate relevant pages before reading them with read_docx_page. Refuses when no index exists yet (run `ogcode index` first) or when the index is stale (the file changed after indexing — re-run it); an end_page past the document is clamped to the last pseudo-page, not refused.",
 		pathDescription: "Path to the Word document (.docx, .docm or .dotx), absolute or relative to session directory",
 		pageNoun:        "pseudo-page",
 	}
 	pdfIndexKind = docIndexKind{
 		id:              "pdf_index",
 		title:           "PDF Index",
-		description:     "Return the semantic index for a PDF file: for each page, the topic labels produced by ogcode index. Use this to understand document structure and locate relevant pages before reading them with read_pdf_page.",
+		description:     "Return the semantic index for a PDF file: for each page, the topic labels produced by ogcode index. Use this to understand document structure and locate relevant pages before reading them with read_pdf_page. Refuses when no index exists yet (run `ogcode index` first) or when the index is stale (the file changed after indexing — re-run it); an end_page past the document is clamped to the last page, not refused.",
 		pathDescription: "Path to the PDF file (absolute or relative to session directory)",
 		pageNoun:        "page",
 	}
@@ -72,7 +72,7 @@ func (k docIndexKind) parameters() json.RawMessage {
 			},
 			"end_page": {
 				"type": "integer",
-				"description": "Last %s to list (1-based, inclusive); omit to list through the last page"
+				"description": "Last %s to list (1-based, inclusive); omit to list through the last page. A value past the document is clamped to its last page, not refused"
 			}
 		}
 	}`, k.pathDescription, k.pageNoun, k.pageNoun))

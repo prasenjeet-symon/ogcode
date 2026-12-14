@@ -3,7 +3,7 @@ package agent
 // Static replay benchmark for the continuity-injection decision.
 //
 // Side A (current): the next turn injects formatRecentTurnSummaries over the
-// last session.RecentTurnSummariesWindow (= 2) persisted turn summaries —
+// last session.RecentTurnSummariesWindow (= 3) persisted turn summaries —
 // LLM-synthesized 3-5 sentence texts, or a 1500+1500 rune head+tail digest
 // fallback when synthesis failed.
 //
@@ -76,7 +76,7 @@ func TestTurnContinuityReplayCost(t *testing.T) {
 		t.Skip("no turn summaries in replay db")
 	}
 
-	window := session.RecentTurnSummariesWindow // 2, the production default
+	window := session.RecentTurnSummariesWindow // 3, the production default
 	var (
 		n                  int
 		aToks, bToks       []int

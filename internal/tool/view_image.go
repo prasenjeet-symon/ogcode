@@ -44,7 +44,7 @@ type ViewImageTool struct{}
 func (ViewImageTool) ID() string { return "view_image" }
 
 func (ViewImageTool) Description() string {
-	return "Read an image file (PNG, JPEG, GIF, BMP, or WebP) from disk and return it so the model can see it. Use this when you need to visually inspect an image — a logo, screenshot, diagram, photo, etc. The path may be absolute or relative to the session directory. Large images are automatically downscaled to fit within vision-model limits."
+	return "Read an image file (PNG, JPEG, GIF, BMP, or WebP) from disk and return it so the model can see it. Needs a vision-capable model: when the current model does not support image input this refuses and says so — use analyze_image instead, which works on any model via the vision pipeline. Use this when you need to visually inspect an image — a logo, screenshot, diagram, photo, etc. The path may be absolute or relative to the session directory. Large images are automatically downscaled to fit within vision-model limits."
 }
 
 func (ViewImageTool) Parameters() json.RawMessage {

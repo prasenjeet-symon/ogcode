@@ -312,18 +312,30 @@ func (s *Server) serve(ctx context.Context) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	s.db = database
+	// A start that fails before the shared database is open gives the project
+	// database back. A worker hosts many servers in one process: a handle left
+	// behind keeps its write connection and its checkpoint loop for good.
+	closeProjectDB := func() {
+		if err := database.Close(); err != nil {
+			slog.Warn("close database", "err", err)
+		}
+		s.db = nil
+	}
 
 	// Global config DB shared across all workspaces.
 	home, err := os.UserHomeDir()
 	if err != nil {
+		closeProjectDB()
 		return fmt.Errorf("resolve home dir: %w", err)
 	}
 	globalDBPath := filepath.Join(home, ".ogcode", "config.db")
 	if err := os.MkdirAll(filepath.Dir(globalDBPath), 0o755); err != nil {
+		closeProjectDB()
 		return fmt.Errorf("create global config dir: %w", err)
 	}
 	globalDatabase, err := db.Open(globalDBPath)
 	if err != nil {
+		closeProjectDB()
 		return fmt.Errorf("open global config database: %w", err)
 	}
 	s.globalDB = globalDatabase
@@ -332,6 +344,14 @@ func (s *Server) serve(ctx context.Context) error {
 	// (the environment variable still wins) before any request is made.
 	if _, err := session.ApplyProviderConcurrency(globalDatabase); err != nil {
 		slog.Warn("apply provider concurrency", "err", err)
+	}
+
+	// The outbound proxy is machine-wide too: load the stored setting into
+	// the resolver before any request is made (the environment still wins
+	// per scheme inside it), so a region-blocked provider lane can be
+	// reached through a tunnel without a launch script.
+	if _, err := session.ApplyProxyConfig(globalDatabase); err != nil {
+		slog.Warn("apply proxy config", "err", err)
 	}
 
 	s.bus = bus.New(256)
@@ -854,21 +874,23 @@ func (s *Server) serve(ctx context.Context) error {
 		toolRegistry.Register(tool.NewProjectMemoryRecallTool(recallFn, memBarrier))
 	}
 
-	// A turn clears its own running marker when it finishes, so any session
-	// still marked running at startup has no turn to clear it: the process
-	// stopped mid-turn. Clear those markers before the UI can read them.
-	if err := s.store.ResetRunningStatuses(); err != nil {
-		slog.Warn("reset running session statuses", "err", err)
-	}
-
 	// Repair any interactive session whose last turn was cut short by a process
 	// that is no longer running. A crash records nothing on the way out, and
 	// what it leaves behind — a turn with no finish reason, a tool call nothing
 	// answered — can make the session's next request invalid, whether that
 	// request comes from a resume or from the user simply typing again. This
 	// needs loopRunner, so it runs here rather than beside the task recovery
-	// above, and before the HTTP server can accept anything.
+	// above, and before the HTTP server can accept anything. It also runs
+	// before the running markers are cleared: they are how it knows which
+	// sessions had a turn in flight.
 	s.recoverInterruptedSessions()
+
+	// A turn clears its own running marker when it finishes, so any session
+	// still marked running at startup has no turn to clear it: the process
+	// stopped mid-turn. Clear those markers before the UI can read them.
+	if err := s.store.ResetRunningStatuses(); err != nil {
+		slog.Warn("reset running session statuses", "err", err)
+	}
 
 	// The roster keeps what the previous process left behind. A handle still
 	// marked running has no loop to be running in, so it is demoted before the
@@ -914,6 +936,7 @@ func (s *Server) serve(ctx context.Context) error {
 		host = "127.0.0.1"
 	}
 	var listener net.Listener
+	var bindErr error
 	tryPort := int(s.port.Load())
 	for i := 0; i < 50; i++ {
 		l, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprintf("%d", tryPort)))
@@ -926,10 +949,20 @@ func (s *Server) serve(ctx context.Context) error {
 			tryPort++
 			continue
 		}
-		return fmt.Errorf("bind port: %w", err)
+		bindErr = fmt.Errorf("bind port: %w", err)
+		break
 	}
-	if listener == nil {
-		return fmt.Errorf("no available port found (tried %d–%d)", s.port.Load(), tryPort-1)
+	if listener == nil && bindErr == nil {
+		bindErr = fmt.Errorf("no available port found (tried %d–%d)", s.port.Load(), tryPort-1)
+	}
+	if bindErr != nil {
+		// Everything above is already running against two open databases.
+		// No turn has run, so there are no turn-end writes to drain — and
+		// that drain ends summary synthesis for the whole process, which a
+		// start that failed must not do to the servers beside it.
+		s.stopSubsystems()
+		s.closeDatabases()
+		return bindErr
 	}
 	// Surface the ACTUAL bound port: tryPort 0 means the kernel picked one, and
 	// a caller that dials the tunnel needs the real value (Port()).
@@ -1058,6 +1091,27 @@ func (s *Server) serve(ctx context.Context) error {
 	// with the server, so Shutdown already closed it — a second Close only
 	// logs a spurious "use of closed network connection" warning.
 
+	s.stopSubsystems()
+
+	// Drain in-flight turn-end writes (summary + memory) before the database
+	// closes under them — otherwise a write caught mid-synthesis at shutdown is
+	// abandoned and that turn's continuity is lost. Bounded so a wedged write
+	// cannot hang shutdown.
+	agent.WaitForTurnWrites(5 * time.Second)
+
+	s.closeDatabases()
+
+	slog.Info("server stopped, port released")
+	return nil
+}
+
+// stopSubsystems stops what serve started before it had a listener: the
+// resource sampler, the MCP connections, analytics, the search backend and the
+// web cache. It is the part of shutdown that needs no listener, so a start
+// that never got one runs it too, followed by closeDatabases — a failed bind
+// used to return with all of it running and both databases open, and a worker
+// that hosts many servers in one process kept those handles for good.
+func (s *Server) stopSubsystems() {
 	// Stop the resource sampler.
 	if s.resourcesCancel != nil {
 		s.resourcesCancel()
@@ -1109,13 +1163,11 @@ func (s *Server) serve(ctx context.Context) error {
 		}
 	}
 
-	// Drain in-flight turn-end writes (summary + memory) before the database
-	// closes under them — otherwise a write caught mid-synthesis at shutdown is
-	// abandoned and that turn's continuity is lost. Bounded so a wedged write
-	// cannot hang shutdown.
-	agent.WaitForTurnWrites(5 * time.Second)
+}
 
-	// Close database
+// closeDatabases closes the project database and the shared one. Last in any
+// teardown: everything stopSubsystems stops reads or writes one of them.
+func (s *Server) closeDatabases() {
 	if s.db != nil {
 		if err := s.db.Close(); err != nil {
 			slog.Warn("close database", "err", err)
@@ -1126,9 +1178,6 @@ func (s *Server) serve(ctx context.Context) error {
 			slog.Warn("close global config database", "err", err)
 		}
 	}
-
-	slog.Info("server stopped, port released")
-	return nil
 }
 
 // loadProviderMap builds the set of available LLM providers from DB-stored

@@ -108,7 +108,10 @@ type FileMap struct {
 	// when it runs to the end.
 	StopLine int
 	// Fallback is true when no grammar covered this extension and the
-	// heuristic scanner produced the outline.
+	// heuristic scanner produced the outline. Markdown is the exception:
+	// it has no grammar either, but a heading's range ends where the next
+	// heading begins, so its ranges are exact and Lang reports "markdown"
+	// with Fallback left false.
 	Fallback bool
 	// ParseError is true when tree-sitter hit a syntax error. The outline is
 	// still usable — tree-sitter recovers and keeps going — but it may be
@@ -153,9 +156,13 @@ func OutlineRange(path string, from, to int) (*FileMap, error) {
 
 	lang := lookupForOutline(path)
 	if lang == nil {
-		fm.Lang = "text"
 		fm.Symbols = fallbackSymbols(path, src)
-		fm.Fallback = true
+		if isMarkdown(path) {
+			fm.Lang = "markdown"
+		} else {
+			fm.Lang = "text"
+			fm.Fallback = true
+		}
 	} else {
 		fm.Lang = lang.name
 		syms, parseErr, err := parseSymbols(src, lang)

@@ -625,7 +625,7 @@ func (p *OpenAIProvider) fetchDynamicModels(ctx context.Context) []ModelInfo {
 	p.setChatHeaders(req)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: proxyTransport()}
 	resp, err := client.Do(req)
 	if err != nil {
 		slog.Warn("failed to fetch models from endpoint", "provider", p.id, "url", url, "err", err)
@@ -2068,7 +2068,7 @@ func (p *OpenAIProvider) TranscribeAudio(ctx context.Context, req AudioTranscrip
 	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
 	httpReq.Header.Set("Accept", "application/json")
 
-	client := &http.Client{}
+	client := &http.Client{Transport: proxyTransport()}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): %w", p.id, model, err)
@@ -2149,7 +2149,7 @@ func (p *OpenAIProvider) ProbeTranscription(ctx context.Context, model string) (
 	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
 	httpReq.Header.Set("Accept", "application/json")
 
-	client := &http.Client{}
+	client := &http.Client{Transport: proxyTransport()}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return false, false, fmt.Errorf("probe transcription via %s (model %s): %w", p.id, model, err)

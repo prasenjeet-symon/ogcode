@@ -23,9 +23,9 @@ func (WriteTool) Parameters() json.RawMessage {
 		"properties": {
 			"path": {"type": "string", "description": "File path to write to"},
 			"content": {"type": "string", "description": "Content to write. Absent is refused (it would truncate the file); an explicit \"\" writes an empty file."},
-			"description": {"type": "string", "description": "Required. Three or four short lines at most: what this change does and why — a stale read shows it to the next agent. Never restate the diff; longer text is cut to four lines when recorded."}
+			"description": {"type": "string", "description": "Asked for: three or four short lines at most saying what this change does and why — a stale read shows it to the next agent. Applies without it (recorded under a generated note); never restate the diff; longer text is cut to four lines when recorded."}
 		},
-		"required": ["path", "content", "description"]
+		"required": ["path", "content"]
 	}`)
 }
 

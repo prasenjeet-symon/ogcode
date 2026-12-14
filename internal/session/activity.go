@@ -20,13 +20,17 @@ import (
 // row in the runtime instead of once per row inside the driver — on a year of
 // a large transcript that is the difference between reading the history and
 // walking it twice.
+//
+// The two halves are joined with UNION ALL: the loop below already counts a
+// session once per day, so a plain UNION only added a sort of every row to
+// remove duplicates that are dropped here anyway.
 func (s *Store) ActiveDays(directory string, from, to int64) (map[string]int, error) {
 	rows, err := s.db.Query(`
 		SELECT s.id, s.time_created
 		FROM session s
 		WHERE s.directory = ? AND s.session_type NOT IN ('note', 'index', 'search')
 		  AND s.time_created >= ? AND s.time_created < ?
-		UNION
+		UNION ALL
 		SELECT m.session_id, m.time_created
 		FROM message m JOIN session s ON s.id = m.session_id
 		WHERE s.directory = ? AND s.session_type NOT IN ('note', 'index', 'search')

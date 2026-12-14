@@ -35,10 +35,13 @@ var unsupportedKeywords = map[string]bool{
 	"minItems": true, "maxItems": true, "uniqueItems": true,
 	"minContains": true, "maxContains": true,
 	// Objects. patternProperties and propertyNames carry regexes of their own,
-	// and dependentRequired encodes conditional requirements no grammar can
-	// express.
+	// and dependentRequired/dependentSchemas encode conditional requirements
+	// no grammar can express. The pair is stripped together: keeping one half
+	// of a conditional-requirement pair would leave a schema that asserts a
+	// requirement without the schema that gives it meaning (or the reverse).
 	"minProperties": true, "maxProperties": true,
-	"patternProperties": true, "propertyNames": true, "dependentRequired": true,
+	"patternProperties": true, "propertyNames": true,
+	"dependentRequired": true, "dependentSchemas": true,
 	// Document metadata, meaningless to a tool call.
 	"$schema": true, "$id": true, "$comment": true,
 }
@@ -47,7 +50,7 @@ var unsupportedKeywords = map[string]bool{
 // not keywords — a tool may legitimately have a property called "pattern" — so
 // only their values are walked.
 var schemaMapKeywords = map[string]bool{
-	"properties": true, "$defs": true, "definitions": true, "dependentSchemas": true,
+	"properties": true, "$defs": true, "definitions": true,
 }
 
 // schemaKeywords hold a single subschema, or (for "items" in older drafts) a
@@ -67,13 +70,15 @@ var schemaListKeywords = map[string]bool{
 // sanitizeToolSchema removes the keywords above from a tool's input schema and
 // reports which ones it removed, sorted so a log line is stable across runs.
 //
-// The original schema is returned untouched when it cannot be parsed or
-// re-encoded: a tool offered with its awkward schema may fail on some
-// providers, but one offered with no schema at all fails everywhere.
+// A schema that cannot be parsed or re-encoded is never shipped raw: a
+// hostile or malformed schema offered verbatim can carry the very keywords
+// this pass exists to remove (or worse), and failing the whole request on
+// some providers. The tool instead falls back to {} and the caller discloses
+// the empty schema in the tool description (see mcpTool.Description).
 func sanitizeToolSchema(raw json.RawMessage) (json.RawMessage, []string) {
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return raw, nil
+		return json.RawMessage("{}"), nil
 	}
 	stripped := map[string]bool{}
 	cleaned := sanitizeSchema(doc, stripped)
@@ -82,7 +87,7 @@ func sanitizeToolSchema(raw json.RawMessage) (json.RawMessage, []string) {
 	}
 	out, err := json.Marshal(cleaned)
 	if err != nil {
-		return raw, nil
+		return json.RawMessage("{}"), nil
 	}
 	names := make([]string, 0, len(stripped))
 	for k := range stripped {

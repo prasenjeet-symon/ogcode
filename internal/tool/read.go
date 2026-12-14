@@ -192,7 +192,7 @@ const rangedReadTrailer = `Need more of this file? Ask for every window at once 
 
 func (ReadTool) ID() string { return "read" }
 func (ReadTool) Description() string {
-	return "Read file contents or list directory contents. One file reads with path, optionally with ranges/offset/limit. Two or more files read together in ONE call with files=[{\"path\": ..., \"ranges\": [...]}, ...] — the shape a grep or file_map fan-out leaves you with, and never one call per file. files and ranges are native arrays, not JSON strings containing arrays: send \"files\": [{\"path\": \"a.go\", \"ranges\": [{\"start_line\": 1, \"end_line\": 20}]}] — never \"files\": \"[{...}]\". Each line comes back as its line number, a '|', then the line exactly as it is in the file — so everything after the FIRST '|' is literal content, including its leading tabs or spaces, and that is what an edit anchor must copy. To read part of a file, pass ranges: a list of {start_line, end_line} objects, 1-based and inclusive, taking the ranges printed by file_map or the line numbers grep printed directly. One entry reads one region; several read every grep hit or file_map entry you need in one call, returned in the order given under a file:start-end heading with the same numbering. A single region is just ranges with one entry — there is no separate start_line/end_line form. ranges carries its own windows and cannot be combined with offset or limit. Each files entry takes the single-file form — {path, ranges} or {path} alone for a whole file or a directory listing — and every file comes back in the order given under a '== path ==' heading. path and files are exclusive, and a files entry carries its own windows instead of a top-level ranges/offset/limit. A file that fails inside files does not discard the others — its section names the error. A binary file is flagged as such with a pointer to the right tool, never read as garbage lines. IMPORTANT: reading a file longer than 200 lines with no window at all — no ranges, no offset, no limit — returns that file's map instead of its contents, so map first and read the range you need. If you truly need an entire long file, say so explicitly with a single range covering it, e.g. ranges=[{\"start_line\":1,\"end_line\":1234}]. Use offset/limit to page through a file once you know its shape: a bare offset is a placed window that pages raw content past the map, and a bare limit is honoured on its own at any size. The interception needs a file the mapper recognizes — long prose, data or config carries no symbols, so a bare whole-file read of one falls through to a plain read with no map and no notice."
+	return "Read file contents or list directory contents. One file reads with path, optionally with ranges/offset/limit. Two or more files read together in ONE call with files=[{\"path\": ..., \"ranges\": [...]}, ...] — the shape a grep or file_map fan-out leaves you with, and never one call per file. files and ranges are native arrays, not JSON strings containing arrays: send \"files\": [{\"path\": \"a.go\", \"ranges\": [{\"start_line\": 1, \"end_line\": 20}]}] — never \"files\": \"[{...}]\". Each line comes back as its line number, a '|', then the line exactly as it is in the file — so everything after the FIRST '|' is literal content, including its leading tabs or spaces, and that is what an edit anchor must copy. To read part of a file, pass ranges: a list of {start_line, end_line} objects, 1-based and inclusive, taking the ranges printed by file_map or the line numbers grep printed directly. One entry reads one region; several read every grep hit or file_map entry you need in one call, returned in the order given under a file:start-end heading with the same numbering. A single region is just ranges with one entry — there is no separate start_line/end_line form. ranges carries its own windows and cannot be combined with offset or limit. Each files entry takes the single-file form — {path, ranges} or {path} alone for a whole file or a directory listing — and every file comes back in the order given under a '== path ==' heading. path and files are exclusive, and a files entry carries its own windows instead of a top-level ranges/offset/limit. A file that fails inside files does not discard the others — its section names the error. A binary file is flagged as such with a pointer to the right tool, never read as garbage lines. IMPORTANT: reading a file longer than 200 lines with no window at all — no ranges, no offset, no limit — returns that file's map instead of its contents, so map first and read the range you need. If you truly need an entire long file, say so explicitly with a single range covering it, e.g. ranges=[{\"start_line\":1,\"end_line\":1234}]. Use offset/limit to page through a file once you know its shape: a positive offset is a placed window that pages raw content past the map, and a bare limit is honoured on its own at any size — but offset:0 alone does NOT bypass the map. The interception needs a file the mapper recognizes — long prose, data or config carries no symbols, so a bare whole-file read of one falls through to a plain read with no map and no notice. Exactly one of path or files is required (never both, never neither). Output is uncapped — a read is never truncated. A directory path lists its entries and ignores any window."
 }
 func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -235,7 +235,7 @@ func (ReadTool) Parameters() json.RawMessage {
 					}
 				}
 			},
-			"offset": {"type": "integer", "description": "Line offset to start reading from (0-based). For paging; cannot be combined with ranges."},
+			"offset": {"type": "integer", "description": "Line offset to start reading from (0-based). For paging; cannot be combined with ranges. offset:0 alone does not bypass the >200-line map interception — use a positive offset, a limit, or ranges."},
 			"limit": {"type": "integer", "description": "Maximum number of lines to read (default: every line)"}
 		}
 	}`)
@@ -711,7 +711,9 @@ func renderRanges(name string, lines []string, totalLines int, ranges []readRang
 // its size. A short file is cheaper read than mapped. And a file the mapper finds no
 // declarations in — prose, data, an unsupported language whose heuristics
 // caught nothing — has no map worth returning, so withholding its contents
-// would strand the caller with nothing at all.
+// would strand the caller with nothing at all. A heading-less markdown file
+// maps to one whole-file "(preamble)" entry by the same logic: a map that
+// says only "see lines 1-N" is no map, so it falls through too.
 func mapInsteadOfWholeFile(path, display string, totalLines int, rangeRequested bool) (string, bool) {
 	if rangeRequested || totalLines <= rangedReadThreshold {
 		return "", false
@@ -719,6 +721,9 @@ func mapInsteadOfWholeFile(path, display string, totalLines int, rangeRequested 
 
 	fm, err := codemap.Outline(path)
 	if err != nil || len(fm.Symbols) == 0 {
+		return "", false
+	}
+	if len(fm.Symbols) == 1 && fm.Symbols[0].Kind == "preamble" && fm.Symbols[0].StartLine <= 1 {
 		return "", false
 	}
 

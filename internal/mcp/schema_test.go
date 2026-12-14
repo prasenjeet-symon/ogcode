@@ -194,13 +194,50 @@ func TestSanitizeToolSchema_LeavesCleanSchemasAlone(t *testing.T) {
 	}
 }
 
-// TestSanitizeToolSchema_UnparseableIsPassedThrough prefers a tool offered with
-// an awkward schema over one offered with no schema at all: the first may fail
-// on some providers, the second fails everywhere.
+// TestSanitizeToolSchema_UnparseableIsPassedThrough pins that an unparseable
+// schema is never shipped raw — a hostile schema offered verbatim could carry
+// the very keywords this pass exists to remove. The tool falls back to {} and
+// Description() discloses the empty schema.
 func TestSanitizeToolSchema_UnparseableIsPassedThrough(t *testing.T) {
 	raw := json.RawMessage(`{"type": "object", oops`)
 	out, stripped := sanitizeToolSchema(raw)
-	if string(out) != string(raw) || stripped != nil {
-		t.Errorf("got (%s, %v), want the input returned untouched", out, stripped)
+	if string(out) != "{}" || stripped != nil {
+		t.Errorf("got (%s, %v), want ({}, nil) — never the raw hostile schema", out, stripped)
+	}
+	if strings.Contains(string(out), "oops") {
+		t.Errorf("raw unparseable schema leaked: %s", out)
+	}
+}
+
+// TestSanitizeToolSchema_DependentPairStrippedTogether pins that
+// dependentRequired and dependentSchemas are stripped as a pair: keeping one
+// half of a conditional-requirement pair would leave a schema asserting a
+// requirement without its meaning (or the reverse).
+func TestSanitizeToolSchema_DependentPairStrippedTogether(t *testing.T) {
+	raw := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"kind": {"type": "string"},
+			"token": {"type": "string"}
+		},
+		"dependentRequired": {"kind": ["token"]},
+		"dependentSchemas": {"kind": {"required": ["token"], "properties": {"token": {"minLength": 1}}}}
+	}`)
+	out, stripped := sanitizeToolSchema(raw)
+	for _, kw := range []string{"dependentRequired", "dependentSchemas"} {
+		if strings.Contains(string(out), `"`+kw+`"`) {
+			t.Errorf("%s survived sanitisation: %s", kw, out)
+		}
+	}
+	for _, want := range []string{"dependentRequired", "dependentSchemas"} {
+		found := false
+		for _, s := range stripped {
+			if s == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("stripped = %v, want %q reported", stripped, want)
+		}
 	}
 }

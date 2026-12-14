@@ -493,6 +493,14 @@ type LoopRunner struct {
 	// tests) means no skill is ever listed and the skill tool has nothing to
 	// load, which is the behaviour that predates the feature.
 	Skills *skill.Loader
+	// IntentMatcherOff, when true, keeps update_intent on the wire but spends no
+	// routing completion behind it: the plan is still stored and shown, and the
+	// tool result carries no suggestion note. Set by the headless runner when
+	// OGCODE_INTENT_MATCHER=off, which the benchmark harness sets — a measured
+	// run must count the agent's own calls, not one utility completion per
+	// described step. With no matcher to hand them back, the wire also stops
+	// withholding the lazy tools and the MCP/browser globs (newTurnToolset).
+	IntentMatcherOff bool
 	// Usage is the global spend ledger: every step and utility call is recorded
 	// there with the model it ran on, so one view can total spend across
 	// projects and models. nil (tests) records nothing.
@@ -1179,6 +1187,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// cacheable entry [0] — because enabling search needs a restart: a backend
 	// that was never built cannot be switched on in place.
 	hasDeepSearch := agent.HasTool("deep_search") && lr.Tools.Get("deep_search") != nil
+	// Same distinction for skills: the skill tool is declared for every build
+	// agent, but a run can withhold it (OGCODE_SKILLS_ENABLED=off, which the
+	// benchmark harness sets). Nothing in the prompt may name a tool that is not
+	// on this run's wire.
+	hasSkillTool := agent.HasTool("skill") && lr.Tools.Get("skill") != nil
 	compactContextOffered := canCompactContext(agent) && compactContextAllowed
 	// The read-pressure reminder names compact_context, so it may only be
 	// attached when the agent was actually handed the tool. Turn-constant, so
@@ -1201,6 +1214,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// session has no one to see. Resolved once per turn and used for both the
 	// tool on the wire and the system entry below, so the two stay in step.
 	intentOffered := agent.canUpdateIntent() && lr.Tools.Get("update_intent") != nil
+	// The matcher behind a stated plan is one routing completion of its own, and
+	// a measured run must not pay for it (OGCODE_INTENT_MATCHER=off, which the
+	// benchmark harness sets). The tool stays on the wire either way — the plan
+	// is part of what the turn shows, and the plan gate still arms — but with no
+	// matcher there is nothing to hand a withheld tool back, so the turn stops
+	// being a matcher turn at all.
+	matcherTurn := intentOffered && !lr.IntentMatcherOff
 	// board and teammate are the shared-board tools, offered to the interactive
 	// build agent alone (see canUseBoard): a session with no live conversation
 	// attached would write posts into a tree nobody reads and spawn teammates
@@ -1281,7 +1301,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// The wire list: the allowlist minus the upfront knowledge the matcher keeps
 	// out for the build agent — the MCP glob and the browser takeover ops — plus
 	// whatever it names for the plan as the turn goes on.
-	turnTools := newTurnToolset(allowIDs, intentOffered)
+	turnTools := newTurnToolset(allowIDs, matcherTurn)
 	// One routing budget for the whole turn: a restated plan must not become one
 	// more completion every time the agent touches its list.
 	intentFind := newIntentFinder()
@@ -1599,7 +1619,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// only, so anything that changes mid-session must stay out of it.
 		// Recall guidance appears when turn-memory is active and the agent holds
 		// the recall tools.
-		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch, HeadlessPromptEnabled(ctx))
+		systemPrompts := buildSystemPromptEntries(agent, workDir, turnMemoryActive, memFiles, viewportWidth, viewportHeight, modelFamily(providerID, modelID), indexedFiles, hasDeepSearch, HeadlessPromptEnabled(ctx), promptWiring{skillsOff: !hasSkillTool})
 		// Only the current user turn goes on the wire — from the last text-user
 		// message forward — unless the agent narrowed it itself via compact_context.
 		// Earlier turns live on disk as summaries reachable through recall, with
@@ -1654,7 +1674,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 		// Same gate as the tool on the wire: a section naming update_intent would
 		// be an instruction an agent without the tool could never follow.
 		if intentOffered {
-			systemPrompts = appendSystemEntry(systemPrompts, agent, updateIntentPrompt())
+			systemPrompts = appendSystemEntry(systemPrompts, agent, updateIntentPrompt(hasSkillTool, matcherTurn))
 		}
 		// Every other agent discovers skills from this listing; the build agent
 		// gets them from the intent matcher instead, so it never carries one.
@@ -2133,7 +2153,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			finish := "error"
 			assistantMsg.Finish = &finish
 			assistantMsg.Interrupted = classifyInterruption(streamErr, step)
-			lr.Store.UpdateMessage(assistantMsg)
+			// A failed write leaves the stored turn with no finish reason; the
+			// reconcile below, or the next start's, then claims it as crashed.
+			// The log line is what says the record on disk is not this one.
+			if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+				slog.Error("persist stream failure", "session", sessionID, "err", err)
+			}
 			lr.Bus.Publish("message.updated", assistantMsg)
 			// Close any tool call this turn left unanswered before leaving. A
 			// dangling tool_use makes the *next* request invalid, whether that
@@ -2150,7 +2175,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			finish := "error"
 			assistantMsg.Finish = &finish
 			assistantMsg.Interrupted = classifyInterruption(streamErr, step)
-			lr.Store.UpdateMessage(assistantMsg)
+			if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+				slog.Error("persist exhausted retries", "session", sessionID, "err", err)
+			}
 			lr.Bus.Publish("message.updated", assistantMsg)
 			if _, rerr := lr.ReconcileSession(sessionID); rerr != nil {
 				slog.Warn("reconcile after exhausted retries", "session", sessionID, "err", rerr)
@@ -2332,7 +2359,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// Mark the assistant message as aborted
 				abortedReason := "aborted"
 				assistantMsg.Finish = &abortedReason
-				lr.Store.UpdateMessage(assistantMsg)
+				if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+					slog.Error("persist abort", "session", sessionID, "err", err)
+				}
 				lr.Bus.Publish("message.updated", assistantMsg)
 				exitReason = "aborted"
 				// Drain the rest of the channel so the provider's stream reader
@@ -2624,7 +2653,9 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 				// without the record the turn is not resumable, and without the
 				// reconcile a dangling tool_use invalidates the next request.
 				assistantMsg.Interrupted = classifyInterruption(errors.New(evt.Error), step)
-				lr.Store.UpdateMessage(assistantMsg)
+				if err := lr.Store.UpdateMessage(assistantMsg); err != nil {
+					slog.Error("persist stream error event", "session", sessionID, "err", err)
+				}
 				lr.Bus.Publish("message.updated", assistantMsg)
 				// Drain the remaining events in the background (as the abort and
 				// guidance exit paths do) so the provider's reader goroutine can
@@ -3542,7 +3573,7 @@ const (
 
 // recentTurnSummariesWindow returns how many past turn summaries the next turn
 // injects: OGCODE_TURN_SUMMARY_WINDOW when it names a usable value, else the
-// built-in default carried by session.RecentTurnSummariesWindow (currently 2).
+// built-in default carried by session.RecentTurnSummariesWindow (currently 3).
 // Read per turn, so a long-lived server picks up an override the same way any
 // other env-configured setting applies, and so tests can drive it with
 // t.Setenv. This is the sole reader of the env var; the store-level constant
@@ -4770,6 +4801,11 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 	// stray call to describe a plan that no longer exists.
 	for i := len(execInfos) - 1; i >= 0; i-- {
 		if toolCtx.Err() != nil {
+			break
+		}
+		// OGCODE_INTENT_MATCHER=off: the plan above was still stored and shown,
+		// but no routing completion is spent on it.
+		if lr.IntentMatcherOff {
 			break
 		}
 		if execInfos[i].err != nil || execInfos[i].tc.Name != "update_intent" {
@@ -6372,6 +6408,15 @@ func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFile
 	return strings.Join(buildSystemPromptEntries(a, dir, memoryEnabled, memFiles, viewportWidth, viewportHeight, family, -1, true, false), "\n\n")
 }
 
+// promptWiring carries the run-time half of "what is on the wire", which the
+// agent's declared toolset cannot say: the skill tool is declared for every
+// build agent, while a run can withhold it (OGCODE_SKILLS_ENABLED=off, which the
+// benchmark harness sets). The zero value means nothing is withheld, so every
+// caller that has no registry in hand keeps the declared toolset's answer.
+type promptWiring struct {
+	skillsOff bool
+}
+
 // buildSystemPromptEntries returns the system-prompt entries in wire order:
 //
 //	[0]  the static base — agent instructions, project context, memory guidance.
@@ -6397,8 +6442,8 @@ func buildSystemPromptForFamily(a Agent, dir string, memoryEnabled bool, memFile
 // while the session is open.
 //
 // indexedFiles < 0 means no count was reported and the status line is omitted.
-func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool, headless bool) []string {
-	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch, headless)}
+func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, viewportWidth int, viewportHeight int, family string, indexedFiles int, hasDeepSearch bool, headless bool, wiring ...promptWiring) []string {
+	entries := []string{staticSystemPrompt(a, dir, memoryEnabled, memFiles, family, hasDeepSearch, headless, wiring...)}
 
 	// Ordered stable -> volatile, which is a caching decision and not a cosmetic
 	// one. OpenAI, Ollama and OpenRouter join EVERY system entry into a single
@@ -6439,7 +6484,7 @@ func buildSystemPromptEntries(a Agent, dir string, memoryEnabled bool, memFiles 
 // plus everything that is fixed for the whole session. The model-family
 // working-style block belongs here — the model is fixed per session, so it stays
 // byte-identical across turns.
-func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool, headless bool) string {
+func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memoryFiles, family string, hasDeepSearch bool, headless bool, wiring ...promptWiring) string {
 	// Project context (working dir, host env, memory files) is only relevant to
 	// agents that operate on the user's codebase. Utility agents — the keyword
 	// indexer and web-research agent — skip it to keep their prompt lean, which
@@ -6591,7 +6636,16 @@ Use project_memory_recall for anything reaching beyond this session — why some
 	// hasAgentFiles mirrors where agentMDPrompt is rendered: only a
 	// project-scoped agent's prompt names AGENTS.md/AGENT.md.
 	hasAgentFiles := a.projectScoped() && len(memFiles.agentMD) > 0
-	prompt += "\n\n" + untrustedContentPrompt(canAct, hasAgentFiles, a.HasTool("skill"))
+	// The declared toolset says the skill tool exists; a run can still withhold it
+	// (OGCODE_SKILLS_ENABLED=off). The exception line names the tool, so it goes
+	// with the tool, not with the declaration.
+	hasSkills := a.HasTool("skill")
+	for _, w := range wiring {
+		if w.skillsOff {
+			hasSkills = false
+		}
+	}
+	prompt += "\n\n" + untrustedContentPrompt(canAct, hasAgentFiles, hasSkills)
 
 	return prompt
 }
@@ -7120,7 +7174,7 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 			if content != "" {
 				out := content
 				if len(out) > 800 {
-					out = out[:800] + "...(truncated)"
+					out = truncateHeadTail(out, 800, 0)
 				}
 				fmt.Fprintf(&history, "[tool result %s]: %s\n\n", m.Name, out)
 			}
@@ -7156,7 +7210,9 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 	// steps depend on.
 	sectionTemplate := "Organize the result into exactly the following sections. " +
 		"Be specific and preserve exact file paths, function/type/variable names, commands run, and error " +
-		"strings verbatim — the agent will continue the work from this summary alone, without re-reading the history.\n\n" +
+		"strings verbatim — the agent will continue the work from this summary alone, without re-reading the history. " +
+		"Never copy a secret (API key, token, password, connection-string credential) into the summary; " +
+		"replace its value with <redacted>.\n\n" +
 		"## Objective\nThe user's overall goal, in one or two sentences.\n\n" +
 		"## Important Details\nKey facts, decisions, and constraints established so far (with file paths and symbols).\n\n" +
 		"## Work State\n### Completed\nWhat is finished — files created/modified (with paths) and code changed.\n" +
@@ -7195,7 +7251,8 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 			"You are a precise technical conversation summarizer for a coding agent. Produce a complete, " +
 				"structured summary that preserves every detail needed to continue the work without re-reading " +
 				"the original history. Preserve exact file paths, symbol names, commands, error strings, and URLs " +
-				"verbatim. Do not mention that the context was compacted.",
+				"verbatim. Never copy a secret (API key, token, password, connection-string credential) into the " +
+				"summary; replace its value with <redacted>. Do not mention that the context was compacted.",
 		},
 		Messages: []provider.ModelMessage{
 			{Role: "user", Content: summarizerContent},

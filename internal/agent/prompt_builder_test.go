@@ -1289,6 +1289,36 @@ func TestProjectIndexPromptTeachesTheDescent(t *testing.T) {
 	}
 }
 
+// Three names (session directory / session dir / project root) denote the one
+// session working directory, and "map" names three different tools — codebase_map
+// finds files, file_map outlines one file, a bare read is intercepted into that
+// outline. The section must say so in at most two sentences where the level is
+// first described, or the agent conflates roots and maps.
+func TestProjectIndexPromptDisambiguatesRootsAndMaps(t *testing.T) {
+	for _, role := range []string{"build", "note", "subagent"} {
+		prompt := projectIndexPrompt(role, true, true)
+		for _, want := range []string{
+			"session directory, the session dir and the project root name one place",
+			"refuses to climb above",
+			"three different things",
+			"finds files",
+			"outlines one file",
+			"intercepted into that same outline",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("projectIndexPrompt(%q) missing %q — roots/maps are not disambiguated", role, want)
+			}
+		}
+		// It belongs with the codebase_map level description, before the descent.
+		level := strings.Index(prompt, "one directory level per call")
+		disamb := strings.Index(prompt, "name one place")
+		descent := strings.Index(prompt, "Navigate by the labels")
+		if !(level >= 0 && level < disamb && disamb < descent) {
+			t.Errorf("projectIndexPrompt(%q) disambiguation is not between the level description and the descent", role)
+		}
+	}
+}
+
 // The descent stops at "the files you want are listed", but exploration does
 // not stop there: the first read routinely names a caller, a config key, a
 // struct, or a test in an area not yet opened. Without a loop-back the workflow
@@ -1584,20 +1614,24 @@ func TestPlanDocumentsPrompt_WritableTeachesTheConvention(t *testing.T) {
 	}
 }
 
-// A read-only agent cannot create or edit a plan file, so it must not be
-// handed write instructions it cannot follow — the same role-awareness the
-// memory pointers keep. It still learns where plans live, so it can build
-// on an existing one.
+// A read-only agent cannot create or edit a plan file, so its section is a
+// pointer only: where plans live, how to use one that exists, and the
+// prohibition. The writable save teach ("Default to saving", the timing
+// rule, the session-keyed naming) must not reach it — an instruction to
+// save that ends by forbidding the save is the confusion this pins against.
 func TestPlanDocumentsPrompt_ReadOnlyForbidsWriting(t *testing.T) {
 	p := planDocumentsPrompt(false, "ses123")
 
 	if !strings.Contains(p, ".ogcode/plans/") {
 		t.Error("read-only branch must still name the plans folder")
 	}
-	if !strings.Contains(p, "Do not create or modify plan documents") {
+	if !strings.Contains(p, "do not create or modify plan documents") {
 		t.Errorf("read-only branch must forbid writing:\n%s", p)
 	}
-	for _, banned := range []string{"update it in place", "Front-matter"} {
+	if !strings.Contains(p, "## Plan documents — check before planning") {
+		t.Errorf("read-only branch must use the pointer-only heading:\n%s", p)
+	}
+	for _, banned := range []string{"update it in place", "Front-matter", "Default to saving", "before the final reply", "ses123-<slug>"} {
 		if strings.Contains(p, banned) {
 			t.Errorf("read-only branch carries write rule %q:\n%s", banned, p)
 		}

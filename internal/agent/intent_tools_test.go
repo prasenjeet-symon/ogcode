@@ -235,10 +235,41 @@ func TestIntentCatalogueFiltersAndGroupsByServer(t *testing.T) {
 	if !strings.Contains(got[0].Description, "Cal.com — Scheduling & calendar") || !strings.Contains(got[0].Description, "list_bookings") {
 		t.Errorf("Description = %q, want server handshake summary and tool names", got[0].Description)
 	}
+	// Tool descriptions ride alongside the summary so a summary contradicting
+	// its tools does not win by default; each is paired with its own name.
+	if !strings.Contains(got[0].Description, "create_booking: create a booking") || !strings.Contains(got[0].Description, "list_bookings: list bookings") {
+		t.Errorf("Description = %q, want paired tool notes", got[0].Description)
+	}
 
 	// No skill loader wired, so a skill entry cannot appear.
 	if lr.intentCatalogue(Agent{ID: "build", Tools: []string{"skill"}}, t.TempDir()) != nil {
 		t.Error("a skill appeared with no skill loader configured")
+	}
+}
+
+// TestFormatMCPServerCandidateDescSnippets pins the snippet budget: at most
+// maxMCPServerToolSnippets tool notes, each rune-capped, whitespace-collapsed.
+func TestFormatMCPServerCandidateDescSnippets(t *testing.T) {
+	tools := make([]mcpCatalogueTool, 0, 8)
+	for i := 0; i < 8; i++ {
+		tools = append(tools, mcpCatalogueTool{name: fmt.Sprintf("t%d", i), desc: strings.Repeat("é", 300)})
+	}
+	got := formatMCPServerCandidateDesc("summary", tools)
+	if n := strings.Count(got, "Tool notes:"); n != 1 {
+		t.Errorf("got %d Tool notes sections, want 1: %q", n, got)
+	}
+	for i := 0; i < 5; i++ {
+		if !strings.Contains(got, fmt.Sprintf("t%d:", i)) {
+			t.Errorf("snippet for t%d missing: %q", i, got)
+		}
+	}
+	if strings.Contains(got, "t5:") {
+		t.Errorf("6th tool leaked past the snippet cap: %q", got)
+	}
+	// Single-tool no-summary path unchanged.
+	one := formatMCPServerCandidateDesc("", []mcpCatalogueTool{{name: "only", desc: "does only"}})
+	if one != "does only (Tools: only)" {
+		t.Errorf("single-tool desc = %q, want verbatim pairing", one)
 	}
 }
 

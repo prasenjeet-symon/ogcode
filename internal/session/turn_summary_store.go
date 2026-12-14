@@ -3,13 +3,13 @@ package session
 import "fmt"
 
 // RecentTurnSummariesWindow is the default count of past turn summaries the
-// next turn injects into its system prompt as continuity context. Two covers
+// next turn injects into its system prompt as continuity context. Three covers
 // the immediate thread (e.g. plan → feedback) without dragging stale turns
 // along; each summary is kept small (a few hundred tokens at most). The count
 // a turn actually injects is read per turn from OGCODE_TURN_SUMMARY_WINDOW
 // (see internal/agent), and falls back to this default when that variable is
 // unset, empty, or unparseable.
-const RecentTurnSummariesWindow = 2
+const RecentTurnSummariesWindow = 3
 
 // TurnSummary is one turn-local summary, persisted so it survives a restart.
 // The Summary field is the LLM synthesis when generation succeeded and a
@@ -71,8 +71,18 @@ func (s *Store) SaveTurnSummary(sessionID SessionID, requestID MessageID, summar
 		RequestID: requestID,
 		CreatedAt: Now(),
 	}
+	// Rewrite-or-insert is one transaction on the write connection. As two
+	// separate statements, two saves for the same turn (the turn's own summary
+	// and a resume's) could both find no row to rewrite and both insert,
+	// leaving one turn with two summaries under two turn numbers.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("save turn summary: %w", err)
+	}
+	defer tx.Rollback()
+
 	if requestID != "" {
-		res, err := s.db.Exec(
+		res, err := tx.Exec(
 			`UPDATE turn_summary SET summary = ?, briefing = ?, user_text = ?, time_created = ?
 			  WHERE session_id = ? AND request_id = ?`,
 			ts.Summary, ts.Briefing, ts.UserText, ts.CreatedAt, sessionID, requestID,
@@ -81,14 +91,17 @@ func (s *Store) SaveTurnSummary(sessionID SessionID, requestID MessageID, summar
 			return nil, fmt.Errorf("update turn summary: %w", err)
 		}
 		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			if err := s.db.QueryRow(`SELECT id, turn_index FROM turn_summary WHERE session_id = ? AND request_id = ?`,
+			if err := tx.QueryRow(`SELECT id, turn_index FROM turn_summary WHERE session_id = ? AND request_id = ?`,
 				sessionID, requestID).Scan(&ts.ID, &ts.TurnIndex); err != nil {
 				return nil, fmt.Errorf("update turn summary: read row: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, fmt.Errorf("update turn summary: %w", err)
 			}
 			return ts, nil
 		}
 	}
-	if _, err := s.db.Exec(
+	if _, err := tx.Exec(
 		`INSERT INTO turn_summary (id, session_id, turn_index, summary, briefing, user_text, request_id, time_created)
 		 SELECT ?, ?, COALESCE(MAX(turn_index), 0) + 1, ?, ?, ?, ?, ?
 		 FROM turn_summary
@@ -97,8 +110,11 @@ func (s *Store) SaveTurnSummary(sessionID SessionID, requestID MessageID, summar
 	); err != nil {
 		return nil, fmt.Errorf("insert turn summary: %w", err)
 	}
-	if err := s.db.QueryRow(`SELECT turn_index FROM turn_summary WHERE id = ?`, ts.ID).Scan(&ts.TurnIndex); err != nil {
+	if err := tx.QueryRow(`SELECT turn_index FROM turn_summary WHERE id = ?`, ts.ID).Scan(&ts.TurnIndex); err != nil {
 		return nil, fmt.Errorf("insert turn summary: read index: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("insert turn summary: %w", err)
 	}
 	return ts, nil
 }

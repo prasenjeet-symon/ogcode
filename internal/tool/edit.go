@@ -38,7 +38,7 @@ func (EditTool) Parameters() json.RawMessage {
 		"type": "object",
 		"properties": {
 			"path": {"type": "string", "description": "File path to edit"},
-			"description": {"type": "string", "description": "Required. Three or four short lines at most: what this change does and why — a stale read shows it to the next agent. Never restate the diff; longer text is cut to four lines when recorded."},
+			"description": {"type": "string", "description": "Asked for: three or four short lines at most saying what this change does and why — a stale read shows it to the next agent. Applies without it (recorded under a generated note); never restate the diff; longer text is cut to four lines when recorded."},
 			"edits": {
 				"type": "array",
 				"minItems": 1,
@@ -57,7 +57,7 @@ func (EditTool) Parameters() json.RawMessage {
 				}
 			}
 		},
-		"required": ["path", "edits", "description"]
+		"required": ["path", "edits"]
 	}`)
 }
 

@@ -177,7 +177,7 @@ func TestBoardPromptPrefersTheSplit(t *testing.T) {
 		"`task` is cheaper and read-only",
 		"park a long investigation off your turn's critical path",
 		"once `update_intent` has stated your plan",
-		"the plan first, then the check, then the fan-out",
+		"the plan and the check ride the first block; the fan-out follows",
 		"**Audit, then spec, then fan out.**",
 		"Disjoint files keep streams from colliding; they do not keep them from disagreeing",
 		"one read-only `task` per lens",
@@ -224,7 +224,7 @@ func TestBoardPromptPrefersTheSplit(t *testing.T) {
 	if strings.Contains(p, "may ride the first tool block") {
 		t.Error("board prompt repeats the update_intent timing rule")
 	}
-	if !strings.Contains(updateIntentPrompt(), "may ride the first tool block") {
+	if !strings.Contains(updateIntentPrompt(true, true), "may ride the first tool block") {
 		t.Error("updateIntentPrompt lost the rule that the plan rides the first tool block")
 	}
 	if !strings.Contains(BuildAgent.System, "You orchestrate") {
@@ -254,13 +254,16 @@ func TestProjectIndexPromptBridgesThePlanAndCarriesRevealedMaps(t *testing.T) {
 		workflow := p[strings.Index(p, "### Workflow"):strings.Index(p, "### Map a file before reading it")]
 
 		for _, want := range []string{
-			"update_intent comes before it, for agents that state a plan",
-			"as does the pre-task memory check",
+			"may ride this same first block",
+			"they do not replace the root call",
 			"map-before-read holds file by file, not block by block",
 		} {
 			if !strings.Contains(workflow, want) {
 				t.Errorf("%s workflow missing %q", role, want)
 			}
+		}
+		if strings.Contains(workflow, "update_intent comes before it") {
+			t.Errorf("%s workflow sequences update_intent ahead of the root call instead of riding the same first block", role)
 		}
 		if !strings.Contains(p, "read wave may also carry \"file_map\" calls") {
 			t.Errorf("%s: loop paragraph lost the revealed-map wave", role)

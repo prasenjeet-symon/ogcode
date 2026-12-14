@@ -61,11 +61,19 @@ type CapabilityMatchFunc func(ctx context.Context, tctx Context, description str
 // tools are offered on the wire by the loop for the rest of the turn.
 type SkillMCPToolMatcher struct {
 	Find CapabilityMatchFunc
+	// WithoutSkills is set by a run that carries no skill tool (OGCODE_SKILLS_ENABLED
+	// off, which the benchmark harness sets): the description must not send the
+	// agent to load a matched skill with a tool it does not hold. The zero value
+	// keeps the full description, so every existing caller is unchanged.
+	WithoutSkills bool
 }
 
 func (SkillMCPToolMatcher) ID() string { return "skill_mcp_tool_matcher" }
 
-func (SkillMCPToolMatcher) Description() string {
+func (m SkillMCPToolMatcher) Description() string {
+	if m.WithoutSkills {
+		return "Skill, MCP server and built-in tool matcher — the way you ask, as against the suggestions the system pushes. Stating a plan runs a matcher outside this conversation over its described steps and appends what fits to the update_intent result; this tool is the same question asked by you, for work no step described or a step whose suggestion came back empty. Use it instead of guessing or improvising: when the work changes direction mid-turn, or you are about to improvise on documents, spreadsheets, PDFs, video, a library or toolchain with its own conventions, or a procedure this project may already have written down. Pass a plain description of the work: what it produces, the file types, the library or service it needs, the procedure you are about to follow. One matcher call compares that description against every MCP server and built-in tool you can reach — the same catalogue the plan matcher uses — and returns the entries that plainly fit, most relevant first. A matched MCP server's tools and a matched built-in tool are put on your toolset for the rest of the turn. Favour a match — call the tool — and if one does not fit after all, say in one line why and continue. An empty answer is normal: nothing in the catalogue covers this work."
+	}
 	return "Skill, MCP server and built-in tool matcher — the way you ask, as against the suggestions the system pushes. Stating a plan runs a matcher outside this conversation over its described steps and appends what fits to the update_intent result; this tool is the same question asked by you, for work no step described or a step whose suggestion came back empty. Use it instead of guessing or improvising: when the work changes direction mid-turn, or you are about to improvise on documents, spreadsheets, PDFs, video, a library or toolchain with its own conventions, or a procedure this project may already have written down. Pass a plain description of the work: what it produces, the file types, the library or service it needs, the procedure you are about to follow. One matcher call compares that description against every skill, MCP server and built-in tool you can reach — the same catalogue the plan matcher uses — and returns the entries that plainly fit, most relevant first. A matched skill is the method for that work: load it with the skill tool before doing the work and follow its instructions rather than writing your own approach. A matched MCP server's tools and a matched built-in tool are put on your toolset for the rest of the turn. Favour a match — load and follow a skill, or call the tool — and if one does not fit after all, say in one line why and continue. An empty answer is normal: nothing in the catalogue covers this work."
 }
 

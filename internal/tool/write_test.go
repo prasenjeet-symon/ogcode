@@ -169,9 +169,11 @@ func TestWriteTool_PreservesExecutableBit(t *testing.T) {
 	}
 }
 
-// A caller sees the schema before it sees the file, so the requirement and its
+// A caller sees the schema before it sees the file, so the ask and its
 // bound have to be in the field's own description — the prompt and the schema
-// are the only places the rule reaches the model.
+// are the only places the rule reaches the model. Description is NOT in
+// required: providers enforcing required would block documented calls
+// without it, and Execute applies the change anyway (generated note).
 func TestWriteAndEditSchemasAskForAShortDescription(t *testing.T) {
 	for name, params := range map[string]json.RawMessage{
 		"write": WriteTool{}.Parameters(),
@@ -188,17 +190,13 @@ func TestWriteAndEditSchemasAskForAShortDescription(t *testing.T) {
 		if err := json.Unmarshal(params, &schema); err != nil {
 			t.Fatalf("%s: Parameters is not valid JSON: %v", name, err)
 		}
-		required := false
 		for _, field := range schema.Required {
 			if field == "description" {
-				required = true
+				t.Errorf("%s: description must not be in required — Execute applies without it", name)
 			}
 		}
-		if !required {
-			t.Errorf("%s: description is not in required", name)
-		}
 		text := schema.Properties.Description.Description
-		for _, want := range []string{"Required", "Three or four", "four lines"} {
+		for _, want := range []string{"Asked for", "Applies without it", "three or four", "four lines"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s: description field text missing %q: %q", name, want, text)
 			}

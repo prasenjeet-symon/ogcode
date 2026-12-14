@@ -25,7 +25,7 @@ func NewProjectMemoryRecallTool(recall RecallFunc, barrier RecallBarrier) Projec
 func (t ProjectMemoryRecallTool) ID() string { return "project_memory_recall" }
 
 func (t ProjectMemoryRecallTool) Description() string {
-	return "Search this project's persistent memory across ALL past sessions in the workspace, not just the current conversation. Use it for questions about work done earlier in this codebase: why a decision was made, how something was implemented before, what was tried and rejected, when a convention was introduced. A read-only sub-agent reads the dated turn summaries and returns a brief, synthesized answer, preferring the most recent when they disagree. For the current conversation only, use memory_recall instead."
+	return "Search this project's persistent memory across ALL past sessions in the workspace, not just the current conversation. Use it for questions about work done earlier in this codebase: why a decision was made, how something was implemented before, what was tried and rejected, when a convention was introduced. A read-only sub-agent reads the dated turn summaries and returns a brief, synthesized answer, preferring the most recent when they disagree. For the current conversation only, use memory_recall instead. Do not pass a scope argument: this tool has no scope parameter and a hidden legacy scope argument hard-refuses the call (omit it and retry)."
 }
 
 func (t ProjectMemoryRecallTool) Parameters() json.RawMessage {
@@ -35,7 +35,7 @@ func (t ProjectMemoryRecallTool) Parameters() json.RawMessage {
 		"properties": {
 			"question": {
 				"type": "string",
-				"description": "A clear, specific question to look up across the project's history."
+				"description": "A clear, specific question to look up across the project's history. Do not pass scope — a hidden legacy scope argument hard-refuses the call."
 			}
 		}
 	}`)

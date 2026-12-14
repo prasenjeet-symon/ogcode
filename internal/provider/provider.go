@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/prasenjeet-symon/ogcode/internal/proxy"
 )
 
 // streamIdleTimeout bounds how long a streaming response may go with NO data
@@ -204,7 +206,7 @@ const streamResponseHeaderTimeout = 300 * time.Second
 // flowing.
 var streamHTTPClient = &http.Client{
 	Transport: &http.Transport{
-		Proxy:             http.ProxyFromEnvironment,
+		Proxy:             proxy.ProxyFuncFor,
 		DialContext:       dialStream,
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      100,

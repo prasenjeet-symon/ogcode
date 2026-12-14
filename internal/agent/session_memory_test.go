@@ -55,23 +55,35 @@ func TestSessionMemoryPrompt_PointsAtTheFile(t *testing.T) {
 }
 
 // The split decides which of the two stores a fact lands in. Without it every
-// fact defaults to whichever file was written last.
+// fact defaults to whichever file was written last. It is writable-only: a
+// read-only agent records nothing, so the split is noise there — it gets the
+// pointer and the scope line instead.
 func TestSessionMemoryPrompt_TeachesTheProjectSessionSplit(t *testing.T) {
 	rel := ".ogcode/memory/sessions/ses123.md"
+	p := sessionMemoryPrompt(true, rel)
+	for _, want := range []string{"THIS conversation", "Project level", "Session level",
+		"promote", "exactly one place", "recall question"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("sessionMemoryPrompt(writable) must teach the split rule %q", want)
+		}
+	}
 	for _, canWrite := range []bool{true, false} {
 		p := sessionMemoryPrompt(canWrite, rel)
-		for _, want := range []string{"THIS conversation", "Project level", "Session level",
-			"promote", "exactly one place", "recall question"} {
-			if !strings.Contains(p, want) {
-				t.Errorf("sessionMemoryPrompt(canWrite=%v) must teach the split rule %q", canWrite, want)
-			}
-		}
 		// The tool name stays in its own HasTool-gated block, never in this
 		// section — the same separation MEMORY.md keeps (see
 		// TestMemoryMDPrompt_DoesNotNameRecallTools).
 		if strings.Contains(p, "memory_recall") {
 			t.Errorf("sessionMemoryPrompt names memory_recall, which the note agent does not hold:\n%s", p)
 		}
+	}
+	ro := sessionMemoryPrompt(false, rel)
+	for _, gone := range []string{"The split: what goes where", "exactly one place", "promote on evidence"} {
+		if strings.Contains(ro, gone) {
+			t.Errorf("read-only section teaches the write split %q it cannot act on:\n%s", gone, ro)
+		}
+	}
+	if !strings.Contains(ro, "THIS conversation") || !strings.Contains(ro, "record nothing") {
+		t.Errorf("read-only section must keep the scope line and say it records nothing:\n%s", ro)
 	}
 }
 

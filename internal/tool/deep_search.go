@@ -90,7 +90,7 @@ func DeepSearchRecord(res Result) (query string, cached, ok bool) {
 
 func (DeepSearchTool) ID() string { return "deep_search" }
 func (DeepSearchTool) Description() string {
-	return "Delegate a research query to the deep-search pipeline. A single web search of the query verbatim is run, results pooled and ranked, the top pages fetched in parallel, and a synthesised answer with a sources list returned. Use for any question requiring current web information. While the answer cache is enabled, repeating an identical query with the same context, model, and provider (keyed on the UTC date) returns the stored answer immediately instead of running the pipeline again, so re-asking a question this conversation already researched is cheap and fast; the answer says when it was served from cache and how to research it again."
+	return "Delegate a research query to the deep-search pipeline. A single web search of the query verbatim is run, results pooled and ranked, the top pages fetched in parallel, and a synthesised answer with a sources list returned. Use for any question requiring current web information. This is the synthesised-answer tool (two LLM calls, up to ~180s, cached same-day): use web_search for raw hits and fetch_page for a known URL instead when you only need those. While the answer cache is enabled, repeating an identical query with the same context, model, and provider (keyed on the local date) returns the stored answer immediately instead of running the pipeline again, so re-asking a question this conversation already researched is cheap and fast; the answer says when it was served from cache and how to research it again."
 }
 func (DeepSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{

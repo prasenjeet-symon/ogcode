@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/prasenjeet-symon/ogcode/internal/gitignore"
+	"github.com/prasenjeet-symon/ogcode/internal/proxy"
 )
 
 // ProviderConfig holds per-provider connection overrides. The four built-in
@@ -163,6 +164,28 @@ type Config struct {
 	// `ogcode tunnel init` into ~/.ogcode/tunnel/state.json), but a global
 	// config value is honoured the same way.
 	TunnelID string `json:"tunnelId,omitempty"`
+	// Proxy is the outbound-proxy block: the file-config equivalent of
+	// HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY, exported by
+	// ApplyEnv for whichever variable the shell did not already set, so
+	// `{"proxy":{"all":"socks5://127.0.0.1:1089"}}` in the global
+	// ogcode.json routes every transport — providers, gateways, search —
+	// through a local tunnel (ssh -D, privoxy) with no launch script. A
+	// real environment variable always wins. See internal/proxy.
+	Proxy ProxyConfig `json:"proxy,omitempty"`
+}
+
+// ProxyConfig is ogcode.json's "proxy" block: one proxy URL per scheme
+// (All covers both, and wins over nothing — a per-scheme entry beats it),
+// plus the NO_PROXY bypass list and the onlyProxy include-list that
+// scopes the file-configured proxy to named hosts — applied to the
+// process resolver directly in ApplyEnv, since no environment variable
+// spells an include-list.
+type ProxyConfig struct {
+	HTTP      string `json:"http,omitempty"`
+	HTTPS     string `json:"https,omitempty"`
+	All       string `json:"all,omitempty"`
+	NoProxy   string `json:"noProxy,omitempty"`
+	OnlyProxy string `json:"onlyProxy,omitempty"`
 }
 
 // envNames maps each provider ID ogcode knows about to the environment
@@ -230,6 +253,18 @@ func Load(dir string) *Config {
 		}
 		if c.TunnelID != "" {
 			merged.TunnelID = c.TunnelID
+		}
+		if c.Proxy.HTTP != "" {
+			merged.Proxy.HTTP = c.Proxy.HTTP
+		}
+		if c.Proxy.HTTPS != "" {
+			merged.Proxy.HTTPS = c.Proxy.HTTPS
+		}
+		if c.Proxy.All != "" {
+			merged.Proxy.All = c.Proxy.All
+		}
+		if c.Proxy.NoProxy != "" {
+			merged.Proxy.NoProxy = c.Proxy.NoProxy
 		}
 		merged.Skills.Paths = appendUnique(merged.Skills.Paths, c.Skills.Paths)
 		merged.Skills.URLs = appendUnique(merged.Skills.URLs, c.Skills.URLs)
@@ -370,7 +405,8 @@ const projectFileTemplate = `{
     "env": {}
   },
   "mcp": {},
-  "previewDomain": ""
+  "previewDomain": "",
+  "proxy": { "http": "", "https": "", "all": "", "noProxy": "" }
 }
 `
 
@@ -456,6 +492,53 @@ func (c *Config) ApplyEnv() {
 	if c.TunnelID != "" {
 		setIfUnset(tunnelIDEnv, c.TunnelID)
 	}
+	// The proxy block exports the standard variables, so every transport
+	// that reads the environment (and internal/proxy's merge) sees it —
+	// and a shell-exported variable still wins over the file.
+	if c.Proxy.HTTP != "" {
+		setIfUnset("HTTP_PROXY", c.Proxy.HTTP)
+		setIfUnset("http_proxy", c.Proxy.HTTP)
+	}
+	if c.Proxy.HTTPS != "" {
+		setIfUnset("HTTPS_PROXY", c.Proxy.HTTPS)
+		setIfUnset("https_proxy", c.Proxy.HTTPS)
+	}
+	if c.Proxy.All != "" {
+		setIfUnset("ALL_PROXY", c.Proxy.All)
+		setIfUnset("all_proxy", c.Proxy.All)
+	}
+	if c.Proxy.NoProxy != "" {
+		setIfUnset("NO_PROXY", c.Proxy.NoProxy)
+		setIfUnset("no_proxy", c.Proxy.NoProxy)
+	}
+	// onlyProxy has no environment spelling, so it lands in the resolver
+	// directly — but only when this file actually configured a proxy and
+	// no environment variable already did: ApplyEnv runs before the
+	// stored setting is applied at boot, and the stored setting owns the
+	// resolver then. A shell-exported proxy still wins outright above.
+	if c.Proxy.OnlyProxy != "" && (c.Proxy.HTTP != "" || c.Proxy.HTTPS != "" || c.Proxy.All != "") && !proxyEnvSet() {
+		cfg, err := proxy.Normalize(proxy.Config{
+			HTTP: c.Proxy.HTTP, HTTPS: c.Proxy.HTTPS, All: c.Proxy.All,
+			NoProxy: c.Proxy.NoProxy, OnlyProxy: c.Proxy.OnlyProxy,
+		})
+		if err == nil {
+			proxy.Set(cfg)
+		}
+	}
+}
+
+// proxyEnvSet reports whether the shell already named a proxy, in which
+// case the file's onlyProxy scoping must not override the resolver (the
+// environment wins outright, as everywhere else).
+func proxyEnvSet() bool {
+	for _, name := range []string{
+		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
+	} {
+		if os.Getenv(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func setIfUnset(name, value string) {

@@ -107,6 +107,12 @@ func (s *Server) routes() http.Handler {
 		r.Get("/providers/concurrency", s.handleGetProviderConcurrency)
 		r.Post("/providers/concurrency", s.handleSetProviderConcurrency)
 
+		// Outbound proxy (internal/proxy): how this process reaches model
+		// providers, gateways and search. Stored machine-wide; the
+		// HTTP_PROXY/HTTPS_PROXY/ALL_PROXY environment still wins.
+		r.Get("/proxy", s.handleGetProxyConfig)
+		r.Post("/proxy", s.handleSetProxyConfig)
+
 		// OGX: the OG Lab plan. Connect hands off to the browser; callback is
 		// the redirect target that browser comes back to (top-level
 		// navigation, not fetch).

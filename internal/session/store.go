@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/prasenjeet-symon/ogcode/internal/db"
@@ -286,9 +287,54 @@ func (s *Store) SetIntent(id SessionID, intent *SessionIntent) error {
 	return err
 }
 
+// sessionDependents are the rows keyed by a session id in tables that carry no
+// foreign key to session, so the delete's cascade does not reach them. Order
+// matters only for the search mirror: its FTS rows go first, because the
+// statement after it removes the rowids its subquery matches on.
+//
+// file_change is deliberately absent: migration 066 keeps it as permanent
+// mutation history that outlives its author. board_agent's only index on
+// session_id is partial (it leaves out the empty id), and the redundant
+// not-empty test is what lets SQLite use it for a bound value.
+var sessionDependents = []string{
+	`DELETE FROM board_agent WHERE session_id = ? AND session_id <> ''`,
+	`DELETE FROM agent_timer WHERE session_id = ?`,
+	`DELETE FROM memory_search_fts WHERE rowid IN (SELECT rowid FROM memory_search WHERE session_id = ?)`,
+	`DELETE FROM memory_search WHERE session_id = ?`,
+	`DELETE FROM memory_turn_index WHERE session_id = ?`,
+	`DELETE FROM file_bookmark WHERE session_id = ?`,
+}
+
+// Delete removes a session, everything that cascades from it, and the rows
+// other tables key by its id, in one transaction.
+//
+// The dependents used to be deleted by each caller, after the fact and one
+// statement at a time: the HTTP handler ran them on the request's context, so
+// a client that hung up left them behind, and the callers that delete a
+// finished sub-agent's session did not run them at all. Here they commit with
+// the session row or not at all, whoever calls.
+//
+// A dependent statement that fails is logged and skipped rather than failing
+// the delete: one broken derived table must not make a session undeletable.
 func (s *Store) Delete(id SessionID) error {
-	_, err := s.db.Exec(`DELETE FROM session WHERE id = ?`, id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, stmt := range sessionDependents {
+		if _, err := tx.Exec(stmt, string(id)); err != nil {
+			slog.Warn("delete session: dependent rows", "session", id, "err", err)
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM session WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
 }
 
 // Message operations

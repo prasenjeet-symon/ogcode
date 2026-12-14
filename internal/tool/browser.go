@@ -330,7 +330,7 @@ func heldGrantedTab(st browser.Status) (int64, string, bool) {
 
 // tabSchema is the optional tab selector shared by every op's schema: without
 // it the bridge drives the last granted tab in the extension's inventory.
-const tabSchema = `"tab":{"type":"integer","description":"Optional tab id to act on, from browser_status or the latest snapshot. Defaults to the last granted tab in the extension's inventory; a browser_navigate with newTab set needs no tab."}`
+const tabSchema = `"tab":{"type":"integer","description":"Optional tab id to act on, from browser_status (a snapshot carries no tab id). Defaults to the last granted tab in the extension's inventory; a browser_navigate with newTab set needs no tab. Unknown or misspelled parameters are silently dropped by this Go layer, not refused."}`
 
 // browserParams builds a Parameters schema around the given properties. The
 // variadic extras ride at the top level after properties: a required array for
@@ -616,7 +616,7 @@ type BrowserContentTool struct{ Disp BrowserDispatcher }
 func (BrowserContentTool) ID() string { return "browser_content" }
 
 func (BrowserContentTool) Description() string {
-	return "Read a granted browser tab's visible text (body innerText). Returns up to maxChars characters from offset (default 20000, max 200000); the result reports totalChars, truncated and nextOffset, so pass nextOffset as offset to continue through a long page. Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead. When the turn ends in an answer, one read at maxChars around 4000 is the cheapest path and a second slice is worth it only when nextOffset says the text was cut; when the turn ends in a click, go straight to browser_snapshot."
+	return "Read a granted browser tab's visible text (body innerText). Returns up to maxChars characters from offset (default 20000, max 200000); when truncated it reports totalChars and nextOffset, so pass nextOffset as offset to continue through a long page. Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead. When the turn ends in an answer, one read at maxChars around 4000 is the cheapest path and a second slice is worth it only when nextOffset says the text was cut; when the turn ends in a click, go straight to browser_snapshot."
 }
 
 func (BrowserContentTool) Parameters() json.RawMessage {
@@ -733,11 +733,11 @@ type BrowserTypeTool struct{ Disp BrowserDispatcher }
 func (BrowserTypeTool) ID() string { return "browser_type" }
 
 func (BrowserTypeTool) Description() string {
-	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. Typing replaces the field's current value; the clear parameter is currently ignored. With submit true it presses Enter after the text, which submits most forms. A <select> has no type path — snapshot and click it instead. Other non-text controls (button, checkbox, radio, file/range inputs) are refused before any click."
+	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. Typing replaces the field's current value; the clear parameter is forwarded to the extension but its behaviour depends on the extension (the Chrome extension always clears an input/textarea before typing and never reads clear). With submit true it presses Enter after the text, which submits most forms. A <select> has no type path — snapshot and click it instead. Other non-text controls (button, checkbox, radio, file/range inputs) are refused before any click."
 }
 
 func (BrowserTypeTool) Parameters() json.RawMessage {
-	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"text":{"type":"string","description":"The text to type."},"submit":{"type":"boolean","description":"Press Enter after typing (submits most forms)."},"clear":{"type":"boolean","description":"Currently ignored by the browser: typing always replaces the field's value."},`+tabSchema, `"required":["ref"]`)
+	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"text":{"type":"string","description":"The text to type."},"submit":{"type":"boolean","description":"Press Enter after typing (submits most forms)."},"clear":{"type":"boolean","description":"Forwarded to the extension; behaviour depends on the extension. Typing always replaces the field's value, and the Chrome extension never reads this flag (it always clears an input/textarea before typing)."},`+tabSchema, `"required":["ref"]`)
 }
 
 func (t BrowserTypeTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -885,7 +885,7 @@ type BrowserSelectTool struct{ Disp BrowserDispatcher }
 func (BrowserSelectTool) ID() string { return "browser_select" }
 
 func (BrowserSelectTool) Description() string {
-	return "Choose an option in a <select> element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. Give exactly one of value (exact option value), label (exact trimmed option text) or index (0-based; the extension defaults to index 0). The extension sets selectedIndex and fires bubbling input then change events, so framework-bound forms update. A non-select element is refused with element is not a <select>: <selector>; no matching option is no option matches value \"X\" (<select> has N options)."
+	return "Choose an option in a <select> element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. Give at most one of value (exact option value), label (exact trimmed option text) or index (0-based; the extension defaults to index 0 when none is given, and giving more than one is refused by this tool). The extension sets selectedIndex and fires bubbling input then change events, so framework-bound forms update. A non-select element is refused with element is not a <select>: <selector>; no matching option is no option matches value \"X\" (<select> has N options)."
 }
 
 func (BrowserSelectTool) Parameters() json.RawMessage {
@@ -1020,7 +1020,7 @@ func (BrowserWaitTool) Description() string {
 }
 
 func (BrowserWaitTool) Parameters() json.RawMessage {
-	return browserParams(`"selector":{"type":"string","description":"CSS selector to wait for (uses the same frame/shadow-aware resolver as snapshot)."},"text":{"type":"string","description":"Substring to wait for in the page's visible text."},"timeoutMs":{"type":"integer","description":"How long to wait in milliseconds (default 5000, clamped 100..30000)."},"intervalMs":{"type":"integer","description":"Poll interval in milliseconds (default 100, clamped 50..1000)."},` + tabSchema)
+	return browserParams(`"selector":{"type":"string","description":"CSS selector to wait for (uses the same frame/shadow-aware resolver as snapshot)."},"text":{"type":"string","description":"Substring to wait for in the page's visible text."},"timeoutMs":{"type":"integer","description":"How long to wait in milliseconds (default 5000, clamped 100..30000)."},"intervalMs":{"type":"integer","description":"Poll interval in milliseconds (default 100, clamped 50..1000)."},`+tabSchema, `"anyOf":[{"required":["selector"]},{"required":["text"]}]`)
 }
 
 func (t BrowserWaitTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -1126,7 +1126,7 @@ type BrowserScreenshotTool struct{ Disp BrowserDispatcher }
 func (BrowserScreenshotTool) ID() string { return "browser_screenshot" }
 
 func (BrowserScreenshotTool) Description() string {
-	return "Screenshot a granted browser tab and attach the capture as an image (JPEG, long edge capped at 1024 px) for you to look at. Needs a vision-capable model. Use it to verify rendered output — layouts, canvas contents, pixel colors — that text snapshots cannot carry."
+	return "Screenshot a granted browser tab and attach the capture as an image for you to look at. The format requested is png; the Chrome extension re-encodes it to JPEG with the long edge capped at 1024 px, while the Firefox extension returns PNG uncapped — the delivered format is extension-dependent. Needs a vision-capable model. Use it to verify rendered output — layouts, canvas contents, pixel colors — that text snapshots cannot carry."
 }
 
 func (BrowserScreenshotTool) Parameters() json.RawMessage {
@@ -1283,7 +1283,7 @@ func (BrowserDownloadTool) Description() string {
 }
 
 func (BrowserDownloadTool) Parameters() json.RawMessage {
-	return browserParams(`"url":{"type":"string","description":"The http(s) or data: URL to download. Required unless clear is set."},"filename":{"type":"string","description":"Relative filename (no leading / or drive letter, no .. segment) under the browser's Downloads folder; the file lands in Downloads, uniquified on a clash. Absolute paths and .. segments are refused."},"waitMs":{"type":"integer","description":"How long to wait for the download to complete, in milliseconds (0..120000, default 30000)."},"waitFor":{"type":"string","enum":["complete","started"],"description":"complete (default) waits for the download to finish; started returns as soon as it begins."},"interceptPageDownloads":{"type":"boolean","description":"Arm the page-download interceptor so a page-initiated download of this URL is cancelled and re-downloaded to filename with no picker. Only helps when armed before the page download starts; Chrome's own Ask where to save dialog for a page-initiated download cannot be suppressed otherwise, and the dangerous-file interstitial cannot be auto-accepted."},"clear":{"type":"boolean","description":"Empty the tracked-download list and report {cleared:true} instead of downloading."},`+tabSchema, `"required":["url"]`)
+	return browserParams(`"url":{"type":"string","description":"The http(s) or data: URL to download. Required unless clear is set."},"filename":{"type":"string","description":"Relative filename (no leading / or drive letter, no .. segment) under the browser's Downloads folder; the file lands in Downloads, uniquified on a clash. Absolute paths and .. segments are refused."},"waitMs":{"type":"integer","description":"How long to wait for the download to complete, in milliseconds (0..120000, default 30000)."},"waitFor":{"type":"string","enum":["complete","started"],"description":"complete (default) waits for the download to finish; started returns as soon as it begins."},"interceptPageDownloads":{"type":"boolean","description":"Arm the page-download interceptor so a page-initiated download of this URL is cancelled and re-downloaded to filename with no picker. Only helps when armed before the page download starts; Chrome's own Ask where to save dialog for a page-initiated download cannot be suppressed otherwise, and the dangerous-file interstitial cannot be auto-accepted."},"clear":{"type":"boolean","description":"Empty the tracked-download list and report {cleared:true} instead of downloading."},`+tabSchema, `"anyOf":[{"required":["url"]},{"required":["clear"]}]`)
 }
 
 func (t BrowserDownloadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {

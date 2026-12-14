@@ -106,10 +106,16 @@ func TestAuditToolCallRecordsTarget(t *testing.T) {
 		toolOutcomeCompleted, start, time.Millisecond, "m", "p", "")
 	auditToolCall(dir, "s1", "build", "bash", auditTestInput(t, map[string]any{"command": "ls -la"}),
 		toolOutcomeCompleted, start, time.Millisecond, "m", "p", "")
+	auditToolCall(dir, "s1", "build", "codebase_map", auditTestInput(t, map[string]any{"subdir": "internal/agent"}),
+		toolOutcomeCompleted, start, time.Millisecond, "m", "p", "")
+	auditToolCall(dir, "s1", "build", "codebase_map", auditTestInput(t, map[string]any{}),
+		toolOutcomeCompleted, start, time.Millisecond, "m", "p", "")
+	auditToolCall(dir, "s1", "build", "memory_map", auditTestInput(t, map[string]any{"subdir": "ses01M9"}),
+		toolOutcomeCompleted, start, time.Millisecond, "m", "p", "")
 
 	rows := readAuditRows(t, toolAuditPath(dir))
-	if len(rows) != 6 {
-		t.Fatalf("got %d CSV rows, want header + 5 calls", len(rows))
+	if len(rows) != 9 {
+		t.Fatalf("got %d CSV rows, want header + 8 calls", len(rows))
 	}
 	cases := []struct {
 		tool, wantTarget string
@@ -119,6 +125,9 @@ func TestAuditToolCallRecordsTarget(t *testing.T) {
 		{"query_sheet", filepath.Join(dir, "report.csv")},
 		{"read", filepath.Join(dir, "a.txt")},
 		{"bash", ""},
+		{"codebase_map", filepath.Join(dir, "internal", "agent")},
+		{"codebase_map", ""},
+		{"memory_map", ""},
 	}
 	for i, c := range cases {
 		row := rows[i+1]

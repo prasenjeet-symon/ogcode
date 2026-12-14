@@ -34,20 +34,23 @@ func (SubmitDocIndexTool) ID() string { return "submit_doc_index" }
 func (SubmitDocIndexTool) Description() string {
 	return fmt.Sprintf(`Submit semantic page labels for an indexed document (PDF, DOCX, or text/code file).
 
-Call this tool once you have analyzed all page keyword corpora and determined
-the labels for each page — every distinct topic the content supports, up to %d
-per page. Include ALL pages — do not skip any.
+Call this tool once you have analyzed a page's keyword corpus and determined
+its labels — every distinct topic the content supports, up to %d per page
+(a call carrying more than %d labels for one page is refused). Submissions
+may be partial: send one chunk of pages per call (for example one page at a
+time) and repeat until every page has been submitted — do not skip any page
+in the end, but no single call must carry them all.
 
 Parameters:
 - doc_path: absolute path to the document being indexed (the pdf_index/
   docx_index 'path' spelling is also accepted)
-- pages: array of {page_num, labels} objects covering every page
+- pages: array of {page_num, labels} objects — one chunk of pages per call; repeat calls until every page is submitted
 
 pages and labels are native arrays, not JSON strings containing arrays.
 Send for example:
-- \"pages\": [{\"page_num\": 1, \"labels\": [\"topic\"], \"page_num\": 2, \"labels\": []}];
+- \"pages\": [{\"page_num\": 1, \"labels\": [\"topic\"]}, {\"page_num\": 2, \"labels\": []}];
 - \"labels\": [\"auth\", \"indexing\"] per page.
-Never send \"pages\": \"[{...}]\" or \"labels\": \"[\\\"topic\\\"]\" — pass the array itself.`, MaxLabelsPerPage)
+Never send \"pages\": \"[{...}]\" or \"labels\": \"[\\\"topic\\\"]\" — pass the array itself.`, MaxLabelsPerPage, MaxLabelsPerPage)
 }
 
 func (SubmitDocIndexTool) Parameters() json.RawMessage {
@@ -120,6 +123,12 @@ func (t SubmitDocIndexTool) Execute(_ context.Context, args json.RawMessage, _ C
 	// above the document's total are NOT checked here — one call carries only its
 	// own chunk of pages, and the rest may belong to a sibling batch.
 	for _, p := range params.Pages {
+		if len(p.Labels) > MaxLabelsPerPage {
+			return Result{
+				Title:  "Submit Doc Index",
+				Output: fmt.Sprintf("page %d carries %d labels — the ceiling is %d per page; send at most %d distinct topics for one page", p.PageNum, len(p.Labels), MaxLabelsPerPage, MaxLabelsPerPage),
+			}, nil
+		}
 		if p.PageNum < 1 {
 			return Result{
 				Title:  "Submit Doc Index",

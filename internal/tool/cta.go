@@ -27,7 +27,7 @@ func (CTAEnumerateTool) Description() string {
 		"Drive it at the tab the user is on: pass tab from browser_status, or omit it to use the last granted tab. " +
 		"The companion ogweb extension must be paired, and the tab must be granted in its side panel. " +
 		"One measure-only snapshot at the page's current scroll returns each button, link, input, select, textarea, tab, checkbox, radio and contenteditable in the viewport: " +
-		"its ref (use it with browser_click or browser_type immediately), role, text, viewport-relative rect and center, and enabled/checked state. " +
+		"its ref (use it with browser_click or browser_type once those tools are offered — on a turn where the matcher has not offered them yet the refs are unactionable until a skill match or the tools arriving puts them on your toolset), role, text, viewport-relative rect and center, and enabled/checked state. " +
 		"It never clicks or types. Re-run it after the page changes — refs belong to the enumeration that produced them. " +
 		"Reach for it when you need each element's role and viewport box, or the viewport-only cut; when the turn only needs refs to act on, browser_snapshot with limit or query is cheaper."
 }
@@ -36,7 +36,7 @@ func (CTAEnumerateTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"tab": {"type": "integer", "description": "Optional tab id to enumerate, from browser_status or the latest snapshot. Defaults to the last granted tab in the extension's inventory."}
+			"tab": {"type": "integer", "description": "Optional tab id to enumerate, from browser_status (a snapshot carries no tab id). Defaults to the last granted tab in the extension's inventory."}
 		}
 	}`)
 }
@@ -146,6 +146,6 @@ func renderCTAEnumeration(snap cta.Snapshot) string {
 	if len(snap.Elements) == 0 {
 		b.WriteString("No CTA intersects the viewport at this scroll. Scroll the tab, then enumerate again.\n")
 	}
-	b.WriteString("\nAct on one with browser_click ref:<n> (or browser_type for an input). The boxes are viewport-relative at the scroll above; refs go stale when the page changes.")
+	b.WriteString("\nAct on one with browser_click ref:<n> (or browser_type for an input) once those tools are offered. The boxes are viewport-relative at the scroll above; refs go stale when the page changes.")
 	return b.String()
 }

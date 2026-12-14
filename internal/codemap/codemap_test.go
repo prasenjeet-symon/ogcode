@@ -179,8 +179,11 @@ func TestOutlineFallbackMarkdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fm.Fallback {
-		t.Error("Fallback = false for markdown")
+	// Markdown has no grammar, but a heading's range ends where the next
+	// heading begins, so its ranges are exact: Lang reports "markdown",
+	// Fallback stays false, and Render drops the approximate-ranges note.
+	if fm.Lang != "markdown" || fm.Fallback {
+		t.Errorf("lang = %q, fallback = %v, want markdown, false", fm.Lang, fm.Fallback)
 	}
 	if got := names(fm); len(got) != 3 {
 		t.Fatalf("headings = %v, want 3 (fenced heading must be ignored)", got)
@@ -188,9 +191,19 @@ func TestOutlineFallbackMarkdown(t *testing.T) {
 	if fm.Symbols[0].Kind != "h1" || fm.Symbols[2].Kind != "h3" {
 		t.Errorf("heading levels = %q/%q", fm.Symbols[0].Kind, fm.Symbols[2].Kind)
 	}
+	if fm.Symbols[0].Depth != 0 || fm.Symbols[1].Depth != 1 || fm.Symbols[2].Depth != 2 {
+		t.Errorf("depths = %d/%d/%d, want 0/1/2 (level-1)", fm.Symbols[0].Depth, fm.Symbols[1].Depth, fm.Symbols[2].Depth)
+	}
+	// Signature carries no indent of its own; Render owns indentation.
+	if strings.HasPrefix(fm.Symbols[2].Signature, " ") {
+		t.Errorf("signature = %q, has leading indent Render would double", fm.Symbols[2].Signature)
+	}
 	// Each heading runs until the next one begins.
 	if fm.Symbols[0].EndLine != 4 {
 		t.Errorf("first heading EndLine = %d, want 4", fm.Symbols[0].EndLine)
+	}
+	if out := Render(fm); strings.Contains(out, "ranges are approximate") {
+		t.Errorf("render keeps the fallback note markdown no longer earns:\n%s", out)
 	}
 }
 

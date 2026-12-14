@@ -1,3 +1,103 @@
+# Release Notes — v0.66.0
+
+## Major: One stored proxy routes every outbound call
+
+ogcode now carries its own outbound proxy setting instead of relying on
+whatever `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` the launcher happened to
+export. The setting lives machine-wide in `ui_prefs` (migration 098),
+with a per-scheme field each — HTTP, HTTPS, an `ALL_PROXY` catch-all and
+`NO_PROXY` — plus an include-list (migration 099): when
+`proxy_only_proxy` is set, only the hosts it names go through the proxy
+and everything else dials direct, so a tunnel can be scoped to one
+region-blocked provider lane (opencode-go answering 403 `RegionError`
+through an `ssh -D` SOCKS5 or privoxy tunnel) without rerouting every
+other call. The same block can be written as `{"proxy":{...}}` in
+`ogcode.json`, and Settings → General gains a Proxy group that shows a
+field read-only when the environment already names it — the environment
+still wins per variable, and loopback always bypasses, so a local model
+is never tunnelled. What changes underneath is that there is now exactly
+one resolver (`internal/proxy`), and every transport asks it: provider
+calls, model listing, audio transcription, the OGX gateway check, the
+browser-forged search transport, and the control-plane worker's master
+dial, which previously dialled direct because its HTTP/2 transport
+cannot speak CONNECT itself and now tunnels at the dialer. A headless
+`ogcode run` loads the stored setting before its first provider call,
+exactly as the server does.
+
+## Minor: Startup stops re-doing settled work
+
+Three pieces of database hardening land together. Migrations now take an
+exclusive lock per database: two processes opening the shared
+`~/.ogcode/config.db` while a migration is pending used to both read the
+applied-version list and race their transactions, and now the second
+waits — up to two minutes, polling with backoff — for the first to
+finish. Crash recovery is marked instead of repeated: a completed
+recovery records its finish in `maintenance_mark` (migration 100's
+companion), and later starts only re-read sessions still marked running
+or written since that mark (with a ten-minute skew for wall clocks that
+step backwards), instead of re-reading the last twenty messages of every
+interactive session the project has ever had; a repair that fails keeps
+its mark and is retried next boot. And migration 100 adds the
+`(directory, id)` index the review feed actually reads, rebuilds
+`idx_turn_summary_session` as the unique index migration 082 declared
+(renumbering any colliding turn summaries rather than deleting them),
+while session deletion now removes its dependent board, timer, search
+and bookmark rows in the same transaction — `file_change` rows stay, as
+permanent mutation history that outlives its author.
+
+## Minor: Tool descriptions tell the truth about the tools
+
+The built-in tool descriptions were audited against behaviour and
+rewritten where they had drifted. `bash` now says what it does: a
+catastrophic-command denylist (recursive root/home deletion, `mkfs`,
+raw-disk writes), tail truncation at 50 KB / 2,000 lines, and
+unattributed-mutation tracking — files a shell command changes refuse a
+later edit until re-read. `grep` names its RE2 dialect, that result
+paths are relative to the search root, that binary files are skipped and
+a line over 64 KB refuses the search, and that a malformed `include`
+pattern silently matches nothing. `read` warns that `offset: 0` alone
+does not bypass the long-file map interception, `file_map` describes
+markdown heading maps (ATX and setext, exact by construction) and its
+2 MiB refusal, and `edit`'s `description` is now genuinely optional —
+skipped, it applies under a generated note instead of costing the whole
+payload. The prompt's documents/pictures/recordings guidance is
+restructured to match, and the map-before-read flow is stated as ordered
+steps. Underneath, `query_sheet` cancellation now interrupts the running
+SQLite statement itself (retried until it stops, since an interrupt
+landing before a statement starts would otherwise be lost), so a hung
+query ends when its context does.
+
+## Minor: A headless run can drop skills entirely; MCP gets guardrails
+
+`OGCODE_SKILLS_ENABLED=off` in `ogcode run` removes skill machinery from
+the run outright: no skill tool on the wire, no loader on the loop, no
+listing and no matcher candidates in the prompt — what `benchmark/`
+uses, so a benchmark scores the agent rather than the skills installed
+on the machine. Interactive sessions keep their per-skill switches in
+Settings → Skills. Around the matcher, MCP catalogue entries now carry
+a capped snippet of each server's own tool descriptions (names kept
+paired with their own descriptions) so the router can see what the
+tools do when a handshake summary says something narrower. On the MCP
+daemon side, external tool descriptions are capped at 4,000 runes
+(rune-safe, ellipsis-marked) instead of shipping multi-kilobyte text on
+every request, and tool schemas are sanitized before they reach a
+model: conditional-requirement keywords (`dependentRequired`,
+`dependentSchemas`) are stripped as a pair, and a schema that cannot be
+parsed falls back to `{}` with disclosure instead of shipping raw or
+failing the whole request.
+
+## Patch: Plumbing
+
+Provider and gateway transports route through the shared proxy helper;
+the board roster query is written so SQLite can use its partial
+`session_id` index instead of scanning the roster; a failed server
+start now releases its project database handle instead of leaving a
+worker process holding a write connection and checkpoint loop forever;
+and `modernc.org/libc` is a direct dependency for the sheet-query
+interrupt. The extensive test churn behind this release — proxy
+resolution and routing, migration locking, recovery marks, tool
+contracts, headless skill isolation — runs in CI.
+
 # Release Notes — v0.65.0
 
 ## Major: The agent can hear a recording — `analyze_audio`

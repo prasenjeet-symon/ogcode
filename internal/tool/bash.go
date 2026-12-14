@@ -16,15 +16,15 @@ type BashTool struct{}
 func (BashTool) ID() string { return "bash" }
 func (BashTool) Description() string {
 	if runtime.GOOS == "windows" {
-		return "Execute a shell command and return the output. Commands are executed via \"cmd /c\" (Windows cmd.exe) — write Windows cmd.exe-compatible syntax, not POSIX sh."
+		return "Execute a shell command and return the output, with cwd set to the session dir. Commands are executed via \"cmd /c\" (Windows cmd.exe) — write Windows cmd.exe-compatible syntax, not POSIX sh. A catastrophic-command denylist refuses some commands (e.g. recursive root/home deletion, mkfs, raw-disk writes). Output is tail-truncated at 50KB/2000 lines. Files a command changes are recorded as unattributed mutations: a later edit to one refuses until you re-read it. An empty command succeeds as a no-op."
 	}
-	return "Execute a shell command and return the output. Commands are executed via \"sh -c\" (POSIX sh) — write POSIX-compatible shell, not bash-only syntax."
+	return "Execute a shell command and return the output, with cwd set to the session dir. Commands are executed via \"sh -c\" (POSIX sh) — write POSIX-compatible shell, not bash-only syntax. A catastrophic-command denylist refuses some commands (e.g. recursive root/home deletion, mkfs, raw-disk writes). Output is tail-truncated at 50KB/2000 lines. Files a command changes are recorded as unattributed mutations: a later edit to one refuses until you re-read it. An empty command succeeds as a no-op."
 }
 func (BashTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"command": {"type": "string", "description": "The shell command to execute"},
+			"command": {"type": "string", "description": "The shell command to execute. cwd is the session dir. A catastrophic-command denylist refuses some commands; empty succeeds as a no-op. Output is tail-truncated at 50KB/2000 lines."},
 			"timeout": {"type": "integer", "description": "Timeout in seconds (default 120; an explicit 0 or negative value runs without a timeout)"}
 		},
 		"required": ["command"]

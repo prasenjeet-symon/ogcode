@@ -32,10 +32,10 @@ func TestCreateNoteTool_Started(t *testing.T) {
 		runs++
 		gotQuery, gotDir = query, dir
 		return NoteResult{
-			NoteID:  "nte_test",
-			Title:   "Auth middleware",
-			Path:    dir + "/.ogcode/notes/nte_test.md",
-			Status:  "generating",
+			NoteID: "nte_test",
+			Title:  "Auth middleware",
+			Path:   dir + "/.ogcode/notes/nte_test.md",
+			Status: "generating",
 		}, nil
 	}}
 

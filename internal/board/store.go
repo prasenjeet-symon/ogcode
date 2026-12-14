@@ -172,13 +172,18 @@ func (s *Store) Get(ctx context.Context, handle string) (Handle, error) {
 }
 
 // BySession returns the handle a session is registered as, or the zero Handle.
+//
+// The only index on session_id is partial — it leaves out the empty id — and
+// SQLite cannot use it for a bound value it has not seen: the redundant
+// not-empty test in the query is what proves the lookup fits the index.
+// Without it this is a scan of the whole roster on every call.
 func (s *Store) BySession(ctx context.Context, sessionID string) (Handle, error) {
 	if sessionID == "" {
 		return Handle{}, nil
 	}
 	row := s.database.QueryRowContext(ctx,
 		`SELECT id, directory, handle, session_id, role, kind, spawned_by, status, notified_at, created_at, updated_at
-		 FROM board_agent WHERE directory = ? AND session_id = ?`, s.dir, sessionID)
+		 FROM board_agent WHERE directory = ? AND session_id = ? AND session_id <> ''`, s.dir, sessionID)
 	h, err := scanHandle(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Handle{}, nil

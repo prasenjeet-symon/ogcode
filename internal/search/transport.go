@@ -21,6 +21,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/http2"
+
+	"github.com/prasenjeet-symon/ogcode/internal/proxy"
 )
 
 // browserTransport is an http.RoundTripper whose TLS ClientHello is forged
@@ -127,7 +129,7 @@ func newBrowserTransport(p persona) *browserTransport {
 	}
 
 	t.plain = &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy:               proxy.ProxyFuncFor,
 		DialContext:         t.dialer.DialContext,
 		MaxIdleConns:        16,
 		MaxIdleConnsPerHost: 4,
@@ -144,7 +146,7 @@ func newBrowserTransport(p persona) *browserTransport {
 	// honoured the proxy environment by default, so silently dropping that
 	// would be a regression rather than a trade.
 	t.proxied = &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy:               proxy.ProxyFuncFor,
 		DialContext:         t.dialer.DialContext,
 		ForceAttemptHTTP2:   true,
 		MaxIdleConns:        32,
@@ -165,7 +167,7 @@ func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return decompressResponse(t.plain.RoundTrip(req))
 	}
 
-	if proxy, err := http.ProxyFromEnvironment(req); err == nil && proxy != nil {
+	if proxy := proxy.ProxyURLFor(req.URL.String()); proxy != nil {
 		t.proxyNoted.Do(func() {
 			slog.Info("web search: a proxy is configured, so requests go through it with Go's own TLS. "+
 				"Engines that fingerprint the handshake may refuse these; unset the proxy for this host to "+

@@ -146,7 +146,7 @@ func TestProjectMemoryRecall_SchemaHasNoScope(t *testing.T) {
 	if !strings.Contains(desc, "memory_recall") {
 		t.Error("description does not route per-conversation recall to memory_recall")
 	}
-	if strings.Contains(desc, "scope") {
-		t.Error("description still mentions the removed scope parameter")
+	if !strings.Contains(desc, "Do not pass a scope") {
+		t.Error("description does not disclose the hidden legacy scope refusal")
 	}
 }

@@ -65,9 +65,9 @@ func (TaskTool) ID() string { return "task" }
 
 func (TaskTool) Description() string {
 	return "Delegate a focused, self-contained investigation to an autonomous read-only sub-agent, and get back a written answer. " +
-		"The sub-agent explores the codebase (read, glob, grep, codebase map) and can research the web, working independently from a clean context. " +
+		"The child gets the read/search/map tools plus the media and document tools (pdf/docx reading, query_sheet, image/video/audio analysis) and can research the web, working independently from a clean context; it has NO task tool, so it cannot spawn further sub-agents. " +
 		"Use it to offload or parallelize well-scoped questions — e.g. \"find every place feature X is wired up and summarize how it works\", \"research library Y's API and report the relevant calls\", \"trace where value Z originates\". " +
-		"Give it a complete, standalone prompt: it does NOT see your conversation. It returns findings only — it cannot edit files or run shell commands. " +
+		"Give it a complete, standalone prompt: it does NOT see your conversation. It returns findings only — it cannot edit files or run shell commands, and (having no task tool) it cannot recurse. " +
 		"Prefer it for read-heavy exploration that would otherwise fill your own context; do NOT use it for changes (make edits yourself). " +
 		"By default the call is SYNCHRONOUS: it blocks your turn until the child's whole investigation is done, so batch it only with work that can wait that long. " +
 		"Add \"background\": true instead when the investigation is long-running and does not gate your next step: the call returns a board handle at once and you keep working; " +

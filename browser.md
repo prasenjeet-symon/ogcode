@@ -26,6 +26,11 @@
 - Devconsole text ops (snapshot/content/evaluate) die on CSP (`call to eval() blocked by CSP` in Firefox; Chrome: "extensions gallery cannot be scripted"), but `browser_navigate` and `browser_screenshot` still work — use them to verify dashboard state (e.g. ogweb Package page: Draft 2.2.0, Status: Pending review) instead of giving up on reads (verified 2026-12-12).
 - Submit can be blocked solely by missing Privacy justifications for newly added permissions (`alarms`, `downloads` on ogweb 2.2.0); the dialog names them, texts are in `browser-extension/STORE_LISTING.md:104-115`, fill + Save Draft + Submit again — no re-upload needed (verified 2026-12-12).
 
+## reddit.com
+
+- Submit-form title is a shadow-DOM textarea (`post-composer-title` → shadowRoot `textarea[placeholder=Title]`) and the Post button is equally buried (`r-post-form-submit-button` → shadowRoot `#inner-post-submit-button`); `browser_snapshot` does not surface either, so drive both via `browser_evaluate`. The Lexical body editor flattens `insertParagraph` into one run-on paragraph — instead select-all then `execCommand('insertHTML')` with `<p>`-wrapped HTML, which lands as proper paragraphs (verified 2026-12-13, r/opencode submit).
+- A first post carrying a long raw error blob plus raw GitHub URLs was removed by Reddit's filters ("Sorry, this post was removed by Reddit's filters") though it submitted with `created=t3_…` — link-heavy first posts trip the spam filter; go link-light or ask mods to approve (verified 2026-12-13).
+
 ## instagram.com
 
 - Profile follow loop that worked (verified 2026-12-09, logged-in session): `browser_navigate` to `https://www.instagram.com/<handle>/` (newTab once, then same tab) → `browser_content` maxChars ~600 to verify name/followers/bio before clicking → `browser_snapshot` query="Follow" limit=10 → `browser_click` the Follow button ref → re-read to confirm "Following" (content or snapshot query="Following"). A click can report `changed:false` and not land — re-snapshot and click again; never click a second time without checking state, or you unfollow. `browser_navigate` with newTab:true auto-grants a fresh tab; reuse that tab id (1104087638 here) for all profiles.

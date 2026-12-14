@@ -50,15 +50,28 @@ const (
 	autoCheckpointPages = 4000
 
 	// cacheSizeKB is the per-connection page cache, in KiB. Readers are not
-	// capped, so a burst can briefly hold more than the idle pool; 8 MB each
+	// capped, so a burst can briefly hold more than the idle pool; 4 MB each
 	// is enough for the transcript reads without multiplying into GBs.
 	cacheSizeKB = 4 * 1024
+
+	// walSizeLimitBytes is what the WAL file is cut back to when the log
+	// restarts after a checkpoint. SQLite reuses the file rather than
+	// shrinking it, so without a limit one burst — a reader holding a snapshot
+	// through a long turn, an index build — leaves it at its high-water mark
+	// until a clean shutdown. Twice the auto-checkpoint size (4 KiB pages)
+	// keeps the steady state untouched and only trims the spikes.
+	walSizeLimitBytes = 2 * autoCheckpointPages * 4096
 
 	// checkpointInterval is how often an idle process trims the WAL. The
 	// auto-checkpoint cannot reset the log while a reader is holding an old
 	// snapshot, so a periodic passive checkpoint keeps it from sitting at the
 	// auto-checkpoint size for the lifetime of a busy session.
 	checkpointInterval = 5 * time.Minute
+
+	// optimizeInterval is how often a long-lived process lets SQLite refresh
+	// its planner statistics (see refreshStatistics). Open does it once; a
+	// server that stays up for weeks needs it again as its tables grow.
+	optimizeInterval = time.Hour
 
 	// Busy retry: even with one writer, a statement can lose the lock to
 	// another process. SQLITE_BUSY means the statement never ran, so retrying
@@ -131,9 +144,35 @@ func dsn(path string, writer bool) string {
 	b.WriteString("&_pragma=cache_size(-" + strconv.Itoa(cacheSizeKB) + ")")
 	b.WriteString("&_pragma=wal_autocheckpoint(" + strconv.Itoa(autoCheckpointPages) + ")")
 	if writer {
+		// Only the writer checkpoints, so only it can trim the log.
+		b.WriteString("&_pragma=journal_size_limit(" + strconv.Itoa(walSizeLimitBytes) + ")")
 		b.WriteString("&_txlock=immediate")
+	} else {
+		// A read connection that is handed a write refuses it. Routing is by
+		// statement text (mutates); this is what makes a statement the router
+		// misjudged fail loudly instead of writing outside the one write
+		// connection, without its lock ordering or its busy retry.
+		b.WriteString("&_pragma=query_only(1)")
 	}
 	return b.String()
+}
+
+// newMigrationProvider builds the goose provider over the embedded migration
+// set. The dialect is the provider's own: nothing here touches goose's
+// package-level state, so concurrent Opens do not share any.
+func newMigrationProvider(write *sql.DB) (*goose.Provider, error) {
+	// WithVerbose(true) matters: the provider gates every log call behind
+	// verbose even when a custom logger is attached, so without it no
+	// migration output ever reaches the adapter.
+	return goose.NewProvider(goose.DialectSQLite3, write, embedMigrations,
+		goose.WithLogger(gooseLog{}), goose.WithVerbose(true),
+		// 092 drops dead columns; its session rebuild must toggle
+		// PRAGMA foreign_keys, which SQLite ignores inside a transaction,
+		// so it is registered NoTx (drop_dead_columns.go). No .sql file
+		// carries version 92 — goose refuses a Go+SQL pair at one version.
+		goose.WithGoMigrations(goose.NewGoMigration(92,
+			&goose.GoFunc{RunDB: migrate092Up, Mode: goose.TransactionDisabled},
+			&goose.GoFunc{RunDB: migrate092Down, Mode: goose.TransactionDisabled})))
 }
 
 func Open(path string) (*DB, error) {
@@ -148,20 +187,7 @@ func Open(path string) (*DB, error) {
 	write.SetMaxIdleConns(1)
 	write.SetConnMaxLifetime(0)
 
-	goose.SetDialect("sqlite3")
-
-	// WithVerbose(true) matters: the provider gates every log call behind
-	// verbose even when a custom logger is attached, so without it no
-	// migration output ever reaches the adapter.
-	gooseProvider, err := goose.NewProvider(goose.DialectSQLite3, write, embedMigrations,
-		goose.WithLogger(gooseLog{}), goose.WithVerbose(true),
-		// 092 drops dead columns; its session rebuild must toggle
-		// PRAGMA foreign_keys, which SQLite ignores inside a transaction,
-		// so it is registered NoTx (drop_dead_columns.go). No .sql file
-		// carries version 92 — goose refuses a Go+SQL pair at one version.
-		goose.WithGoMigrations(goose.NewGoMigration(92,
-			&goose.GoFunc{RunDB: migrate092Up, Mode: goose.TransactionDisabled},
-			&goose.GoFunc{RunDB: migrate092Down, Mode: goose.TransactionDisabled})))
+	gooseProvider, err := newMigrationProvider(write)
 	if err != nil {
 		write.Close()
 		return nil, fmt.Errorf("create goose provider: %w", err)
@@ -173,23 +199,27 @@ func Open(path string) (*DB, error) {
 	// prepareMigration warns about exactly this — so allow a second
 	// connection for the duration of Up() only, then restore the
 	// single-connection writer before any application query runs.
+	//
+	// The migration lock makes list-pending-then-apply one critical section
+	// across every process that opens this file (see lockMigrations).
+	unlockMigrations, err := lockMigrations(path)
+	if err != nil {
+		write.Close()
+		return nil, fmt.Errorf("run migrations: %w", err)
+	}
 	write.SetMaxOpenConns(2)
 	results, err := gooseProvider.Up(context.Background())
 	write.SetMaxOpenConns(1)
+	unlockMigrations()
 	if err != nil {
 		write.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 	slog.Info("migrations applied", "count", len(results))
 
-	// ANALYZE populates sqlite_stat1, which no install ever had (091 runs
-	// the first ANALYZE as a migration). Re-run it here only when the stats
-	// are absent or clearly stale — a full ANALYZE over the 1.9 GB project
-	// DB scans every index, too costly for every boot, but cheap insurance
-	// against a planner flying blind after a bulk import or a 091-less
-	// restore. Failures warn: statistics are an optimisation, not state.
-	if err := maybeAnalyze(context.Background(), write); err != nil {
-		slog.Warn("analyze", "err", err)
+	// Statistics are an optimisation, not state: a failure warns.
+	if err := refreshStatistics(context.Background(), write); err != nil {
+		slog.Warn("refresh planner statistics", "err", err)
 	}
 
 	read, err := sql.Open("sqlite", dsn(path, false))
@@ -402,68 +432,40 @@ func isBusy(err error) bool {
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
 }
 
-// maybeAnalyze runs ANALYZE when the planner has no usable statistics:
-// sqlite_stat1 missing/empty, or the largest table's row count has more
-// than doubled since the stats were taken (bulk import or restore). It is
-// deliberately not unconditional — ANALYZE scans every index, which on the
-// project DB is a multi-second tax on every boot for a planner that, once
-// populated, barely changes its mind.
-func maybeAnalyze(ctx context.Context, write *sql.DB) error {
-	var n int
-	if err := write.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'`).Scan(&n); err != nil {
-		return err
-	}
-	if n == 0 {
-		_, err := write.ExecContext(ctx, `ANALYZE`)
-		return err
-	}
-	// Stale check: compare the biggest table's live count against its
-	// recorded stat. sqlite_stat1.stat is TEXT: the row count followed by
-	// the average rows-per-distinct-value for each index column, space-
-	// separated (e.g. "169273 52 1 1" for a 3-column index) — scanning it
-	// (even MAX(stat)) into an int fails with "invalid syntax" once a
-	// table actually has rows. Parse the first field in Go; the table
-	// row is recorded once per index, so take the max over indexes.
-	// Only the single largest table gates the re-run.
-	var live int64
-	err := write.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM message) AS c`).Scan(&live)
-	if err != nil {
-		return err // message is absent on the config DB; stats there are 091's job
-	}
-	var recorded sql.NullString
-	err = write.QueryRowContext(ctx,
-		`SELECT MAX(stat) FROM sqlite_stat1 WHERE tbl='message'`).Scan(&recorded)
-	if err != nil {
-		return err
-	}
-	recordedCount, recordedOK := parseStatCount(recorded.String)
-	if !recorded.Valid || !recordedOK || (recordedCount > 0 && live > 2*recordedCount) {
-		_, err := write.ExecContext(ctx, `ANALYZE`)
-		return err
-	}
-	return nil
-}
+// optimizeStatement is PRAGMA optimize with three of its switches set:
+//
+//	0x00002  run ANALYZE on the tables that need it
+//	0x00010  sample at most SQLite's optimize limit of rows per index, so one
+//	         ANALYZE costs milliseconds whatever the table's size
+//	0x10000  consider every table, not only those this connection has
+//	         planned a read against — the write connection plans few
+const optimizeStatement = `PRAGMA optimize=0x10012`
 
-// parseStatCount extracts the row count from a sqlite_stat1.stat value:
-// the first space-separated field. Returns ok=false for empty/garbage so
-// the caller treats it as stale (re-run ANALYZE) rather than failing Open.
-func parseStatCount(stat string) (int64, bool) {
-	field, _, _ := strings.Cut(stat, " ")
-	n, err := strconv.ParseInt(strings.TrimSpace(field), 10, 64)
-	if err != nil || n < 0 {
-		return 0, false
-	}
-	return n, true
+// refreshStatistics lets SQLite decide which tables need new planner
+// statistics: a table with an index that has none, or one whose row count has
+// moved tenfold since they were taken. Deciding costs one row-count estimate
+// per table, so it is safe on every open and every hour after.
+//
+// It replaces a hand-rolled gate that compared the message table's row count
+// with its recorded statistic. On the shared config database message is
+// always empty, an empty table gets no statistics row, and so every process
+// start ran a full ANALYZE over the whole usage ledger while holding the
+// write lock every other process needs. On the project database the same
+// gate only fired when message doubled, however much any other table grew.
+func refreshStatistics(ctx context.Context, write *sql.DB) error {
+	_, err := write.ExecContext(ctx, optimizeStatement)
+	return err
 }
 
 // checkpointLoop trims the WAL every checkpointInterval. Without it a reader
 // holding an old snapshot can keep the auto-checkpoint from ever resetting the
 // log, leaving the file parked at autoCheckpointPages until the process exits.
+// It also refreshes the planner statistics every optimizeInterval.
 func (d *DB) checkpointLoop() {
 	t := time.NewTicker(checkpointInterval)
 	defer t.Stop()
+	optimize := time.NewTicker(optimizeInterval)
+	defer optimize.Stop()
 	defer close(d.done)
 	for {
 		select {
@@ -472,6 +474,10 @@ func (d *DB) checkpointLoop() {
 		case <-t.C:
 			if _, err := d.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
 				slog.Debug("wal checkpoint", "err", err)
+			}
+		case <-optimize.C:
+			if _, err := d.Exec(optimizeStatement); err != nil {
+				slog.Debug("refresh planner statistics", "err", err)
 			}
 		}
 	}

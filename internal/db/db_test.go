@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -74,61 +76,148 @@ func TestOpenTunesTheWritePath(t *testing.T) {
 	if got := d.WriteDB().Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("write handle allows %d connections, want 1", got)
 	}
+
+	// The writer trims the WAL back after a spike; the readers refuse writes.
+	var limit int
+	if err := d.WriteDB().QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil {
+		t.Fatalf("read journal_size_limit: %v", err)
+	}
+	if limit != walSizeLimitBytes {
+		t.Errorf("writer journal_size_limit = %d, want %d", limit, walSizeLimitBytes)
+	}
+	var readOnly int
+	if err := d.QueryRow("PRAGMA query_only").Scan(&readOnly); err != nil {
+		t.Fatalf("read query_only: %v", err)
+	}
+	if readOnly != 1 {
+		t.Errorf("read connection query_only = %d, want 1", readOnly)
+	}
+	if err := d.WriteDB().QueryRow("PRAGMA query_only").Scan(&readOnly); err != nil {
+		t.Fatalf("read writer query_only: %v", err)
+	}
+	if readOnly != 0 {
+		t.Errorf("write connection query_only = %d, want 0", readOnly)
+	}
+	if _, err := d.DB.Exec(`CREATE TABLE stray (x)`); err == nil {
+		t.Error("a write sent straight to the read pool succeeded")
+	}
 }
 
-// TestMaybeAnalyzeCompositeStat pins the sqlite_stat1.stat decoding:
-// stat is TEXT "<rowcount> <avg-per-distinct>..." (e.g. "169273 52 1 1"),
-// not an integer — scanning MAX(stat) into int64 fails with "invalid
-// syntax" once the table has rows (the startup `analyze err=...` warning).
-// A fresh DB analyzes to "0" so only a seeded table exposes it.
-func TestMaybeAnalyzeCompositeStat(t *testing.T) {
-	for _, c := range []struct {
-		stat string
-		want int64
-		ok   bool
-	}{
-		{"169273 52 1 1", 169273, true},
-		{"169273 1", 169273, true},
-		{"0", 0, true},
-		{"", 0, false},
-		{"garbage", 0, false},
-		{"-5 1", 0, false},
-	} {
-		got, ok := parseStatCount(c.stat)
-		if got != c.want || ok != c.ok {
-			t.Errorf("parseStatCount(%q) = (%d,%v), want (%d,%v)", c.stat, got, ok, c.want, c.ok)
-		}
-	}
-
-	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+// TestWALShrinksBackAfterASpike pins journal_size_limit: a burst that grows
+// the log far past the auto-checkpoint size must not leave the file that big
+// for the rest of the process's life.
+func TestWALShrinksBackAfterASpike(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	defer d.Close()
-	// Seed enough message rows (and a session parent) that ANALYZE writes a
-	// composite stat for message, then prove maybeAnalyze reads it back
-	// without error and without spuriously re-running when not stale.
-	if _, err := d.WriteDB().Exec(`INSERT INTO session (id, directory, title, time_created, time_updated) VALUES ('s1','/tmp','t',0,0)`); err != nil {
+	walSize := func() int64 {
+		t.Helper()
+		info, err := os.Stat(path + "-wal")
+		if err != nil {
+			t.Fatalf("stat wal: %v", err)
+		}
+		return info.Size()
+	}
+
+	// One transaction writes ~3x the limit, so the log cannot be checkpointed
+	// partway and has to grow.
+	if _, err := d.Exec(`INSERT INTO session (id, directory, title, time_created, time_updated) VALUES ('s1','/tmp','t',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.Repeat("x", 1<<20)
+	for i := 0; i < 3*walSizeLimitBytes/(1<<20); i++ {
+		if _, err := tx.Exec(`INSERT INTO message (id, session_id, data, time_created) VALUES (?,?,?,0)`,
+			fmt.Sprintf("m%d", i), "s1", blob); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if size := walSize(); size <= walSizeLimitBytes {
+		t.Fatalf("the spike left a %d-byte WAL, expected it past the %d-byte limit", size, walSizeLimitBytes)
+	}
+
+	// The next write after a complete checkpoint restarts the log, which is
+	// when SQLite applies the limit.
+	if _, err := d.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE session SET title = 'after' WHERE id = 's1'`); err != nil {
+		t.Fatal(err)
+	}
+	if size := walSize(); size > walSizeLimitBytes {
+		t.Errorf("WAL is still %d bytes after the log restarted, want at most %d", size, walSizeLimitBytes)
+	}
+}
+
+// TestOpenRefreshesPlannerStatistics pins what Open hands to PRAGMA optimize:
+// a table that has rows but no statistics gets them on the next open, and the
+// tables that have nothing to analyze cost nothing — on the shared config
+// database the old gate ran a full ANALYZE on every single open.
+func TestOpenRefreshesPlannerStatistics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO session (id, directory, title, time_created, time_updated) VALUES ('s1','/tmp','t',0,0)`); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := d.WriteDB().Exec(`INSERT INTO message (id, session_id, data, time_created) VALUES (?,?,?,0)`,
+		if _, err := d.Exec(`INSERT INTO message (id, session_id, data, time_created) VALUES (?,?,?,0)`,
 			string(rune('a'+i)), "s1", `{}`); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := d.WriteDB().Exec(`ANALYZE`); err != nil {
+	messageStats := func(d *DB) int {
+		t.Helper()
+		var n int
+		if err := d.QueryRow(`SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'message'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := messageStats(d); n != 0 {
+		t.Fatalf("message has %d statistics rows before any refresh, want 0", n)
+	}
+	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var stat sql.NullString
-	if err := d.QueryRow(`SELECT MAX(stat) FROM sqlite_stat1 WHERE tbl='message'`).Scan(&stat); err != nil {
-		t.Fatal(err)
+
+	d, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
 	}
-	if !stat.Valid || !strings.Contains(stat.String, " ") {
-		t.Fatalf("seeded stat = %q, want composite \"5 ...\"", stat.String)
+	defer d.Close()
+	if n := messageStats(d); n == 0 {
+		t.Error("reopening did not record statistics for the populated message table")
 	}
-	if err := maybeAnalyze(context.Background(), d.WriteDB()); err != nil {
-		t.Fatalf("maybeAnalyze with composite stat: %v", err)
+
+	// With the statistics in place a further refresh has nothing to write.
+	// data_version moves only when another connection commits a change.
+	version := func() int {
+		t.Helper()
+		var v int
+		if err := d.QueryRow(`PRAGMA data_version`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	d.SetMaxOpenConns(1) // read data_version on one connection both times
+	before := version()
+	if err := refreshStatistics(context.Background(), d.WriteDB()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if after := version(); after != before {
+		t.Errorf("a refresh with nothing stale wrote to the database (data_version %d -> %d)", before, after)
 	}
 }
 

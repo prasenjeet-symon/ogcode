@@ -51,9 +51,9 @@ func (AskUserTool) Description() string {
 		"Reserve it for what only a person can tell you — a preference, a constraint, a choice between approaches with real trade-offs. " +
 		"Anything you can find out yourself (in the source code, in a file, on the web, by running a command) you look up instead; " +
 		"do not ask it here, and do not use it to confirm an obvious next step. " +
-		"Ask everything you need in ONE call: each question has a short header, the question text, and 2-6 concrete options you propose " +
-		"(the user can always type their own answer instead), marked multi-select only when several options may apply at once. " +
-		"When one screen should depend on an earlier answer, give the earlier question an id and set showWhen on the later one, " +
+		"Ask everything you need in ONE call (1-5 questions; one is allowed): each question has a short header, the question text, and — for a choice — 2-6 concrete options you propose " +
+		"(options are not required, and the user can always type their own answer instead), marked multi-select only when several options may apply at once. " +
+		"When one screen should depend on an earlier answer, give the earlier question an id (ids must be unique across the batch) and set showWhen on the later one — copy the option labels exactly, as showWhen.options labels are unvalidated and a typo silently dead-ends that branch — " +
 		"so the user only sees the branch that applies to them; the result tells you which screens were shown and which were skipped for not matching. " +
 		"The turn pauses until the user answers."
 }
@@ -64,7 +64,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 		"properties": {
 			"questions": {
 				"type": "array",
-				"description": "The batch of questions, shown one per screen. Ask everything you need in one call (2-5 questions).",
+				"description": "The batch of questions, shown one per screen. Ask everything you need in one call (1-5 questions).", 
 				"minItems": 1,
 				"maxItems": 5,
 				"items": {
@@ -97,7 +97,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 								"options": {
 									"type": "array",
 									"items": {"type": "string"},
-									"description": "Option labels of that question. The screen shows when any was selected. Omit to match any answer at all."
+									"description": "Option labels of that question — copy them exactly: they are unvalidated, and a typo silently dead-ends this branch. The screen shows when any was selected. Omit to match any answer at all."
 								},
 								"not": {
 									"type": "boolean",
@@ -108,7 +108,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 						},
 						"options": {
 							"type": "array",
-							"description": "2-6 concrete answers you propose, in preference order. The user can always type an answer of their own, so this need not be exhaustive.",
+							"description": "Optional. For a choice: 2-6 concrete answers you propose, in preference order. Options are not required, and the user can always type an answer of their own, so this need not be exhaustive.",
 							"minItems": 2,
 							"maxItems": 6,
 							"items": {

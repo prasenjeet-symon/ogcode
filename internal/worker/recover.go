@@ -34,23 +34,34 @@ func recoverInterruptedSessions(store *session.Store, runner *agent.LoopRunner, 
 	if store == nil || runner == nil {
 		return
 	}
-	sessions, err := store.ListAll()
+	// Only sessions that can have changed since the last recovery that ran to
+	// the end are read (session.Store.SessionsToRecover); a failed repair
+	// leaves the mark where it was so the session comes up again next boot.
+	started := session.Now()
+	types := make([]string, 0, len(resumableSessionTypes))
+	for t := range resumableSessionTypes {
+		types = append(types, t)
+	}
+	ids, err := store.SessionsToRecover(types...)
 	if err != nil {
 		logger.Warn("worker boot recovery: list sessions", "err", err)
 		return
 	}
-	recovered := 0
-	for _, sess := range sessions {
-		if !resumableSessionTypes[sess.SessionType] {
-			continue
-		}
-		target, err := runner.ReconcileSession(sess.ID)
+	recovered, failed := 0, 0
+	for _, id := range ids {
+		target, err := runner.ReconcileSession(id)
 		if err != nil {
-			logger.Warn("worker boot recovery: reconcile", "session", sess.ID, "err", err)
+			logger.Warn("worker boot recovery: reconcile", "session", id, "err", err)
+			failed++
 			continue
 		}
 		if target != nil {
 			recovered++
+		}
+	}
+	if failed == 0 {
+		if err := store.MarkRecovered(started); err != nil {
+			logger.Warn("worker boot recovery: record mark", "err", err)
 		}
 	}
 	if recovered > 0 {

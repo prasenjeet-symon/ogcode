@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/prasenjeet-symon/ogcode/internal/proxy"
 	"golang.org/x/net/http2"
 
 	cpv1 "github.com/prasenjeet-symon/ogcode-control-plane/gen/controlplane/v1"
@@ -289,6 +290,7 @@ func (w *Worker) buildClient() (controlplanev1connect.ControlPlaneServiceClient,
 			TLSClientConfig: tlsCfg,
 			ReadIdleTimeout: h2ReadIdleTimeout,
 			PingTimeout:     h2PingTimeout,
+			DialTLSContext:  w.dialMasterTLS,
 		}}
 	} else {
 		// h2c (cleartext HTTP/2) for local development.
@@ -296,12 +298,32 @@ func (w *Worker) buildClient() (controlplanev1connect.ControlPlaneServiceClient,
 			AllowHTTP:       true,
 			ReadIdleTimeout: h2ReadIdleTimeout,
 			PingTimeout:     h2PingTimeout,
-			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, addr)
-			},
+			DialTLSContext:  w.dialMasterPlain,
 		}}
 	}
 	return controlplanev1connect.NewControlPlaneServiceClient(hc, w.opts.MasterURL), nil
+}
+
+// dialMasterTLS / dialMasterPlain dial the control-plane master,
+// honouring the machine-wide proxy (internal/proxy) when one is set for
+// it. http2.Transport cannot speak CONNECT itself, so the proxy is
+// applied here: the dialer terminates at the proxy and tunnels, and the
+// TLS handshake (in the transport for https, absent for h2c) happens
+// over the tunnel. With no proxy configured — the common case — both
+// dial exactly as before.
+func (w *Worker) dialMasterTLS(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+	return w.dialMaster(ctx, addr, true)
+}
+
+func (w *Worker) dialMasterPlain(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+	return w.dialMaster(ctx, addr, false)
+}
+
+func (w *Worker) dialMaster(ctx context.Context, addr string, _ bool) (net.Conn, error) {
+	if p := proxy.ProxyURLFor(w.opts.MasterURL); p != nil {
+		return proxy.DialViaProxy(ctx, p, addr)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 }
 
 // tlsClientConfig builds the TLS config for an https master, honoring a custom

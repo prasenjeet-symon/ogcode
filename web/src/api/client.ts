@@ -1136,6 +1136,32 @@ export function setProviderConcurrency(value: number): Promise<ProviderConcurren
   });
 }
 
+// Outbound proxy (machine-wide). Routes provider, gateway and search
+// traffic through a forward proxy — the fix for a lane that answers
+// "not available in your country" (opencode-go RegionError) when a local
+// tunnel (ssh -D socks5, privoxy http) reaches it. The HTTP_PROXY /
+// HTTPS_PROXY / ALL_PROXY environment wins per scheme when set.
+export interface ProxyConfig {
+  http: string;
+  https: string;
+  all: string;
+  noProxy: string;
+  onlyProxy: string;
+  envSet: boolean;
+  envNoProxySet: boolean;
+}
+
+export function getProxyConfig(): Promise<ProxyConfig> {
+  return fetchAPI('/proxy');
+}
+
+export function setProxyConfig(cfg: { http: string; https: string; all: string; noProxy: string; onlyProxy: string }): Promise<ProxyConfig> {
+  return fetchAPI('/proxy', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  });
+}
+
 // Spoken turn summaries voice (machine-wide). Engine 'browser' speaks locally;
 // engine 'openai' proxies text through the server to any OpenAI-compatible
 // /audio/speech endpoint (Ollama, OpenAI, ElevenLabs, ...).

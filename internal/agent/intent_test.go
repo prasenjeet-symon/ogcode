@@ -34,7 +34,7 @@ func TestCanUpdateIntentIsOnlyTheBuildAgent(t *testing.T) {
 // optional; and the next call copies the list the tool echoed back rather than
 // re-deriving one from memory.
 func TestUpdateIntentPromptCarriesTheTimingContract(t *testing.T) {
-	p := updateIntentPrompt()
+	p := updateIntentPrompt(true, true)
 	for _, want := range []string{
 		"## Saying where you are heading",
 		"update_intent",
@@ -90,6 +90,75 @@ func TestUpdateIntentPromptCarriesTheTimingContract(t *testing.T) {
 	} {
 		if strings.Contains(p, gone) {
 			t.Errorf("updateIntentPrompt still carries the deferred rule %q", gone)
+		}
+	}
+}
+
+// A run without the skill tool (OGCODE_SKILLS_ENABLED off) must not be told to
+// load a skill it has no tool for, while everything that does not depend on the
+// skill tool survives — above all the matcher paragraph, whose MCP and built-in
+// tool half still applies.
+func TestUpdateIntentPromptWithoutSkillsDropsSkillInstructions(t *testing.T) {
+	without := updateIntentPrompt(false, true)
+	for _, gone := range []string{
+		"load it with the skill tool",
+		"Never call \"skill\" with no name",
+		"A matched skill",
+		"followed a skill you did not load",
+	} {
+		if strings.Contains(without, gone) {
+			t.Errorf("updateIntentPrompt(false, true) still carries %q", gone)
+		}
+	}
+	for _, want := range []string{
+		"## Saying where you are heading",
+		"skill_mcp_tool_matcher is the other direction: you ask",
+		"A matched MCP server's tools or built-in tool go on your toolset",
+		"An empty answer is normal",
+		"Call it again only when the plan changes",
+		"**Keep the statuses updated — the status is what the user reads.**",
+	} {
+		if !strings.Contains(without, want) {
+			t.Errorf("updateIntentPrompt(false, true) is missing %q", want)
+		}
+	}
+}
+
+// A run that keeps update_intent but withholds the matcher
+// (OGCODE_INTENT_MATCHER=off, the benchmark harness's posture) must not be told
+// that a description buys a suggestion, that a stated step is matched, or that a
+// matched skill can be "named by the plan matcher" — none of that can happen.
+// The plan rules themselves, and skill_mcp_tool_matcher as the way to ask, stay.
+func TestUpdateIntentPromptWithoutMatcherDropsTheSuggestionContract(t *testing.T) {
+	without := updateIntentPrompt(true, false)
+	for _, gone := range []string{
+		"runs the matcher",
+		"spends that match on work that is done",
+		"the system deciding what to suggest",
+		"never gets the match at all",
+		"the plan matcher reads it",
+		"named by the plan matcher",
+		"the same catalogue the plan matcher uses",
+		"the plan matcher or skill_mcp_tool_matcher",
+	} {
+		if strings.Contains(without, gone) {
+			t.Errorf("matcher-off updateIntentPrompt still carries %q", gone)
+		}
+	}
+	for _, want := range []string{
+		"## Saying where you are heading",
+		"The call puts the plan where the user can see it.",
+		"marking the first step active",
+		"Call it again only when the plan changes",
+		"skill_mcp_tool_matcher is how you ask",
+		"A matched MCP server's tools or built-in tool go on your toolset",
+		"load it with the skill tool and follow its instructions",
+		"An empty answer is normal",
+		"**Keep the statuses updated — the status is what the user reads.**",
+		"Do not also narrate",
+	} {
+		if !strings.Contains(without, want) {
+			t.Errorf("matcher-off updateIntentPrompt is missing %q", want)
 		}
 	}
 }

@@ -332,8 +332,11 @@ func TestBoardRosterSurvivesAMissingSession(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if err := srv.store.Delete("ses_gone"); err != nil {
-		t.Fatalf("delete session: %v", err)
+	// Only the session row goes. store.Delete would take the roster row with
+	// it, which is the normal path; the rows this test is about are the ones
+	// an older build left behind when it deleted a session without them.
+	if _, err := srv.db.Exec(`DELETE FROM session WHERE id = ?`, "ses_gone"); err != nil {
+		t.Fatalf("delete session row: %v", err)
 	}
 
 	rec := boardRequest(t, h, http.MethodGet, "/api/board/roster", "")

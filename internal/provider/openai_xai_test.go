@@ -339,6 +339,15 @@ func TestXAIFetchTextOnlyAndLongContext(t *testing.T) {
 	http.DefaultTransport = xaiHostTransport{target: target, next: old}
 	t.Cleanup(func() { http.DefaultTransport = old })
 
+	// fetchDynamicModels now rides proxyTransport() (internal/proxy), not
+	// http.DefaultTransport, so the rewrite must be installed there too.
+	// proxyTransport's factory is a variable for exactly this seam.
+	savedNewBounded := newBoundedTransport
+	t.Cleanup(func() { newBoundedTransport = savedNewBounded })
+	newBoundedTransport = func() http.RoundTripper {
+		return xaiHostTransport{target: target, next: savedNewBounded()}
+	}
+
 	p := &OpenAIProvider{id: "xai", apiKey: "xai-key", baseURL: "https://api.x.ai/v1", collection: "xAI"}
 	models := p.fetchDynamicModels(context.Background())
 	byID := map[string]ModelInfo{}

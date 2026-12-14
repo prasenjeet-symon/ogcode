@@ -206,6 +206,13 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 		slog.Warn("apply provider concurrency", "err", err)
 	}
 
+	// Load the stored outbound proxy before any provider call, exactly as
+	// the server does — a headless `ogcode run` behind a region block
+	// needs the same tunnel route, and the environment still wins.
+	if _, err := session.ApplyProxyConfig(globalDatabase); err != nil {
+		slog.Warn("apply proxy config", "err", err)
+	}
+
 	// ogcode.json is read once, ahead of the registry built here — its skills
 	// section is used further down; its provider settings are read by the shared
 	// loader below, exactly as the server reads them. The loader is the server's
@@ -322,14 +329,41 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 	tool.SetSheetProfileLoader(server.SheetProfilesFromIndexer)
 
 	// Skills, from the same ogcode.json whose provider settings the registry
-	// above already consumed.
-	skillCfg := fullCfg.Skills
-	skillLoader := skill.NewLoader(skill.Config{
-		Paths:       skillCfg.Paths,
-		URLs:        skillCfg.URLs,
-		Permissions: skillCfg.Permissions,
-	})
-	toolRegistry.Register(tool.NewSkillTool(skillLoader))
+	// above already consumed. OGCODE_SKILLS_ENABLED=false removes them outright:
+	// no skill tool (so no schema on the wire and no line in the prompt naming
+	// it), no loader on the loop (so no listing and no intent-matcher
+	// candidates). The harness that measures ogcode sets it — a benchmark must
+	// score the agent, not the skills installed on the machine, and ogcode's own
+	// four built-ins ship inside the binary. It is read here, in the headless
+	// runner: an interactive session keeps the per-skill switches on the
+	// Settings -> Skills page, so a value exported for a benchmark run cannot
+	// change one.
+	skillsEnabled := session.EnvBool("OGCODE_SKILLS_ENABLED", true)
+	var skillLoader *skill.Loader
+	if skillsEnabled {
+		skillCfg := fullCfg.Skills
+		skillLoader = skill.NewLoader(skill.Config{
+			Paths:       skillCfg.Paths,
+			URLs:        skillCfg.URLs,
+			Permissions: skillCfg.Permissions,
+		})
+		toolRegistry.Register(tool.NewSkillTool(skillLoader))
+	} else {
+		slog.Info("skills disabled by configuration")
+	}
+
+	// The plan matcher is update_intent's companion: stating a plan spends one
+	// routing completion (provider.TaskIntent) asking a second model which
+	// skills, MCP servers and lazy tools fit the described steps. A measured run
+	// must not pay for a call the agent did not make, so OGCODE_INTENT_MATCHER=false
+	// keeps update_intent on the wire — the plan is part of what a benchmark
+	// scores — and skips the routing behind it. Read here, in the headless
+	// runner, for the same reason the skill switch is: an interactive session's
+	// matcher is its own, and a value exported for a benchmark cannot remove it.
+	intentMatcherOff := !session.EnvBool("OGCODE_INTENT_MATCHER", true)
+	if intentMatcherOff {
+		slog.Info("intent matcher disabled by configuration")
+	}
 
 	// MCP servers: build the Manager now, then connect synchronously. The CLI
 	// is a one-shot headless run (no UI/bus to surface an OAuth prompt), so the
@@ -484,19 +518,20 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 	fileStore := filechange.Open(database, dir)
 	fileLog := filechange.NewLog(context.Background(), fileStore)
 	lr := &agent.LoopRunner{
-		Store:           store,
-		Usage:           ledger,
-		Bus:             b,
-		Registry:        registry,
-		DefaultProvider: defaultProvider,
-		Tools:           toolRegistry,
-		Dir:             dir,
-		MaxSteps:        maxSteps,
-		Skills:          skillLoader,
-		FileLog:         fileLog,
-		SearchBridge:    searchBridge,
-		SearchFetchTopK: searchCfg.FetchTopK,
-		SearchPageChars: searchCfg.PageChars,
+		Store:            store,
+		Usage:            ledger,
+		Bus:              b,
+		Registry:         registry,
+		DefaultProvider:  defaultProvider,
+		Tools:            toolRegistry,
+		Dir:              dir,
+		MaxSteps:         maxSteps,
+		Skills:           skillLoader,
+		IntentMatcherOff: intentMatcherOff,
+		FileLog:          fileLog,
+		SearchBridge:     searchBridge,
+		SearchFetchTopK:  searchCfg.FetchTopK,
+		SearchPageChars:  searchCfg.PageChars,
 		// Same reporter the server wires. Without it indexedFiles stays -1, the
 		// index-status line is omitted, and a headless run in an unindexed
 		// project is left with a prompt that mandates codebase_map and no line
@@ -603,7 +638,7 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 	})
 	// skill_mcp_tool_matcher is the pull path beside update_intent's push path:
 	// the same catalogue, asked about the work in front of the agent.
-	toolRegistry.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities})
+	toolRegistry.Register(tool.SkillMCPToolMatcher{Find: lr.MatchCapabilities, WithoutSkills: !skillsEnabled})
 	// The build agent advertises both of these; without them its calls would
 	// resolve to "unknown tool". The memory-recall pair stays unregistered:
 	// its stores are not wired headless (audit #19).
@@ -679,7 +714,7 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 		drainBlocks()
 		err := printResult(&fullText, store, sess.ID, resolvedModel, price, runOutputFormat, finishOverride, time.Since(runStart))
 		if runEphemeral {
-			deleteEphemeralSession(database, store, sess.ID)
+			deleteEphemeralSession(store, sess.ID)
 		}
 		return err
 	}
@@ -1207,31 +1242,17 @@ func fetchOpenAICompatModels(ctx context.Context, p provider.Provider) []provide
 	return models
 }
 
-// deleteEphemeralSession removes a finished --ephemeral run's session and the
-// session-keyed rows the server's delete handler reaps (audit #2 #13), so a
-// one-shot run leaves no row behind. Best-effort like the handler's orphan
-// cleanup: the run is already over and its result already printed, so a
-// failure warns rather than failing the exit. The session-memory file is
-// keyed to the session id and dies with the run for the same reason.
-func deleteEphemeralSession(database *db.DB, store *session.Store, id session.SessionID) {
+// deleteEphemeralSession removes a finished --ephemeral run's session, so a
+// one-shot run leaves no row behind: the delete takes the session-keyed board,
+// timer, search and bookmark rows with it (session.Store.Delete). Best-effort:
+// the run is already over and its result already printed, so a failure warns
+// rather than failing the exit. The session-memory file is keyed to the
+// session id and dies with the run for the same reason.
+func deleteEphemeralSession(store *session.Store, id session.SessionID) {
 	sess, _ := store.Get(id)
 	if err := store.Delete(id); err != nil {
 		slog.Warn("ephemeral: delete session failed", "session", id, "err", err)
 		return
-	}
-	if database != nil {
-		for _, q := range []string{
-			`DELETE FROM board_agent WHERE session_id = ?`,
-			`DELETE FROM agent_timer WHERE session_id = ?`,
-			`DELETE FROM memory_search_fts WHERE rowid IN (SELECT rowid FROM memory_search WHERE session_id = ?)`,
-			`DELETE FROM memory_search WHERE session_id = ?`,
-			`DELETE FROM memory_turn_index WHERE session_id = ?`,
-			`DELETE FROM file_bookmark WHERE session_id = ?`,
-		} {
-			if _, err := database.Exec(q, string(id)); err != nil {
-				slog.Warn("ephemeral: orphan cleanup failed", "session", id, "err", err)
-			}
-		}
 	}
 	if sess != nil && sess.Directory != "" {
 		if err := memfile.DeleteSessionMemory(sess.Directory, string(id)); err != nil {

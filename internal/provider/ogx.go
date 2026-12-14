@@ -117,7 +117,7 @@ func CheckOGXPlan(ctx context.Context, token string) (int, error) {
 	p.setChatHeaders(req)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second, Transport: proxyTransport()}).Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("ogx: reach gateway: %w", err)
 	}

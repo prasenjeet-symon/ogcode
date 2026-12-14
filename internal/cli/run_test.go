@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -458,7 +459,7 @@ func setRunFlagsForTest(t *testing.T, yes bool, model string, timeout time.Durat
 	old := struct {
 		a, o, m, e string
 		mt         int
-		y, ep       bool
+		y, ep      bool
 		to         time.Duration
 	}{runAgentName, runOutputFormat, runModel, runEffort, runMaxTurns, runYes, runEphemeral, runTimeout}
 	t.Cleanup(func() {
@@ -533,6 +534,165 @@ func TestRunPrompt_EndToEnd_YesStripsPromptAndReportsDuration(t *testing.T) {
 		t.Fatalf("stat .ogcode/memory: %v", statErr)
 	}
 	_ = filepath.Join // keep path/filepath honest if the fixture moves
+}
+
+// TestRunPrompt_EndToEnd_SkillsSwitch drives a headless run with
+// OGCODE_SKILLS_ENABLED on and off. Off is the posture the benchmark harness
+// measures in (benchlib/runner.py): the wire must carry no skill tool, no
+// instruction telling the agent to load one, and no skill candidates — while
+// skill_mcp_tool_matcher stays, because its MCP and built-in-tool half still
+// applies. On is the unchanged interactive-equivalent posture.
+func TestRunPrompt_EndToEnd_SkillsSwitch(t *testing.T) {
+	up := newRunProbeUpstream(t)
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	t.Setenv("OPENAI_BASE_URL", up.srv.URL+"/v1")
+	t.Setenv("OPENAI_MODEL", "probe-1")
+	for _, k := range []string{"ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "OLLAMA_BASE_URL", "OPENCODE_API_KEY", "OPENCODE_GO_API_KEY", "OPENCODE_ZEN_API_KEY"} {
+		t.Setenv(k, "")
+	}
+	t.Chdir(t.TempDir())
+	setRunFlagsForTest(t, true, "probe-1", 0)
+
+	type wireTool struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"function"`
+	}
+	run := func(t *testing.T, env string) ([]string, string) {
+		t.Helper()
+		t.Setenv("OGCODE_SKILLS_ENABLED", env)
+		before := len(up.requestBodies())
+		out, err := captureStdout(t, func() error { return runPrompt(nil, []string{"say hi"}) })
+		if err != nil {
+			t.Fatalf("runPrompt: %v (stdout %q)", err, out)
+		}
+		bodies := up.requestBodies()
+		if len(bodies) <= before {
+			t.Fatal("endpoint saw no chat request")
+		}
+		var req struct {
+			Tools []wireTool `json:"tools"`
+		}
+		if err := json.Unmarshal(bodies[before], &req); err != nil {
+			t.Fatalf("request is not JSON: %v", err)
+		}
+		names := make([]string, 0, len(req.Tools))
+		for _, tl := range req.Tools {
+			names = append(names, tl.Function.Name)
+		}
+		return names, string(bodies[before])
+	}
+
+	t.Run("default keeps the skill tool", func(t *testing.T) {
+		names, wire := run(t, "")
+		if !slices.Contains(names, "skill") {
+			t.Errorf("tools = %v, want the skill tool by default", names)
+		}
+		if !strings.Contains(wire, "load it with the skill tool") {
+			t.Error("default prompt lost the rule that a matched skill is loaded with the skill tool")
+		}
+	})
+
+	t.Run("off removes the skill machinery", func(t *testing.T) {
+		names, wire := run(t, "off")
+		if slices.Contains(names, "skill") {
+			t.Errorf("tools = %v, want no skill tool with OGCODE_SKILLS_ENABLED=off", names)
+		}
+		if !slices.Contains(names, "skill_mcp_tool_matcher") {
+			t.Errorf("tools = %v, want the matcher kept (it also matches MCP servers and built-in tools)", names)
+		}
+		for _, gone := range []string{"load it with the skill tool", "Never call \"skill\" with no name", "A matched skill"} {
+			if strings.Contains(wire, gone) {
+				t.Errorf("prompt still carries %q with no skill tool on the wire", gone)
+			}
+		}
+	})
+}
+
+// TestRunPrompt_EndToEnd_IntentMatcherSwitch drives a headless run with
+// OGCODE_INTENT_MATCHER on and off. Off is the posture the benchmark harness
+// measures in (benchlib/runner.py): update_intent stays on the wire, the prompt
+// stops promising a matcher suggestion, and — with no matcher to hand them back
+// — the lazy tools ride the first request instead of being withheld. On is the
+// unchanged posture, where they wait for a matched plan step.
+func TestRunPrompt_EndToEnd_IntentMatcherSwitch(t *testing.T) {
+	up := newRunProbeUpstream(t)
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	t.Setenv("OPENAI_BASE_URL", up.srv.URL+"/v1")
+	t.Setenv("OPENAI_MODEL", "probe-1")
+	for _, k := range []string{"ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "OLLAMA_BASE_URL", "OPENCODE_API_KEY", "OPENCODE_GO_API_KEY", "OPENCODE_ZEN_API_KEY"} {
+		t.Setenv(k, "")
+	}
+	t.Chdir(t.TempDir())
+	setRunFlagsForTest(t, true, "probe-1", 0)
+
+	// One first request per call: the probe answers with a tool call, so each
+	// run's step one is captured at the index this helper starts from.
+	run := func(t *testing.T, matcher string) ([]string, string) {
+		t.Helper()
+		t.Setenv("OGCODE_INTENT_MATCHER", matcher)
+		before := len(up.requestBodies())
+		out, err := captureStdout(t, func() error { return runPrompt(nil, []string{"say hi"}) })
+		if err != nil {
+			t.Fatalf("runPrompt: %v (stdout %q)", err, out)
+		}
+		bodies := up.requestBodies()
+		if len(bodies) <= before {
+			t.Fatal("endpoint saw no chat request")
+		}
+		var req struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(bodies[before], &req); err != nil {
+			t.Fatalf("request is not JSON: %v", err)
+		}
+		names := make([]string, 0, len(req.Tools))
+		for _, tl := range req.Tools {
+			names = append(names, tl.Function.Name)
+		}
+		return names, string(bodies[before])
+	}
+
+	t.Run("default withholds the lazy tools and promises the matcher", func(t *testing.T) {
+		names, wire := run(t, "")
+		for _, id := range []string{"update_intent", "skill_mcp_tool_matcher"} {
+			if !slices.Contains(names, id) {
+				t.Errorf("tools = %v, want %q on the wire by default", names, id)
+			}
+		}
+		if slices.Contains(names, "query_sheet") {
+			t.Errorf("tools = %v, want the lazy tools withheld until a plan step names them", names)
+		}
+		if !strings.Contains(wire, "runs the matcher") {
+			t.Error("default prompt lost the sentence describing the plan matcher")
+		}
+	})
+
+	t.Run("off keeps update_intent and drops the matcher", func(t *testing.T) {
+		names, wire := run(t, "off")
+		for _, id := range []string{"update_intent", "skill_mcp_tool_matcher"} {
+			if !slices.Contains(names, id) {
+				t.Errorf("tools = %v, want %q kept with OGCODE_INTENT_MATCHER=off", names, id)
+			}
+		}
+		if !slices.Contains(names, "query_sheet") {
+			t.Errorf("tools = %v, want the lazy tools on the first wire when no matcher can offer them later", names)
+		}
+		for _, gone := range []string{"runs the matcher", "the plan matcher reads it"} {
+			if strings.Contains(wire, gone) {
+				t.Errorf("prompt still carries %q with the matcher off", gone)
+			}
+		}
+		if !strings.Contains(wire, "skill_mcp_tool_matcher is how you ask") {
+			t.Error("matcher-off prompt lost skill_mcp_tool_matcher as the way to ask")
+		}
+	})
 }
 
 // TestRunPrompt_EndToEnd_TimeoutAborts drives runPrompt with a --timeout
@@ -633,7 +793,7 @@ type refreshingProvider struct {
 	models []provider.ModelInfo
 }
 
-func (r refreshingProvider) provider() provider.Provider { return r }
+func (r refreshingProvider) provider() provider.Provider  { return r }
 func (r refreshingProvider) ID() string                   { return r.id }
 func (r refreshingProvider) Models() []provider.ModelInfo { return r.models }
 func (r refreshingProvider) StreamChat(context.Context, provider.StreamRequest) (<-chan provider.StreamEvent, error) {
@@ -654,7 +814,7 @@ func TestDeleteEphemeralSession(t *testing.T) {
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	deleteEphemeralSession(database, store, sess.ID)
+	deleteEphemeralSession(store, sess.ID)
 	// Get returns (nil, nil) for a missing row, so presence is the session.
 	if got, err := store.Get(sess.ID); err != nil || got != nil {
 		t.Errorf("session row still present after ephemeral delete: got=%+v err=%v", got, err)

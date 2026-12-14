@@ -89,7 +89,7 @@ func (ScheduleTool) Parameters() json.RawMessage {
 			},
 			"note": {
 				"type": "string",
-				"description": "create: what the reminder says — delivered back into the session verbatim when it fires. Required, and self-contained."
+				"description": "create: what the reminder says — delivered back into the session wrapped as 'Scheduled reminder came due (set for …): <note>' when it fires, not verbatim. Required, and self-contained."
 			},
 			"id": {
 				"type": "string",

@@ -57,11 +57,11 @@ func TestRecentTurnSummariesWindowAndOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recent: %v", err)
 	}
-	if len(recent) != 2 {
-		t.Fatalf("len(recent) = %d, want 2", len(recent))
+	if len(recent) != 3 {
+		t.Fatalf("len(recent) = %d, want 3", len(recent))
 	}
-	// Oldest first within the window: turns 4, 5.
-	for i, want := range []int{4, 5} {
+	// Oldest first within the window: turns 3, 4, 5.
+	for i, want := range []int{3, 4, 5} {
 		if recent[i].TurnIndex != want {
 			t.Errorf("recent[%d].TurnIndex = %d, want %d", i, recent[i].TurnIndex, want)
 		}
@@ -160,5 +160,47 @@ func TestInsertTurnSummaryConcurrentDistinctIndices(t *testing.T) {
 	}
 	if len(seen) != n {
 		t.Errorf("got %d distinct indices, want %d", len(seen), n)
+	}
+}
+
+// Saves that race for the same turn — its own summary and a resume's — must
+// leave one row. Rewrite-or-insert used to be two statements, so both could
+// find nothing to rewrite and both insert.
+func TestSaveTurnSummaryConcurrentSameTurnKeepsOneRow(t *testing.T) {
+	store, id := turnSummaryTestStore(t)
+	request := NewMessageID()
+	const n = 20
+	var wg sync.WaitGroup
+	idxCh := make(chan int, n)
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ts, err := store.SaveTurnSummary(id, request, fmt.Sprintf("summary %d", i), "u", "")
+			if err != nil {
+				errCh <- err
+				return
+			}
+			idxCh <- ts.TurnIndex
+		}(i)
+	}
+	wg.Wait()
+	close(idxCh)
+	close(errCh)
+	for err := range errCh {
+		t.Errorf("concurrent save: %v", err)
+	}
+	for idx := range idxCh {
+		if idx != 1 {
+			t.Errorf("a save for the same turn was numbered %d, want 1", idx)
+		}
+	}
+	var rows int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM turn_summary WHERE session_id = ? AND request_id = ?`, id, request).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Errorf("one turn has %d summary rows, want 1", rows)
 	}
 }

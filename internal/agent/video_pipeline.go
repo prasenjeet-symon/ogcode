@@ -43,6 +43,8 @@ const (
 // chunk's user text instead.
 const videoDescribeSystem = `You read screen recordings frame by frame. For each labelled frame, say what the user did and what the screen shows at that moment, referencing the labels. Note screens, dialogs and state changes; do not describe the mouse pointer.`
 
+const videoAnswerSystem = `You read screen recordings frame by frame and answer a coding agent's question from what the frames show. For each labelled frame, note only what bears on the question: the action, screen, dialog, state or text that matters. Keep frames in label order so the timeline stays readable; do not describe the mouse pointer.`
+
 const videoTranscribeSystem = `You read screen recordings. For each labelled frame, transcribe the visible text and name the application or screen state as precisely as the pixels allow; keep UI labels verbatim. Do not describe layout or colour.`
 
 const videoReduceSystem = `You merge timestamped notes from one recording into a single timeline. Keep every distinct event and its label, drop repetition, and never invent a timestamp that is not in the notes.`
@@ -159,7 +161,9 @@ func videoSystemFor(mode string) string {
 	switch mode {
 	case visionModeTranscribe:
 		return videoTranscribeSystem
-	default: // visionModeDescribe and visionModeAnswer
+	case visionModeAnswer:
+		return videoAnswerSystem
+	default: // visionModeDescribe
 		return videoDescribeSystem
 	}
 }
@@ -279,7 +283,11 @@ func videoReduceUserText(req tool.VideoAnalysisRequest, mode, question string, n
 	if mode == visionModeAnswer {
 		fmt.Fprintf(&b, "\nAnswer this question about the recording: %s\n", strings.TrimSpace(question))
 	}
-	b.WriteString("\nMerge these notes into one chronological timeline that keeps the [hh:mm:ss] labels.")
+	if mode == visionModeAnswer {
+		b.WriteString("\nMerge these notes into one chronological [hh:mm:ss] timeline that keeps the labels. Compare the chunks: where they conflict, prefer the later or more specific observation and say so briefly. Then answer the question directly from the merged timeline — lead with the answer, cite the timestamps that support it, and say plainly what the recording does not show.")
+	} else {
+		b.WriteString("\nMerge these notes into one chronological timeline that keeps the [hh:mm:ss] labels.")
+	}
 	return b.String()
 }
 

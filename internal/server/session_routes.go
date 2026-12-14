@@ -263,33 +263,8 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort orphan cleanup for tables keyed by session_id that the
-	// session delete does not cascade to. Failures are warned, never fatal:
-	// the session row is already gone, so blocking the response on the
-	// board/timer/search rows would strand the client on a deleted session.
-	// Order matters only for the search mirror: FTS rows go first, since
-	// the second DELETE removes the rowids the subquery matches on.
-	if s.db != nil {
-		ctx := r.Context()
-		bestEffortExec := func(sql string, args ...any) {
-			if _, err := s.db.ExecContext(ctx, sql, args...); err != nil {
-				slog.Warn("session delete: orphan cleanup", "session", id, "err", err)
-			}
-		}
-		bestEffortExec(`DELETE FROM board_agent WHERE session_id = ?`, string(id))
-		bestEffortExec(`DELETE FROM agent_timer WHERE session_id = ?`, string(id))
-		bestEffortExec(`DELETE FROM memory_search_fts WHERE rowid IN (SELECT rowid FROM memory_search WHERE session_id = ?)`, string(id))
-		bestEffortExec(`DELETE FROM memory_search WHERE session_id = ?`, string(id))
-		// Derived indexes with no startup sweep of their own: a dead
-		// session's turn rows otherwise accumulate forever (49 orphans
-		// measured at audit). file_change is deliberately NOT deleted —
-		// migration 066 keeps it as permanent mutation history outliving
-		// its author — and file_bookmark rows are session-scoped gate
-		// state the startup sweep already reaps, deleted here too so a
-		// reused id can never inherit a stale rev.
-		bestEffortExec(`DELETE FROM memory_turn_index WHERE session_id = ?`, string(id))
-		bestEffortExec(`DELETE FROM file_bookmark WHERE session_id = ?`, string(id))
-	}
+	// The board, timer, search and bookmark rows keyed by this session went
+	// with it, in the same transaction (session.Store.Delete).
 
 	// The session memory file is keyed to the ROOT conversation and shared with
 	// every teammate it spawned, so only a root delete drops it — a child's

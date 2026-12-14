@@ -77,7 +77,7 @@ func (TeammateTool) ID() string { return "teammate" }
 func (TeammateTool) Description() string {
 	return "Spawn and supervise a teammate: another build agent in this same project directory, working at the same time as you. " +
 		"`spawn` starts one with a complete standalone prompt and returns its handle and session immediately — work continues in parallel, so it is for work that can happen now, on different files, not for research (`task` is cheaper and read-only). " +
-		"`wait` blocks for a bounded time until the teammates it names are done, then reports each one's status and its last message; timing out is normal and reports \"still running\". " +
+		"`wait` blocks for a bounded time until the teammates it names are done, then reports each one's status and its last message; timing out is normal and reports \"still running\". With handles omitted it watches only your non-terminal (still-running) children, and an unread board post addressed to you also ends the wait early. " +
 		"A teammate reports back by finishing — its last message is its result and is handed to you when its turn ends, whether or not you called `wait`. " +
 		"`status` shows one teammate's row and last message; `stop` cancels its session and cascades to the teammates it spawned. " +
 		"Give it a slug name so the tree stays readable. Two agents editing the same file see a refusal and have to re-read, so split the work by file. " +
@@ -115,7 +115,7 @@ func (TeammateTool) Parameters() json.RawMessage {
 			"handles": {
 				"type": "array",
 				"items": {"type": "string"},
-				"description": "wait: the teammates to watch. Omit for every teammate you spawned."
+				"description": "wait: the teammates to watch. Omit to watch only your non-terminal (still-running) children; an unread board post addressed to you also ends the wait early."
 			},
 			"handle": {
 				"type": "string",

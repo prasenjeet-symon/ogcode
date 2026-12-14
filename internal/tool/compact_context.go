@@ -33,7 +33,7 @@ func NewCompactContextTool() CompactContextTool { return CompactContextTool{} }
 func (CompactContextTool) ID() string { return "compact_context" }
 
 func (CompactContextTool) Description() string {
-	return "Replace everything you have done so far in this turn with a summary you write, freeing the context it occupies. Use it when earlier steps have served their purpose — large files you have already extracted what you need from, searches whose answer you have recorded — and re-sending them on every remaining step is pure cost. Your summary becomes the only record of that work for the rest of the turn, so it must carry every conclusion, file path, and decision you still need; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; and — if you asked the user anything with ask_user — each question with the answer it got, verbatim, plus any board contract posts preserved as written. Anything you leave out is gone and must be rediscovered from scratch."
+	return "Replace everything you have done so far in this turn with a summary you write (at least 80 characters — a shorter summary is rejected and nothing is dropped), freeing the context it occupies. The turn's opening user message and the session store are retained; only the intermediate steps leave your context. Use it when earlier steps have served their purpose — large files you have already extracted what you need from, searches whose answer you have recorded — and re-sending them on every remaining step is pure cost. Your summary becomes the only record of that work for the rest of the turn, so it must carry every conclusion, file path, and decision you still need; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; and — if you asked the user anything with ask_user — each question with the answer it got, verbatim, plus any board contract posts preserved as written. Anything you leave out is gone and must be rediscovered from scratch."
 }
 
 func (CompactContextTool) Parameters() json.RawMessage {
@@ -43,7 +43,7 @@ func (CompactContextTool) Parameters() json.RawMessage {
 		"properties": {
 			"summary": {
 				"type": "string",
-				"description": "A complete account of the turn so far, written for a reader who cannot see any of it. Include: the task and what remains; verbatim constraints — every ask_user question with the answer it got and any board contract posts preserved as written; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; files you modified with test/build status; established facts with exact file paths and line ranges; decisions made and approaches ruled out; and the immediate next action. Omit raw file contents you have already drawn your conclusions from."
+				"description": "A complete account of the turn so far (80 characters minimum — shorter is rejected), written for a reader who cannot see any of it. Include: the task and what remains; verbatim constraints — every ask_user question with the answer it got and any board contract posts preserved as written; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; files you modified with test/build status; established facts with exact file paths and line ranges; decisions made and approaches ruled out; and the immediate next action. Omit raw file contents you have already drawn your conclusions from."
 			}
 		}
 	}`)
@@ -87,6 +87,6 @@ func (CompactContextTool) Execute(ctx context.Context, args json.RawMessage, tct
 		// only on this success path, so a rejected summary can never cause the
 		// loop to drop context for a compaction that did not happen.
 		Metadata: map[string]any{"compacted": true, "summaryChars": len(summary)},
-		Output:   "Context compacted. Every message before this call has left your context and been replaced by your summary — from here on, that summary is the only record of the turn so far. Continue the task; do not re-read what you already summarized unless the summary genuinely lacks something you now need.",
+		Output:   "Context compacted. Your summary now stands in for the earlier steps of this turn (kept: the turn's opening user message; retained in the session store but out of your context: the replaced steps) — from here on, that summary is your only in-context record of that work. Continue the task; do not re-read what you already summarized unless the summary genuinely lacks something you now need.",
 	}, nil
 }

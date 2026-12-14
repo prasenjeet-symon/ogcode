@@ -126,24 +126,38 @@ func writeResumeResult(w http.ResponseWriter, status int, body resumeResponse) {
 // point of a manual resume: coming back to a server that quietly resumed a
 // dozen conversations while nobody was watching is not a recovery, it is a
 // surprise.
+//
+// It looks only at sessions that can have changed since the last recovery that
+// ran to the end — the ones still marked running and the ones written to since
+// (session.Store.SessionsToRecover) — so it has to run before the running
+// markers are cleared. A session whose repair fails keeps the mark where it
+// was, and comes up again on the next start.
 func (s *Server) recoverInterruptedSessions() {
-	sessions, err := s.store.ListAll()
+	started := session.Now()
+	types := make([]string, 0, len(resumableSessionTypes))
+	for t := range resumableSessionTypes {
+		types = append(types, t)
+	}
+	ids, err := s.store.SessionsToRecover(types...)
 	if err != nil {
 		slog.Warn("resume recovery: list sessions", "err", err)
 		return
 	}
-	recovered := 0
-	for _, sess := range sessions {
-		if !resumableSessionTypes[sess.SessionType] {
-			continue
-		}
-		target, err := s.loopRunner.ReconcileSession(sess.ID)
+	recovered, failed := 0, 0
+	for _, id := range ids {
+		target, err := s.loopRunner.ReconcileSession(id)
 		if err != nil {
-			slog.Warn("resume recovery: reconcile", "session", sess.ID, "err", err)
+			slog.Warn("resume recovery: reconcile", "session", id, "err", err)
+			failed++
 			continue
 		}
 		if target != nil {
 			recovered++
+		}
+	}
+	if failed == 0 {
+		if err := s.store.MarkRecovered(started); err != nil {
+			slog.Warn("resume recovery: record mark", "err", err)
 		}
 	}
 	if recovered > 0 {

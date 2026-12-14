@@ -166,16 +166,22 @@ func TestLazyToolDescriptionsNameTheirArtifacts(t *testing.T) {
 		"docx_index":     {".docx", "Word"},
 		"read_docx_page": {".docx", "Word"},
 		"pdf_index":      {".pdf", "PDF"},
-		"read_pdf_page":  {"PDF"},
-		"latex_to_pdf":   {".tex", "LaTeX", "PDF"},
-		"query_sheet":    {".csv", ".tsv", ".xlsx", ".xlsm", "Excel", "SQL"},
-		"schedule":       {"reminder"},
+		"read_pdf_page":  {"PDF", "pdf_index"},
+		"latex_to_pdf":   {".tex", "LaTeX", "PDF", "complete LaTeX source"},
+		"query_sheet":    {".csv", ".tsv", ".xlsx", ".xlsm", "Excel", "SQL", "200 rows", "100,000"},
+		"schedule":       {"reminder", "list", "cancel", "fireAt"},
 		"create_note":    {"wiki", "NoteAgent", "markdown note"},
 		"analyze_video":  {".mp4", "video", "screencast"},
-		"analyze_audio":  {".mp3", ".wav", ".m4a", "meeting", "voice note", "audio", "reason"},
+		"analyze_audio":  {".mp3", ".wav", ".m4a", "meeting", "voice note", "audio", "reason", "does not identify songs"},
 	}
 	if len(want) != len(lazyTools) {
 		t.Fatalf("the pin covers %d tools, lazyTools has %d — add the new tool's description terms", len(want), len(lazyTools))
+	}
+	// query_sheet returns CSV rows, not charts — the router must not promise one.
+	for _, lt := range lazyTools {
+		if lt.ID == "query_sheet" && strings.Contains(strings.ToLower(lt.Description), "chart") {
+			t.Errorf("query_sheet router promises charting the tool does not do: %q", lt.Description)
+		}
 	}
 	for _, lt := range lazyTools {
 		terms, ok := want[lt.ID]

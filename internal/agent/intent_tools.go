@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
@@ -91,11 +92,11 @@ type lazyTool struct {
 // not, so executeTool still accepts a call once the tool is offered.
 var documentTools = []lazyTool{
 	{ID: "docx_index", Description: "Open or inspect an existing Word document (a .docx, .docm or .dotx file, a Word doc): list its pages with topic labels so you can pick which page to read. Covers specs, contracts, reports, proposals, resumes and any Word file a step needs to summarize, search or pull content from.", PairsWith: []string{"read_docx_page"}},
-	{ID: "latex_to_pdf", Description: "Compile LaTeX source (.tex) into a PDF with pdflatex: reports, papers, resumes, letters, invoices, certificates, any document a step must produce as a PDF. Use it when a step mentions building, rendering, compiling, typesetting or exporting a LaTeX or PDF document."},
+	{ID: "latex_to_pdf", Description: "Compile LaTeX source (.tex) into a PDF with pdflatex: reports, papers, resumes, letters, invoices, certificates, any document a step must produce as a PDF. Use it when a step mentions building, rendering, compiling or typesetting a LaTeX document from complete LaTeX source (a full document with documentclass and begin/end document); it does not export arbitrary content to PDF."},
 	{ID: "pdf_index", Description: "Open or inspect an existing PDF (.pdf): list its pages with topic labels so you can pick which page to read. Covers papers, reports, invoices, contracts, manuals, forms, scanned documents and slide exports when a step needs their structure or content; producing a PDF is latex_to_pdf.", PairsWith: []string{"read_pdf_page"}},
-	{ID: "query_sheet", Description: "Answer questions about the data in a spreadsheet — a .csv, .tsv, .xlsx or .xlsm file, Excel workbook, single sheet, data table or CSV export — by running read-only SQL, one table per sheet. Use it when a step needs to open, inspect, profile, summarize, filter, count, aggregate, compare or chart the file's rows, including when the step writes code around the file and first needs to know what the rows hold; writing code that only reads or writes the format is not a match."},
+	{ID: "query_sheet", Description: "Answer questions about the data in a spreadsheet — a .csv, .tsv, .xlsx or .xlsm file, Excel workbook, single sheet, data table or CSV export — by running read-only SQL, one table per sheet. Use it when a step needs to open, inspect, profile, summarize, filter, count, aggregate or compare the file's rows (results capped at 200 rows; at most the first 100,000 rows of a sheet are loaded), including when the step writes code around the file and first needs to know what the rows hold; writing code that only reads or writes the format is not a match."},
 	{ID: "read_docx_page", Description: "Read the text of a single page out of a Word document (a .docx, .docm or .dotx file): its requirements, clauses, tables or prose. Use it when a step needs what is inside a Word file, a named or numbered page, or the content behind a page docx_index already located.", PairsWith: []string{"docx_index"}},
-	{ID: "read_pdf_page", Description: "Read a single PDF page: its extracted text, or a rendered image when the page is a scan, chart, diagram or figure. Use it when a step needs the content of a PDF — quotes, tables, terms, line items, any page or figure of a report, or a named or numbered page — whether a page number is already known or pdf_index still has to find it.", PairsWith: []string{"pdf_index"}},
+	{ID: "read_pdf_page", Description: "Read a single PDF page: its extracted text, or a rendered image when the page is a scan, chart, diagram or figure. Use it when a step needs the content of a PDF — quotes, tables, terms, line items, any page or figure of a report, or a named or numbered page — use pdf_index first to find the page, then this tool to read that single page (one page at a time).", PairsWith: []string{"pdf_index"}},
 }
 
 // lazyTools are every tool the wire withholds until the matcher names it. A
@@ -109,13 +110,13 @@ var documentTools = []lazyTool{
 // way deep_search does rather than waiting for a plan step to name it.
 var lazyTools = append(append([]lazyTool{}, documentTools...), lazyTool{
 	ID:          "schedule",
-	Description: "Arm a one-shot reminder for this conversation: a note that comes back after a delay or at a set clock time. Use it when a step says to remind, set a timer, check back later, follow up after a pause, or defer something to a later moment; it never starts a turn on its own.",
+	Description: "Arm, list or cancel a one-shot reminder for this conversation: create takes a note plus delaySeconds or a strictly-future RFC3339 fireAt clock time, list shows the reminders still pending, and cancel removes one by the id create returned. Use it when a step says to remind, set a timer, check back later, follow up after a pause, or defer something to a later moment; it never starts a turn on its own.",
 }, lazyTool{
 	ID:          "analyze_video",
 	Description: "Read a screen recording or screencast — an .mp4, .mov, .m4v, .webm, .mkv or .avi file, a screen capture, demo, tutorial, walkthrough or slide-deck recording — and return a timestamped timeline of what happens on screen, the text it shows, or an answer about the footage. Use it when a step needs what a recording shows, or when the video itself is the thing being inspected, summarized or reviewed; writing code that handles a video format is not a match. It can also focus on one stretch of the recording — a dialog, menu or error that flashes by — by sampling that window more densely than the rest.",
 }, lazyTool{
 	ID:          "analyze_audio",
-	Description: "Analyze and reason over any audio file — an .mp3, .wav, .m4a, .ogg, .opus, .flac or .aac file, a meeting recording, voice note, interview, lecture, call recording, music or any other sound — and return a timestamped transcript of what was said and sung, a summary, or an answer to a question about what was said, sung and heard in it. Use it when a step needs to understand a recording: the words in it, a summary of a meeting, who decided what, what a voice note says, or what the tone, music or other sounds convey; writing code that handles an audio format is not a match. It can hear only one stretch of a long recording with a segment window, and it can also hear a video file's audio track.",
+	Description: "Analyze and reason over any audio file — an .mp3, .wav, .m4a, .ogg, .opus, .flac or .aac file, a meeting recording, voice note, interview, lecture, call recording, music or any other sound — and return a timestamped transcript of what was said and sung, a summary, or an answer to a question about what was said, sung and heard in it. Use it when a step needs to understand a recording: the words in it, a summary of a meeting, who decided what, what a voice note says, or what the tone or other sounds convey; it does not identify songs or tracks by name — it reports the words, lyrics and sound it hears, not which recording they came from; writing code that handles an audio format is not a match. It can hear only one stretch of a long recording with a segment window, and it can also hear a video file's audio track.",
 }, lazyTool{
 	ID:          "create_note",
 	Description: "Delegate a topic to the NoteAgent to write a durable wiki page about it — a markdown note in the project's Wiki (.ogcode/notes/) that future sessions and the user read as a lasting reference. Use it when a step says to write a wiki page, document how something works, or summarize or explain a topic in depth as a note; the NoteAgent researches and writes it asynchronously in the background and its contents are never handed back, so it does not fit a step that needs findings returned to the caller (an investigation) or a one-off web-researched answer.",
@@ -146,11 +147,10 @@ func (lr *LoopRunner) intentCatalogue(agent Agent, workDir string) []intentCandi
 	}
 	if lr.Tools != nil {
 		type serverGroup struct {
-			name      string
-			desc      string
-			toolNames []string
-			toolDescs []string
-			toolIDs   []string
+			name    string
+			desc    string
+			tools   []mcpCatalogueTool
+			toolIDs []string
 		}
 		var order []string
 		byServer := make(map[string]*serverGroup)
@@ -168,21 +168,18 @@ func (lr *LoopRunner) intentCatalogue(agent Agent, workDir string) []intentCandi
 			} else if g.desc == "" && serverDesc != "" {
 				g.desc = serverDesc
 			}
-			g.toolNames = append(g.toolNames, rawName)
-			if td := strings.TrimSpace(t.Description()); td != "" {
-				g.toolDescs = append(g.toolDescs, td)
-			}
+			g.tools = append(g.tools, mcpCatalogueTool{name: rawName, desc: strings.TrimSpace(t.Description())})
 			g.toolIDs = append(g.toolIDs, id)
 		}
 		sort.Strings(order)
 		for _, srv := range order {
 			g := byServer[srv]
-			sort.Strings(g.toolNames)
+			sort.Slice(g.tools, func(i, j int) bool { return g.tools[i].name < g.tools[j].name })
 			sort.Strings(g.toolIDs)
 			out = append(out, intentCandidate{
 				Kind:        "mcp",
 				Name:        g.name,
-				Description: formatMCPServerCandidateDesc(g.desc, g.toolNames, g.toolDescs),
+				Description: formatMCPServerCandidateDesc(g.desc, g.tools),
 				ToolIDs:     g.toolIDs,
 			})
 		}
@@ -224,6 +221,15 @@ func (lr *LoopRunner) holdsTool(agent Agent, id string) bool {
 // server's router description so a server with hundreds of tools stays compact.
 const maxMCPServerToolNames = 40
 
+// maxMCPServerToolSnippets caps how many individual tool descriptions ride
+// alongside the server summary in a router catalogue entry, and
+// maxMCPServerToolDescRunes caps each one — enough for the router to see what
+// the tools actually do when the handshake summary says something narrower.
+const (
+	maxMCPServerToolSnippets  = 5
+	maxMCPServerToolDescRunes = 160
+)
+
 // mcpToolGrouping returns the server name, server handshake summary, and raw
 // tool name for an MCP tool. Real MCP tools implement tool.MCPToolInfo; tests
 // that register bare ToolDefs fall back to parsing the "mcp_<server>/<tool>" or
@@ -250,22 +256,61 @@ func mcpToolGrouping(t tool.ToolDef) (server, serverDesc, rawName string) {
 // intent router for one MCP server: its handshake summary (when present) plus
 // the list of tool names it exposes. When a server has only a handful of tools
 // and no handshake summary, the first tool descriptions are included for context.
-func formatMCPServerCandidateDesc(serverDesc string, toolNames, toolDescs []string) string {
-	names := toolNames
-	extra := 0
-	if len(names) > maxMCPServerToolNames {
-		extra = len(names) - maxMCPServerToolNames
-		names = names[:maxMCPServerToolNames]
+// mcpCatalogueTool is one MCP tool as the router catalogue carries it: its
+// raw name and its own description, kept paired so a snippet never attaches
+// one tool's description to another's name.
+type mcpCatalogueTool struct {
+	name string
+	desc string
+}
+
+// truncateMCPRunes collapses whitespace and caps s at maxRunes runes with an
+// ellipsis marker, rune-safe.
+func truncateMCPRunes(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
 	}
-	toolsLine := "Tools: " + strings.Join(names, ", ")
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:maxRunes])) + "…"
+}
+
+func formatMCPServerCandidateDesc(serverDesc string, tools []mcpCatalogueTool) string {
+	names := make([]string, 0, len(tools))
+	for _, tl := range tools {
+		names = append(names, tl.name)
+	}
+	listed := names
+	extra := 0
+	if len(listed) > maxMCPServerToolNames {
+		extra = len(listed) - maxMCPServerToolNames
+		listed = listed[:maxMCPServerToolNames]
+	}
+	toolsLine := "Tools: " + strings.Join(listed, ", ")
 	if extra > 0 {
 		toolsLine += fmt.Sprintf(" (+%d more)", extra)
 	}
 	if serverDesc != "" {
-		return serverDesc + ". " + toolsLine
+		out := serverDesc + ". " + toolsLine
+		// The summary is what the router mostly reads; when it contradicts
+		// the tools, the summary alone would win. Ride the first few tool
+		// descriptions alongside it so the tools' own wording is in evidence.
+		var notes []string
+		for _, tl := range tools {
+			if len(notes) >= maxMCPServerToolSnippets {
+				break
+			}
+			if d := strings.TrimSpace(tl.desc); d != "" {
+				notes = append(notes, tl.name+": "+truncateMCPRunes(d, maxMCPServerToolDescRunes))
+			}
+		}
+		if len(notes) > 0 {
+			out += ". Tool notes: " + strings.Join(notes, "; ")
+		}
+		return out
 	}
-	if len(toolDescs) == 1 && len(toolNames) == 1 {
-		return toolDescs[0] + " (" + toolsLine + ")"
+	if len(tools) == 1 && strings.TrimSpace(tools[0].desc) != "" {
+		return tools[0].desc + " (" + toolsLine + ")"
 	}
 	return toolsLine
 }

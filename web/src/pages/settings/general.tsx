@@ -14,6 +14,8 @@ import {
   type AudioPrefs,
   getProviderConcurrency,
   setProviderConcurrency,
+  getProxyConfig,
+  setProxyConfig,
   type ThemeMode,
 } from '../../api/client';
 import {
@@ -89,6 +91,8 @@ export default function GeneralSettings() {
       <AudioGroup hide={hide} />
 
       <ProviderConcurrencyGroup hide={hide} />
+
+      <ProxyGroup hide={hide} />
 
       <Group id="index" title="Source" icon={ICONS.index}>
         <Row
@@ -1072,5 +1076,163 @@ function HotkeyRows(props: { hide: Hide }) {
         </Row>
       )}
     </For>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Outbound proxy — how this process reaches providers, gateways and search.
+// ---------------------------------------------------------------------------
+
+const PROXY_KEYWORDS = [
+  'Proxy',
+  'Outbound proxy',
+  'HTTP proxy',
+  'HTTPS proxy',
+  'SOCKS5 proxy',
+  'ALL_PROXY',
+  'region',
+  'country',
+  'tunnel',
+  'privoxy',
+  'ssh',
+  'only these hosts',
+  'only proxy',
+];
+
+/** Everything ogcode sends — model providers, the OGX/OpenCode gateways,
+ *  web search — leaves through one resolver (internal/proxy). This row is
+ *  that resolver's stored setting: one URL covers every scheme, a local
+ *  tunnel does the rest, and the running process reroutes on save. The
+ *  environment (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY) still wins when set,
+ *  and loopback is never proxied either way. */
+function ProxyGroup(props: { hide: Hide }) {
+  const [all, setAll] = createSignal('');
+  const [noProxy, setNoProxy] = createSignal('');
+  const [onlyProxy, setOnlyProxy] = createSignal('');
+  const [savedAll, setSavedAll] = createSignal('');
+  const [savedNoProxy, setSavedNoProxy] = createSignal('');
+  const [savedOnlyProxy, setSavedOnlyProxy] = createSignal('');
+  const [envSet, setEnvSet] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+
+  const apply = (state: { all: string; noProxy: string; onlyProxy?: string; envSet: boolean }) => {
+    setSavedAll(state.all);
+    setAll(state.all);
+    setSavedNoProxy(state.noProxy);
+    setNoProxy(state.noProxy);
+    setSavedOnlyProxy(state.onlyProxy ?? '');
+    setOnlyProxy(state.onlyProxy ?? '');
+    setEnvSet(state.envSet);
+  };
+
+  onMount(() => {
+    getProxyConfig()
+      .then(apply)
+      .catch(() => {
+        // Leave the fields empty on a failed initial load.
+      });
+  });
+
+  const save = async () => {
+    if (saving()) return;
+    const nextAll = all().trim();
+    const nextNoProxy = noProxy().trim();
+    const nextOnlyProxy = onlyProxy().trim();
+    if (nextAll === savedAll() && nextNoProxy === savedNoProxy() && nextOnlyProxy === savedOnlyProxy()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const state = await setProxyConfig({
+        http: '',
+        https: '',
+        all: nextAll,
+        noProxy: nextNoProxy,
+        onlyProxy: nextOnlyProxy,
+      });
+      apply(state);
+    } catch (e: any) {
+      setAll(savedAll());
+      setNoProxy(savedNoProxy());
+      setOnlyProxy(savedOnlyProxy());
+      setError(e?.message || 'Failed to save proxy settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Group id="proxy" title="Proxy" icon={ICONS.provider}>
+      <Row
+        stackOnMobile
+        label="Route everything through a proxy"
+        helper="One proxy for every provider, gateway and search request — for example socks5://127.0.0.1:1089 (ssh -D) or http://127.0.0.1:8118 (privoxy). Leave empty to connect directly. Applies immediately, no restart."
+        hidden={props.hide(...PROXY_KEYWORDS)}
+      >
+        <div class="flex items-center gap-2 min-w-0 max-sm:w-full">
+          <Show when={saving()}>
+            <Spinner class="w-4 h-4 text-[color:var(--text-muted)]" />
+          </Show>
+          <TextField
+            grow
+            value={all()}
+            onInput={setAll}
+            onEnter={save}
+            onBlur={save}
+            disabled={saving()}
+            ariaLabel="Proxy URL"
+            placeholder="socks5://127.0.0.1:1089"
+          />
+        </div>
+        <Show when={envSet()}>
+          <p class="mt-2 text-meta text-[color:var(--text-muted)]">
+            The environment (<span class="font-mono">HTTP_PROXY</span> /{' '}
+            <span class="font-mono">HTTPS_PROXY</span> / <span class="font-mono">ALL_PROXY</span>) overrides
+            this setting while it is set.
+          </p>
+        </Show>
+        <Show when={error()}>
+          <p class="mt-2 text-meta" style={{ color: 'var(--danger)' }}>{error()}</p>
+        </Show>
+      </Row>
+      <Row
+        stackOnMobile
+        label="Never proxy these hosts"
+        helper="Comma-separated hosts that always connect directly. Loopback (localhost, 127.*) is always direct; add a local model or internal host here."
+        hidden={props.hide(...PROXY_KEYWORDS)}
+      >
+        <div class="flex items-center gap-2 min-w-0 max-sm:w-full">
+          <TextField
+            grow
+            value={noProxy()}
+            onInput={setNoProxy}
+            onEnter={save}
+            onBlur={save}
+            disabled={saving()}
+            ariaLabel="Hosts that bypass the proxy"
+            placeholder="localhost, ollama.local"
+          />
+        </div>
+      </Row>
+      <Row
+        stackOnMobile
+        label="Proxy only these hosts"
+        helper="Leave empty to proxy everything above. Otherwise only these hosts use the proxy and everything else connects directly — for example opencode.ai, to tunnel just the opencode-go lane. Loopback stays direct either way; an HTTP_PROXY / HTTPS_PROXY / ALL_PROXY variable in the environment still routes everything."
+        hidden={props.hide(...PROXY_KEYWORDS)}
+      >
+        <div class="flex items-center gap-2 min-w-0 max-sm:w-full">
+          <TextField
+            grow
+            value={onlyProxy()}
+            onInput={setOnlyProxy}
+            onEnter={save}
+            onBlur={save}
+            disabled={saving()}
+            ariaLabel="Hosts to proxy"
+            placeholder="opencode.ai"
+          />
+        </div>
+      </Row>
+    </Group>
   );
 }

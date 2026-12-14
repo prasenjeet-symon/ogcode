@@ -8,7 +8,7 @@ import (
 
 // TestRecentTurnSummariesWindow pins the env gate for how many past turn
 // summaries the next turn injects: unset/empty/unparseable fall back to the
-// session default (2), a usable value is taken verbatim, and out-of-range
+// session default (3), a usable value is taken verbatim, and out-of-range
 // values clamp into [turnSummaryWindowMin, turnSummaryWindowMax].
 func TestRecentTurnSummariesWindow(t *testing.T) {
 	tests := []struct {
@@ -33,15 +33,15 @@ func TestRecentTurnSummariesWindow(t *testing.T) {
 	}
 }
 
-// TestRecentTurnSummariesWindowDefaultIsTwo pins the requested default: the
-// session default the accessor falls back to is 2, and the accessor returns
+// TestRecentTurnSummariesWindowDefaultIsThree pins the requested default: the
+// session default the accessor falls back to is 3, and the accessor returns
 // it when the env var is unset.
-func TestRecentTurnSummariesWindowDefaultIsTwo(t *testing.T) {
-	if session.RecentTurnSummariesWindow != 2 {
-		t.Fatalf("session.RecentTurnSummariesWindow = %d, want 2", session.RecentTurnSummariesWindow)
+func TestRecentTurnSummariesWindowDefaultIsThree(t *testing.T) {
+	if session.RecentTurnSummariesWindow != 3 {
+		t.Fatalf("session.RecentTurnSummariesWindow = %d, want 3", session.RecentTurnSummariesWindow)
 	}
 	t.Setenv(turnSummaryWindowEnv, "")
-	if got := recentTurnSummariesWindow(); got != 2 {
-		t.Fatalf("recentTurnSummariesWindow() with unset env = %d, want 2", got)
+	if got := recentTurnSummariesWindow(); got != 3 {
+		t.Fatalf("recentTurnSummariesWindow() with unset env = %d, want 3", got)
 	}
 }

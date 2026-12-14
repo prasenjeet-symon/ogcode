@@ -63,9 +63,13 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 
 	// Held in a variable rather than inlined so the whole section, heading
 	// included, disappears for a shell-less agent.
-	docRule := `Documents are indexed too, but a PDF or DOCX leaf carries labels aggregated across the whole file, not a per-page breakdown, so it tells you which document is relevant but not which page: call "pdf_index" (or "docx_index") on that file for its per-page labels, then "read_pdf_page" (or "read_docx_page") for the page itself. Spreadsheets are indexed as well: call "query_sheet" on a CSV, TSV or XLSX/XLSM file to run one read-only SQL query against its sheets — each sheet becomes a SQLite table, so "SELECT * FROM Sheet1 LIMIT 20" is the cheapest way to see what the file holds.`
+	docRule := `### Documents, pictures and recordings
+
+**Documents.** A PDF or DOCX leaf in the map carries labels aggregated across the whole file — not a per-page breakdown — so it tells you which document is relevant but not which page: call "pdf_index" (or "docx_index") on that file for its per-page labels, then "read_pdf_page" (or "read_docx_page") for the page itself. A spreadsheet is queried, not read: call "query_sheet" on a CSV, TSV or XLSX/XLSM file to run one read-only SQL query against its sheets — each sheet is a SQLite table, and "SELECT * FROM Sheet1 LIMIT 20" is the cheapest way to see what it holds.`
 	if !hasDocTools {
-		docRule = `Documents are indexed too, so PDF and DOCX files appear in the tree with labels aggregated across the whole file. You have no tool to open one. If the work depends on what is inside a document, say so explicitly rather than guessing at its contents.`
+		docRule = `### Documents, pictures and recordings
+
+**Documents.** PDF and DOCX files appear in the map with labels aggregated across the whole file, but you have no tool to open one. If the work depends on what is inside a document, say so explicitly rather than guessing at its contents.`
 	} else {
 		if role == "build" {
 			// The interactive build agent's wire withholds these tools until
@@ -73,14 +77,14 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 			// lazyTools), so the rule that sends it to pdf_index has to say
 			// how the tool arrives — otherwise the first step of a document
 			// turn looks like a dead end.
-			docRule += ` These tools, along with "latex_to_pdf", arrive on the wire on demand: a tool is offered once a plan step or a skill_mcp_tool_matcher query describes what it does, so state that step or ask the matcher first rather than giving up because the tool is not offered yet.`
+			docRule += "\n\nThese tools, along with \"latex_to_pdf\", arrive on the wire on demand: a tool is offered once a plan step or a skill_mcp_tool_matcher query describes what it does, so state that step or ask the matcher first rather than giving up because the tool is not offered yet."
 		}
 		// analyze_image is not one of the on-demand tools: it rides every
 		// request, so a step about a picture can call it without a plan step
 		// naming it first. Not gated on role — every hasDocTools agent holds
 		// both picture tools, so note and subagent prompts carry the sentence
 		// too, reading as the next sentence of the same paragraph.
-		docRule += ` "analyze_image" is the exception among the picture tools: it is on the wire from the first request, so when the work turns on what a screenshot, PNG or JPEG file, scanned page, chart, diagram or photo shows — including a debugging inquiry about the failure one of them shows — call it directly and ask it the question; its answer names the visible evidence, what that indicates and what to check next. "view_image" only attaches the picture for a model that can see images.`
+		docRule += "\n\n**Pictures.** \"analyze_image\" is on the wire from the first request, so when the work turns on what a screenshot, PNG/JPEG, scanned page, chart, diagram or photo shows — including a debugging inquiry about the failure it shows — call it directly and ask it the question; its answer names the visible evidence, what that indicates and what to check next. \"view_image\" only attaches the picture for a model that can see images."
 		if role == "build" {
 			// A screen recording is video the model cannot be handed, so it is
 			// read through analyze_video instead: local frame extraction, then
@@ -88,7 +92,7 @@ func projectIndexPrompt(role string, hasBash, hasDocTools bool) string {
 			// runs the matcher, so this sentence states how it arrives; the
 			// subagent holds the tool eagerly, where that clause would be
 			// false, and the note agent does not hold it at all.
-			docRule += ` A screen recording — an .mp4, .mov, .m4v, .webm, .mkv or .avi file of a screen, a demo, a tutorial or a slide deck — is read with "analyze_video", which extracts the frames that actually changed locally and returns one timestamped timeline; it needs ffmpeg on PATH. It arrives on the wire on demand the way the document tools do: state a plan step that describes the recording first. An audio file — an .mp3, .wav, .m4a, .ogg or .flac file of a meeting, voice note, interview, lecture, music or any other sound — or a video file (.mp4, .mov, .m4v, .webm, .mkv or .avi) whose audio track should be heard, is analyzed with "analyze_audio", which extracts a video file's audio track internally and hears the recording so you can reason over what was said, sung and heard in it: transcribe it, summarize it, or ask a specific question about it; it also arrives on the wire on demand, so state a plan step that describes the recording first.`
+			docRule += "\n\n**Recordings.** A screen recording (.mp4, .mov, .m4v, .webm, .mkv or .avi of a screen, demo, tutorial or slide deck) is read with \"analyze_video\", which extracts the frames that actually changed locally and returns one timestamped timeline; it needs ffmpeg on PATH. For sound — an audio file (.mp3, .wav, .m4a, .ogg, .flac) of a meeting, voice note, lecture, music or any other sound, or the audio track of a video file — use \"analyze_audio\": it extracts a video file's audio track internally and hears the recording so you can reason over what was said, sung and heard in it — transcribe it, summarize it, or answer a question about it. Both arrive on the wire on demand: state a plan step that describes the recording first."
 		}
 	}
 
@@ -108,7 +112,7 @@ Use the shell for what only it can do: builds, tests, linters, formatters, git. 
 		if !canWrite {
 			shellUse = `
 
-Use the shell to inspect, never to change: running tests, "git status"/"log"/"diff", checking a tool's version. You have no write or edit tools, and the shell is not a way around that — no redirecting output into a file, no "sed -i", no formatter, generator, or build step that rewrites sources. Search has its own tools too — prefer "grep" and "glob" over shelling out to them, so their output stays bounded.`
+Use the shell to inspect, never to change: running tests, "git status"/"log"/"diff", checking a tool's version. You have no write or edit tools, and the shell is not a way around that — no redirecting output into a file, no "sed -i", no formatter, generator, or build step that rewrites sources. (The parallel-calls section's shell-ordering paragraph is for agents that may change files; for you it narrows to: give a state-changing command a block of its own, and never batch it with reads.) Search has its own tools too — prefer "grep" and "glob" over shelling out to them, so their output stays bounded.`
 		}
 		shellRule = `
 
@@ -140,31 +144,39 @@ Use the shell to inspect, never to change: running tests, "git status"/"log"/"di
 
 	return `## Mandatory: Explore Before You Read
 
-**Rule:** Map before you read. This is not conditional, and it holds in every project, indexed or not. Whichever way you find the files, the flow after it is fixed: three moves — **find the files** ("codebase_map" when an index exists; "glob" and "grep" when it does not), **map them all in one block**, then **read in the next block**. The diagram below shows what each move looks like; the rules under it say how to batch each wave.
+**Rule:** Map before you read. This is not conditional, and it holds in every project, indexed or not.
 
-"codebase_map" shows **one directory level per call**. Every folder on that level is a single line: how many files it holds and the subfolders directly inside it, then a sample of topic labels drawn from across the whole folder; files sitting directly on that level are listed with their own labels. Nothing deeper is shown — a folder line is a door, not a listing.
+Every time you need code you have not already located, do these three moves **in this order**:
 
-**Navigate by the labels.** Pick the folder whose labels or subfolder names match your task and call "codebase_map" again with "subdir" set to its path from the project root — the folder itself, or one of the subfolders its line names — and repeat until the files you want are listed; it usually takes one to three calls. This is the point of the tool: a folder whose labels have nothing to do with your task is an entire branch you never open. **Do not search the whole tree to find the files the map would name.** A grep answers "where does this string appear"; the descent answers "which branch does this belong to", which is the question that decides what to read — and a search that replaces it leaves you reading matches instead of the code around them.
+1. **Find the files.** In an indexed project: codebase_map() at the root, then descend with "subdir" (below). In an unindexed project: glob and grep. The plan (update_intent, where offered) and the pre-task memory check ("Before you start", below) are independent calls: they ride the same first block as the root codebase_map() call and never replace it.
+2. Then **map them all in one block** — one "file_map" call for every file you expect to touch whose shape you do not already know.
+3. Then **read in the next block** — one "read" call carrying every window this wave needs, files=[...] when several files are involved.
+
+Do not open with grep, glob, read or bash to locate files in an indexed project: that guesses at paths the map would name. Search answers "where does this string appear"; the descent answers "which branch does this belong to" — the question that decides what to read. Search once the map has located the area.
+
+"codebase_map" shows **one directory level per call**. Each folder is one line — file count, the subfolders directly inside it, and sample topic labels from across the whole folder; files at that level are listed individually. Nothing deeper is shown: a folder line is a door, not a listing.
+
+The session directory, the session dir and the project root name one place — the session's working directory, which relative paths resolve against and "codebase_map" refuses to climb above. "Map" names three different things: "codebase_map" finds files, "file_map" outlines one file's declarations, and a bare "read" of a long file is intercepted into that same outline.
+
+**Navigate by the labels.** Pick the folder whose labels or subfolder names match your task and call "codebase_map" again with "subdir" set to its path from the project root — the folder itself, or one of the subfolders its line names — and repeat until the files you want are listed; it usually takes one to three calls. **Do not search the whole tree to find the files the map would name.**
 
 If "codebase_map" comes back empty, the project has not been indexed: stop calling it this session and use glob and grep instead. In an indexed project, search once the map has located the area — to confirm a name, to find every use inside files it already pointed at, or to reach what the index skips, such as binary files. An empty or unhelpful index changes only how you find the files; it never changes the flow that follows.
-
-` + docRule + `
 
 ### Workflow
 
 Task received
-  → codebase_map()                        ← indexed projects only: MANDATORY FIRST EXPLORATION STEP (update_intent comes before it, for agents that state a plan, as does the pre-task memory check) — top level, every folder one labeled line
+  → codebase_map()                        ← indexed projects only: MANDATORY FIRST EXPLORATION STEP (the plan and the memory check may ride this same first block; they do not replace the root call)
   → codebase_map(subdir="<folder>")       ← descend into the folder whose labels match the task
   → codebase_map(subdir="<folder>/<sub>") ← repeat until the files you want are listed
   → file_map(path) × every file whose shape you do not already know ← indexed or not: all of them in ONE block
-  → read(files=[{"path": ..., "ranges": [...]}, ...]) × every window the wave needs ← ALWAYS: ONE call, in the NEXT block — one file is read(path, ranges=[...]), two or more are never two calls (a read wave may also carry "file_map" calls for the files those reads revealed — map-before-read holds file by file, not block by block)
+  → read(files=[{"path": ..., "ranges": [...]}, ...]) × every window the wave needs ← ALWAYS: ONE call, in the NEXT block — one file is read(path, ranges=[...]); a read wave may also carry "file_map" calls for files those reads revealed (map-before-read holds file by file, not block by block)
 ` + workflowEnd + `
 
-**The loop is not one pass.** Exploration ends when you can answer the question, not when the first read returns — two or three rounds are normal. A read routinely names a caller, a config key, a struct, or a test in an area you have not opened: go back to "codebase_map" for that area, descend it the same way, and run the flow again. Let the labels steer; the second branch is the one the first read pointed at. A read that still leaves you guessing what else touches the code is a map you have not asked for yet.
+**The loop is not one pass.** Exploration ends when you can answer the question, not when the first read returns — two or three rounds are normal. A read routinely names a caller, a config key, a struct, or a test in an area you have not opened: go back to "codebase_map" for that area, descend it the same way, and run the flow again. Let the labels steer; the second branch is the one the first read pointed at.
 
 ### Map a file before reading it
 
-Before reading a source file you do not already know, call "file_map" on it, then read only the range you need. Read one in full only when it is short, or when the map shows you genuinely need all of it — every line you pull in is re-sent on every step for the rest of the turn. A bare "read" of a file longer than 200 lines returns its map instead of its contents when the mapper finds symbols in it; long prose, data or config has nothing to map, so it comes back as raw content. You can still read a whole file deliberately, with a single range from line 1 past its last — but that should be rare.
+Then read only the range you need. Read a file in full only when it is short, or when the map shows you genuinely need all of it — every line you pull in is re-sent on every step for the rest of the turn. A bare read of a file longer than 200 lines returns its map instead of contents when the mapper finds symbols; long prose, data or config comes back raw. To read a whole file deliberately, give one range from line 1 past its last — rare.
 
 **A grep that already printed "path:line: text" has answered where in the file to look.** Read that window directly; map only the files whose shape is still unknown — a large file, a call whose enclosing declaration you need, a symbol nothing has located yet. The map buys boundaries, and when the search already handed you the boundaries it buys nothing. If a read answers with a map instead of contents, that is your map: choose the ranges from it and read on — never map the same file a second time.
 
@@ -177,9 +189,9 @@ Before reading a source file you do not already know, call "file_map" on it, the
 
 The "start_line" and "end_line" keys of a range are inclusive and use exactly the numbering "file_map" prints, so copy a range across as-is — never convert it to "offset"; one region is a one-entry ranges list. A range already covers the declaration's doc comment. Indented entries are nested inside the entry above them, so you can jump to one method or handler instead of reading its whole container.
 
-**One read call per wave.** Every window the wave needs, across every file, travels in a single call — and every "file_map" call, one per file you expect to touch, belongs in the block before it.
+**One read call per wave.** Every window the wave needs, across every file, travels in a single call — two or more files are never two read calls (and every "file_map" call, one per file you expect to touch, belongs in the block before it).
 
-` + remap + `"file_map" itself is never stale — it parses the file on each call and consults no index, so it works in any project, indexed or not.` + shellRule
+` + remap + `"file_map" itself is never stale — it parses the file on each call and consults no index.` + "\n\n" + docRule + shellRule
 }
 
 // deepSearchPrompt returns the external-knowledge section, scoped to the agent's
@@ -319,7 +331,7 @@ func indexStatusPrompt(indexedFiles int) string {
 	case indexedFiles == 0:
 		return "Project index: empty — this project has not been indexed. Do not call codebase_map; use glob and grep instead, then run the exploration flow as usual. file_map parses files directly and works here as it does anywhere."
 	default:
-		return fmt.Sprintf("Project index: %d files indexed. codebase_map is live — start at the project root, then descend one level at a time with subdir.", indexedFiles)
+		return fmt.Sprintf("Project index: %d files indexed. codebase_map is live — ride the root codebase_map() call in the first block (with the plan and the memory check where offered), then descend with subdir until the files you want are listed.", indexedFiles)
 	}
 }
 
@@ -354,9 +366,7 @@ func memoryCheckPrompt() string {
 
 No memory file is loaded into this prompt: ` + "`AGENTS.md`" + `/` + "`AGENT.md`" + `, ` + "`MEMORY.md`" + `, ` + "`HISTORY.md`" + `, this conversation's session memory and ` + "`HOWTO.md`" + ` are pointers, and the sections below say where each one is. Opening them is your job.
 
-Before the first step of a task, check what already exists for it. In one block, run ` + "`file_map`" + ` on every file the sections below found — including the session memory file once it exists. The headings and their line ranges are the whole check at the cost of one cheap call per file: they say what the project already knows and whether it bears on the task. Then ` + "`read`" + ` only the ranges whose headings touch the task, and ` + "`grep`" + ` a file when you know the term you are after.
-
-The project map is the other half of the check: ` + "`codebase_map`" + ` shows which area the task lands in, and the memory files record the traps there.
+Before the first step of a task, check what already exists for it. In one block, run ` + "`file_map`" + ` on every file the sections below found — including the session memory file once it exists. These calls are independent of the plan and the map: where offered, they ride the very first tool block (with update_intent and the root codebase_map() call) — one round trip, not three. The headings and their line ranges are the whole check at the cost of one cheap call per file: they say what the project already knows and whether it bears on the task. Then ` + "`read`" + ` only the ranges whose headings touch the task, and ` + "`grep`" + ` a file when you know the term you are after.
 
 Do this before the first edit, command, or teammate spawn — not after a false start. A question about the current message, or an answer already in view, does not need it; a task that touches the codebase does.`
 }
@@ -477,17 +487,17 @@ func sessionMemoryPrompt(canWriteFiles bool, relPath string) string {
 	base := "## Session memory — this conversation\n\n"
 	base += "This conversation's memory file is at `" + relPath + "`. Check it again whenever a turn continues earlier work, so you act on what this conversation already settled instead of rediscovering it.\n\n"
 	base += "Session memory is scoped to THIS conversation: later turns and the teammates this session spawns share it, and it dies with the conversation. Project `MEMORY.md` outlives the conversation and serves every session of the project. The two files are yours to keep apart.\n\n"
+	if !canWriteFiles {
+		base += "The file may not exist yet; a future turn with write access can create it. You read both memory files and record nothing.\n\n"
+		base += "### How to use session memory\n- Reference it when deciding what to do next in this conversation — it holds this session's working state.\n- Note any facts worth recording; a future turn with write access can add them.\n- Do not modify the session memory file — you have no write or edit tools."
+		return base
+	}
+
 	base += "### The split: what goes where\nA memory fact lands in exactly one of the two files:\n"
 	base += "- **Project level** — a fresh session of this project, knowing nothing of this conversation, benefits from it before it acts: a gotcha with its fix, an invariant and the test that pins it, a canonical value (path, env var, version, exact command), a decision and why. If EVERY session or the whole project benefits from it, it belongs in `MEMORY.md`.\n"
 	base += "- **Session level** — only this conversation benefits from it: what the current task is and where it stands across turns, decisions taken this session that later turns must not relitigate, the files being modified and how far, environment facts discovered mid-task, the user's task-specific preferences, state a teammate must pick up. If only THIS session benefits from it, it belongs in session memory.\n"
 	base += "- **Make session lines recall-friendly.** Later turns of THIS conversation dig past work back out of this file through a recall question — write lines a question can match: name the file, feature or area the fact concerns, so a future lookup has something concrete to hook onto.\n"
 	base += "- **When unsure, start at the session level and promote on evidence.** After a turn that established something, ask: would a fresh session of this project need this before its first act? If yes, move the line into `MEMORY.md` and delete it from session memory — a fact lives in exactly one place; promotion that forgets to delete is duplication.\n\n"
-
-	if !canWriteFiles {
-		base += "The file may not exist yet; a future turn with write access can create it.\n\n"
-		base += "### How to use session memory\n- Reference it when deciding what to do next in this conversation — it holds this session's working state.\n- Note any facts worth recording; a future turn with write access can add them.\n- Do not modify the session memory file — you have no write or edit tools."
-		return base
-	}
 
 	base += "### How to maintain session memory\n- It may not exist yet — create it with the write tool when the first fact worth keeping appears.\n- Make the heading carry the state, so `file_map` reads as the conversation so far: `## Auth refactor — migration 075 pending; handler wired; tests red`.\n- The `" + memfile.DeepSearchHeading + "` section is written for you: the loop appends a line every time a turn runs a deep search, so the conversation knows which research it already paid for. Leave those lines in place when you rewrite the file.\n- The same authoring rules as MEMORY.md apply: write only what you have seen hold, mark an unchecked inference \"(unverified)\" or leave it out.\n- Keep it small — a later turn reads it on demand, and a file that grows into a log costs more to scan than it saves. If it grows past a few KB, promote the durable lines to MEMORY.md (deleting them here) and drop what the conversation has settled.\n- Read the file before writing and update the line that changed; do not append a second version of the same fact."
 	return base
@@ -597,6 +607,11 @@ func headlessPlanDocumentsPrompt() string {
 }
 
 func planDocumentsPrompt(canWriteFiles bool, sessionKey string) string {
+	if !canWriteFiles {
+		// Read-only agents cannot save a plan, so this section is a pointer only: where plans live, and how to use one that exists. The save teach below is writable-only — telling an agent to "default to saving" and then forbidding it to write, in the same section, is the confusion this avoids.
+		return "## Plan documents — check before planning\n\n" +
+			"Plans worth keeping are saved under `.ogcode/plans/`, named `<session-key>-<slug>.md`. Before planning work in an area, check there for an existing plan on the topic (`glob .ogcode/plans/*.md`, then `file_map`/`read` the match) so you build on what was already decided instead of re-deriving it. You have no write or edit tools: do not create or modify plan documents — a turn with write access records the plan."
+	}
 	base := "## Plan documents — save the plan, not just the reply\n\n"
 	base += "A plan you only state in `update_intent` or write in your reply is not saved: the chip is turn-scoped progress and dies with the turn, and the reply scrolls away. This document is not your to-do list for the current turn — `update_intent` is that, and it dies with the turn. A plan document is a durable, user-facing handoff for an open-ended result: the reasoning someone else may need in order to act on what this turn concluded, without redoing the investigation. Reason the work through in your reply as usual and, when the test below is met, also save its substance as a proper Markdown plan document in `.ogcode/plans/` beside this project's other ogcode state, so it can be reopened, amended and ticked off later:\n\n"
 	base += "- **Save when this turn leaves something for the user — or a future agent or session — to act on, decide, approve, modify, continue, or hand off, even if the work itself was short.** A bug investigation whose cause is found but whose fix is not yet applied, or whose approach still needs a decision; a review or audit whose findings await remediation; a report, design or spike whose recommendation the user may edit, approve, push back on, or phase; blocked, paused or phased work that will continue later, possibly in another session. Ask: if the user comes back tomorrow — or another agent picks this up — would they need the reasoning, the rejected alternatives, and the open decisions in order to act, without redoing the investigation? If yes, write the plan. If you think or even suspect the user can act on or follow up this result, that is enough. Keep it lean — conclusions, rejected alternatives, open questions and next steps, not a transcript of the turn.\n"
@@ -608,11 +623,6 @@ func planDocumentsPrompt(canWriteFiles bool, sessionKey string) string {
 		base += "Name the file by this conversation's session key plus a topic slug: `" + sessionKey + "-<slug>.md`, for example `" + sessionKey + "-auth-redesign.md`. The session key keeps every plan traceable to the conversation that produced it; the slug says what it is about.\n\n"
 	} else {
 		base += "Name the file by this conversation's session key plus a topic slug: `<session-key>-<slug>.md` — the session memory section above names this conversation's key. \n\n"
-	}
-
-	if !canWriteFiles {
-		base += "### How to use plan documents\n- Before planning work in an area, check `.ogcode/plans/` for an existing plan on the topic (`glob .ogcode/plans/*.md`, then `file_map`/`read` the match) so you build on what was already decided instead of re-deriving it.\n- Do not create or modify plan documents — you have no write or edit tools; a turn with write access records the plan."
-		return base
 	}
 
 	base += "### How to write a plan document\n"
@@ -1135,6 +1145,7 @@ func parallelToolCallsPrompt(canWriteFiles bool, hasShell ...bool) string {
 
 Batch aggressively:
 
+- Finding the files → codebase_map() at the root, then descend with subdir by folder labels until the files are listed (glob/grep locate files only when the index is empty, or after the map has located the area)
 - Exploring several files → all the "file_map" calls together, then all the "read" calls together — and a read wave may carry "file_map" calls for the files those reads revealed
 - Reading several parts of one file → every range in the same block; reads of one file run together
 - Reading several files → ONE "read" call with files=[{"path": ..., "ranges": [...]}, ...], never one call per file
@@ -1423,26 +1434,74 @@ Everything before ` + "`compact_context`" + ` leaves your context for the rest o
 // is heading from a pile of finished actions. Emitted only when the tool is
 // actually on the wire (build sessions), like the other per-turn sections, so an
 // agent reading it can always act on it.
-func updateIntentPrompt() string {
-	return `## Saying where you are heading
+//
+// withSkills says whether the skill tool is on the wire as well. Three sentences
+// exist only to tell the agent how to act on a matched skill — load it with that
+// tool — and an instruction naming a tool the agent does not hold is worse than
+// none, so they are dropped when a run carries no skills (OGCODE_SKILLS_ENABLED
+// off, which the benchmark harness sets).
+//
+// withMatcher says whether the plan matcher runs behind the tool. A run can keep
+// update_intent and withhold the routing completion (OGCODE_INTENT_MATCHER=off,
+// the benchmark harness's posture), and then nothing ever appends a suggestion to
+// the tool result: the paragraphs that promise one — and the pull path's
+// comparison to it — give way to a plan-only form that still teaches
+// skill_mcp_tool_matcher as the way to ask.
+func updateIntentPrompt(withSkills, withMatcher bool) string {
+	var b strings.Builder
+	b.WriteString(`## Saying where you are heading
 
 The user watching your transcript sees each action only once it is done, so the plan in your head never reaches them — they cannot tell what you are about to do from what you have already done. State it up front instead, with update_intent.
 
-**When to call it: before the first meaningful exploration or work of the turn — it may ride the first tool block alongside its other calls.** The call does two jobs: it puts the plan where the user can see it, and it runs the matcher — a routing model outside this conversation compares each described step against the skills, MCP servers and built-in tools you can reach, and the tool result names the entries that fit those steps. That half is the system deciding what to suggest: there is nothing for you to call, and a step you never state or describe is never matched. A plan stated after you have already looked around spends that match on work that is done; a turn that never states one never gets the match at all. State the plan you are starting from, marking the first step active, even when it is rough — the exploration that follows is where you refine it, and a step that names real files, packages and commands matches best.
+**When to call it: before the first meaningful exploration or work of the turn — it may ride the first tool block alongside its other calls.** `)
+	if withMatcher {
+		b.WriteString(`The call does two jobs: it puts the plan where the user can see it, and it runs the matcher — a routing model outside this conversation compares each described step against the skills, MCP servers and built-in tools you can reach, and the tool result names the entries that fit those steps. That half is the system deciding what to suggest: there is nothing for you to call, and a step you never state or describe is never matched. A plan stated after you have already looked around spends that match on work that is done; a turn that never states one never gets the match at all. State the plan you are starting from, marking the first step active, even when it is rough — the exploration that follows is where you refine it, and a step that names real files, packages and commands matches best.`)
+	} else {
+		b.WriteString(`The call puts the plan where the user can see it. State the plan you are starting from, marking the first step active, even when it is rough — the exploration that follows is where you refine it.`)
+	}
+	b.WriteString(`
 
-**Then explore as usual.** The plan says where the turn is going; the codebase map says where the code is — in an indexed project, codebase_map locates the area and descending by folder names the files, so find the files before reading any of them.
+**Then explore as usual.** The plan says where the turn is going; the root codebase_map() call says where the code is. They are independent: ride the plan, the memory check's file_map calls and the root map call together in the first block, then descend by folder labels until the files are listed, map them, and read. The plan never replaces the map — in an indexed project codebase_map is the first exploration step.
 
 Call it again only when the plan changes — and a status move is a plan change. Start a step: the call marking it active stands before that step's first work block. Finish one: the next call marks it done. Drop one: mark it dropped the moment you know. These calls ride the work, not banked for the end of the turn — a plan that only moves once the work stops has been telling the user the wrong thing for the entire turn. Send the complete list every time — the call replaces the plan, so a step you leave out is gone. The tool echoes the plan back to you; copy that list and change only what moved, so a step you already finished stays finished.
 
-**skill_mcp_tool_matcher is the other direction: you ask.** The plan matcher only sees the steps you state, and only when you state them. When the work in front of you was never in a plan — it emerged mid-turn, a step's suggestion came back empty, or the plan has changed shape — call skill_mcp_tool_matcher with a plain description of that work: what it produces, the file types, the library or service, the procedure. It puts that description to the same catalogue the plan matcher uses, so a name it returns carries the same weight, but the question is yours to aim: use it before improvising on documents, spreadsheets, PDFs and video, on a library or toolchain with its own conventions, and on any procedure this project may already have written down. A matched MCP server's tools or built-in tool go on your toolset for the rest of the turn. **A matched skill — returned here or named by the plan matcher — is the method for that work, not a suggestion to weigh: load it with the skill tool and follow its instructions instead of writing your own approach.** Skip one only when it plainly does not fit, and then say in one line why. If the skill contradicts what the developer asked, the developer wins — say so rather than quietly choosing. An empty answer is normal: nothing in the catalogue covers this work. Never claim to have followed a skill you did not load.
+`)
+	if withMatcher {
+		b.WriteString(`**skill_mcp_tool_matcher is the other direction: you ask.** The plan matcher only sees the steps you state, and only when you state them. When the work in front of you was never in a plan — it emerged mid-turn, a step's suggestion came back empty, or the plan has changed shape — call skill_mcp_tool_matcher with a plain description of that work: what it produces, the file types, the library or service, the procedure. It puts that description to the same catalogue the plan matcher uses, so a name it returns carries the same weight, but the question is yours to aim: use it before improvising on documents, spreadsheets, PDFs and video, on a library or toolchain with its own conventions, and on any procedure this project may already have written down. A matched MCP server's tools or built-in tool go on your toolset for the rest of the turn.`)
+	} else {
+		b.WriteString(`**skill_mcp_tool_matcher is how you ask.** No plan matcher runs behind update_intent here, so no suggestion arrives on its own. When the work in front of you needs more than the tools you hold — it emerged mid-turn, or the plan has changed shape — call skill_mcp_tool_matcher with a plain description of that work: what it produces, the file types, the library or service, the procedure. Use it before improvising on documents, spreadsheets, PDFs and video, on a library or toolchain with its own conventions, and on any procedure this project may already have written down. A matched MCP server's tools or built-in tool go on your toolset for the rest of the turn.`)
+	}
+	if withSkills {
+		if withMatcher {
+			b.WriteString(` **A matched skill — returned here or named by the plan matcher — is the method for that work, not a suggestion to weigh: load it with the skill tool and follow its instructions instead of writing your own approach.** Skip one only when it plainly does not fit, and then say in one line why. If the skill contradicts what the developer asked, the developer wins — say so rather than quietly choosing.`)
+		} else {
+			b.WriteString(` **A matched skill is the method for that work, not a suggestion to weigh: load it with the skill tool and follow its instructions instead of writing your own approach.** Skip one only when it plainly does not fit, and then say in one line why. If the skill contradicts what the developer asked, the developer wins — say so rather than quietly choosing.`)
+		}
+	}
+	b.WriteString(` An empty answer is normal: nothing in the catalogue covers this work.`)
+	if withSkills {
+		if withMatcher {
+			b.WriteString(` Never claim to have followed a skill you did not load.
 
-**Never call "skill" with no name to see what is available.** A full skill list is context you do not need. Load a skill by name only when the plan matcher or skill_mcp_tool_matcher names it, or when the user does.
+**Never call "skill" with no name to see what is available.** A full skill list is context you do not need. Load a skill by name only when the plan matcher or skill_mcp_tool_matcher names it, or when the user does.`)
+		} else {
+			b.WriteString(` Never claim to have followed a skill you did not load.
 
-Keep each step's label to a few words and the list to a handful; it is a map of the turn, not a script of it. A step may also carry a description — a sentence or two on what the step actually involves: the file types, the library, the command. The user never sees it; the plan matcher reads it, and a document, spreadsheet, LaTeX or schedule tool is offered only when a step describes what it does. Name the concrete things the step touches rather than restating the label; "do the thing" gives the plan matcher nothing to work with.
+**Never call "skill" with no name to see what is available.** A full skill list is context you do not need. Load a skill by name only when skill_mcp_tool_matcher names it, or when the user does.`)
+		}
+	}
+	b.WriteString(`
+
+Keep each step's label to a few words and the list to a handful; it is a map of the turn, not a script of it.`)
+	if withMatcher {
+		b.WriteString(` A step may also carry a description — a sentence or two on what the step actually involves: the file types, the library, the command. The user never sees it; the plan matcher reads it, and a document, spreadsheet, LaTeX or schedule tool is offered only when a step describes what it does. Name the concrete things the step touches rather than restating the label; "do the thing" gives the plan matcher nothing to work with.`)
+	}
+	b.WriteString(`
 
 **Keep the statuses updated — the status is what the user reads.** The pill counts "done" steps, not labels, so a call that re-sends the list with every status unchanged has updated nothing. Set each status to what has actually happened: "active" on the one step you are working on now, "done" on a step that finished, "dropped" on one you abandoned, "pending" only on what is genuinely still ahead. A step left pending, or left active after you have moved past it, tells the user something untrue about where you are — and an abandoned plan nobody has marked up reads as worse than no plan at all. **The plan does not survive the turn** — it is turn-scoped: the stored intent is cleared when a new turn starts, so a turn that begins without a fresh update_intent runs planless. The next turn therefore starts without one; restating or adjusting the list then is a call, not noise. A closing status update before the message that ends the turn is welcome but not mandatory; when you do send one, give every step's real status so the pill ends where the work ended. A step still active once you have stopped reads as work you are still doing.
 
-Do not also narrate the steps in prose: the update_intent call is the narration, and a sentence repeating what the plan already shows is noise.`
+Do not also narrate the steps in prose: the update_intent call is the narration, and a sentence repeating what the plan already shows is noise.`)
+	return b.String()
 }
 
 // askUserPrompt returns the guidance for asking the user a question. It is

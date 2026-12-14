@@ -52,19 +52,34 @@ const toolAuditTargetIndex = 4
 // aimed at, in the order they are checked.
 var toolAuditTargetKeys = []string{"path", "file"}
 
+// toolAuditSubdirTool is the one tool whose target is a directory it maps into
+// rather than a file: `codebase_map` takes `subdir`, and that descent is the
+// fact the log exists to answer (root call vs. how deep it went). Gated by tool
+// name, not added to toolAuditTargetKeys: `memory_map` also takes a `subdir`,
+// but it is a conversation tag, so logging it as a joined path would invent a
+// file that does not exist.
+const toolAuditSubdirTool = "codebase_map"
+
 // toolAuditTarget pulls the targeted file's full path out of a call's
 // arguments, where the tool names one: `read`/`write`/`edit`/`file_map` and
-// kindred tools take `path`, `query_sheet` takes `file`, and `read` also takes
+// kindred tools take `path`, `query_sheet` takes `file`, `codebase_map` takes
+// `subdir` (a root call names none and stays empty), and `read` also takes
 // a `files` list (the first entry is recorded). A relative path is resolved
 // against the work directory so the column always holds a full path. A call
 // that names no file — bash, glob, skill, an MCP tool with other shapes —
 // leaves the column empty.
-func toolAuditTarget(workDir string, input json.RawMessage) string {
+func toolAuditTarget(workDir, toolName string, input json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
 	}
 	var args map[string]any
 	if json.Unmarshal(input, &args) != nil {
+		return ""
+	}
+	if toolName == toolAuditSubdirTool {
+		if s, ok := args["subdir"].(string); ok && s != "" {
+			return auditTargetPath(workDir, s)
+		}
 		return ""
 	}
 	for _, key := range toolAuditTargetKeys {
@@ -168,7 +183,7 @@ func auditToolCall(workDir, sessionID, agentID, toolName string, input json.RawM
 		sessionID,
 		agentID,
 		toolName,
-		toolAuditTarget(workDir, input),
+		toolAuditTarget(workDir, toolName, input),
 		status,
 		strconv.FormatInt(took.Milliseconds(), 10),
 		modelID,

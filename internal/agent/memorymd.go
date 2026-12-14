@@ -36,9 +36,9 @@ type memoryFiles struct {
 // shares its parent conversation's file.
 func discoverMemoryFiles(dir, sessionKey string) memoryFiles {
 	return memoryFiles{
-		agentMD:   agentMDPaths(dir),
-		memoryMD:  memoryMDPaths(dir),
-		browserMD: browserMDPaths(dir),
+		agentMD:    agentMDPaths(dir),
+		memoryMD:   memoryMDPaths(dir),
+		browserMD:  browserMDPaths(dir),
 		sessionMD:  memfile.SessionMemoryRelPath(dir, sessionKey),
 		sessionKey: sessionKey,
 	}

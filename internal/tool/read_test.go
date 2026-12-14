@@ -148,6 +148,27 @@ func longGoFile(t *testing.T, n int) string {
 	return path
 }
 
+// A heading-less markdown file maps to one whole-file "(preamble)" entry,
+// which navigates nothing — so an unranged read falls through to the
+// contents rather than stranding the caller on a one-line map. A headed
+// long markdown file still returns its map.
+func TestReadTool_LongHeadinglessMarkdownFallsThrough(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 250; i++ {
+		fmt.Fprintf(&b, "prose line %d with no heading in sight\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "prose.md")
+	mustWriteFile(t, path, b.String())
+
+	out := readWith(t, path, map[string]any{})
+	if strings.Contains(out, "too long to read in full") {
+		t.Errorf("heading-less markdown was intercepted by its one-entry map:\n%s", truncate(out))
+	}
+	if !strings.Contains(out, "prose line 0") || !strings.Contains(out, "prose line 249") {
+		t.Errorf("heading-less markdown read did not return its contents:\n%s", truncate(out))
+	}
+}
+
 // Instructing the model to map first leaves it a choice; this makes it
 // structural. An unranged read of a long file returns the map, so the whole
 // file cannot land in context by accident.
@@ -584,7 +605,7 @@ func TestReadTool_OffsetStillPagesWithoutARange(t *testing.T) {
 // read. The stale claim about the 200-line cap must be gone too.
 func TestReadDescription_StatesTheWindowRule(t *testing.T) {
 	desc := ReadTool{}.Description()
-	for _, want := range []string{"no window at all", "a bare offset is a placed window", "a bare limit is honoured on its own at any size", "falls through to a plain read", "with no map and no notice"} {
+	for _, want := range []string{"no window at all", "positive offset is a placed window", "offset:0 alone does NOT bypass", "a bare limit is honoured on its own at any size", "falls through to a plain read", "with no map and no notice"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("read description missing %q; the window rule is unstated", want)
 		}
