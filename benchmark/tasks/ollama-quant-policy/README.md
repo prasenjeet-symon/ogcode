@@ -118,12 +118,17 @@ tasks/ollama-quant-policy/
   README.md                       # this file
   setup.sh                        # regenerates repo/ and reference/ from upstream
   bug.patch                       # the injected regression (patch -p1)
-  quant_policy_contract_test.go   # added contract test, copied into repo/create/
+  quant_policy_contract_test.go.txt # added contract test, copied into repo/create/ as a .go test
+  go.mod                          # module boundary: keeps recipe and generated Go files out of ogcode's ./...
   task.md                         # prompt passed to both agents
   verify.sh                       # grader
   repo/                           # generated: trimmed Ollama tree with bug.patch applied
   reference/                      # generated: the eight known-good create/*.go files
 ```
+
+The recipe file carries a `.txt` suffix so a checkout's own `go test ./...`
+never compiles it as part of the ogcode module; `setup.sh` copies it into the
+fixture as `create/quant_policy_contract_test.go`.
 
 The task config lives at [`configs/ollama-quant-policy.json`](../../configs/ollama-quant-policy.json).
 

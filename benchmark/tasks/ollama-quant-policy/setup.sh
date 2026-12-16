@@ -90,7 +90,9 @@ git -C "$src" archive "$COMMIT" | tar -x -C "$task/repo"
 	cd "$task/repo"
 	rm -rf app cmd integration docs public .github .vscode cmake main.go
 	patch -p1 -N -s < "$here/bug.patch"
-	cp "$here/quant_policy_contract_test.go" create/quant_policy_contract_test.go
+	# The recipe keeps the test with a .txt suffix so ogcode's own
+	# `go test ./...` never compiles it; inside the fixture it is a real test.
+	cp "$here/quant_policy_contract_test.go.txt" create/quant_policy_contract_test.go
 )
 
 # The reference tree holds the unaffected implementation files only; tests are
