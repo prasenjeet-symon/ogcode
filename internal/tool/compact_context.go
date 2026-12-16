@@ -8,12 +8,15 @@ import (
 )
 
 // minCompactSummaryChars rejects a summary too short to be carrying anything.
-// The agent is about to drop every earlier message in the turn in exchange for
-// this text; a one-liner means the work that came before is simply lost.
+// The agent is about to drop most of the earlier messages in the turn in
+// exchange for this text (a small verbatim tail of the newest steps is kept —
+// see internal/agent/compaction_watermark.go); a one-liner means the work that
+// came before is simply lost.
 const minCompactSummaryChars = 80
 
 // CompactContextTool lets the agent reclaim its own context mid-turn: it drops
-// the earlier steps of the turn in exchange for a summary the agent writes. It is
+// the earlier steps of the turn in exchange for a summary the agent writes,
+// keeping the newest few steps verbatim after it (token-budgeted). It is
 // offered to every read-capable agent on every provider. Shedding finished work
 // keeps the model's reasoning focused on what the task still needs and stops that
 // work being re-sent every step; the token saving is largest where the endpoint
@@ -21,9 +24,10 @@ const minCompactSummaryChars = 80
 // anywhere.
 //
 // The tool itself only validates. The agent loop does the work: seeing this
-// call, it records a watermark at the assistant message that made it, and from
-// the next step onward assembles the request as the summary plus everything
-// after that watermark. Nothing is deleted — the session store keeps every
+// call, it records a watermark at the oldest message of a short verbatim tail
+// (or at the calling message itself when even the newest step busts the tail
+// budget), and from the next step onward assembles the request as the summary
+// plus everything after that watermark. Nothing is deleted — the session store keeps every
 // message, so history and the UI are unaffected — only the model-facing slice
 // narrows.
 type CompactContextTool struct{}
@@ -33,7 +37,7 @@ func NewCompactContextTool() CompactContextTool { return CompactContextTool{} }
 func (CompactContextTool) ID() string { return "compact_context" }
 
 func (CompactContextTool) Description() string {
-	return "Replace everything you have done so far in this turn with a summary you write (at least 80 characters — a shorter summary is rejected and nothing is dropped), freeing the context it occupies. The turn's opening user message and the session store are retained; only the intermediate steps leave your context. Use it when earlier steps have served their purpose — large files you have already extracted what you need from, searches whose answer you have recorded — and re-sending them on every remaining step is pure cost. Your summary becomes the only record of that work for the rest of the turn, so it must carry every conclusion, file path, and decision you still need; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; and — if you asked the user anything with ask_user — each question with the answer it got, verbatim, plus any board contract posts preserved as written. Anything you leave out is gone and must be rediscovered from scratch."
+	return "Replace everything you have done so far in this turn with a summary you write (at least 80 characters — shorter is rejected, nothing is dropped), freeing the context it occupies. The turn's opening user message and the session store are retained; only the intermediate steps leave your context. The newest few steps stay verbatim after your summary within a token budget (an oversized newest step is dropped whole rather than kept), so write the summary for everything BEFORE that tail in full — no need to duplicate it in detail. Use it when earlier steps have served their purpose — large files you have extracted what you need from, searches whose answer you have recorded — and re-sending them on every remaining step is pure cost. The summary plus that kept tail are your only in-context record of that work for the rest of the turn, so the summary must carry every conclusion, file path, and decision you still need from before the tail, plus every ask_user answer and board contract item verbatim and each teammate's handle, task, and finished result or awaited state. Anything you leave out is gone and must be rediscovered from scratch."
 }
 
 func (CompactContextTool) Parameters() json.RawMessage {
@@ -43,7 +47,7 @@ func (CompactContextTool) Parameters() json.RawMessage {
 		"properties": {
 			"summary": {
 				"type": "string",
-				"description": "A complete account of the turn so far (80 characters minimum — shorter is rejected), written for a reader who cannot see any of it. Include: the task and what remains; verbatim constraints — every ask_user question with the answer it got and any board contract posts preserved as written; if you spawned teammates, each teammate's handle, task, and finished result or awaited state; files you modified with test/build status; established facts with exact file paths and line ranges; decisions made and approaches ruled out; and the immediate next action. Omit raw file contents you have already drawn your conclusions from."
+				"description": "A complete account of the turn so far, written for a reader who cannot see any of it. The newest few steps stay verbatim after your summary within a token budget, but still record the tail's verbatim items (ask_user answers, board contracts), because a later compaction swallows the tail. Include: the task and what remains; verbatim constraints — every ask_user question with the answer it got and any board contract posts preserved as written; each spawned teammate's handle, task, and finished result or awaited state; files you modified with test/build status; established facts with exact file paths and line ranges; decisions made and approaches ruled out; and the immediate next action. Omit raw file contents you have already drawn your conclusions from."
 			}
 		}
 	}`)
@@ -87,6 +91,6 @@ func (CompactContextTool) Execute(ctx context.Context, args json.RawMessage, tct
 		// only on this success path, so a rejected summary can never cause the
 		// loop to drop context for a compaction that did not happen.
 		Metadata: map[string]any{"compacted": true, "summaryChars": len(summary)},
-		Output:   "Context compacted. Your summary now stands in for the earlier steps of this turn (kept: the turn's opening user message; retained in the session store but out of your context: the replaced steps) — from here on, that summary is your only in-context record of that work. Continue the task; do not re-read what you already summarized unless the summary genuinely lacks something you now need.",
+		Output:   "Context compacted. Your summary now stands in for the earlier steps of this turn (kept: the turn's opening user message and the newest few steps verbatim within a token budget; retained in the session store but out of your context: the replaced steps) — from here on, that summary plus the kept tail is your only in-context record of that work. Continue the task; do not re-read what you already summarized unless the summary genuinely lacks something you now need.",
 	}, nil
 }

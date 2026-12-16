@@ -1,4 +1,4 @@
-"""Report aggregation tests against the checked-in r7 example and synthetic rows."""
+"""Report aggregation tests against the bundled Ollama sample and synthetic rows."""
 
 from __future__ import annotations
 
@@ -43,29 +43,34 @@ CSV_HEADER = [
     "cpu_sys_s",
     "cpu_total_s",
     "cpu_per_wall",
+    "process_time_s",
+    "post_work_s",
+    "provider_retry_s",
+    "provider_retry_count",
+    "cost_wire_usd",
+    "requests_wire",
+    "wire_status",
+    "input_tokens_reported",
+    "output_tokens_reported",
+    "cache_read_tokens_reported",
 ]
 
 
-class R7ExampleTest(unittest.TestCase):
+class OllamaExampleTest(unittest.TestCase):
+    """The bundled ``examples/ollama-quant-policy`` sample and its report."""
+
     @classmethod
     def setUpClass(cls) -> None:
-        cls.rows = reporting.load(support.RAW_R7)
-        cls.metadata = reporting.load_metadata(support.RAW_R7)
+        cls.rows = reporting.load(support.EXAMPLE_RAW)
+        cls.metadata = reporting.load_metadata(support.EXAMPLE_RAW)
 
-    def test_raw_log_loads_sixty_rows(self) -> None:
-        self.assertEqual(len(self.rows), 60)
+    def test_raw_log_loads_both_agents_and_the_bundled_task(self) -> None:
+        self.assertEqual(len(self.rows), 6)
         self.assertEqual(
             {row["agent"] for row in self.rows}, {"ogcode", "opencode"}
         )
-        for agent in ("ogcode", "opencode"):
-            with self.subTest(agent=agent):
-                self.assertEqual(
-                    sum(1 for row in self.rows if row["agent"] == agent), 30
-                )
-        self.assertEqual(
-            {row["task"] for row in self.rows}, set(support.SIX_TASKS)
-        )
-        self.assertEqual({row["model"] for row in self.rows}, {"glm-5.3-flash"})
+        self.assertEqual({row["task"] for row in self.rows}, set(support.EXAMPLE_TASKS))
+        self.assertEqual({row["model"] for row in self.rows}, {support.EXAMPLE_MODEL})
 
     def test_every_run_passed(self) -> None:
         for agent in ("ogcode", "opencode"):
@@ -75,7 +80,7 @@ class R7ExampleTest(unittest.TestCase):
                     for row in self.rows
                     if row["agent"] == agent and row.get("passed")
                 )
-                self.assertEqual(passed, 30)
+                self.assertEqual(passed, 3)
 
     def test_agent_summaries_match_the_published_totals(self) -> None:
         summaries = {
@@ -85,30 +90,26 @@ class R7ExampleTest(unittest.TestCase):
             for agent in ("ogcode", "opencode")
         }
         self.assertAlmostEqual(
-            summaries["ogcode"]["total_cost_usd"], 0.20054542, delta=1e-6
+            summaries["ogcode"]["total_cost_usd"], 0.06995477, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["total_cost_usd"], 0.26861161, delta=1e-6
+            summaries["opencode"]["total_cost_usd"], 0.12506577, delta=1e-9
         )
-        self.assertEqual(summaries["ogcode"]["runs"], 30)
-        self.assertEqual(summaries["ogcode"]["solved"], 30)
-        self.assertEqual(summaries["opencode"]["runs"], 30)
-        self.assertEqual(summaries["opencode"]["solved"], 30)
+        self.assertEqual(summaries["ogcode"]["runs"], 3)
+        self.assertEqual(summaries["ogcode"]["solved"], 3)
+        self.assertEqual(summaries["opencode"]["runs"], 3)
+        self.assertEqual(summaries["opencode"]["solved"], 3)
         self.assertAlmostEqual(
-            summaries["ogcode"]["median_cost_per_task_usd"],
-            0.005670339999999999,
-            delta=1e-9,
+            summaries["ogcode"]["median_duration_s"], 173.31, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["median_cost_per_task_usd"],
-            0.006599305,
-            delta=1e-9,
+            summaries["opencode"]["median_duration_s"], 298.35, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["ogcode"]["median_tool_calls"], 6.0, delta=1e-9
+            summaries["ogcode"]["median_tool_calls"], 44.0, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["median_tool_calls"], 7.5, delta=1e-9
+            summaries["opencode"]["median_tool_calls"], 62.0, delta=1e-9
         )
         self.assertEqual(
             set(summaries["ogcode"]["token_totals"]),
@@ -118,12 +119,14 @@ class R7ExampleTest(unittest.TestCase):
     def test_metadata_sidecar_loads(self) -> None:
         self.assertIsNotNone(self.metadata)
         assert self.metadata is not None
-        self.assertEqual(self.metadata["provider"]["kind"], "ollama-cloud")
-        self.assertEqual(self.metadata["benchmark"]["config"], "ollama-cloud-r7")
+        self.assertEqual(self.metadata["provider"]["kind"], "custom")
+        self.assertEqual(
+            self.metadata["benchmark"]["config"], "ollama-quant-policy-normal-mode"
+        )
 
     def test_summary_schema_and_comparison(self) -> None:
         summary = reporting.build_summary(
-            self.rows, "glm-5.3-flash", self.metadata
+            self.rows, support.EXAMPLE_MODEL, self.metadata
         )
         self.assertEqual(
             set(summary),
@@ -142,67 +145,86 @@ class R7ExampleTest(unittest.TestCase):
             },
         )
         self.assertEqual(summary["schema"], 1)
-        self.assertEqual(summary["model"], "glm-5.3-flash")
-        self.assertEqual(summary["provider"], "ollama-cloud")
-        self.assertEqual(summary["config"], "ollama-cloud-r7")
+        self.assertEqual(summary["model"], support.EXAMPLE_MODEL)
+        self.assertEqual(summary["provider"], "custom")
+        self.assertEqual(summary["config"], "ollama-quant-policy-normal-mode")
         self.assertEqual(summary["pricing_source"], "config")
-        self.assertEqual(summary["runs"], 60)
-        self.assertEqual(summary["tasks"], support.SIX_TASKS)
+        self.assertEqual(summary["runs"], 6)
+        self.assertEqual(summary["tasks"], support.EXAMPLE_TASKS)
         self.assertRegex(
             summary["generated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
         )
 
         comparison = summary["comparison"]["ogcode_vs_opencode"]
         self.assertAlmostEqual(
-            comparison["total_cost_reduction_pct"], 25.34000298795722, delta=1e-6
+            comparison["total_cost_reduction_pct"], 44.06561443630819, delta=1e-6
         )
         self.assertAlmostEqual(
             comparison["median_cost_per_task_reduction_pct"],
-            14.076709592904107,
+            39.01525279075733,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["median_duration_reduction_pct"],
-            27.239654388358343,
+            41.910507792860734,
+            delta=1e-6,
+        )
+        self.assertAlmostEqual(
+            comparison["cost_per_solved_reduction_pct"],
+            44.065614436308195,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["total_duration_reduction_pct"],
-            32.57936507936508,
+            31.458323370474883,
             delta=1e-6,
         )
         self.assertAlmostEqual(
-            comparison["median_tool_calls_ratio"], 0.8, delta=1e-9
+            comparison["median_tool_calls_ratio"],
+            0.7096774193548387,
+            delta=1e-9,
+        )
+        resources = comparison["resources"]
+        self.assertAlmostEqual(
+            resources["median_peak_rss_reduction_pct"], 60.22209790209791, delta=1e-6
+        )
+        self.assertAlmostEqual(
+            resources["median_cpu_reduction_pct"], 33.0051373200184, delta=1e-6
         )
 
     def test_cross_checks(self) -> None:
         checks = reporting.cross_checks(self.rows)
-        self.assertEqual(checks["reported_cost_runs"], 60)
-        self.assertLess(checks["max_reported_cost_drift_usd"], 1e-12)
+        self.assertEqual(checks["reported_cost_runs"], 3)
+        self.assertAlmostEqual(
+            checks["max_reported_cost_drift_usd"], 0.03371477, delta=1e-9
+        )
+        self.assertAlmostEqual(
+            checks["max_reported_cost_drift_pct"], 100.0, delta=1e-6
+        )
         self.assertEqual(checks["failed_verification"], 0)
         self.assertEqual(checks["errors_or_timeouts"], 0)
-        self.assertEqual(checks["indexed_ogcode_runs"], 30)
-        self.assertEqual(checks["index_pages_min"], 3)
-        self.assertEqual(checks["index_pages_max"], 266)
-        self.assertAlmostEqual(checks["index_median_build_s"], 7.23, delta=1e-9)
-        self.assertEqual(checks["audited_tool_runs"], 30)
-        self.assertEqual(checks["provider_routes_checked"], 0)
+        self.assertEqual(checks["indexed_ogcode_runs"], 3)
+        self.assertEqual(checks["index_pages_min"], 770)
+        self.assertEqual(checks["index_pages_max"], 770)
+        self.assertIsNone(checks["index_median_build_s"])
+        self.assertEqual(checks["audited_tool_runs"], 3)
+        self.assertEqual(checks["provider_routes_checked"], 3)
         self.assertEqual(checks["provider_route_failures"], 0)
 
     def test_markdown_headline_and_non_overclaiming_language(self) -> None:
         markdown = reporting.build_markdown(
-            self.rows, "glm-5.3-flash", self.metadata
+            self.rows, support.EXAMPLE_MODEL, self.metadata
         )
         self.assertIn("# Cost per task: ogcode vs opencode", markdown)
         self.assertIn(
-            "Model: `glm-5.3-flash` · Provider: `ollama-cloud` · "
-            "Config: `ollama-cloud-r7` · 60 runs",
+            "Model: `muse-ember-1.1` · Provider: `custom` · "
+            "Config: `ollama-quant-policy-normal-mode` · 6 runs",
             markdown,
         )
         self.assertIn("## Headline", markdown)
         self.assertIn(
-            "- **Cost:** $0.2005 vs $0.2686 total (-25.3%); "
-            "$0.0057 vs $0.0066 median per task (-14.1%).",
+            "- **Cost:** $0.0700 vs $0.1251 total (-44.1%); "
+            "$0.0247 vs $0.0405 median per task (-39.0%).",
             markdown,
         )
         self.assertIn("## Per task (median of the repetitions)", markdown)
@@ -216,11 +238,11 @@ class R7ExampleTest(unittest.TestCase):
             "## Ratios (ogcode divided by opencode, per-task medians)", markdown
         )
         self.assertIn("## Cross-checks", markdown)
-        self.assertIn("- Both agents solved every run (60/60 green).", markdown)
+        self.assertIn("- Both agents solved every run (6/6 green).", markdown)
         self.assertIn("- Runs that failed verification: 0.", markdown)
         self.assertIn("- Runs that errored or timed out: 0.", markdown)
         self.assertIn(
-            "- Index built before 30 ogcode runs: 3-266 pages, median 7s to build, "
+            "- Index restored before 3 of 3 ogcode runs: 770-770 pages, "
             "excluded from every figure above.",
             markdown,
         )
@@ -231,27 +253,23 @@ class R7ExampleTest(unittest.TestCase):
             with self.subTest(word=overclaim):
                 self.assertNotIn(overclaim, lowered)
 
-    def test_csv_shape_and_old_rows(self) -> None:
+    def test_csv_shape_and_current_rows(self) -> None:
         table = reporting.build_csv(self.rows)
         self.assertEqual(table[0], CSV_HEADER)
-        self.assertEqual(len(table), 61)
+        self.assertEqual(len(table), 7)
 
         positions = {name: index for index, name in enumerate(CSV_HEADER)}
-        old_rows = [
-            row
-            for row in table[1:]
-            if row[positions["config_name"]] == ""
-            and row[positions["provider_kind"]] == ""
-        ]
-        self.assertEqual(len(old_rows), 60)
-        for row in old_rows:
-            self.assertEqual(row[positions["provider_kind"]], "")
-            self.assertEqual(row[positions["agent_model"]], "")
-            self.assertEqual(row[positions["config_name"]], "")
-            self.assertEqual(row[positions["pricing_source"]], "")
-            self.assertIsNone(row[positions["provider_route_ok"]])
-        indexes = [row[positions["index_pages"]] for row in table[1:]]
-        self.assertEqual(sum(1 for value in indexes if value is not None), 30)
+        for row in table[1:]:
+            self.assertEqual(row[positions["provider_kind"]], "custom")
+            self.assertEqual(
+                row[positions["config_name"]], "ollama-quant-policy-normal-mode"
+            )
+            self.assertEqual(row[positions["pricing_source"]], "config")
+        ogcode = next(
+            row for row in table[1:] if row[positions["agent"]] == "ogcode"
+        )
+        self.assertEqual(ogcode[positions["provider_route_ok"]], True)
+        self.assertEqual(ogcode[positions["index_pages"]], 770)
 
 
 class SyntheticRowsTest(unittest.TestCase):
@@ -358,6 +376,56 @@ class SyntheticRowsTest(unittest.TestCase):
         self.assertEqual(table[1][positions["peak_rss_bytes"]], 200 * 1024 * 1024)
         self.assertEqual(table[1][positions["cpu_per_wall"]], 4.0)
 
+    def test_timing_exclusions_are_surfaced_not_folded_in(self) -> None:
+        rows = [
+            {
+                "task": "py-shop",
+                "agent": "ogcode",
+                "rep": 1,
+                "passed": True,
+                "duration_s": 33.06,  # work time: 172.75 wall - 139.69 retry
+                "process_time_s": 172.75,
+                "work_time_s": 33.06,
+                "post_work_s": 0.0,
+                "provider_retry_s": 139.69,
+                "provider_retry_count": 3,
+                "provider_retry_source": "ogcode_run_log",
+                "timing_notes": ["excluded 139.7s provider retry backoff"],
+                "cost_shared_usd": 0.01,
+                "tokens": {"input": 100, "output": 20},
+                "model": "m",
+            },
+            {
+                "task": "py-shop",
+                "agent": "opencode",
+                "rep": 1,
+                "passed": True,
+                "duration_s": 40.0,
+                "process_time_s": 41.0,
+                "work_time_s": 40.0,
+                "post_work_s": 1.0,
+                "provider_retry_s": None,
+                "provider_retry_count": 2,
+                "provider_retry_source": "opencode_stderr_count_only",
+                "timing_notes": [],
+                "cost_shared_usd": 0.01,
+                "tokens": {"input": 100, "output": 20},
+                "model": "m",
+            },
+        ]
+        summary = reporting.build_summary(rows, "m")
+        checks = summary["cross_checks"]
+        self.assertEqual(checks["timing_breakdown_runs"], 2)
+        self.assertEqual(checks["provider_retry_runs"], 2)
+        self.assertEqual(checks["provider_retry_waits"], 5)
+        self.assertAlmostEqual(checks["provider_retry_excluded_s"], 139.69)
+        self.assertEqual(checks["provider_retry_unmeasured_runs"], 1)
+        self.assertAlmostEqual(checks["post_work_excluded_s"], 1.0)
+
+        markdown = reporting.build_markdown(rows, "m")
+        self.assertIn("## Timing exclusions", markdown)
+        self.assertIn("139.7s", markdown)
+
     def test_single_agent_report_has_no_headline(self) -> None:
         rows = [
             {
@@ -422,11 +490,11 @@ class SyntheticRowsTest(unittest.TestCase):
         self.assertIsNone(reporting.load_metadata(not_an_object / "raw.jsonl"))
 
     def test_write_report_writes_all_three_files(self) -> None:
-        rows = reporting.load(support.RAW_R7)
-        metadata = reporting.load_metadata(support.RAW_R7)
+        rows = reporting.load(support.EXAMPLE_RAW)
+        metadata = reporting.load_metadata(support.EXAMPLE_RAW)
         out = self.tmp / "out"
         markdown, summary = reporting.write_report(
-            rows, out, "glm-5.3-flash", metadata
+            rows, out, support.EXAMPLE_MODEL, metadata
         )
         self.assertEqual(
             (out / "report.md").read_text(), markdown
@@ -435,7 +503,7 @@ class SyntheticRowsTest(unittest.TestCase):
             json.loads((out / "summary.json").read_text()), summary
         )
         csv_lines = (out / "report.csv").read_text().splitlines()
-        self.assertEqual(len(csv_lines), 61)
+        self.assertEqual(len(csv_lines), 7)
         self.assertEqual(csv_lines[0].split(","), CSV_HEADER)
 
     def test_write_report_rejects_no_rows(self) -> None:
@@ -465,12 +533,85 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(reporting.money(0.20054542), "$0.2005")
         self.assertEqual(reporting.money(0), "$0.0000")
         self.assertEqual(reporting.ratio(1.0, 4.0), 0.25)
-        self.assertEqual(reporting.ratio(1.0, 0.0), 0.0)
+        self.assertIsNone(reporting.ratio(1.0, 0.0))
+        self.assertIsNone(reporting.ratio(None, 4.0))
+        self.assertIsNone(reporting.ratio(1.0, None))
 
     def test_percent_change(self) -> None:
         self.assertAlmostEqual(reporting.percent_change(80.0, 100.0), -20.0)
         self.assertAlmostEqual(reporting.percent_change(50.0, 40.0), 25.0)
-        self.assertEqual(reporting.percent_change(10.0, 0.0), 0.0)
+        self.assertIsNone(reporting.percent_change(10.0, 0.0))
+        self.assertIsNone(reporting.percent_change(None, 100.0))
+
+    def test_unsampled_resources_do_not_crash(self) -> None:
+        def row(agent: str) -> dict:
+            return {
+                "task": "go-bugfix",
+                "agent": agent,
+                "rep": 1,
+                "passed": True,
+                "duration_s": 10.0,
+                "cost_shared_usd": 0.01,
+                "tokens": {},
+                "model": "m",
+                "resources": {"backend": "libproc", "peak_tree_rss_bytes": None},
+            }
+
+        rows = [row("ogcode"), row("opencode")]
+        summary = reporting.build_summary(rows, "m")
+        self.assertEqual(summary["agents"]["ogcode"]["resource_runs"], 0)
+        self.assertIsNone(summary["agents"]["ogcode"]["median_peak_rss_bytes"])
+        self.assertNotIn("resources", summary["comparison"]["ogcode_vs_opencode"])
+        markdown = reporting.build_markdown(rows, "m")
+        self.assertNotIn("**Memory:**", markdown)
+
+    def test_solved_only_and_cost_per_solved(self) -> None:
+        def row(passed: bool, cost: float, dur: float) -> dict:
+            return {
+                "task": "go-bugfix",
+                "agent": "ogcode",
+                "rep": 1,
+                "passed": passed,
+                "duration_s": dur,
+                "cost_shared_usd": cost,
+                "tokens": {},
+                "model": "m",
+            }
+
+        none_passed = reporting.agent_summary([row(False, 0.03, 5.0)])
+        self.assertIsNone(none_passed["cost_per_solved_usd"])
+        self.assertIsNone(none_passed["solved_only_median_cost_per_task_usd"])
+        mixed = reporting.agent_summary([row(True, 0.01, 5.0), row(False, 0.03, 9.0)])
+        self.assertAlmostEqual(mixed["cost_per_solved_usd"], 0.04, delta=1e-12)
+        self.assertAlmostEqual(mixed["solved_only_median_cost_per_task_usd"], 0.01, delta=1e-12)
+        self.assertEqual(mixed["median_duration_per_task_s"], 7.0)
+
+    def test_drift_pct(self) -> None:
+        rows = [
+            {
+                "task": "t",
+                "agent": "ogcode",
+                "rep": 1,
+                "passed": True,
+                "cost_shared_usd": 0.10,
+                "cost_reported_usd": 0.11,
+                "tokens": {},
+                "model": "m",
+            },
+            {
+                "task": "t",
+                "agent": "ogcode",
+                "rep": 2,
+                "passed": True,
+                "cost_shared_usd": 0.0,
+                "cost_reported_usd": 0.05,
+                "tokens": {},
+                "model": "m",
+            },
+        ]
+        checks = reporting.cross_checks(rows)
+        self.assertAlmostEqual(checks["max_reported_cost_drift_pct"], 10.0, delta=1e-9)
+        self.assertAlmostEqual(checks["max_reported_cost_drift_usd"], 0.05, delta=1e-12)
 
     def test_empty_agent_summary(self) -> None:
         self.assertEqual(reporting.agent_summary([]), {})

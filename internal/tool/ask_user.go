@@ -45,16 +45,15 @@ type AskUserTool struct {
 func (AskUserTool) ID() string { return "ask_user" }
 
 func (AskUserTool) Description() string {
-	return "Put a small batch of questions to the user and wait for their answers. " +
-		"Whatever you would otherwise ask in prose, ask here instead — including a back-and-forth the user is meant to play along with " +
+	return "Put a small batch of questions to the user and wait for answers. " +
+		"Whatever you would otherwise ask in prose, ask here instead — including a back-and-forth the user plays along with " +
 		"(a quiz, a survey, a walk-through): each question becomes a screen with buttons, so one click answers it. " +
 		"Reserve it for what only a person can tell you — a preference, a constraint, a choice between approaches with real trade-offs. " +
-		"Anything you can find out yourself (in the source code, in a file, on the web, by running a command) you look up instead; " +
-		"do not ask it here, and do not use it to confirm an obvious next step. " +
-		"Ask everything you need in ONE call (1-5 questions; one is allowed): each question has a short header, the question text, and — for a choice — 2-6 concrete options you propose " +
-		"(options are not required, and the user can always type their own answer instead), marked multi-select only when several options may apply at once. " +
-		"When one screen should depend on an earlier answer, give the earlier question an id (ids must be unique across the batch) and set showWhen on the later one — copy the option labels exactly, as showWhen.options labels are unvalidated and a typo silently dead-ends that branch — " +
-		"so the user only sees the branch that applies to them; the result tells you which screens were shown and which were skipped for not matching. " +
+		"Anything you can find out yourself (in the source code, a file, on the web, by running a command) you look up instead; " +
+		"do not ask it here or use it to confirm an obvious next step. " +
+		"Ask everything you need in ONE call (1-5 questions; one is allowed), with each question's header, text and — for a choice — options. " +
+		"When one screen depends on an earlier answer, give the earlier question an id and set showWhen on the later one, " +
+		"so the user sees only the branch that applies; the result says which screens were shown and which were skipped for not matching. " +
 		"The turn pauses until the user answers."
 }
 
@@ -64,7 +63,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 		"properties": {
 			"questions": {
 				"type": "array",
-				"description": "The batch of questions, shown one per screen. Ask everything you need in one call (1-5 questions).", 
+				"description": "The batch of questions, shown one per screen.", 
 				"minItems": 1,
 				"maxItems": 5,
 				"items": {
@@ -72,11 +71,11 @@ func (AskUserTool) Parameters() json.RawMessage {
 					"properties": {
 						"id": {
 							"type": "string",
-							"description": "A short slug (e.g. \"store\") so a later question can branch on this one's answer via showWhen. Optional."
+							"description": "A short slug (e.g. \"store\") so a later question can branch on this one's answer via showWhen. Optional; must be unique across the batch."
 						},
 						"header": {
 							"type": "string",
-							"description": "A short (2-5 word) title for the question, shown as the screen's heading, e.g. \"Storage choice\"."
+							"description": "A short (2-5 word) title shown as the screen's heading, e.g. \"Storage choice\"."
 						},
 						"question": {
 							"type": "string",
@@ -88,7 +87,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 						},
 						"showWhen": {
 							"type": "object",
-							"description": "Show this screen only when an earlier question's answer matches. Omit to always show it. Branching is evaluated as the user answers, so the user only sees the branch that applies.",
+							"description": "Show this screen only when an earlier question's answer matches; omit to always show it. Branching is evaluated as the user answers, so the user only sees the branch that applies.",
 							"properties": {
 								"question": {
 									"type": "string",
@@ -108,7 +107,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 						},
 						"options": {
 							"type": "array",
-							"description": "Optional. For a choice: 2-6 concrete answers you propose, in preference order. Options are not required, and the user can always type an answer of their own, so this need not be exhaustive.",
+							"description": "Optional. For a choice: 2-6 concrete answers in preference order; the user can always type their own, so this need not be exhaustive.",
 							"minItems": 2,
 							"maxItems": 6,
 							"items": {
@@ -116,7 +115,7 @@ func (AskUserTool) Parameters() json.RawMessage {
 								"properties": {
 									"label": {
 										"type": "string",
-										"description": "The option's short label, e.g. \"Postgres\"."
+										"description": "Short option label, e.g. \"Postgres\"."
 									},
 									"description": {
 										"type": "string",

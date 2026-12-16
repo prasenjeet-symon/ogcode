@@ -31,25 +31,26 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from . import fixtures, util
+from . import fixtures, pricing, util
 
-SCHEMA = 1
+SCHEMA = 3
 DB_NAME = "ogcode.db"
 META_NAME = "index.json"
 
-# Rows that belong to the run that built the index, not to the index.  The
-# cache is copied out of a project database that also held a session, its
-# messages and the provider credentials used to reach the model.
-RUN_STATE_TABLES = (
-    "part",
-    "message",
-    "session",
-    "usage_event",
-    "note",
-    "provider_config",
-    "ogx_account",
-    "index_consent",
+# The only tables a cached entry keeps.  The cache is copied out of a
+# project database that also held sessions, messages, usage and provider
+# credentials, so everything not named here is dropped — allowlist, not
+# blocklist, so a new table cannot leak run state into the cache by default.
+INDEX_TABLES = frozenset(
+    {
+        "doc_page_index",
+        "index_excludes",
+        "index_exclude_seed",
+        "goose_db_version",
+    }
 )
+_USAGE_COLUMNS = ("input", "output", "reasoning", "cache_read", "cache_write")
+_FTS_SHADOW_SUFFIXES = ("_data", "_idx", "_content", "_docsize", "_config")
 
 
 def default_cache_dir() -> pathlib.Path:
@@ -204,11 +205,84 @@ def rewrite_root(con: sqlite3.Connection, old_root: str, new_root: str) -> None:
 
 
 def _reset_run_state(con: sqlite3.Connection) -> None:
-    """Drop everything that is not the index itself."""
-    for table in RUN_STATE_TABLES:
-        if _table_exists(con, table):
-            con.execute(f"delete from {table}")
+    """Drop every table that is not the index itself (allowlist scrub)."""
+    rows = con.execute(
+        "select name, sql from sqlite_master where type = 'table'"
+    ).fetchall()
+
+    def keep(name: str) -> bool:
+        if name == "sqlite_sequence" or name in INDEX_TABLES:
+            return True
+        return any(
+            name.startswith(kept + "_")
+            and name[len(kept) :] in _FTS_SHADOW_SUFFIXES
+            for kept in INDEX_TABLES
+        )
+
+    # Virtual (FTS5) tables first: dropping one removes its shadow tables
+    # (``<name>_data`` etc.) with it, so dropping from a stale snapshot by
+    # name would fail on the first shadow. Drop the rest afterwards.
+    virtual = [
+        name
+        for name, sql in rows
+        if not keep(name) and sql and "using" in sql.lower()
+    ]
+    rest = [
+        name
+        for name, sql in rows
+        if not keep(name) and name not in virtual
+    ]
+    for table in virtual + rest:
+        con.execute(f'drop table if exists "{table}"')
     con.commit()
+    # Rewind goose to its pre-first-migration state (the version-0 row
+    # only). The scrub dropped every non-index table but kept
+    # goose_db_version at the latest version, so ogcode replayed no
+    # migration on open and died creating its first session ("no such
+    # table: session"). Replaying from version 0 recreates the run
+    # tables. One migration is not replay-safe against the kept tables:
+    # 049 does a bare ADD COLUMN mod_time on doc_page_index, which
+    # already has the column. Drop that column from the kept copy and
+    # let the replay re-add it with its default of 0; restore() stamps
+    # a fresh mod_time on every row afterwards, so nothing is lost.
+    if _table_exists(con, "goose_db_version"):
+        con.execute("delete from goose_db_version where version_id > 0")
+    if _table_exists(con, "doc_page_index"):
+        cols = {row[1] for row in con.execute("pragma table_info(doc_page_index)")}
+        if "mod_time" in cols:
+            con.execute('alter table doc_page_index drop column "mod_time"')
+    con.commit()
+    try:
+        con.execute("vacuum")
+        con.commit()
+    except sqlite3.Error:
+        pass
+
+
+def _build_spend(db: pathlib.Path, price: Optional[dict[str, float]]) -> tuple[dict[str, int], Optional[float]]:
+    """Token totals and shared-table cost of the build, from its usage ledger."""
+    tokens = {name: 0 for name in _USAGE_COLUMNS}
+    if db.is_file():
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                cols = {
+                    row[1]
+                    for row in con.execute("pragma table_info(usage_event)")
+                }
+                present = [name for name in _USAGE_COLUMNS if name in cols]
+                if present:
+                    row = con.execute(
+                        "select " + ", ".join(f"coalesce(sum({name}), 0)" for name in present) + " from usage_event"
+                    ).fetchone()
+                    for index, name in enumerate(present):
+                        tokens[name] = int(row[index] or 0) if row else 0
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+    cost = pricing.shared_cost(tokens, price) if price else None
+    return tokens, cost
 
 
 def _copy_db(source: pathlib.Path, dest: pathlib.Path) -> None:
@@ -257,6 +331,8 @@ def _store(
     source_root: pathlib.Path,
     pages: int,
     build_s: float,
+    tokens: Optional[dict[str, Any]] = None,
+    cost_shared_usd: Optional[float] = None,
 ) -> None:
     """Keep a scrubbed copy of the index in the cache entry."""
     spec.entry.mkdir(parents=True, exist_ok=True)
@@ -284,6 +360,8 @@ def _store(
             "source_root": str(pathlib.Path(source_root).resolve()),
             "built_at": util.iso_now(),
             "build_s": round(build_s, 3),
+            "build_tokens": tokens,
+            "build_cost_shared_usd": cost_shared_usd,
         }
     )
     util.write_json(spec.meta, meta)
@@ -327,13 +405,26 @@ def build(
                 "error": output[-800:] or "index produced no pages",
                 "key": spec.key,
             }
-        _store(spec, work / ".ogcode" / DB_NAME, work, pages, proc["duration_s"])
+        tokens, cost = _build_spend(
+            work / ".ogcode" / DB_NAME, getattr(context, "price", None) or None
+        )
+        _store(
+            spec,
+            work / ".ogcode" / DB_NAME,
+            work,
+            pages,
+            proc["duration_s"],
+            tokens=tokens,
+            cost_shared_usd=cost,
+        )
         return {
             "ok": True,
             "origin": "built",
             "pages": pages,
             "duration_s": proc["duration_s"],
             "resources": proc.get("resources"),
+            "tokens": tokens,
+            "cost_shared_usd": cost,
             "error": None,
             "key": spec.key,
         }
@@ -357,6 +448,8 @@ def prebuild(
                     "origin": "cached",
                     "pages": int(meta.get("pages") or 0),
                     "duration_s": 0.0,
+                    "tokens": meta.get("build_tokens"),
+                    "cost_shared_usd": meta.get("build_cost_shared_usd"),
                     "error": None,
                     "key": spec.key,
                     "task": spec.task,
@@ -385,11 +478,20 @@ def restore(spec: Spec, work: pathlib.Path) -> Optional[dict[str, Any]]:
                 str(pathlib.Path(work).resolve()),
             )
             _reset_run_state(con)
-            # The attempt must not look stale to the refresh guard: the
-            # worktree is new, but the index describes it already.
-            con.execute(
-                "update doc_page_index set mod_time = ?", (int(time.time() * 1000),)
-            )
+            # The scrub drops mod_time so migration 049 can re-add it
+            # when ogcode replays the rewound goose history on open.
+            # Do NOT re-add it here: with goose still at version 0 the
+            # replay would die at 049 on a duplicate column. Stamp it
+            # only if a future scrub ever leaves the column in place.
+            cols = {
+                row[1]
+                for row in con.execute("pragma table_info(doc_page_index)")
+            }
+            if "mod_time" in cols:
+                con.execute(
+                    "update doc_page_index set mod_time = ?",
+                    (int(time.time() * 1000),),
+                )
             con.commit()
             row = con.execute("select count(*) from doc_page_index").fetchone()
             pages = int(row[0]) if row else 0
@@ -423,11 +525,14 @@ def acquire(
             f"index: restored {restored['pages']} pages from {spec.entry}\n",
             "",
         )
+        meta = read_meta(spec) or {}
         return {
             "ok": True,
             "origin": "restored",
             "pages": restored["pages"],
             "duration_s": time.monotonic() - started,
+            "tokens": meta.get("build_tokens"),
+            "cost_shared_usd": meta.get("build_cost_shared_usd"),
             "error": None,
             "key": spec.key,
         }
@@ -451,6 +556,8 @@ def acquire(
         "pages": restored["pages"],
         "duration_s": time.monotonic() - started,
         "resources": built.get("resources"),
+        "tokens": built.get("tokens"),
+        "cost_shared_usd": built.get("cost_shared_usd"),
         "error": None,
         "key": spec.key,
     }

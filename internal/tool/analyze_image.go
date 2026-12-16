@@ -80,7 +80,7 @@ type AnalyzeImageTool struct {
 func (AnalyzeImageTool) ID() string { return "analyze_image" }
 
 func (AnalyzeImageTool) Description() string {
-	return "Extract text, an answer or a diagnosis from an image file using a vision-capable model. Use this when a PNG, JPEG, GIF, BMP or WebP image on disk needs to be read as text — a screenshot, a scanned page, a photo of a document, a diagram — and when your own model cannot see images — this works on any model via the vision pipeline, unlike view_image which needs a vision-capable session model — or when the same image would otherwise be sent to a vision model repeatedly. One fixed LLM call: mode transcribe returns the exact on-image text, mode describe returns what the image shows, mode answer answers a question about it — and a debugging question about a screenshot, error dialog, stack trace, terminal or rendered interface gets the visible evidence, what it indicates and what to check next. Pass effort to set the reasoning depth for this one analysis — low, medium or high — without moving the whole session: high for a dense page or a hard failure, low for a plain caption. Results are cached by the image's content hash, so re-analyzing an unchanged image from a later step is served from cache."
+	return "Analyze or read an image file with a vision-capable model: extract its text, a description, an answer or a diagnosis from a PNG, JPEG, GIF, BMP or WebP image on disk — a screenshot, scanned page, photo of a document, chart, diagram, rendered interface, error dialog, stack trace or terminal — in one fixed LLM call. Works on any model via the vision pipeline, even when the session model cannot see images, and when the same image would otherwise be sent to a vision model repeatedly. A debugging question about any of these gets the visible evidence, what it indicates and what to check next. Use view_image instead when you want to attach the picture itself to a vision-capable model. Pass effort to set the reasoning depth for this one analysis without moving the whole session. Cached by the image's content hash, so re-analyzing an unchanged image from a later step is served from cache."
 }
 
 func (AnalyzeImageTool) Parameters() json.RawMessage {
@@ -93,7 +93,7 @@ func (AnalyzeImageTool) Parameters() json.RawMessage {
 			},
 			"question": {
 				"type": "string",
-				"description": "For mode answer: what to ask about the image — a question about what it contains, or a debugging question about the failure it shows. Ignored otherwise"
+				"description": "For mode answer: what to ask about the image — what it contains, or a debugging question about the failure it shows. Ignored otherwise"
 			},
 			"mode": {
 				"type": "string",
@@ -102,12 +102,12 @@ func (AnalyzeImageTool) Parameters() json.RawMessage {
 			},
 			"fresh": {
 				"type": "boolean",
-				"description": "Ignore any cached result and run the analysis again — still refreshes the cache"
+				"description": "Ignore any cached result and analyze again — still refreshes the cache"
 			},
 			"effort": {
 				"type": "string",
 				"enum": ["low", "medium", "high"],
-				"description": "Reasoning depth for this analysis, overriding the session's own — low for a plain caption, medium for a page with structure to follow, high for a dense page or a hard diagnosis. Omit to inherit the session choice; a level the vision model does not take is ignored"
+				"description": "Reasoning depth for this analysis, overriding the session's own — low for a plain caption, medium for a page with structure to follow, high for a dense page or hard failure/diagnosis; omit to inherit the session choice, and a level the vision model does not take is ignored"
 			}
 		},
 		"required": ["path"]

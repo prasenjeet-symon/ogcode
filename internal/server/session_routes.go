@@ -58,6 +58,16 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		dir = s.dir
 	}
 
+	// Like the permission mode below, Shazam starts in the stored default (off
+	// until toggled anywhere): set on the row here so a later default change
+	// cannot move a session already in progress. A read error leaves it off,
+	// which is the safe default — compact_context offered, nothing withheld
+	// beyond what the user asked for.
+	shazamDefault, serr := session.GetDefaultShazam(s.globalDB)
+	if serr != nil {
+		slog.Warn("failed to read default shazam mode", "err", serr)
+	}
+
 	sess := &session.Session{
 		ID:          session.NewSessionID(),
 		Directory:   dir,
@@ -71,6 +81,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		// means the session row states its own mode from the start, so a later
 		// change to the default cannot move a session already in progress.
 		Permission: s.permissions.DefaultMode(),
+		Shazam:     shazamDefault,
 		CreatedAt:  session.Now(),
 		UpdatedAt:  session.Now(),
 	}
@@ -127,6 +138,7 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 		Provider   *string `json:"provider"`
 		Effort     *string `json:"effort"`
 		Permission *string `json:"permission"`
+		Shazam     *bool   `json:"shazam"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -172,6 +184,19 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 		// wins, and this session keeps its own mode on its row regardless.
 		if err := s.permissions.SetDefaultMode(*update.Permission); err != nil {
 			slog.Warn("failed to persist default permission mode", "err", err)
+		}
+	}
+	if update.Shazam != nil {
+		if err := s.store.SetShazam(id, *update.Shazam); err != nil {
+			slog.ErrorContext(r.Context(), "update session shazam", "err", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// Remember the choice as the mode new sessions start in, exactly like
+		// the permission mode above: last toggle wins, this session keeps its
+		// own flag on its row regardless.
+		if err := session.SetDefaultShazam(s.globalDB, *update.Shazam); err != nil {
+			slog.Warn("failed to persist default shazam mode", "err", err)
 		}
 	}
 	// Re-read so the response (and the publish) reflect the stored row,

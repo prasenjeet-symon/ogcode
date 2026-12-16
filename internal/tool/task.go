@@ -64,15 +64,14 @@ type TaskTool struct {
 func (TaskTool) ID() string { return "task" }
 
 func (TaskTool) Description() string {
-	return "Delegate a focused, self-contained investigation to an autonomous read-only sub-agent, and get back a written answer. " +
-		"The child gets the read/search/map tools plus the media and document tools (pdf/docx reading, query_sheet, image/video/audio analysis) and can research the web, working independently from a clean context; it has NO task tool, so it cannot spawn further sub-agents. " +
+	return "Delegate a focused, self-contained investigation to an autonomous read-only sub-agent and get back a written answer. " +
+		"The child gets the read/search/map tools plus the media and document tools (pdf/docx reading, query_sheet, image/video/audio analysis) and can research the web, working independently from a clean context. " +
+		"It has NO task tool, so it cannot spawn further sub-agents; it returns findings only — it cannot edit files or run shell commands. " +
 		"Use it to offload or parallelize well-scoped questions — e.g. \"find every place feature X is wired up and summarize how it works\", \"research library Y's API and report the relevant calls\", \"trace where value Z originates\". " +
-		"Give it a complete, standalone prompt: it does NOT see your conversation. It returns findings only — it cannot edit files or run shell commands, and (having no task tool) it cannot recurse. " +
-		"Prefer it for read-heavy exploration that would otherwise fill your own context; do NOT use it for changes (make edits yourself). " +
+		"Prefer it for read-heavy exploration, research and investigation that would otherwise fill your own context; do NOT use it for changes (make edits yourself or hand that work to a teammate). " +
 		"By default the call is SYNCHRONOUS: it blocks your turn until the child's whole investigation is done, so batch it only with work that can wait that long. " +
-		"Add \"background\": true instead when the investigation is long-running and does not gate your next step: the call returns a board handle at once and you keep working; " +
-		"the child's answer is delivered as a completion report when it finishes (or collect it up front by waiting with the teammate tool), and if your turn ends first it waits for your next one. " +
-		"Classify the task you hand over in \"complexity\" — easy, medium or hard — and in \"workload\" — read-heavy or write-heavy — because both ride the sub-agent's model calls as routing hints."
+		"Set \"background\": true instead when the investigation is long-running and does not gate your next step: its answer arrives as a completion report when it finishes (or collect it early with the teammate tool), and if your turn ends first it waits for your next one. " +
+		"Classify the task with \"complexity\" and \"workload\"; both ride the sub-agent's model calls as routing hints."
 }
 
 func (TaskTool) Parameters() json.RawMessage {
@@ -81,25 +80,25 @@ func (TaskTool) Parameters() json.RawMessage {
 		"properties": {
 			"description": {
 				"type": "string",
-				"description": "Optional. A short (3-6 word) label for the investigation, e.g. \"trace auth middleware\". Defaults to \"task\"."
+				"description": "Optional. Short (3-6 word) investigation label, e.g. \"trace auth middleware\". Defaults to \"task\"."
 			},
 			"prompt": {
 				"type": "string",
-				"description": "The complete, standalone task for the sub-agent. It cannot see this conversation, so include all needed context: what to investigate, where to look, and exactly what to report back."
+				"description": "The complete, standalone task. It cannot see this conversation, so include all needed context: what to investigate, where to look, and exactly what to report back."
 			},
 			"complexity": {
 				"type": "string",
 				"enum": ["easy", "medium", "hard"],
-				"description": "Your prediction of how hard the task you hand over is: \"easy\" for a lookup or a one-file rename, \"medium\" for ordinary work across a couple of files, \"hard\" for work that spans packages or needs a design decision. It rides the sub-agent's model calls as a routing hint. Omit it to spawn without a classification."
+				"description": "Your prediction of how hard the task is: \"easy\" for a lookup or one-file rename, \"medium\" for ordinary work across a couple of files, \"hard\" for work spanning packages or needing a design decision. Rides the sub-agent's model calls as a routing hint; omit to spawn unclassified."
 			},
 			"workload": {
 				"type": "string",
 				"enum": ["read-heavy", "write-heavy"],
-				"description": "Your prediction of whether the task you hand over is read-heavy or write-heavy: \"read-heavy\" for exploration, reading and questions answered from what is already there, \"write-heavy\" for implementation across files, refactors and edits. It rides the sub-agent's model calls as a second routing hint. Omit it to spawn without a classification."
+				"description": "Your prediction of whether the task is read-heavy or write-heavy: \"read-heavy\" for exploration, reading and questions answered from what is already there, \"write-heavy\" for implementation across files, refactors and edits. Rides the sub-agent's model calls as a second routing hint; omit to spawn unclassified."
 			},
 			"background": {
 				"type": "boolean",
-				"description": "Run it as a background child instead of blocking: this call returns its handle at once, you keep working, and the child's answer arrives later as a completion report. Default false (synchronous, blocking)."
+				"description": "Run as a background child instead of blocking: returns its board handle at once and you keep working; the answer arrives later as a completion report. Default false (synchronous, blocking)."
 			}
 		},
 		"required": ["prompt"]

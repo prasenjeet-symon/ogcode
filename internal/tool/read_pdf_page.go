@@ -22,7 +22,7 @@ type ReadPdfPageTool struct{}
 func (ReadPdfPageTool) ID() string { return "read_pdf_page" }
 
 func (ReadPdfPageTool) Description() string {
-	return "Extract the plain text of a single page from a PDF file — one page per call, pages are 1-based. Use pdf_index first to identify which pages are relevant, then call this tool to read their content. Pages with fewer than ~20 extractable words (likely graphs, scans or diagrams) return a rendered image of the page (any extracted text rides along) when the model supports vision. (read_docx_page, by contrast, accepts an end_page range; this tool reads exactly one PDF page per call.)"
+	return "Extract the plain text of a single PDF page. Use pdf_index first to find relevant pages, then call this to read their content. Pages with fewer than ~20 extractable words (likely graphs, scans or diagrams) return a rendered page image (any extracted text rides along) when the model supports vision. (read_docx_page, by contrast, accepts an end_page range; this tool reads exactly one PDF page per call.)"
 }
 
 func (ReadPdfPageTool) Parameters() json.RawMessage {

@@ -240,6 +240,69 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(env["MY_BENCHMARK_KEY"], "abc")
         self.assertEqual(env["OPENAI_API_KEY"], "abc")
 
+    def test_verifier_env_keep_only_allowlisted_variables(self) -> None:
+        base = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/home/test",
+            "TMPDIR": "/tmp/test",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "C",
+            "LC_CTYPE": "en_US.UTF-8",
+            "TZ": "UTC",
+            "SystemRoot": "C:\\Windows",
+            "TEMP": "/tmp",
+            "TMP": "/tmp",
+            "USERPROFILE": "/home/test",
+            "APPDATA": "/home/test/AppData/Roaming",
+            "LOCALAPPDATA": "/home/test/AppData/Local",
+            "ComSpec": "C:\\Windows\\System32\\cmd.exe",
+            "PATHEXT": ".EXE;.CMD",
+            "NUMBER_OF_PROCESSORS": "8",
+        }
+        env = providers.verifier_env(base)
+        for name, value in base.items():
+            self.assertEqual(env.get(name), value)
+        # The caller's dictionary is never mutated.
+        self.assertNotIn("NO_COLOR", base)
+
+    def test_verifier_env_drops_loader_and_provider_variables(self) -> None:
+        base = {
+            "PATH": "/usr/bin",
+            "HOME": "/home/test",
+            "PYTHONPATH": "/agent/evil",
+            "PYTHONHOME": "/agent/evil",
+            "NODE_OPTIONS": "--require /agent/evil.js",
+            "NODE_PATH": "/agent/modules",
+            "GOFLAGS": "-mod=mod",
+            "GOENV": "/agent/goenv",
+            "GOPATH": "/agent/gopath",
+            "GOROOT": "/agent/goroot",
+            "LD_PRELOAD": "/agent/evil.so",
+            "LD_LIBRARY_PATH": "/agent/lib",
+            "DYLD_INSERT_LIBRARIES": "/agent/evil.dylib",
+            "GIT_CONFIG_GLOBAL": "/agent/gitconfig",
+            "GIT_DIR": "/agent/repo/.git",
+            "OPENAI_API_KEY": "secret",
+            "ANTHROPIC_API_KEY": "secret",
+            "BENCHMARK_API_KEY": "secret",
+            "SOME_OTHER_SECRET": "secret",
+        }
+        env = providers.verifier_env(base)
+        for name in base:
+            if name in ("PATH", "HOME"):
+                continue
+            self.assertNotIn(name, env)
+        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertEqual(env["HOME"], "/home/test")
+        self.assertEqual(env["NO_COLOR"], "1")
+        # Nothing beyond the allowlist (plus NO_COLOR) survives.
+        self.assertEqual(set(env), {"PATH", "HOME", "NO_COLOR"})
+
+    def test_verifier_env_sets_no_color_and_defaults_to_os_environ(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True):
+            env = providers.verifier_env()
+        self.assertEqual(env, {"PATH": "/usr/bin", "NO_COLOR": "1"})
+
     def test_scrub_uses_the_process_environment_by_default(self) -> None:
         with mock.patch.dict(
             os.environ,
@@ -297,6 +360,33 @@ class OpencodeConfigTest(unittest.TestCase):
         generated = providers.opencode_custom_config(provider, "gpt-5.1")
         self.assertIn("my-provider-v2", generated["provider"])
         self.assertEqual(generated["provider"]["my-provider-v2"]["models"], {"gpt-5.1": {"name": "gpt-5.1"}})
+
+    def test_variant_extra_arg_declares_the_variant(self) -> None:
+        # opencode ignores --variant unless the generated config declares it;
+        # the flat reasoningEffort shape is what puts reasoning_effort on the
+        # wire (verified against opencode 1.19.6).
+        provider = resolved("custom", base_url="https://example.test/v1")
+        generated = providers.opencode_custom_config(
+            provider, "muse-ember-1.1", ["--variant", "medium"]
+        )
+        block = generated["provider"]["benchmark"]["models"]["muse-ember-1.1"]
+        self.assertEqual(block["variants"], {"medium": {"reasoningEffort": "medium"}})
+
+    def test_equals_form_variant_declares_too(self) -> None:
+        provider = resolved("custom", base_url="https://example.test/v1")
+        generated = providers.opencode_custom_config(
+            provider, "muse-ember-1.1", ["--variant=high"]
+        )
+        block = generated["provider"]["benchmark"]["models"]["muse-ember-1.1"]
+        self.assertEqual(block["variants"], {"high": {"reasoningEffort": "high"}})
+
+    def test_no_variant_leaves_the_model_bare(self) -> None:
+        provider = resolved("custom", base_url="https://example.test/v1")
+        for extra in (None, [], ["--auto"]):
+            with self.subTest(extra=extra):
+                generated = providers.opencode_custom_config(provider, "m", extra)
+                block = generated["provider"]["benchmark"]["models"]["m"]
+                self.assertEqual(block, {"name": "m"})
 
 
 class RouteAuditTest(unittest.TestCase):

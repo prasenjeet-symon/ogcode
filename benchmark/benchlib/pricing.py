@@ -18,10 +18,27 @@ from typing import Any, Optional
 from . import config, util
 
 
+# Absent cache rates fall back to these multipliers of the input rate,
+# matching internal/provider/pricing.go (and both vendors' published terms:
+# cache write = 1.25x input, cache read = 0.10x input).
+_CACHE_WRITE_MULTIPLIER = 1.25
+_CACHE_READ_MULTIPLIER = 0.10
+
+
+def price_fallbacks(price: dict[str, float]) -> list[str]:
+    """Cache keys among cache_read/cache_write absent from ``price``.
+
+    These are the rates ``shared_cost`` will estimate rather than read from
+    the table, so callers can flag the resulting figure instead of letting an
+    absent rate pass silently.
+    """
+    return [key for key in ("cache_read", "cache_write") if key not in price]
+
+
 def shared_cost(tokens: dict[str, Any], price: dict[str, float]) -> float:
     """USD for one run, priced from provider-reported token counts."""
-    cache_read = float(price.get("cache_read", price["input"]))
-    cache_write = float(price.get("cache_write", price["input"]))
+    cache_read = float(price.get("cache_read", float(price["input"]) * _CACHE_READ_MULTIPLIER))
+    cache_write = float(price.get("cache_write", float(price["input"]) * _CACHE_WRITE_MULTIPLIER))
     return (
         int(tokens.get("input", 0) or 0) * float(price["input"])
         + int(tokens.get("cache_read", 0) or 0) * cache_read
@@ -45,8 +62,12 @@ def describe_price(price: Optional[dict[str, float]]) -> str:
     parts = [f"input ${price['input']:g}/M", f"output ${price['output']:g}/M"]
     if "cache_read" in price:
         parts.append(f"cache-read ${price['cache_read']:g}/M")
+    else:
+        parts.append(f"cache-read ${float(price['input']) * _CACHE_READ_MULTIPLIER:g}/M (est. 0.10x input)")
     if "cache_write" in price:
         parts.append(f"cache-write ${price['cache_write']:g}/M")
+    else:
+        parts.append(f"cache-write ${float(price['input']) * _CACHE_WRITE_MULTIPLIER:g}/M (est. 1.25x input)")
     return ", ".join(parts)
 
 

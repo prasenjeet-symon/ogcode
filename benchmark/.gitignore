@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+# Generated Ollama fixture (setup.sh materializes it; the release zip bundles it)
+tasks/ollama-quant-policy/repo/
+tasks/ollama-quant-policy/reference/

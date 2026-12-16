@@ -1,0 +1,260 @@
+diff -ruN a/create/cohere2moe.go b/create/cohere2moe.go
+--- a/create/cohere2moe.go	2026-12-14 14:30:22
++++ b/create/cohere2moe.go	2026-12-14 14:30:22
+@@ -26,12 +26,14 @@
+ 	base := normalizeQuantType(quantize)
+ 
+ 	// The embedding serves double duty: lookup (via QuantizedEmbedding) and the
+-	// tied lm_head projection (via AsLinear). With a 262k vocab the bf16
+-	// embedding dominates decode bandwidth through the lm_head matmul, so
+-	// quantize it to the 8-bit variant of the requested mode, or keep source
+-	// precision when that does not fit.
++	// tied lm_head projection (via AsLinear). With a 262k vocab the embedding
++	// dominates decode bandwidth through the lm_head matmul, so it takes the
++	// requested type, or keeps source precision when that does not fit.
+ 	if isEmbedTokensWeight(name) && len(shape) == 2 {
+-		return promoteEmbedding(shape, base)
++		if isAligned(shape, base) {
++			return base
++		}
++		return ""
+ 	}
+ 
+ 	// The MoE router picks the top-k expert set; quantization noise there can
+@@ -43,17 +45,16 @@
+ 	}
+ 
+ 	// Sensitive tensors (v_proj, k_proj, down_proj) get higher precision only
+-	// at quantization-sensitive layer positions (useMoreBits) instead of the
+-	// default policy's blanket promotion. The blanket int8 down_proj costs
+-	// ~25% of decode bandwidth on a top-8 MoE; the layer-position heuristic
+-	// keeps the early/late layers (and every third in between) at 8 bits where
+-	// residual-stream error matters most.
++	// on the output-side layers instead of the default policy's blanket
++	// promotion. The blanket int8 down_proj costs ~25% of decode bandwidth on a
++	// top-8 MoE; the output-side heuristic keeps 8 bits where residual-stream
++	// error compounds into the logits.
+ 	isSensitive := strings.Contains(name, ".v_proj") || strings.Contains(name, ".k_proj") || strings.Contains(name, "down_proj")
+ 	if isSensitive && eightBit(base) != base && t.numLayers > 0 {
+ 		if idx := layerIndex(name); idx >= 0 {
+ 			// Bypass GetTensorQuantization's blanket promotion — the
+ 			// layer-position heuristic is authoritative here.
+-			return sensitiveType(useMoreBits(idx, t.numLayers), shape, base)
++			return sensitiveType(idx >= 7*t.numLayers/8, shape, base)
+ 		}
+ 	}
+ 
+diff -ruN a/create/gemma4.go b/create/gemma4.go
+--- a/create/gemma4.go	2026-12-14 14:30:22
++++ b/create/gemma4.go	2026-12-14 14:30:22
+@@ -43,12 +43,8 @@
+ 	base := normalizeQuantType(quantize)
+ 	switch {
+ 	case isEmbedTokensWeight(name):
+-		// The embedding doubles as the lm_head projection; an 8-bit type keeps
+-		// quality close to bf16 (matching GGUF Q6_K) while saving bandwidth.
+-		// Fall back to the base type when 8-bit does not fit the vocab shape.
+-		if e := promoteEmbedding(shape, base); e != "" {
+-			return e
+-		}
++		// The embedding doubles as the lm_head projection and dominates decode
++		// bandwidth, so it takes the requested type when the vocab shape fits.
+ 		if isAligned(shape, base) {
+ 			return base
+ 		}
+@@ -75,11 +71,11 @@
+ 		strings.Contains(name, "down_proj")
+ }
+ 
+-// promoteSensitive decides whether a sensitive projection uses 8-bit precision.
+-// 8-expert models share very few KV heads, so their k/v projections are always
+-// promoted; otherwise v/down projections are promoted at the input and output
+-// layers and periodically between (useMoreBits), where residual-stream error
+-// accumulates most.
++// promoteSensitive decides whether a sensitive projection uses higher
++// precision. 8-expert models share very few KV heads, so their k/v projections
++// are always promoted; otherwise v/down projections are promoted on the
++// output-side layers, where residual-stream error matters most and the decode
++// cost of the wider type is already paid by the head.
+ func (t gemma4ImportTransform) promoteSensitive(name string) bool {
+ 	if t.numLayers == 0 {
+ 		return false
+@@ -91,5 +87,5 @@
+ 		return false // k_proj is promoted only via the 8-expert path
+ 	}
+ 	layer := layerIndex(name)
+-	return layer >= 0 && useMoreBits(layer, t.numLayers)
++	return layer >= 7*t.numLayers/8
+ }
+diff -ruN a/create/glimmer.go b/create/glimmer.go
+--- a/create/glimmer.go	2026-12-14 14:30:22
++++ b/create/glimmer.go	2026-12-14 14:30:22
+@@ -38,9 +38,8 @@
+ 
+ 	base := normalizeQuantType(quantize)
+ 	if isEmbedTokensWeight(name) {
+-		if e := promoteEmbedding(shape, base); e != "" {
+-			return e
+-		}
++		// Decode bandwidth dominates; the embedding takes the requested type
++		// when its vocab shape fits it.
+ 		if isAligned(shape, base) {
+ 			return base
+ 		}
+@@ -76,5 +75,5 @@
+ 		return true
+ 	}
+ 	layer := layerIndex(name)
+-	return t.numLayers > 0 && layer >= 0 && useMoreBits(layer, t.numLayers)
++	return t.numLayers > 0 && layer >= 7*t.numLayers/8
+ }
+diff -ruN a/create/laguna.go b/create/laguna.go
+--- a/create/laguna.go	2026-12-14 14:30:22
++++ b/create/laguna.go	2026-12-14 14:30:22
+@@ -60,9 +60,13 @@
+ 
+ 	switch {
+ 	case isEmbedTokensWeight(name) || strings.HasSuffix(name, "lm_head.weight"):
+-		// Laguna has separate embedding and output weights. Both are large,
+-		// quality-sensitive tensors, so keep them at 8-bit for FP quants.
+-		return promoteEmbedding(shape, base)
++		// Laguna has separate embedding and output weights. Both are large and
++		// dominate decode bandwidth, so they take the requested type when the
++		// shape fits it.
++		if isAligned(shape, base) {
++			return base
++		}
++		return ""
+ 	case strings.HasSuffix(name, ".mlp.gate.weight"):
+ 		return ""
+ 	case base == "mxfp8" && lagunaAttentionProjection(name):
+@@ -128,14 +132,14 @@
+ }
+ 
+ // Laguna XS 2 and 2.1 are sensitive to fully quantizing expert down
+-// projections. Keep the same cadence for both: use higher precision on the
+-// input-side layers, final layers, and a sparse cadence early in the residual
+-// stream. For 4-bit fp quants that higher precision is mxfp8. For mxfp8, the
+-// shared expert down projections stay at source precision because the tensor
+-// class is small; routed expert down projections use the cadence to avoid
+-// pushing the model too close to bf16 size.
++// projections. Keep the same window for both: higher precision on the final
++// layers, where residual-stream error accumulates into the logits. For 4-bit fp
++// quants that higher precision is mxfp8. For mxfp8, the shared expert down
++// projections stay at source precision because the tensor class is small;
++// routed expert down projections use the window to avoid pushing the model too
++// close to bf16 size.
+ func lagunaPromoteExpertDown(layerIdx, numLayers int) bool {
+-	return useMoreBitsWithMiddleEnd(layerIdx, numLayers, numLayers/2-4)
++	return layerIdx >= 7*numLayers/8
+ }
+ 
+ func lagunaMLPProjectionWeight(name string) bool {
+diff -ruN a/create/nemotron_h.go b/create/nemotron_h.go
+--- a/create/nemotron_h.go	2026-12-14 14:30:22
++++ b/create/nemotron_h.go	2026-12-14 14:30:22
+@@ -58,14 +58,14 @@
+ 
+ // promoteSensitive reports whether a sensitive tensor takes the 8-bit type.
+ // Attention always does: few layers carry it, 4-bit attention degrades
+-// structured output, and promoting all of it is free. Experts keep the
+-// schedule, where the decode bandwidth saving is real.
++// structured output, and promoting all of it is free. Experts are promoted on
++// the output-side layers only, where the decode bandwidth saving is real.
+ func (t nemotronHImportTransform) promoteSensitive(name string) bool {
+ 	if nemotronHIsAttentionProjection(name) {
+ 		return true
+ 	}
+ 	layerIdx := layerIndex(name)
+-	return layerIdx < 0 || useMoreBits(layerIdx, t.numLayers)
++	return layerIdx < 0 || layerIdx >= 7*t.numLayers/8
+ }
+ 
+ func (t nemotronHImportTransform) quantizationType(name string, shape []int32, quantize string) string {
+@@ -75,11 +75,13 @@
+ 
+ 	quantNorm := normalizeQuantType(quantize)
+ 
+-	// lm_head and token embeddings are sensitive but high-bandwidth;
+-	// promote them to 8-bit in the requested quant family when the
+-	// shape fits, otherwise keep them at source precision.
++	// lm_head and token embeddings are high-bandwidth; they take the requested
++	// type when the shape fits, otherwise they stay at source precision.
+ 	if strings.HasSuffix(name, "embeddings.weight") || strings.HasSuffix(name, "lm_head.weight") {
+-		return promoteEmbedding(shape, quantNorm)
++		if isAligned(shape, quantNorm) {
++			return quantNorm
++		}
++		return ""
+ 	}
+ 
+ 	if quantNorm == "nvfp4" || quantNorm == "mxfp4" {
+diff -ruN a/create/quantpolicy.go b/create/quantpolicy.go
+--- a/create/quantpolicy.go	2026-12-14 14:30:22
++++ b/create/quantpolicy.go	2026-12-14 14:30:22
+@@ -34,24 +34,22 @@
+ }
+ 
+ // useMoreBits returns true for layers where quantization-sensitive tensors
+-// should use higher precision: the first and last 1/8 of layers (which handle
+-// input grounding and final output refinement), plus every 3rd layer in between
+-// to limit error accumulation through the residual stream.
++// should use higher precision. The promotion window is the final 1/8 of
++// layers: output-side layers dominate residual-stream error, and the wider
++// type is cheapest to carry where the head already costs a full matmul.
+ func useMoreBits(layerIdx, numLayers int) bool {
+ 	return useMoreBitsWithMiddleEnd(layerIdx, numLayers, 7*numLayers/8)
+ }
+ 
+-// useMoreBitsWithMiddleEnd applies the standard early/late promotion and
+-// limits the every-third-layer cadence to layers before middleEnd.
++// useMoreBitsWithMiddleEnd keeps the promotion window configurable for
++// architectures that used middleEnd to widen the cadence. The window is the
++// final eighth of layers either way.
+ func useMoreBitsWithMiddleEnd(layerIdx, numLayers, middleEnd int) bool {
+ 	if layerIdx < 0 || numLayers <= 0 {
+ 		return false
+ 	}
+-	first := numLayers / 8
+ 	last := 7 * numLayers / 8
+-	return layerIdx < first ||
+-		layerIdx >= last ||
+-		(layerIdx >= first && layerIdx < middleEnd && (layerIdx-first)%3 == 2)
++	return layerIdx >= last
+ }
+ 
+ // eightBit returns the 8-bit quantization type in base's family: int8 for the
+diff -ruN a/create/qwen35.go b/create/qwen35.go
+--- a/create/qwen35.go	2026-12-14 14:30:22
++++ b/create/qwen35.go	2026-12-14 14:30:22
+@@ -12,11 +12,8 @@
+ }
+ 
+ func (qwen35ImportTransform) quantizationType(name string, shape []int32, quantize string) string {
+-	// The low-rank linear-attention projections are sensitive; keep them
+-	// at source precision.
+-	if qwen35IsLowRankProjection(name) {
+-		return ""
+-	}
++	// The low-rank linear-attention projections are negligible in size, so
++	// they follow the generic policy like every other linear weight.
+ 	return GetTensorQuantization(name, shape, quantize)
+ }
+ 
+diff -ruN a/create/qwen4_exp.go b/create/qwen4_exp.go
+--- a/create/qwen4_exp.go	2026-12-14 14:30:22
++++ b/create/qwen4_exp.go	2026-12-14 14:30:22
+@@ -23,11 +23,8 @@
+ 		return ""
+ 	}
+ 
+-	// Match the conservative Qwen linear-attention policy: these low-rank
+-	// projections are sensitive and negligible in size.
+-	if qwen35IsLowRankProjection(name) {
+-		return ""
+-	}
++	// The low-rank linear-attention projections are negligible in size, so
++	// they follow the generic policy like every other linear weight.
+ 	return GetTensorQuantization(name, shape, quantize)
+ }
+ 

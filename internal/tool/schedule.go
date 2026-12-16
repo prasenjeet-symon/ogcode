@@ -63,10 +63,8 @@ type ScheduleTool struct{ Run ScheduleFunc }
 func (ScheduleTool) ID() string { return "schedule" }
 
 func (ScheduleTool) Description() string {
-	return "Set a one-shot reminder for this session: a scheduled note that comes back when its deadline passes and is delivered into the session as a system notice you can act on or relay. " +
+	return "Set a one-shot reminder for this session: a scheduled note that comes back when its deadline passes, delivered into the session as a system notice you can act on or relay. " +
 		"It never starts a turn — if the session is idle when the reminder fires, the note shows up at the start of the next turn. " +
-		"`create` schedules one from a self-contained `note` plus exactly one of `delaySeconds` (seconds from now) or `fireAt` (an RFC3339 timestamp), and returns the reminder's id. " +
-		"`cancel` removes a pending reminder by the id create returned; `list` shows the reminders still pending. " +
 		"The note must carry enough context to stand on its own — by the time it fires you may be in a different turn."
 }
 
@@ -77,15 +75,15 @@ func (ScheduleTool) Parameters() json.RawMessage {
 			"op": {
 				"type": "string",
 				"enum": ["create", "list", "cancel"],
-				"description": "The operation — create schedules a one-shot reminder from note + exactly one of delaySeconds/fireAt, list shows the reminders still pending, cancel removes one by id. Required."
+				"description": "The operation — create (schedules a one-shot reminder from note + exactly one of delaySeconds/fireAt and returns its id), list (shows the reminders still pending), or cancel (removes a pending reminder by the id create returned). Required."
 			},
 			"delaySeconds": {
 				"type": "integer",
-				"description": "create: how many seconds from now the reminder fires, capped at 366 days. Exactly one of delaySeconds or fireAt is required; for a later deadline use fireAt."
+				"description": "create: seconds from now the reminder fires, capped at 366 days; for a later deadline use fireAt."
 			},
 			"fireAt": {
 				"type": "string",
-				"description": "create: the absolute RFC3339 time the reminder fires, e.g. 2026-10-24T15:04:05Z. Must be in the future. Exactly one of delaySeconds or fireAt is required."
+				"description": "create: the absolute RFC3339 time the reminder fires, e.g. 2026-10-24T15:04:05Z. Must be in the future."
 			},
 			"note": {
 				"type": "string",

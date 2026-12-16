@@ -76,6 +76,14 @@ class BundledConfigTest(ConfigTestCase):
             "opencode": "ollama-cloud/deepseek-v4.1-flash",
             "output": "results/ollama-cloud-deepseek",
         },
+        "ollama-cloud-deepseek-priced": {
+            "kind": "ollama-cloud",
+            "env": "OLLAMA_API_KEY",
+            "model": "deepseek-v4.1-flash",
+            "ogcode": "deepseek-v4.1-flash",
+            "opencode": "ollama-cloud/deepseek-v4.1-flash",
+            "output": "results/ollama-cloud-deepseek-priced",
+        },
         "openai": {
             "kind": "openai",
             "env": "OPENAI_API_KEY",
@@ -100,15 +108,57 @@ class BundledConfigTest(ConfigTestCase):
             "opencode": "openrouter/deepseek/deepseek-v4.1-flash",
             "output": "results/openrouter-deepseek",
         },
+        "meta-muse-ember-1.1": {
+            "kind": "custom",
+            "env": "META_API_KEY",
+            "model": "muse-ember-1.1",
+            "ogcode": "muse-ember-1.1",
+            "opencode": "benchmark/muse-ember-1.1",
+            "output": "results/meta-muse-ember-1.1",
+        },
+        "meta-muse-ember-1.1-medium": {
+            "kind": "custom",
+            "env": "META_API_KEY",
+            "model": "muse-ember-1.1",
+            "ogcode": "muse-ember-1.1",
+            "opencode": "benchmark/muse-ember-1.1",
+            "output": "results/meta-muse-ember-1.1-medium",
+            "ogcode_extra": ["--effort", "medium"],
+            "opencode_extra": ["--variant", "medium"],
+        },
+        "ollama-quant-policy": {
+            "kind": "custom",
+            "env": "META_API_KEY",
+            "model": "muse-ember-1.1",
+            "ogcode": "muse-ember-1.1",
+            "opencode": "benchmark/muse-ember-1.1",
+            "output": "results/ollama-quant-policy",
+            "ogcode_extra": ["--effort", "medium"],
+            "opencode_extra": ["--variant", "medium"],
+            "reps": 3,
+            "timeout_s": 1500,
+            "verify_timeout_s": 600,
+        },
     }
+
+    def test_zero_priced_preset_needs_allowance(self) -> None:
+        # Plain load rejects the zero-priced preset; the allowance loads it.
+        with self.assertRaises(SystemExit) as caught:
+            config.load_config("ollama-cloud-deepseek")
+        self.assertIn("must not be all zero", str(caught.exception))
+        cfg = config.load_config("ollama-cloud-deepseek", allow_zero_price=True)
+        self.assertEqual(cfg.model.pricing, {"input": 0.0, "output": 0.0})
 
     def test_every_preset_loads_by_name_and_by_path(self) -> None:
         self.assertEqual(config.available_presets(), sorted(self.EXPECTED))
         for preset, expected in self.EXPECTED.items():
             with self.subTest(preset=preset):
-                by_name = config.load_config(preset)
+                # ollama-cloud-deepseek is intentionally zero-priced; it
+                # loads only under allow_zero_price (see CliErrorTest).
+                by_name = config.load_config(preset, allow_zero_price=True)
                 by_path = config.load_config(
-                    str(support.CONFIGS_DIR / f"{preset}.json")
+                    str(support.CONFIGS_DIR / f"{preset}.json"),
+                    allow_zero_price=True,
                 )
 
                 for cfg in (by_name, by_path):
@@ -118,14 +168,16 @@ class BundledConfigTest(ConfigTestCase):
                     self.assertEqual(cfg.model.id, expected["model"])
                     self.assertEqual(cfg.agent_model("ogcode"), expected["ogcode"])
                     self.assertEqual(cfg.agent_model("opencode"), expected["opencode"])
+                    self.assertEqual(cfg.agents["ogcode"].extra_args, expected.get("ogcode_extra", []))
+                    self.assertEqual(cfg.agents["opencode"].extra_args, expected.get("opencode_extra", []))
                     self.assertEqual(cfg.run.output_dir, expected["output"])
                     self.assertEqual(cfg.run.agents, ["ogcode", "opencode"])
-                    self.assertEqual(cfg.run.reps, 5)
+                    self.assertEqual(cfg.run.reps, expected.get("reps", 5))
                     self.assertEqual(cfg.run.jobs, 1)
-                    self.assertEqual(cfg.run.timeout_s, 600)
-                    self.assertEqual(cfg.run.verify_timeout_s, 300)
+                    self.assertEqual(cfg.run.timeout_s, expected.get("timeout_s", 600))
+                    self.assertEqual(cfg.run.verify_timeout_s, expected.get("verify_timeout_s", 300))
                     self.assertEqual(cfg.run.index_timeout_s, 900)
-                    self.assertEqual(config.task_names(cfg), support.SIX_TASKS)
+                    self.assertEqual(config.task_names(cfg), support.TASKS)
 
                 self.assertEqual(by_name.source, by_path.source)
 
@@ -134,14 +186,17 @@ class BundledConfigTest(ConfigTestCase):
         self.assertEqual(set(schema["properties"]), {
             "$schema", "name", "description", "provider", "model", "agents", "run",
         })
-        self.assertEqual(set(schema["required"]), {"name", "provider", "model"})
+        self.assertEqual(set(schema["required"]), {"provider", "model"})
 
         for preset in config.available_presets():
             with self.subTest(preset=preset):
                 data = json.loads(
                     (support.CONFIGS_DIR / f"{preset}.json").read_text()
                 )
-                self.assertTrue(set(schema["required"]) <= set(data))
+                self.assertTrue(
+                    set(schema["required"]) <= set(data),
+                    f"required keys not in {preset}.json: {set(schema['required']) - set(data)}",
+                )
                 self.assertTrue(set(data) <= set(schema["properties"]))
                 provider = data["provider"]
                 self.assertIn(provider["kind"], schema["properties"]["provider"]["properties"]["kind"]["enum"])
@@ -166,7 +221,9 @@ class BundledConfigTest(ConfigTestCase):
                     raw["provider"]["api_key_env"],
                     r"^[A-Za-z_][A-Za-z0-9_]*$",
                 )
-                serialized = json.dumps(config.load_config(preset).to_json())
+                serialized = json.dumps(
+                    config.load_config(preset, allow_zero_price=True).to_json()
+                )
                 self.assertNotIn("sk-", serialized)
                 self.assertNotIn("Bearer ", serialized)
 
@@ -205,9 +262,12 @@ class BundledConfigTest(ConfigTestCase):
                 "verify_timeout_s",
                 "index_timeout_s",
                 "output_dir",
+                "wire_proxy",
+                "ogcode_env",
             },
         )
-        self.assertEqual(payload["run"]["tasks"], [])
+        self.assertIs(payload["run"]["wire_proxy"], True)
+        self.assertEqual(payload["run"]["tasks"], "all")
         self.assertEqual(payload["run"]["agents"], ["ogcode", "opencode"])
 
     def test_custom_preset_base_url_and_missing_pricing(self) -> None:
@@ -291,6 +351,20 @@ class DefaultsTest(ConfigTestCase):
         self.assertEqual(cfg.agent_model("opencode"), "custom-provider/custom-model")
         self.assertEqual(cfg.agents["ogcode"].extra_args, ["--flag", "value"])
         self.assertEqual(cfg.agents["opencode"].extra_args, [])
+
+    def test_ogcode_env_is_parsed_and_recorded(self) -> None:
+        # An arm's env knobs ride the config so the arm is auditable from its
+        # own file and rows, not from the shell that launched it.
+        data = config_data()
+        data["run"] = {"ogcode_env": {"OGCODE_READ_PRESSURE_THRESHOLD_TOKENS": "20000"}}
+        cfg = self.load(data)
+        self.assertEqual(
+            cfg.run.ogcode_env, {"OGCODE_READ_PRESSURE_THRESHOLD_TOKENS": "20000"}
+        )
+        self.assertEqual(
+            cfg.to_json()["run"]["ogcode_env"],
+            {"OGCODE_READ_PRESSURE_THRESHOLD_TOKENS": "20000"},
+        )
 
     def test_config_summary_is_one_line(self) -> None:
         cfg = config.load_config("ollama-cloud")
@@ -426,6 +500,41 @@ class ValidationTest(ConfigTestCase):
             with self.subTest(case=index):
                 self.assert_rejected(data, message)
 
+    def test_zero_price_is_rejected(self) -> None:
+        data = config_data()
+        data["model"]["pricing"] = {"input": 0, "output": 0}
+        self.assert_rejected(data, "must not be all zero")
+        self.assert_rejected(data, "tiny positive rate")
+        self.assert_rejected(data, "--allow-zero-price")
+
+        # A single positive rate is fine (zero input, priced output).
+        data = config_data()
+        data["model"]["pricing"] = {"input": 0, "output": 2.0}
+        self.assertEqual(self.load(data).model.pricing, {"input": 0.0, "output": 2.0})
+
+    def test_wire_proxy_flag_defaults_on_and_accepts_false(self) -> None:
+        data = config_data()
+        self.assertIs(self.load(data).run.wire_proxy, True)
+
+        data = config_data()
+        data["run"] = {"wire_proxy": False}
+        self.assertIs(self.load(data).run.wire_proxy, False)
+
+        data = config_data()
+        data["run"] = {"wire_proxy": "yes"}
+        self.assert_rejected(data, "run.wire_proxy must be true or false")
+
+    def test_jobs_above_cap_is_rejected(self) -> None:
+        cap = max(1, (os.cpu_count() or 2) // 2)
+        data = config_data()
+        data["run"] = {"jobs": cap + 1}
+        self.assert_rejected(data, f"run.jobs must be at most {cap}")
+        self.assert_rejected(data, "oversubscription invalidates timing")
+
+        data = config_data()
+        data["run"] = {"jobs": cap}
+        self.assertEqual(self.load(data).run.jobs, cap)
+
     def test_run_field_validation(self) -> None:
         cases = []
 
@@ -443,7 +552,7 @@ class ValidationTest(ConfigTestCase):
         cases.append((data, "run.tasks must contain at least one task"))
 
         data = config_data()
-        data["run"] = {"tasks": ["go-bugfix", ""]}
+        data["run"] = {"tasks": ["ollama-quant-policy", ""]}
         cases.append((data, "run.tasks must be a list of non-empty strings"))
 
         data = config_data()
@@ -475,6 +584,21 @@ class ValidationTest(ConfigTestCase):
         data["agents"] = {"ogcode": {"extra_args": "not-a-list"}}
         self.assert_rejected(data, "agents.ogcode.extra_args must be a list of strings")
 
+    def test_ogcode_env_validation(self) -> None:
+        data = config_data()
+        data["run"] = {"ogcode_env": {"lower-case": "x"}}
+        self.assert_rejected(data, "run.ogcode_env has an invalid variable name: 'lower-case'")
+
+        data = config_data()
+        data["run"] = {"ogcode_env": {"OGCODE_READ_PRESSURE_THRESHOLD_TOKENS": 7}}
+        self.assert_rejected(
+            data, "run.ogcode_env.OGCODE_READ_PRESSURE_THRESHOLD_TOKENS must be a string"
+        )
+
+        data = config_data()
+        data["run"] = {"ogcode_env": "OGCODE_READ_PRESSURE_THRESHOLD_TOKENS=20000"}
+        self.assert_rejected(data, "run.ogcode_env must be a JSON object")
+
     def test_duplicate_agents_are_normalized(self) -> None:
         # The loader deliberately de-duplicates (benchlib/config.py:293) so a
         # repeated name cannot silently double the repetition count.  The
@@ -496,7 +620,16 @@ class ValidationTest(ConfigTestCase):
 
 
 class TasksTest(ConfigTestCase):
-    def test_all_expands_to_the_six_real_tasks(self) -> None:
+    def make_tasks(self, names: list[str], suites: dict[str, str] | None = None):
+        root = self.tmp / "tasks"
+        for name in names:
+            (root / name / "repo").mkdir(parents=True)
+            (root / name / "task.md").write_text(name + "\n")
+        for name, label in (suites or {}).items():
+            (root / name / "suite.txt").write_text(label + "\n")
+        return mock.patch.object(support.fixtures, "TASKS_DIR", root)
+
+    def test_all_expands_to_the_single_real_task(self) -> None:
         for selector in ("all", "", None):
             with self.subTest(selector=selector):
                 data = config_data()
@@ -504,24 +637,45 @@ class TasksTest(ConfigTestCase):
                 data["run"] = run
                 cfg = self.load(data)
                 self.assertEqual(cfg.run.tasks, [])
-                self.assertEqual(config.task_names(cfg), support.SIX_TASKS)
+                self.assertEqual(config.task_names(cfg), support.TASKS)
                 self.assertEqual(
-                    support.fixtures.discover_tasks(), support.SIX_TASKS
+                    support.fixtures.discover_all_tasks(), support.TASKS
                 )
 
     def test_explicit_task_list_preserves_order(self) -> None:
         data = config_data()
-        data["run"] = {"tasks": ["py-shop", "go-bugfix", "py-shop"]}
-        cfg = self.load(data)
-        self.assertEqual(config.task_names(cfg), ["py-shop", "go-bugfix", "py-shop"])
+        data["run"] = {"tasks": ["beta", "alpha", "beta"]}
+        with self.make_tasks(["alpha", "beta"]):
+            cfg = self.load(data)
+            # Duplicates are normalized at load (dict.fromkeys), order preserved.
+            self.assertEqual(cfg.run.tasks, ["beta", "alpha"])
+            self.assertEqual(config.task_names(cfg), ["beta", "alpha"])
+
+    def test_duplicate_tasks_are_deduped(self) -> None:
+        data = config_data()
+        data["run"] = {"tasks": ["alpha", "alpha", "beta"]}
+        with self.make_tasks(["alpha", "beta"]):
+            cfg = self.load(data)
+            self.assertEqual(cfg.run.tasks, ["alpha", "beta"])
+            self.assertEqual(config.task_names(cfg), ["alpha", "beta"])
+
+    def test_suite_label_expands_to_its_members(self) -> None:
+        with self.make_tasks(["alpha", "beta", "gamma"], {"beta": "quant"}):
+            members = support.fixtures.discover_suite("quant")
+            self.assertEqual(members, ["beta"])
+            data = config_data()
+            data["run"] = {"tasks": ["quant", "alpha", "quant"]}
+            cfg = self.load(data)
+            # The suite expands in place, repeats are dropped, order is kept.
+            self.assertEqual(config.task_names(cfg), ["beta", "alpha"])
 
     def test_unknown_explicit_task_is_rejected(self) -> None:
         data = config_data()
-        data["run"] = {"tasks": ["go-bugfix", "not-a-task", "also-bad"]}
+        data["run"] = {"tasks": ["ollama-quant-policy", "not-a-task", "also-bad"]}
         with self.assertRaises(SystemExit) as caught:
             config.task_names(self.load(data))
         message = str(caught.exception)
-        self.assertIn("unknown task(s): not-a-task, also-bad", message)
+        self.assertIn("unknown task(s) or suite(s): not-a-task, also-bad", message)
         self.assertIn("available:", message)
 
 
@@ -582,6 +736,34 @@ class PricingTest(ConfigTestCase):
         with self.assertRaises(SystemExit) as caught:
             support.pricing.read_pricing_table(path)
         self.assertIn("expected an object with a 'models' object", str(caught.exception))
+
+
+class ToJsonRoundTripTest(ConfigTestCase):
+    def test_empty_tasks_serializes_as_all_and_round_trips(self) -> None:
+        data = config_data()
+        cfg = self.load(data)
+        self.assertEqual(cfg.run.tasks, [])
+        payload = cfg.to_json()
+        self.assertEqual(payload["run"]["tasks"], "all")
+
+        # The payload reloads (dropping the recorded source path, which the
+        # loader rejects as an unknown top-level key).
+        round_trip = dict(payload)
+        round_trip.pop("source", None)
+        reloaded = support.load_config_data(
+            self.tmp, round_trip, "round-trip.json"
+        )
+        self.assertEqual(reloaded.run.tasks, [])
+        self.assertEqual(reloaded.model.id, cfg.model.id)
+        self.assertEqual(reloaded.provider.kind, cfg.provider.kind)
+
+    def test_explicit_tasks_serialize_as_list(self) -> None:
+        data = config_data()
+        data["run"] = {"tasks": ["ollama-quant-policy"]}
+        cfg = self.load(data)
+        self.assertEqual(
+            cfg.to_json()["run"]["tasks"], ["ollama-quant-policy"]
+        )
 
 
 class OutputDirectoryTest(ConfigTestCase):

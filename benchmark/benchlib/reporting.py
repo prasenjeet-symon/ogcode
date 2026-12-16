@@ -65,20 +65,59 @@ def money(value: float) -> str:
     return f"${value:.4f}"
 
 
-def ratio(us: float, them: float) -> float:
-    return us / them if them else 0.0
+def ratio(us: Optional[float], them: Optional[float]) -> Optional[float]:
+    return us / them if us is not None and them else None
 
 
-def percent_change(us: float, them: float) -> float:
+def percent_change(us: Optional[float], them: Optional[float]) -> Optional[float]:
     """Percent change from ``them`` to ``us``; negative means ours is lower."""
-    return (us - them) / them * 100 if them else 0.0
+    if us is None or not them:
+        return None
+    return (us - them) / them * 100
+
+
+def _reduction(us: Optional[float], them: Optional[float]) -> Optional[float]:
+    change = percent_change(us, them)
+    return -change if change is not None else None
+
+
+def _pct(value: Optional[float]) -> str:
+    return f"{value:+.1f}%" if value is not None else "n/a"
+
+
+def _ratio_str(value: Optional[float]) -> str:
+    return f"{value:.2f}" if value is not None else "n/a"
+
+
+def _timing_value(row: dict[str, Any], name: str) -> Optional[float]:
+    """A timing-breakdown field, or None on rows that predate it."""
+    value = row.get(name)
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 def _cost(row: dict[str, Any]) -> float:
+    """Dollars for one row: central pricing of the wire count when measured.
+
+    ``cost_wire_usd`` is the provider's own usage priced by the benchmark's
+    shared table.  ``cost_shared_usd`` prices what the agent reported about
+    itself, so it is only a fallback for rows recorded before the recorder.
+    """
+    wire = row.get("cost_wire_usd")
+    if isinstance(wire, (int, float)):
+        return float(wire)
     return float(row.get("cost_shared_usd") or 0.0)
 
 
 def _tokens(row: dict[str, Any], name: str) -> float:
+    """One token counter: the wire measurement when the proxy recorded one."""
+    tokens = row.get("tokens_wire")
+    if not isinstance(tokens, dict):
+        tokens = row.get("tokens") or {}
+    return float(tokens.get(name, 0) or 0)
+
+
+def _reported_tokens(row: dict[str, Any], name: str) -> float:
+    """One token counter as the agent reported it (cross-check only)."""
     tokens = row.get("tokens") or {}
     return float(tokens.get(name, 0) or 0)
 
@@ -106,6 +145,17 @@ def agent_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     per_task_cost = [
         median([_cost(row) for row in runs]) for runs in grouped.values()
     ]
+    per_task_duration = [
+        median([float(row.get("duration_s") or 0) for row in runs])
+        for runs in grouped.values()
+    ]
+    solved_costs = [
+        median([_cost(row) for row in runs if row.get("passed")])
+        for runs in grouped.values()
+        if any(row.get("passed") for row in runs)
+    ]
+    solved = sum(1 for row in rows if row.get("passed"))
+    total_cost = sum(_cost(row) for row in rows)
     token_totals = {
         name: int(sum(_tokens(row, name) for row in rows))
         for name in ("input", "output", "reasoning", "cache_read", "cache_write")
@@ -115,8 +165,11 @@ def agent_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     cpu_per_wall = _resource_values(rows, "cpu_per_wall")
     return {
         "runs": len(rows),
-        "solved": sum(1 for row in rows if row.get("passed")),
-        "total_cost_usd": sum(_cost(row) for row in rows),
+        "solved": solved,
+        "total_cost_usd": total_cost,
+        "cost_per_solved_usd": total_cost / solved if solved else None,
+        "solved_only_median_cost_per_task_usd": median(solved_costs) if solved_costs else None,
+        "median_duration_per_task_s": median(per_task_duration) if per_task_duration else None,
         "median_cost_per_task_usd": median(per_task_cost),
         "mean_cost_per_task_usd": (
             sum(per_task_cost) / len(per_task_cost) if per_task_cost else 0.0
@@ -124,11 +177,37 @@ def agent_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "total_duration_s": sum(float(row.get("duration_s") or 0) for row in rows),
         "median_duration_s": median([float(row.get("duration_s") or 0) for row in rows]),
         "median_turns": median([float(row.get("turns") or 0) for row in rows]),
+        "median_requests": median(
+            [
+                float((row.get("wire") or {}).get("requests") or 0)
+                for row in rows
+                if row.get("wire")
+            ]
+        )
+        if any(row.get("wire") for row in rows)
+        else None,
+        "median_model_requests": (
+            median(
+                [
+                    float((row.get("wire") or {}).get("usage_requests") or 0)
+                    for row in rows
+                    if row.get("wire")
+                ]
+            )
+            if any(row.get("wire") for row in rows)
+            else None
+        ),
+        "wire_runs": sum(1 for row in rows if isinstance(row.get("tokens_wire"), dict)),
         "median_tool_calls": median(
             [float(row.get("tool_calls") or 0) for row in rows]
         ),
         "token_totals": token_totals,
-        "resource_runs": sum(1 for row in rows if row.get("resources")),
+        "resource_runs": sum(
+            1
+            for row in rows
+            if row.get("resources")
+            and _resource(row, "peak_tree_rss_bytes") is not None
+        ),
         "median_peak_rss_bytes": median(peak_rss) if peak_rss else None,
         "max_peak_rss_bytes": max(peak_rss) if peak_rss else None,
         "median_cpu_s": median(cpu) if cpu else None,
@@ -149,20 +228,89 @@ def cross_checks(rows: list[dict[str, Any]]) -> dict[str, Any]:
         abs(float(row["cost_reported_usd"]) - float(row["cost_shared_usd"]))
         for row in reported
     ]
+    drift_pct = [
+        abs(float(row["cost_reported_usd"]) - float(row["cost_shared_usd"]))
+        / float(row["cost_shared_usd"]) * 100
+        for row in reported
+        if float(row["cost_shared_usd"]) > 0
+    ]
     indexed = [row for row in rows if row.get("index")]
     built = [
         row for row in indexed if (row["index"].get("origin") or "built") == "built"
     ]
     restored = [row for row in indexed if row["index"].get("origin") == "restored"]
     routed = [row for row in rows if row.get("provider_route_ok") is not None]
+    timed = [
+        row
+        for row in rows
+        if _timing_value(row, "process_time_s") is not None
+        or _timing_value(row, "provider_retry_s") is not None
+    ]
+    retry_counts = [
+        int(row.get("provider_retry_count") or 0)
+        for row in timed
+        if int(row.get("provider_retry_count") or 0) > 0
+    ]
+    retry_seconds = [
+        value
+        for value in (_timing_value(row, "provider_retry_s") for row in timed)
+        if value is not None and value > 0
+    ]
+    post_work = [
+        value
+        for value in (_timing_value(row, "post_work_s") for row in timed)
+        if value is not None and value > 0
+    ]
+    wire = [row for row in rows if isinstance(row.get("tokens_wire"), dict)]
+    wire_no_usage = [row for row in rows if row.get("wire_status") == "no_usage"]
+    wire_requests = sum(
+        int((row.get("wire") or {}).get("requests") or 0) for row in rows
+    )
+    injected = sum(
+        int((row.get("wire") or {}).get("injected_stream_options") or 0)
+        for row in rows
+    )
+    # Per counter, not on the total: a run's token total is dominated by cache
+    # reads, so a whole-total ratio would hide a 1.4 % difference on input.
+    token_deltas = [
+        abs(int(row["tokens_wire"].get(name, 0) or 0) - int(reported.get(name, 0) or 0))
+        / int(reported.get(name, 0) or 0)
+        * 100
+        for row in wire
+        for reported in [row.get("tokens") or {}]
+        for name in ("input", "output", "cache_read", "cache_write")
+        if int(reported.get(name, 0) or 0) > 0
+    ]
+    cost_deltas = [
+        abs(float(row["cost_wire_usd"]) - float(row.get("cost_shared_usd") or 0.0))
+        / float(row["cost_shared_usd"])
+        * 100
+        for row in wire
+        if isinstance(row.get("cost_wire_usd"), (int, float))
+        and float(row.get("cost_shared_usd") or 0.0) > 0
+    ]
     return {
+        "wire_runs": len(wire),
+        "wire_no_usage_runs": len(wire_no_usage),
+        "wire_requests": wire_requests,
+        "wire_usage_requests": sum(
+            int((row.get("wire") or {}).get("usage_requests") or 0) for row in rows
+        ),
+        "wire_injected_stream_options": injected,
+        "max_wire_token_delta_pct": max(token_deltas) if token_deltas else None,
+        "max_wire_cost_delta_pct": max(cost_deltas) if cost_deltas else None,
         "reported_cost_runs": len(reported),
+        "max_reported_cost_drift_pct": max(drift_pct) if drift_pct else None,
         "max_reported_cost_drift_usd": max(drift) if drift else None,
         "failed_verification": sum(1 for row in rows if not row.get("passed")),
         "errors_or_timeouts": sum(1 for row in rows if row.get("error")),
         "indexed_ogcode_runs": len(indexed),
-        "index_pages_min": min((int(row["index"].get("pages", 0)) for row in indexed), default=None),
-        "index_pages_max": max((int(row["index"].get("pages", 0)) for row in indexed), default=None),
+        "index_pages_min": min(
+            (int(row["index"].get("pages", 0)) for row in indexed), default=None
+        ),
+        "index_pages_max": max(
+            (int(row["index"].get("pages", 0)) for row in indexed), default=None
+        ),
         "index_median_build_s": median(
             [float(row["index"].get("duration_s", 0)) for row in built]
         )
@@ -175,6 +323,19 @@ def cross_checks(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "provider_route_failures": sum(
             1 for row in routed if row.get("provider_route_ok") is False
         ),
+        "timing_breakdown_runs": len(timed),
+        "provider_retry_runs": sum(
+            1 for row in timed if int(row.get("provider_retry_count") or 0) > 0
+        ),
+        "provider_retry_waits": sum(retry_counts),
+        "provider_retry_excluded_s": round(sum(retry_seconds), 2),
+        "provider_retry_unmeasured_runs": sum(
+            1
+            for row in timed
+            if int(row.get("provider_retry_count") or 0) > 0
+            and _timing_value(row, "provider_retry_s") is None
+        ),
+        "post_work_excluded_s": round(sum(post_work), 2),
     }
 
 
@@ -207,16 +368,20 @@ def build_summary(
         us, them = per_agent["ogcode"], per_agent["opencode"]
         summary["comparison"] = {
             "ogcode_vs_opencode": {
-                "total_cost_reduction_pct": -percent_change(
+                "total_cost_reduction_pct": _reduction(
                     us["total_cost_usd"], them["total_cost_usd"]
                 ),
-                "median_cost_per_task_reduction_pct": -percent_change(
+                "median_cost_per_task_reduction_pct": _reduction(
                     us["median_cost_per_task_usd"], them["median_cost_per_task_usd"]
                 ),
-                "median_duration_reduction_pct": -percent_change(
-                    us["median_duration_s"], them["median_duration_s"]
+                "median_duration_reduction_pct": _reduction(
+                    us.get("median_duration_per_task_s"),
+                    them.get("median_duration_per_task_s"),
                 ),
-                "total_duration_reduction_pct": -percent_change(
+                "cost_per_solved_reduction_pct": _reduction(
+                    us.get("cost_per_solved_usd"), them.get("cost_per_solved_usd")
+                ),
+                "total_duration_reduction_pct": _reduction(
                     us["total_duration_s"], them["total_duration_s"]
                 ),
                 "median_tool_calls_ratio": ratio(
@@ -224,15 +389,20 @@ def build_summary(
                 ),
             }
         }
-        if us["resource_runs"] and them["resource_runs"]:
+        if (
+            us["median_peak_rss_bytes"] is not None
+            and them["median_peak_rss_bytes"] is not None
+            and us["median_cpu_s"] is not None
+            and them["median_cpu_s"] is not None
+        ):
             resources = {
-                "median_peak_rss_reduction_pct": -percent_change(
+                "median_peak_rss_reduction_pct": _reduction(
                     us["median_peak_rss_bytes"], them["median_peak_rss_bytes"]
                 ),
                 "median_peak_rss_ratio": ratio(
                     us["median_peak_rss_bytes"], them["median_peak_rss_bytes"]
                 ),
-                "median_cpu_reduction_pct": -percent_change(
+                "median_cpu_reduction_pct": _reduction(
                     us["median_cpu_s"], them["median_cpu_s"]
                 ),
                 "median_cpu_ratio": ratio(us["median_cpu_s"], them["median_cpu_s"]),
@@ -259,22 +429,34 @@ def _headline_lines(
         "## Headline",
         "",
         f"- **Cost:** {money(us['total_cost_usd'])} vs {money(them['total_cost_usd'])} "
-        f"total ({total_cost_change:+.1f}%); "
+        f"total ({_pct(total_cost_change)}); "
         f"{money(us['median_cost_per_task_usd'])} vs "
         f"{money(them['median_cost_per_task_usd'])} median per task "
-        f"({median_cost_change:+.1f}%).",
-        f"- **Time:** {us['median_duration_s']:.1f}s vs {them['median_duration_s']:.1f}s "
-        f"median run ({percent_change(us['median_duration_s'], them['median_duration_s']):+.1f}%); "
+        f"({_pct(median_cost_change)}).",
+        f"- **Time:** {us['median_duration_per_task_s']:.1f}s vs "
+        f"{them['median_duration_per_task_s']:.1f}s median per task "
+        f"(per-task medians; {_pct(percent_change(us['median_duration_per_task_s'], them['median_duration_per_task_s']))}); "
         f"{us['total_duration_s']:.1f}s vs {them['total_duration_s']:.1f}s total agent time "
-        f"({percent_change(us['total_duration_s'], them['total_duration_s']):+.1f}%).",
+        f"({_pct(percent_change(us['total_duration_s'], them['total_duration_s']))}).",
     ]
-    if us["resource_runs"] and them["resource_runs"]:
+    if us.get("cost_per_solved_usd") is not None and them.get("cost_per_solved_usd") is not None:
+        lines.append(
+            f"- **Cost per solved:** {money(us['cost_per_solved_usd'])} vs "
+            f"{money(them['cost_per_solved_usd'])} "
+            f"({_pct(percent_change(us['cost_per_solved_usd'], them['cost_per_solved_usd']))})."
+        )
+    if (
+        us["median_peak_rss_bytes"] is not None
+        and them["median_peak_rss_bytes"] is not None
+        and us["median_cpu_s"] is not None
+        and them["median_cpu_s"] is not None
+    ):
         lines.append(
             f"- **Memory:** {mib(us['median_peak_rss_bytes'])} vs "
             f"{mib(them['median_peak_rss_bytes'])} median peak RSS "
-            f"({percent_change(us['median_peak_rss_bytes'], them['median_peak_rss_bytes']):+.1f}%); "
+            f"({_pct(percent_change(us['median_peak_rss_bytes'], them['median_peak_rss_bytes']))}); "
             f"{us['median_cpu_s']:.1f}s vs {them['median_cpu_s']:.1f}s median CPU "
-            f"({percent_change(us['median_cpu_s'], them['median_cpu_s']):+.1f}%)."
+            f"({_pct(percent_change(us['median_cpu_s'], them['median_cpu_s']))})."
         )
     lines += [f"- **Solved:** {solved_us} vs {solved_them} runs."]
     if us["solved"] == us["runs"] and them["solved"] == them["runs"]:
@@ -340,14 +522,15 @@ def build_markdown(
     lines += ["", "## Overall", ""]
     header = (
         "| Agent | Solved | Total $ | Median $ / task | Mean $ / task "
-        "| Median turns | Median tool calls | Median seconds |"
+        "| Median turns | Median model requests | Median tool calls | Median seconds |"
     )
-    lines += [header, "|" + "---|" * 8]
+    lines += [header, "|" + "---|" * 9]
     for agent in agents:
         stats = per_agent[agent]
+        requests = stats.get("median_model_requests")
         lines.append(
             "| {agent} | {solved}/{total} | {total_cost} | {med} | {mean} | "
-            "{turns:.0f} | {calls:.0f} | {secs:.0f} |".format(
+            "{turns:.0f} | {reqs} | {calls:.0f} | {secs:.0f} |".format(
                 agent=agent,
                 solved=stats["solved"],
                 total=stats["runs"],
@@ -355,11 +538,13 @@ def build_markdown(
                 med=money(stats["median_cost_per_task_usd"]),
                 mean=money(stats["mean_cost_per_task_usd"]),
                 turns=stats["median_turns"],
+                reqs=f"{requests:.0f}" if requests is not None else "n/a",
                 calls=stats["median_tool_calls"],
                 secs=stats["median_duration_s"],
             )
         )
 
+    checks = cross_checks(rows)
     sampled = [agent for agent in agents if per_agent[agent]["resource_runs"]]
     if sampled:
         lines += ["", "## Resources (sampled while each run executed)", ""]
@@ -382,6 +567,7 @@ def build_markdown(
                     cpw=stats["median_cpu_per_wall"] or 0.0,
                 )
             )
+    if sampled:
         first = next((row["resources"] for row in rows if row.get("resources")), {})
         lines += [
             "",
@@ -389,6 +575,29 @@ def build_markdown(
             f"sampled every {first.get('interval_s', 0.1):g}s; CPU time is the "
             "run's own user plus system time from `getrusage`.",
         ]
+
+    if checks["timing_breakdown_runs"]:
+        lines += ["", "## Timing exclusions", ""]
+        lines.append(
+            f"- Seconds above are agent work time. Provider retry backoff is "
+            f"excluded (both agents): {checks['provider_retry_excluded_s']:.1f}s "
+            f"across {checks['provider_retry_runs']} run(s), "
+            f"{checks['provider_retry_waits']} wait(s) -- the provider's time, "
+            f"not the agent's."
+        )
+        if checks["provider_retry_unmeasured_runs"]:
+            lines.append(
+                f"- {checks['provider_retry_unmeasured_runs']} run(s) recorded "
+                f"provider retries whose backoff the agent does not log, so "
+                f"that time remains in their seconds (flagged per row in "
+                f"`timing_notes`)."
+            )
+        lines.append(
+            f"- Post-work exit time (work done, process still draining) is "
+            f"excluded: {checks['post_work_excluded_s']:.1f}s total. Whole "
+            f"process wall clock is kept per row as `process_time_s`."
+        )
+
 
     if "ogcode" in agents and "opencode" in agents:
         lines += ["", "## Ratios (ogcode divided by opencode, per-task medians)", ""]
@@ -402,34 +611,79 @@ def build_markdown(
             if not us or not them:
                 continue
             lines.append(
-                "| {task} | {cost:.2f} | {inp:.2f} | {out:.2f} | {cread:.2f} |".format(
+                "| {task} | {cost} | {inp} | {out} | {cread} |".format(
                     task=task,
-                    cost=ratio(
+                    cost=_ratio_str(ratio(
                         median([_cost(row) for row in us]),
                         median([_cost(row) for row in them]),
-                    ),
-                    inp=ratio(
+                    )),
+                    inp=_ratio_str(ratio(
                         median([_tokens(row, "input") for row in us]),
                         median([_tokens(row, "input") for row in them]),
-                    ),
-                    out=ratio(
+                    )),
+                    out=_ratio_str(ratio(
                         median([_tokens(row, "output") for row in us]),
                         median([_tokens(row, "output") for row in them]),
-                    ),
-                    cread=ratio(
+                    )),
+                    cread=_ratio_str(ratio(
                         median([_tokens(row, "cache_read") for row in us]),
                         median([_tokens(row, "cache_read") for row in them]),
-                    ),
+                    )),
                 )
             )
 
-    checks = cross_checks(rows)
+    if checks["wire_runs"]:
+        lines += ["", "## Measurement", ""]
+        lines.append(
+            "- Tokens are read from the provider's own responses by the "
+            "harness's loopback proxy: both agents dial a per-run recorder that "
+            f"forwards to the endpoint. {checks['wire_runs']} run(s) measured; the "
+            f"recorder saw {checks['wire_requests']} request(s), "
+            f"{checks['wire_usage_requests']} of them carrying usage. "
+            "`tokens_wire` in `raw.jsonl` is that measurement; `tokens` is what "
+            "the agent reported about itself."
+        )
+        lines.append(
+            "- Dollars are the shared price table applied to the wire tokens, so "
+            "both agents are priced from one table; the agent's own cost figure "
+            "is a cross-check, never the figure above."
+        )
+        if checks["wire_injected_stream_options"]:
+            lines.append(
+                f"- {checks['wire_injected_stream_options']} request(s) had "
+                "`stream_options.include_usage` added by the recorder, so an "
+                "OpenAI-compatible stream would report its usage."
+            )
+        if checks["wire_no_usage_runs"]:
+            lines.append(
+                f"- **{checks['wire_no_usage_runs']} run(s) carried no usage on "
+                "the wire** and fall back to the agent's own count (flagged "
+                "`wire_status: no_usage`)."
+            )
+
     lines += ["", "## Cross-checks", ""]
     if checks["max_reported_cost_drift_usd"] is not None:
+        drift_pct = (
+            f" ({checks['max_reported_cost_drift_pct']:.1f}%)"
+            if checks.get("max_reported_cost_drift_pct") is not None
+            else ""
+        )
         lines.append(
             f"- Agent-reported cost vs shared price table: max drift "
-            f"${checks['max_reported_cost_drift_usd']:.6f} over "
+            f"${checks['max_reported_cost_drift_usd']:.6f}{drift_pct} over "
             f"{checks['reported_cost_runs']} runs."
+        )
+    if checks["max_wire_token_delta_pct"] is not None:
+        extra = (
+            f" (cost {checks['max_wire_cost_delta_pct']:.1f}%)"
+            if checks.get("max_wire_cost_delta_pct") is not None
+            else ""
+        )
+        lines.append(
+            "- Wire vs agent-reported token counts: max difference on a single "
+            "counter "
+            f"{checks['max_wire_token_delta_pct']:.1f}%{extra} across "
+            f"{checks['wire_runs']} measured run(s)."
         )
     lines.append(
         f"- Runs that failed verification: {checks['failed_verification']}."
@@ -507,6 +761,16 @@ def build_csv(rows: list[dict[str, Any]]) -> list[list[Any]]:
         "cpu_sys_s",
         "cpu_total_s",
         "cpu_per_wall",
+        "process_time_s",
+        "post_work_s",
+        "provider_retry_s",
+        "provider_retry_count",
+        "cost_wire_usd",
+        "requests_wire",
+        "wire_status",
+        "input_tokens_reported",
+        "output_tokens_reported",
+        "cache_read_tokens_reported",
     ]
     body: list[list[Any]] = []
     for row in rows:
@@ -542,6 +806,16 @@ def build_csv(rows: list[dict[str, Any]]) -> list[list[Any]]:
                 resources.get("cpu_sys_s"),
                 resources.get("cpu_total_s"),
                 resources.get("cpu_per_wall"),
+                row.get("process_time_s"),
+                row.get("post_work_s"),
+                row.get("provider_retry_s"),
+                row.get("provider_retry_count") or 0,
+                row.get("cost_wire_usd"),
+                (row.get("wire") or {}).get("requests"),
+                row.get("wire_status") or "",
+                _reported_tokens(row, "input"),
+                _reported_tokens(row, "output"),
+                _reported_tokens(row, "cache_read"),
             ]
         )
     return [header] + body

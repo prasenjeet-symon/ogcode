@@ -35,16 +35,16 @@ const intentMatchLLMTimeout = 12 * time.Second
 // intentRouteSystem is the router's system prompt. It is deliberately rigid: the
 // answer is parsed, so a model that chats instead of answering yields no hint
 // rather than a wrong one.
-const intentRouteSystem = `You route a coding agent's plan steps to the tools that could carry them out. You are given the plan's steps and a catalogue of the skills, MCP servers and individual tools the agent can reach. For each step, name the catalogue entries that would genuinely help with THAT step.
+const intentRouteSystem = `You route a coding agent's plan steps to tools that could carry them out, given the steps and a catalogue of the skills, MCP servers and individual tools the agent can reach. For each step, name the catalogue entries that would genuinely help with THAT step.
 
 Rules:
 - Answer with JSON only: {"matches":[{"step":<index>,"names":["<exact name>", ...]}]}
-- "step" must be the step's own "index" field from the input, echoed verbatim — not the step's position in the list. The list is filtered, so the two differ.
-- Use names exactly as they appear in the catalogue. Never invent one.
-- "genuinely help" is a high bar: name only entries that plainly do what the step describes. Most coding steps match nothing in the catalogue at all — an empty answer is a correct, expected answer, not a failure.
-- A tool entry is ONE tool, not a group: name every tool the step plainly needs and no others — often one, sometimes a pair, and every member when the step genuinely spans them all.
-- Include a step only when at least one entry clearly fits it. A wrong suggestion costs the agent real work, so leave a step out when nothing fits.
-- Do not explain, and add no prose outside the JSON.`
+- "step" must be the step's own "index" field, echoed verbatim — not its position in the list; the list is filtered, so the two differ.
+- Use names exactly as in the catalogue. Never invent one.
+- "genuinely help" is a high bar: name only entries that plainly do what the step describes. Most coding steps match nothing in the catalogue at all — an empty answer is correct and expected, not a failure.
+- A tool entry is ONE tool, not a group: name every tool the step plainly needs and no others — often one, sometimes a pair, all members when the step genuinely spans them.
+- Include a step only when at least one entry clearly fits: a wrong suggestion costs the agent real work, so leave a step out when nothing fits.
+- Do not explain or add prose outside the JSON.`
 
 // intentCandidate is one entry the matcher may pick: a skill the agent can load,
 // an MCP server whose tools it can call, or one of the agent's own tools (a
@@ -91,12 +91,12 @@ type lazyTool struct {
 // must also sit in the agent's allowlist — the wire narrows, the allowlist does
 // not, so executeTool still accepts a call once the tool is offered.
 var documentTools = []lazyTool{
-	{ID: "docx_index", Description: "Open or inspect an existing Word document (a .docx, .docm or .dotx file, a Word doc): list its pages with topic labels so you can pick which page to read. Covers specs, contracts, reports, proposals, resumes and any Word file a step needs to summarize, search or pull content from.", PairsWith: []string{"read_docx_page"}},
-	{ID: "latex_to_pdf", Description: "Compile LaTeX source (.tex) into a PDF with pdflatex: reports, papers, resumes, letters, invoices, certificates, any document a step must produce as a PDF. Use it when a step mentions building, rendering, compiling or typesetting a LaTeX document from complete LaTeX source (a full document with documentclass and begin/end document); it does not export arbitrary content to PDF."},
-	{ID: "pdf_index", Description: "Open or inspect an existing PDF (.pdf): list its pages with topic labels so you can pick which page to read. Covers papers, reports, invoices, contracts, manuals, forms, scanned documents and slide exports when a step needs their structure or content; producing a PDF is latex_to_pdf.", PairsWith: []string{"read_pdf_page"}},
-	{ID: "query_sheet", Description: "Answer questions about the data in a spreadsheet — a .csv, .tsv, .xlsx or .xlsm file, Excel workbook, single sheet, data table or CSV export — by running read-only SQL, one table per sheet. Use it when a step needs to open, inspect, profile, summarize, filter, count, aggregate or compare the file's rows (results capped at 200 rows; at most the first 100,000 rows of a sheet are loaded), including when the step writes code around the file and first needs to know what the rows hold; writing code that only reads or writes the format is not a match."},
-	{ID: "read_docx_page", Description: "Read the text of a single page out of a Word document (a .docx, .docm or .dotx file): its requirements, clauses, tables or prose. Use it when a step needs what is inside a Word file, a named or numbered page, or the content behind a page docx_index already located.", PairsWith: []string{"docx_index"}},
-	{ID: "read_pdf_page", Description: "Read a single PDF page: its extracted text, or a rendered image when the page is a scan, chart, diagram or figure. Use it when a step needs the content of a PDF — quotes, tables, terms, line items, any page or figure of a report, or a named or numbered page — use pdf_index first to find the page, then this tool to read that single page (one page at a time).", PairsWith: []string{"pdf_index"}},
+	{ID: "docx_index", Description: "Open or inspect a Word document (.docx, .docm or .dotx): list its pages with topic labels to pick which page to read. For specs, contracts, reports, proposals, resumes or any Word doc a step needs to summarize, search or pull content from.", PairsWith: []string{"read_docx_page"}},
+	{ID: "latex_to_pdf", Description: "Compile complete LaTeX source (.tex) into a PDF with pdflatex: reports, papers, resumes, letters, invoices, certificates, any document a step must produce as a PDF. A match when a step builds, renders, compiles or typesets a LaTeX document from complete LaTeX source (documentclass and begin/end document), not for exporting arbitrary content to PDF."},
+	{ID: "pdf_index", Description: "Open or inspect an existing PDF (.pdf): list its pages with topic labels to pick which page to read. For papers, reports, invoices, contracts, manuals, forms, scans or slide exports whose structure or content a step needs; producing a PDF is latex_to_pdf.", PairsWith: []string{"read_pdf_page"}},
+	{ID: "query_sheet", Description: "Answer questions about a spreadsheet — .csv, .tsv, .xlsx or .xlsm, Excel workbook, single sheet, data table or CSV export — with read-only SQL, one table per sheet. Use when a step must open, inspect, profile, summarize, filter, count, aggregate or compare the file's rows (results capped at 200 rows; only the first 100,000 rows of a sheet load), including steps that write code around the file and first need to know what the rows hold; code that only reads or writes the format is not a match."},
+	{ID: "read_docx_page", Description: "Read one page's text out of a Word document (.docx, .docm or .dotx): its requirements, clauses, tables or prose. Use when a step needs what is inside a Word file, a named or numbered page, or the content behind a page docx_index located.", PairsWith: []string{"docx_index"}},
+	{ID: "read_pdf_page", Description: "Read one PDF page: its extracted text, or a rendered image when the page is a scan, chart, diagram or figure. Use when a step needs PDF content — quotes, tables, terms, line items, any page or figure of a report, a named or numbered page; find the page with pdf_index first, then read that single page here (one page per call).", PairsWith: []string{"pdf_index"}},
 }
 
 // lazyTools are every tool the wire withholds until the matcher names it. A
@@ -105,21 +105,47 @@ var documentTools = []lazyTool{
 // agent that holds them, but only the interactive build agent runs the matcher,
 // so only there do they change what the wire carries.
 //
-// analyze_image is deliberately not here: the agent needs it the moment a model
-// without image input first meets a picture, so it rides every build turn the
-// way deep_search does rather than waiting for a plan step to name it.
+// The picture tools (analyze_image, view_image), the orchestration tools (task,
+// board, teammate) and cta_enumerate are lazy here too — the 2026-12-15
+// expansion, superseding the 2026-11-14 decision that kept analyze_image eager.
+// Pictures and agents are described by a plan step like any other task-specific
+// tool; board/teammate and analyze_image/view_image travel as PairsWith pairs.
+// cta_enumerate is also offered with the browser-takeover family
+// (browserTakeoverOfferIDs) because it drives the same paired Chrome tab.
 var lazyTools = append(append([]lazyTool{}, documentTools...), lazyTool{
 	ID:          "schedule",
-	Description: "Arm, list or cancel a one-shot reminder for this conversation: create takes a note plus delaySeconds or a strictly-future RFC3339 fireAt clock time, list shows the reminders still pending, and cancel removes one by the id create returned. Use it when a step says to remind, set a timer, check back later, follow up after a pause, or defer something to a later moment; it never starts a turn on its own.",
+	Description: "Arm, list or cancel a one-shot reminder for this conversation: create takes a note plus delaySeconds or a strictly-future RFC3339 fireAt clock time, list shows reminders still pending, cancel removes one by the id create returned. Use when a step says to remind, set a timer, check back later, follow up after a pause, or defer something to a later moment; it never starts a turn itself.",
 }, lazyTool{
 	ID:          "analyze_video",
-	Description: "Read a screen recording or screencast — an .mp4, .mov, .m4v, .webm, .mkv or .avi file, a screen capture, demo, tutorial, walkthrough or slide-deck recording — and return a timestamped timeline of what happens on screen, the text it shows, or an answer about the footage. Use it when a step needs what a recording shows, or when the video itself is the thing being inspected, summarized or reviewed; writing code that handles a video format is not a match. It can also focus on one stretch of the recording — a dialog, menu or error that flashes by — by sampling that window more densely than the rest.",
+	Description: "Read a screen recording or screencast (.mp4, .mov, .m4v, .webm, .mkv or .avi — a screen capture, demo, tutorial, walkthrough or slide-deck recording) and return a timestamped timeline of what happens on screen, the text it shows, or an answer about the footage. Use when a step needs what a recording shows, or the video itself is the thing being inspected, summarized or reviewed; code that handles a video format is not a match. It can also focus on one stretch — a dialog, menu or error that flashes by — by sampling that window more densely than the rest.",
 }, lazyTool{
 	ID:          "analyze_audio",
-	Description: "Analyze and reason over any audio file — an .mp3, .wav, .m4a, .ogg, .opus, .flac or .aac file, a meeting recording, voice note, interview, lecture, call recording, music or any other sound — and return a timestamped transcript of what was said and sung, a summary, or an answer to a question about what was said, sung and heard in it. Use it when a step needs to understand a recording: the words in it, a summary of a meeting, who decided what, what a voice note says, or what the tone or other sounds convey; it does not identify songs or tracks by name — it reports the words, lyrics and sound it hears, not which recording they came from; writing code that handles an audio format is not a match. It can hear only one stretch of a long recording with a segment window, and it can also hear a video file's audio track.",
+	Description: "Analyze and reason over any audio file (.mp3, .wav, .m4a, .ogg, .opus, .flac or .aac — a meeting recording, voice note, interview, lecture, call recording, music or any other sound) and return a timestamped transcript of what was said and sung, a summary, or an answer about what was said, sung and heard in it. Use when a step needs a recording understood: its words, a meeting summary, who decided what, what a voice note says, what the tone or other sounds convey; it does not identify songs or tracks by name — it reports the words, lyrics and sound it hears, not which recording they came from. Code that handles an audio format is not a match. It can hear one stretch of a long recording with a segment window, and can hear a video file's audio track.",
 }, lazyTool{
 	ID:          "create_note",
-	Description: "Delegate a topic to the NoteAgent to write a durable wiki page about it — a markdown note in the project's Wiki (.ogcode/notes/) that future sessions and the user read as a lasting reference. Use it when a step says to write a wiki page, document how something works, or summarize or explain a topic in depth as a note; the NoteAgent researches and writes it asynchronously in the background and its contents are never handed back, so it does not fit a step that needs findings returned to the caller (an investigation) or a one-off web-researched answer.",
+	Description: "Delegate a topic to the NoteAgent to write a durable wiki page — a markdown note in the project's Wiki (.ogcode/notes/) that future sessions and the user read as a lasting reference. Use when a step says to write a wiki page, document how something works, or summarize or explain a topic in depth as a note; the NoteAgent researches and writes it asynchronously in the background and never hands its contents back, so it does not fit an investigation that returns findings or a one-off web-researched answer.",
+}, lazyTool{
+	ID:          "analyze_image",
+	Description: "Analyze or read an image file — a screenshot, .png, .jpg, .jpeg, .gif, .bmp or .webp picture, scanned page, photo of a document, chart, diagram or rendered interface — with a vision-capable model: the text shown, a description, or an answer about it. Covers OCR-style transcription, charts and diagrams, and debugging from a screenshot (visible evidence, what it indicates, what to check next). Works on any model, even when the session model cannot see images; to attach the picture itself to a vision model that is view_image.",
+	PairsWith:   []string{"view_image"},
+}, lazyTool{
+	ID:          "view_image",
+	Description: "View or inspect an image file from disk — .png, .jpg, .jpeg, .gif, .bmp or .webp, such as a screenshot, logo, diagram or photo — attaching the picture itself for a vision-capable model to see. Use when a step says to look at or inspect an image, picture or screenshot directly and the session model accepts image input; when the model cannot see images, or the work turns on what the text or failure in the picture says, analyze_image works on any model.",
+	PairsWith:   []string{"analyze_image"},
+}, lazyTool{
+	ID:          "task",
+	Description: "Delegate a focused, self-contained investigation to an autonomous read-only sub-agent and get back a written answer. Use when a step needs research, investigation, tracing or codebase exploration that would otherwise fill your context — find where something is wired up, trace where a value originates, answer a question from the project and web, or summarize findings — without editing files. The child works from a clean context and returns findings only; for parallel file-editing work use teammate; pass background:true to run the investigation without blocking your turn.",
+}, lazyTool{
+	ID:          "teammate",
+	Description: "Spawn and supervise a teammate — another build agent working in parallel in this same project directory — with spawn, wait, stop and status actions. Use when a step says to spawn or delegate to a teammate (or writing sub-agent) that implements code in parallel, fan work out to agents on disjoint files, wait for a teammate's report, or stop or check a running teammate; a teammate can edit files and run shell commands, unlike the read-only task sub-agent.",
+	PairsWith:   []string{"board"},
+}, lazyTool{
+	ID:          "board",
+	Description: "Read the project board — the agent tree (roster) of agents working in this project directory, who spawned whom and each one's status (running, idle, finished) — and post or read short notes between agents. Use when a step needs to see which agents or teammates are working here, check on or look for a teammate, post a message or report to a peer or the team on a topic (contract, handoff, review, blocked), or read the board log. It is the agent tree, not a file; a board post reaches an agent at its next step.",
+	PairsWith:   []string{"teammate"},
+}, lazyTool{
+	ID:          "cta_enumerate",
+	Description: "Enumerate every call-to-action visible in the live Chrome tab the browser extension is paired to: one measure-only viewport snapshot of each visible button, link, input, select, textarea, tab, checkbox, radio and contenteditable element with its role, text, ref, viewport-relative rect and centre coordinates, and enabled/checked state. Use when a step needs the actionable elements of the current webpage — locating a button or link to click, listing on-screen form fields, or mapping what the user sees — without a full tab snapshot; it never clicks or types, and the companion extension must be paired with the tab granted.",
 })
 
 // documentToolIDs lists the document tools' ids in catalogue order, for tests
@@ -551,11 +577,11 @@ const capabilityRouteSystem = `You match a coding agent's description of work ag
 Rules:
 - Answer with JSON only: {"matches":[{"step":0,"names":["<exact name>", ...]}]}
 - "step" is always 0.
-- Use names exactly as they appear in the catalogue. Never invent one.
-- Rank the names most relevant first, and name at most six.
-- "genuinely help" is a high bar: name only entries that plainly do the work the query describes. Most requests match nothing in the catalogue at all — an empty answer is a correct, expected answer, not a failure.
+- Use names exactly as in the catalogue. Never invent one.
+- Rank names most relevant first, at most six.
+- "genuinely help" is a high bar: name only entries that plainly do the work the query describes. Most requests match nothing in the catalogue at all — an empty answer is correct and expected, not a failure.
 - A tool entry is ONE tool, not a group: name every tool the query plainly needs and no others.
-- Do not explain, and add no prose outside the JSON.`
+- Do not explain or add prose outside the JSON.`
 
 // maxCapabilityMatches caps one skill_mcp_tool_matcher answer. The router is asked for
 // at most six, and the resolver enforces it, because a long list stops being a
@@ -675,12 +701,19 @@ const browserTakeoverSkillName = "browser-takeover"
 // browserTakeoverOfferIDs reports the takeover tool ids the agent may put on
 // the wire: nil unless this is an agent that may control the browser (build
 // only — see canControlBrowser) whose registry actually holds the family
-// (the same gate the loop uses to attach the glob).
+// (the same gate the loop uses to attach the glob). cta_enumerate rides with
+// the family when the agent and registry reach it: it reads the same paired
+// live tab the takeover ops drive, so a browser-takeover skill match that
+// offers the family offers it too.
 func browserTakeoverOfferIDs(lr *LoopRunner, agent Agent) []string {
 	if !agent.canControlBrowser() || lr.Tools == nil || lr.Tools.Get("browser_status") == nil {
 		return nil
 	}
-	return tool.BrowserToolIDs()
+	ids := tool.BrowserToolIDs()
+	if lr.holdsTool(agent, "cta_enumerate") {
+		ids = append(ids, "cta_enumerate")
+	}
+	return ids
 }
 
 // intentMatchResult is the router's JSON answer.
@@ -867,9 +900,9 @@ type turnToolset struct {
 // whose expansion would be upfront knowledge (the "mcp_*" glob, which ForAgent
 // would expand to every MCP tool the registry happens to hold, and the
 // "browser_*" glob, whose ops ride the wire only once the family is offered),
-// and every lazy tool (the document tools, schedule, create_note) — a turn that never
-// mentions a document or a reminder should not pay their definitions on every
-// request.
+// and every lazy tool (lazyTools) — a turn that never describes a document,
+// recording, picture, agent delegation or reminder should not pay their
+// definitions on every request.
 // browser_status and the doc tools are concrete ids in the allowlist, so the
 // allowlist keeps accepting a call either way; only the wire is narrower. Only
 // an agent that runs the matcher can safely set it — with it false every id is

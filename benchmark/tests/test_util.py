@@ -117,6 +117,50 @@ class RunCommandTest(UtilTestCase):
         self.assertLess(result["duration_s"], 10)
         self.assertNotEqual(result["code"], 0)
 
+    def test_work_end_marker_stamps_before_process_exit(self) -> None:
+        # Work finishes at ~0.2s (marker printed); the process then drains
+        # for another ~0.8s.  The measured clock must stop at the marker.
+        code = (
+            "import time; print('WORKDONE', flush=True); time.sleep(0.8)"
+        )
+        result = util.run_cmd(
+            [sys.executable, "-c", code],
+            self.tmp,
+            10,
+            {"PATH": os.environ.get("PATH", "")},
+            work_end_predicate=lambda out: "WORKDONE" in out,
+        )
+        self.assertIsNotNone(result["work_end_s"])
+        self.assertLess(result["work_end_s"], 0.6)
+        self.assertGreaterEqual(result["process_time_s"], 0.8)
+        self.assertGreaterEqual(result["duration_s"], result["work_end_s"])
+
+    def test_large_stdout_stderr_do_not_deadlock(self) -> None:
+        # Regression guard for the threaded drains: a child writing more than
+        # a pipe buffer to both streams must finish, not wedge.
+        code = (
+            "import sys; sys.stdout.write('x'*200000); sys.stderr.write('y'*200000)"
+        )
+        result = util.run_cmd(
+            [sys.executable, "-c", code],
+            self.tmp,
+            20,
+            {"PATH": os.environ.get("PATH", "")},
+        )
+        self.assertEqual(result["code"], 0)
+        self.assertEqual(len(result["stdout"]), 200000)
+        self.assertEqual(len(result["stderr"]), 200000)
+
+    def test_parse_go_duration(self) -> None:
+        self.assertAlmostEqual(util.parse_go_duration("1m9.91s"), 69.91)
+        self.assertAlmostEqual(util.parse_go_duration("1.165437297s"), 1.1654, places=3)
+        self.assertAlmostEqual(util.parse_go_duration("500ms"), 0.5)
+        self.assertAlmostEqual(util.parse_go_duration("1h2m3s"), 3723.0)
+        self.assertEqual(util.parse_go_duration("0"), 0.0)
+        self.assertIsNone(util.parse_go_duration("soon"))
+        self.assertIsNone(util.parse_go_duration("12 parsecs"))
+        self.assertIsNone(util.parse_go_duration(None))
+
 
 class GitTest(UtilTestCase):
     def test_git_returns_stdout_and_raises_on_failure(self) -> None:
@@ -189,10 +233,18 @@ class PricingTest(unittest.TestCase):
             pricing.shared_cost(tokens, price), 1 + 2 + 0.25 + 0.5
         )
 
-    def test_shared_cost_falls_back_to_input_for_cache(self) -> None:
+    def test_shared_cost_falls_back_to_cache_multipliers(self) -> None:
+        # Absent cache rates fall back to 0.10x (read) / 1.25x (write) of
+        # input, matching internal/provider/pricing.go -- never silently at
+        # the full input rate.  price_fallbacks flags the estimate.
+        price = {"input": 2.0, "output": 10.0}
         tokens = {"input": 1_000_000, "cache_read": 1_000_000}
-        self.assertAlmostEqual(
-            pricing.shared_cost(tokens, {"input": 2.0, "output": 10.0}), 4.0
+        self.assertAlmostEqual(pricing.shared_cost(tokens, price), 2.2)
+        write_tokens = {"cache_write": 1_000_000}
+        self.assertAlmostEqual(pricing.shared_cost(write_tokens, price), 2.5)
+        self.assertEqual(pricing.price_fallbacks(price), ["cache_read", "cache_write"])
+        self.assertEqual(
+            pricing.price_fallbacks({**price, "cache_read": 0.2}), ["cache_write"]
         )
 
     def test_shared_cost_treats_missing_and_none_as_zero(self) -> None:
@@ -208,7 +260,8 @@ class PricingTest(unittest.TestCase):
         self.assertEqual(pricing.describe_price(None), "missing")
         self.assertEqual(
             pricing.describe_price({"input": 1.0, "output": 2.0}),
-            "input $1/M, output $2/M",
+            "input $1/M, output $2/M, cache-read $0.1/M (est. 0.10x input), "
+            "cache-write $1.25/M (est. 1.25x input)",
         )
         self.assertEqual(
             pricing.describe_price(
@@ -255,9 +308,31 @@ class AgentCommandTest(unittest.TestCase):
                 "glm-5.3-flash",
                 "--output-format",
                 "json",
-                "fix the bug",
+                "--yes",
+                "fix the bug\n\n" + agents.OGCODE_CODEBASE_MAP_DIRECTIVE,
             ],
         )
+
+    def test_ogcode_prompt_carries_the_codebase_map_directive(self) -> None:
+        prompt = agents.agent_prompt("ogcode", "fix the bug")
+        self.assertTrue(prompt.startswith("fix the bug\n\n"))
+        self.assertIn("codebase_map", prompt)
+        self.assertIn("mandatory", prompt)
+        # Descent, not just a root call: the directive must require
+        # subfolder-by-subfolder exploration until the relevant files
+        # are pinpointed (the neutral-prompts run showed one root call
+        # per run and no descents under the weaker wording).
+        self.assertIn("subdir", prompt)
+        self.assertIn("descending subfolder by subfolder", prompt)
+        self.assertIn("pinpointed the relevant files", prompt)
+        self.assertIn("Do not stop after the root call", prompt)
+
+    def test_opencode_prompt_is_the_task_text_unchanged(self) -> None:
+        # opencode has no codebase map: its prompt must stay byte-identical
+        # to the shared task text, with no ogcode-only directive in it.
+        prompt = agents.agent_prompt("opencode", "fix the bug")
+        self.assertEqual(prompt, "fix the bug")
+        self.assertNotIn("codebase_map", prompt)
 
     def test_opencode_command(self) -> None:
         command = agents.agent_command(
@@ -273,6 +348,9 @@ class AgentCommandTest(unittest.TestCase):
                 "--format",
                 "json",
                 "--auto",
+                "--print-logs",
+                "--log-level",
+                "INFO",
                 "fix the bug",
             ],
         )
@@ -283,7 +361,15 @@ class AgentCommandTest(unittest.TestCase):
         command = agents.agent_command(
             "ogcode", cfg, self.provider, {"ogcode": "og"}, "fix it"
         )
-        self.assertEqual(command[-4:], ["--verbose", "--effort", "high", "fix it"])
+        self.assertEqual(
+            command[-4:],
+            [
+                "--verbose",
+                "--effort",
+                "high",
+                "fix it\n\n" + agents.OGCODE_CODEBASE_MAP_DIRECTIVE,
+            ],
+        )
 
     def test_command_preview_hides_the_prompt(self) -> None:
         command = agents.agent_command(

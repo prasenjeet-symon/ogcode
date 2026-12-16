@@ -1,0 +1,30 @@
+{
+  "$schema": "../config.schema.json",
+  "name": "ollama-cloud-deepseek-priced",
+  "description": "DeepSeek V4.1 Flash on Ollama Cloud, priced from pricing.json so the cost columns are populated. Ollama publishes no price for this model, so model.pricing is omitted and the harness falls back to the pricing.json entry ($0.045 in / $0.50 out / $0.018 cache-read per 1M) — treat cost as an estimate, and read the token columns as the measurement. Identical model and settings to ollama-cloud-deepseek, which reports zero cost.",
+  "provider": {
+    "kind": "ollama-cloud",
+    "api_key_env": "OLLAMA_API_KEY"
+  },
+  "model": {
+    "id": "deepseek-v4.1-flash"
+  },
+  "agents": {
+    "ogcode": {
+      "model": "deepseek-v4.1-flash"
+    },
+    "opencode": {
+      "model": "ollama-cloud/deepseek-v4.1-flash"
+    }
+  },
+  "run": {
+    "reps": 5,
+    "tasks": "all",
+    "agents": ["ogcode", "opencode"],
+    "jobs": 1,
+    "timeout_s": 600,
+    "verify_timeout_s": 300,
+    "index_timeout_s": 900,
+    "output_dir": "results/ollama-cloud-deepseek-priced"
+  }
+}

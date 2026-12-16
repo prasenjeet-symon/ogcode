@@ -76,6 +76,15 @@ class RunConfig:
     verify_timeout_s: int = 300
     index_timeout_s: int = 900
     output_dir: str = "results"
+    #: Record every provider request through a local reverse proxy and quote
+    #: that measurement instead of the agents' self-reported token counts.
+    wire_proxy: bool = True
+    #: Extra environment for the measured ogcode child only. An arm's env knob
+    #: belongs here (e.g. ``OGCODE_READ_PRESSURE_THRESHOLD_TOKENS``) so the arm
+    #: is auditable from its config and row, not from the launching shell.
+    #: Additive: the harness's own pins always win, because they are the
+    #: measurement.
+    ogcode_env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -109,7 +118,11 @@ class BenchmarkConfig:
         return providers.opencode_model_string(resolved, self.model.id)
 
     def to_json(self) -> dict[str, Any]:
-        """A serialisable form for ``metadata.json`` (never includes secrets)."""
+        """A serialisable form for ``metadata.json`` (never includes secrets).
+
+        An empty task list means "every task"; it is written back as ``"all"``
+        so the payload round-trips through the loader, which rejects ``[]``.
+        """
         return {
             "name": self.name,
             "description": self.description,
@@ -128,13 +141,15 @@ class BenchmarkConfig:
             },
             "run": {
                 "reps": self.run.reps,
-                "tasks": list(self.run.tasks),
+                "tasks": list(self.run.tasks) or "all",
                 "agents": list(self.run.agents),
                 "jobs": self.run.jobs,
                 "timeout_s": self.run.timeout_s,
                 "verify_timeout_s": self.run.verify_timeout_s,
                 "index_timeout_s": self.run.index_timeout_s,
                 "output_dir": self.run.output_dir,
+                "wire_proxy": self.run.wire_proxy,
+                "ogcode_env": dict(self.run.ogcode_env),
             },
         }
 
@@ -181,7 +196,9 @@ def _string_list(value: Any, where: str) -> list[str]:
     return [item.strip() for item in value]
 
 
-def _validate_price(price: Any, where: str) -> dict[str, float]:
+def _validate_price(
+    price: Any, where: str, allow_zero: bool = False
+) -> dict[str, float]:
     price = _as_mapping(price, where)
     allowed = {"input", "output", "cache_read", "cache_write"}
     unknown = sorted(set(price) - allowed)
@@ -190,7 +207,15 @@ def _validate_price(price: Any, where: str) -> dict[str, float]:
         _expect(key in price, f"{where} must include {key!r}")
     for key, value in price.items():
         _expect(isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0, f"{where}.{key} must be a non-negative number")
-    return {key: float(value) for key, value in price.items()}
+    validated = {key: float(value) for key, value in price.items()}
+    if not allow_zero:
+        _expect(
+            validated["input"] > 0 or validated["output"] > 0,
+            f"{where} must not be all zero (input and output are both 0); "
+            "use a tiny positive rate if cost must read 0, or pass "
+            "--allow-zero-price for a real run",
+        )
+    return validated
 
 
 def _parse_provider(raw: Any) -> ProviderConfig:
@@ -232,7 +257,7 @@ def _parse_provider(raw: Any) -> ProviderConfig:
     )
 
 
-def _parse_model(raw: Any) -> ModelConfig:
+def _parse_model(raw: Any, allow_zero_price: bool = False) -> ModelConfig:
     data = _as_mapping(raw, "model")
     unknown = sorted(set(data) - {"id", "pricing"})
     _expect(not unknown, f"model has unknown keys: {', '.join(unknown)}")
@@ -241,7 +266,7 @@ def _parse_model(raw: Any) -> ModelConfig:
     pricing = data.get("pricing")
     return ModelConfig(
         id=model_id.strip(),
-        pricing=_validate_price(pricing, "model.pricing") if pricing is not None else None,
+        pricing=_validate_price(pricing, "model.pricing", allow_zero_price) if pricing is not None else None,
     )
 
 
@@ -267,12 +292,29 @@ def _parse_agents(raw: Any) -> dict[str, AgentConfig]:
 
 def _parse_run(raw: Any) -> RunConfig:
     data = _as_mapping(raw, "run")
-    allowed = {"reps", "tasks", "agents", "jobs", "timeout_s", "verify_timeout_s", "index_timeout_s", "output_dir"}
+    allowed = {
+        "reps",
+        "tasks",
+        "agents",
+        "jobs",
+        "timeout_s",
+        "verify_timeout_s",
+        "index_timeout_s",
+        "output_dir",
+        "wire_proxy",
+        "ogcode_env",
+    }
     unknown = sorted(set(data) - allowed)
     _expect(not unknown, f"run has unknown keys: {', '.join(unknown)}")
 
     reps = _positive_int(data.get("reps", 5), "run.reps")
     jobs = _positive_int(data.get("jobs", 1), "run.jobs")
+    jobs_cap = max(1, (os.cpu_count() or 2) // 2)
+    _expect(
+        jobs <= jobs_cap,
+        f"run.jobs must be at most {jobs_cap} on this machine "
+        f"(oversubscription invalidates timing); got {jobs}",
+    )
     timeout_s = _positive_int(data.get("timeout_s", 600), "run.timeout_s")
     verify_timeout_s = _positive_int(data.get("verify_timeout_s", 300), "run.verify_timeout_s")
     index_timeout_s = _positive_int(data.get("index_timeout_s", 900), "run.index_timeout_s")
@@ -284,6 +326,8 @@ def _parse_run(raw: Any) -> RunConfig:
     else:
         tasks = _string_list(tasks_raw, "run.tasks")
         _expect(bool(tasks), "run.tasks must contain at least one task")
+        # A repeated name would silently run the same pair twice.
+        tasks = list(dict.fromkeys(tasks))
 
     agents_raw = data.get("agents", list(AGENT_NAMES))
     agents = _string_list(agents_raw, "run.agents")
@@ -297,6 +341,21 @@ def _parse_run(raw: Any) -> RunConfig:
     output_dir = data.get("output_dir", "results")
     _expect(isinstance(output_dir, str) and output_dir.strip(), "run.output_dir must be a non-empty string")
 
+    wire_proxy = data.get("wire_proxy", True)
+    _expect(isinstance(wire_proxy, bool), "run.wire_proxy must be true or false")
+
+    ogcode_env_raw = data.get("ogcode_env", {})
+    ogcode_env = _as_mapping(ogcode_env_raw, "run.ogcode_env")
+    for key, value in ogcode_env.items():
+        _expect(
+            bool(_ENV_NAME.match(key)),
+            f"run.ogcode_env has an invalid variable name: {key!r}",
+        )
+        _expect(
+            isinstance(value, str),
+            f"run.ogcode_env.{key} must be a string",
+        )
+
     return RunConfig(
         reps=reps,
         tasks=tasks,
@@ -306,11 +365,20 @@ def _parse_run(raw: Any) -> RunConfig:
         verify_timeout_s=verify_timeout_s,
         index_timeout_s=index_timeout_s,
         output_dir=output_dir.strip(),
+        wire_proxy=wire_proxy,
+        ogcode_env=dict(ogcode_env),
     )
 
 
-def load_config(selector: str) -> BenchmarkConfig:
-    """Load a preset or a path and validate every field."""
+def load_config(
+    selector: str, allow_zero_price: bool = False
+) -> BenchmarkConfig:
+    """Load a preset or a path and validate every field.
+
+    ``allow_zero_price`` (the CLI's ``--allow-zero-price`` / dry-run paths)
+    permits an all-zero embedded price, which otherwise reads as $0 spending
+    and is rejected; a real run without the flag stops at the price gate.
+    """
     path = resolve_config_path(selector)
     data = _as_mapping(util.read_json(path), f"config {path}")
     allowed = {"$schema", "name", "description", "provider", "model", "agents", "run"}
@@ -328,7 +396,7 @@ def load_config(selector: str) -> BenchmarkConfig:
         name=name.strip(),
         description=description,
         provider=_parse_provider(data["provider"]),
-        model=_parse_model(data["model"]),
+        model=_parse_model(data["model"], allow_zero_price),
         agents=_parse_agents(data.get("agents", {})),
         run=_parse_run(data.get("run", {})),
         source=path,
@@ -346,20 +414,30 @@ def resolve_output_dir(config: BenchmarkConfig, cli_out: Optional[str]) -> pathl
 
 
 def task_names(config: BenchmarkConfig) -> list[str]:
-    """Expand ``run.tasks`` against the tasks directory."""
-    discovered = sorted(
-        path.name for path in TASKS_DIR.iterdir() if path.is_dir() and (path / "task.md").is_file()
-    )
+    """Expand ``run.tasks`` against the tasks directory.
+
+    ``run.tasks`` holds task names and suite labels; an empty list means every
+    task.  A label selects every task whose ``suite.txt`` holds it.
+    """
+    from . import fixtures  # local import: fixtures imports TASKS_DIR from here
+
     if not config.run.tasks:
-        return discovered
-    missing = [task for task in config.run.tasks if task not in discovered]
-    _expect(not missing, f"unknown task(s): {', '.join(missing)}; available: {', '.join(discovered)}")
-    return list(config.run.tasks)
+        return fixtures.discover_all_tasks()
+    # Config objects built by hand (tests, CLI overrides) may repeat a name;
+    # expansion dedupes preserving order so a task never runs twice.
+    selected, unknown = fixtures.expand_selectors(config.run.tasks)
+    _expect(
+        not unknown,
+        f"unknown task(s) or suite(s): {', '.join(unknown)}; "
+        f"available: {', '.join(fixtures.discover_all_tasks())}",
+    )
+    return selected
 
 
 def resolve_pricing(
     config: BenchmarkConfig,
     pricing_path: Optional[pathlib.Path] = None,
+    allow_zero_price: bool = False,
 ) -> tuple[Optional[dict[str, float]], str]:
     """Resolve the shared price table, returning ``(price, source)``.
 
@@ -374,7 +452,7 @@ def resolve_pricing(
     table = util.read_json(path)
     models = table.get("models") if isinstance(table, dict) else None
     if isinstance(models, dict) and isinstance(models.get(config.model.id), dict):
-        return _validate_price(models[config.model.id], f"{path}: models.{config.model.id}"), str(path)
+        return _validate_price(models[config.model.id], f"{path}: models.{config.model.id}", allow_zero_price), str(path)
     return None, "missing"
 
 

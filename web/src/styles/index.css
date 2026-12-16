@@ -1563,6 +1563,43 @@ textarea.auto-resize {
   border-color: transparent;
 }
 
+/* Shazam mode active — the input itself announces the engaged mode (the
+   Ultra-mode cue): an accent-tinted border and a slow breathing halo that
+   rides ::before so it never fights .is-remembered's ::after bloom or the
+   focus ring geometry. Every colour is a mode-aware token; reduced motion
+   keeps the tint and the steady halo, still. */
+.composer.is-shazam {
+  border-color: color-mix(in srgb, var(--accent-fg) 45%, var(--border-default));
+}
+.composer.is-shazam::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent-fg) 18%, transparent),
+    0 0 26px -4px color-mix(in srgb, var(--accent-fg) 38%, transparent);
+  animation: composerShazamPulse 3.2s ease-in-out infinite;
+}
+@keyframes composerShazamPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer.is-shazam::before {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
+/* Engaged Shazam pill — a soft accent glow under the toggle's own tint so
+   the state reads even when its label is clipped on a narrow composer. */
+.shazam-toggle.is-on {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-fg) 35%, transparent),
+              0 0 14px -2px color-mix(in srgb, var(--accent-fg) 45%, transparent);
+}
+
 /* Turn remembered — a one-second accent bloom when a finished turn's
    continuity work (the summary row and/or the memory file) lands. It rides a
    pseudo-element rather than the composer's own border/shadow so the focus

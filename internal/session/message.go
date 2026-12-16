@@ -6,16 +6,21 @@ import (
 )
 
 type Session struct {
-	ID                SessionID    `json:"id"`
-	Directory         string       `json:"directory"`
-	Title             string       `json:"title"`
-	Model             string       `json:"model,omitempty"`
-	Provider          string       `json:"provider,omitempty"`
-	Effort            string       `json:"effort,omitempty"`     // reasoning effort the loop requests (internal/provider/effort.go); empty = the vendor's default
-	Complexity        string       `json:"complexity,omitempty"` // spawner's prediction — easy, medium or hard (internal/provider/complexity.go); empty = not delegated
-	Workload          string       `json:"workload,omitempty"`   // spawner's prediction — read-heavy or write-heavy (internal/provider/workload.go); empty = not delegated
-	SessionType       string       `json:"sessionType,omitempty"`
-	Permission        string       `json:"permission,omitempty"`
+	ID          SessionID `json:"id"`
+	Directory   string    `json:"directory"`
+	Title       string    `json:"title"`
+	Model       string    `json:"model,omitempty"`
+	Provider    string    `json:"provider,omitempty"`
+	Effort      string    `json:"effort,omitempty"`     // reasoning effort the loop requests (internal/provider/effort.go); empty = the vendor's default
+	Complexity  string    `json:"complexity,omitempty"` // spawner's prediction — easy, medium or hard (internal/provider/complexity.go); empty = not delegated
+	Workload    string    `json:"workload,omitempty"`   // spawner's prediction — read-heavy or write-heavy (internal/provider/workload.go); empty = not delegated
+	SessionType string    `json:"sessionType,omitempty"`
+	Permission  string    `json:"permission,omitempty"`
+	// Shazam is the session's mode switch beside Permission: on, the
+	// agent-callable compact_context tool is withheld for this session's
+	// turns; off (the default) it is offered automatically. Overflow
+	// compaction is unaffected either way.
+	Shazam            bool         `json:"shazam,omitempty"`
 	CompactionSummary string       `json:"compactionSummary,omitempty"`
 	UtilityTokens     *TokenCounts `json:"utilityTokens,omitempty"`
 	// Status is the session's in-flight turn state, shown as a dot in the

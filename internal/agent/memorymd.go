@@ -12,6 +12,10 @@ const memoryMDFilename = "MEMORY.md"
 
 const browserMDFilename = "browser.md"
 
+const historyMDFilename = "HISTORY.md"
+
+const howToMDFilename = "HOWTO.md"
+
 // memoryFiles is what the prompt discovers about the project's memory
 // documents: where they live, never what they say. The prompt lists these
 // paths and the agent opens them with file_map and read, so editing a memory
@@ -24,6 +28,8 @@ type memoryFiles struct {
 	agentMD   []string
 	memoryMD  []string
 	browserMD []string
+	historyMD []string
+	howToMD   []string
 	sessionMD string
 	// sessionKey is the ROOT session's key the sessionMD path was built
 	// from. planDocumentsPrompt names plan files by it, so it rides along
@@ -31,7 +37,7 @@ type memoryFiles struct {
 	sessionKey string
 }
 
-// discoverMemoryFiles resolves the three kinds of memory file for dir.
+// discoverMemoryFiles resolves the kinds of memory file for dir.
 // sessionKey is the ROOT session's key (see sessionMemoryKey), so a teammate
 // shares its parent conversation's file.
 func discoverMemoryFiles(dir, sessionKey string) memoryFiles {
@@ -39,6 +45,8 @@ func discoverMemoryFiles(dir, sessionKey string) memoryFiles {
 		agentMD:    agentMDPaths(dir),
 		memoryMD:   memoryMDPaths(dir),
 		browserMD:  browserMDPaths(dir),
+		historyMD:  walkUpPaths(dir, historyMDFilename),
+		howToMD:    walkUpPaths(dir, howToMDFilename),
 		sessionMD:  memfile.SessionMemoryRelPath(dir, sessionKey),
 		sessionKey: sessionKey,
 	}

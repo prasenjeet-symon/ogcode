@@ -50,6 +50,7 @@ func TestReplaceOrAppendSummary(t *testing.T) {
 type captureSummarizerProvider struct {
 	mu              sync.Mutex
 	lastUserContent string
+	lastSystem      []string
 	summary         string
 }
 
@@ -59,6 +60,7 @@ func (m *captureSummarizerProvider) Models() []provider.ModelInfo {
 }
 func (m *captureSummarizerProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
 	m.mu.Lock()
+	m.lastSystem = append([]string(nil), req.System...)
 	if len(req.Messages) > 0 {
 		var c string
 		json.Unmarshal(req.Messages[0].Content, &c)

@@ -76,8 +76,16 @@ size = 0
 os.makedirs(destination, exist_ok=True)
 
 for root, dirnames, filenames in os.walk(source):
-    dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRS)
     rel_root = os.path.relpath(root, source)
+    # Name-based exclusion applies at the package top level only, so a nested
+    # directory that merely shares a name (e.g. tasks/x/results) is kept.
+    # __pycache__ and .git are pruned at any depth: they are never content.
+    if rel_root == ".":
+        dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRS)
+    else:
+        dirnames[:] = sorted(
+            name for name in dirnames if name not in ("__pycache__", ".git")
+        )
     target_root = destination if rel_root == "." else os.path.join(destination, rel_root)
     os.makedirs(target_root, exist_ok=True)
 
@@ -101,8 +109,10 @@ if files == 0:
     sys.exit("package.sh: error: no files were staged")
 PY
 
-for entry in README.md VERSION run_benchmark.py report.py benchlib configs tasks \
-    examples tools pricing.json config.schema.json; do
+for entry in README.md VERSION run_benchmark.py report.py serve_probe.py \
+    check_fixtures.sh benchlib configs tasks examples pricing.json \
+    config.schema.json tasks/ollama-quant-policy/repo \
+    tasks/ollama-quant-policy/reference configs/ollama-quant-policy.json; do
     [ -e "$STAGE_DIR/$entry" ] || die "required entry missing from staging: $entry"
 done
 

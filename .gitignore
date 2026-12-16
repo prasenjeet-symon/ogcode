@@ -30,7 +30,7 @@ docs-site/.astro/
 # Release build output (GoReleaser's default work dir — it archives the repo)
 /dist/
 
-# Python bytecode (bench harness)
+# Python bytecode
 __pycache__/
 *.pyc
 

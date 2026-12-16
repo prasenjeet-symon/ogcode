@@ -67,7 +67,7 @@ func NewMemoryMapTool(store *memfile.Store) MemoryMapTool {
 func (t MemoryMapTool) ID() string { return "memory_map" }
 
 func (t MemoryMapTool) Description() string {
-	return "Return one level of a labeled map of this project's persistent memory — markdown summaries of past turns. Only turns that already have a written summary appear; a backfill sweep indexes summaries already on disk, so sessions summarised before this tracking shipped are included. In project scope, every conversation (session) is shown as a SINGLE line: its tag ending in \"/\", the number of turns inside it, and a sample of topic labels drawn from across all its turns; call again with subdir set to a tag (e.g. \"ses01M269J\") to list that conversation's summaries one line each, with file name and topic labels. In session scope (this conversation's own recall), the map renders this conversation's turns flat, one line each, with no tags, and a subdir naming any other conversation is refused. Use this to find which conversation (project scope) or turn (session scope) holds the answer to a recall question before reading anything; file_map gives a summary's heading outline with line ranges, and read(path, ranges=[{\"start_line\": N, \"end_line\": M}]) pulls just that section."
+	return "Return one level of a labeled map of this project's persistent memory — markdown summaries of past turns. Only turns that already have a written summary appear; a backfill sweep indexes summaries already on disk, so sessions summarised before this tracking shipped are included. In project scope, every conversation (session) is a SINGLE line: its tag ending in \"/\", turn count, and a sample of topic labels from across its turns; descend by tag to list that conversation's summaries one line each (file name and topic labels). In session scope (this conversation's own recall), the map renders this conversation's turns flat, one line each, no tags, and a subdir naming any other conversation is refused. Use it to find which conversation (project scope) or turn (session scope) holds the answer to a recall question before reading anything; file_map gives a summary's heading outline with line ranges, and read(path, ranges=[{\"start_line\": N, \"end_line\": M}]) pulls just that section."
 }
 
 func (t MemoryMapTool) Parameters() json.RawMessage {
@@ -76,7 +76,7 @@ func (t MemoryMapTool) Parameters() json.RawMessage {
 		"properties": {
 			"subdir": {
 				"type": "string",
-				"description": "Optional conversation tag (e.g. \"ses01M269J\"), exactly as the map shows it, to descend into. Any longer prefix of the conversation's session id works too. In project scope the map then lists that conversation's turns individually; in session scope the recall is pinned to this conversation, so only a prefix of this conversation's own id is accepted and anything else is refused. Omit it in project scope to start at the top."
+				"description": "Optional conversation tag (e.g. \"ses01M269J\"), exactly as the map shows it, to descend into; any longer prefix of the conversation's session id works too. In project scope the map lists that conversation's turns individually; in session scope recall is pinned to this conversation, so only a prefix of this conversation's own id is accepted and anything else is refused. Omit in project scope to start at top."
 			}
 		}
 	}`)

@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "benchmark": {
+    "name": "ogcode-benchmark",
+    "version": "1.1.0",
+    "config": "ollama-quant-policy-normal-mode",
+    "config_path": "configs/ollama-quant-policy.json"
+  },
+  "started_at": "2026-12-16T07:51:06Z",
+  "finished_at": "2026-12-16T08:16:28Z",
+  "provider": {
+    "kind": "custom",
+    "display_name": "Meta Model API",
+    "base_url": "https://api.meta.ai/v1",
+    "api_key_env": "META_API_KEY",
+    "ogcode_provider": "openai",
+    "opencode_provider": "benchmark",
+    "opencode_custom_config": true
+  },
+  "pricing": {
+    "source": "config",
+    "usd_per_million_tokens": {
+      "input": 0.07,
+      "output": 0.35
+    }
+  },
+  "agents": {
+    "ogcode": {
+      "binary": "ogcode",
+      "version": "ogcode v0.66.0-dirty (darwin/arm64)",
+      "model": "muse-ember-1.1",
+      "extra_args": [
+        "--effort",
+        "medium"
+      ]
+    },
+    "opencode": {
+      "binary": "opencode",
+      "version": "1.19.6",
+      "model": "benchmark/muse-ember-1.1",
+      "extra_args": [
+        "--variant",
+        "medium"
+      ]
+    }
+  },
+  "tasks": [
+    {
+      "name": "ollama-quant-policy",
+      "fixture_sha256": "2566b74f09f1bf06a8ade98624f2d8f5de0bac60a5b162eb7b007e2fde1bd71d"
+    }
+  ],
+  "sampling": {
+    "reps": 3,
+    "jobs": 1,
+    "timeout_s": 1500,
+    "verify_timeout_s": 600,
+    "index_timeout_s": 900
+  },
+  "host": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.7"
+  },
+  "index": {
+    "cache_dir": "~/.cache/ogcode-benchmark/indexes",
+    "rebuild": false,
+    "entries": [
+      {
+        "task": "ollama-quant-policy",
+        "origin": "cached",
+        "pages": 770,
+        "duration_s": 0.0,
+        "key": "a90f4eae648535f3b23a3c8d575a2ed773c14d4673bb0f49aa80c631c8a61dd0",
+        "build_tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache_read": 0,
+          "cache_write": 0
+        },
+        "build_cost_shared_usd": 0.0
+      }
+    ]
+  },
+  "config": {
+    "name": "ollama-quant-policy-normal-mode",
+    "description": "Normal (non-Shazam) mode run of the ollama-quant-policy task: the same arm as control-r3 with compact_context offered by default (Shazam off, no OGCODE_COMPACT_CONTEXT veto on the child), measured with the latest ogcode binary against opencode on Muse Ember 1.1 at explicit medium effort.",
+    "source": "configs/ollama-quant-policy.json",
+    "provider": {
+      "kind": "custom",
+      "base_url": "https://api.meta.ai/v1",
+      "api_key_env": "META_API_KEY",
+      "name": "Meta Model API",
+      "opencode_provider": null
+    },
+    "model": {
+      "id": "muse-ember-1.1",
+      "pricing": {
+        "input": 0.07,
+        "output": 0.35
+      }
+    },
+    "agents": {
+      "ogcode": {
+        "model": "muse-ember-1.1",
+        "extra_args": [
+          "--effort",
+          "medium"
+        ]
+      },
+      "opencode": {
+        "model": "benchmark/muse-ember-1.1",
+        "extra_args": [
+          "--variant",
+          "medium"
+        ]
+      }
+    },
+    "run": {
+      "reps": 3,
+      "tasks": [
+        "ollama-quant-policy"
+      ],
+      "agents": [
+        "ogcode",
+        "opencode"
+      ],
+      "jobs": 1,
+      "timeout_s": 1500,
+      "verify_timeout_s": 600,
+      "index_timeout_s": 900,
+      "output_dir": "results/ollama-quant-policy-normal-mode-r3",
+      "wire_proxy": true,
+      "ogcode_env": {}
+    }
+  },
+  "total_runs": 6
+}

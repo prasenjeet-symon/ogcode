@@ -149,6 +149,9 @@ interface SessionContextValue {
   setEffortPick: (modelId: string, providerId: string, level: string) => void;
   permissionMode: () => 'auto' | 'ask' | 'yolo';
   setPermissionMode: (mode: 'auto' | 'ask' | 'yolo') => Promise<void>;
+  /** Shazam mode for the active session: on withholds compact_context. */
+  shazam: () => boolean;
+  setShazam: (on: boolean) => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   newSession: (model?: string, provider?: string) => Promise<Session>;
@@ -689,6 +692,26 @@ export const SessionProvider: ParentComponent = (props) => {
       setSessions((list) => list.map((s) => (s.id === updated.id ? updated : s)));
     } catch (e) {
       console.error('update permission mode failed:', e);
+      if (activeSession()?.id === sess.id) setActiveSession(sess); // revert on failure
+    }
+  }
+
+  // Shazam mode for the active session: on withholds the compact_context
+  // tool for this session's turns (normal mode offers it automatically).
+  // Persisted on the session's `shazam` field, beside `permission`.
+  const shazam = (): boolean => activeSession()?.shazam === true;
+
+  async function setShazam(on: boolean) {
+    const sess = activeSession();
+    if (!sess || (sess.shazam === true) === on) return;
+    setActiveSession({ ...sess, shazam: on }); // optimistic
+    try {
+      const updated = await updateSession(sess.id, { shazam: on });
+      if (activeSession()?.id !== sess.id) return;
+      setActiveSession(updated);
+      setSessions((list) => list.map((s) => (s.id === updated.id ? updated : s)));
+    } catch (e) {
+      console.error('update shazam mode failed:', e);
       if (activeSession()?.id === sess.id) setActiveSession(sess); // revert on failure
     }
   }
@@ -2006,6 +2029,8 @@ export const SessionProvider: ParentComponent = (props) => {
     setEffortPick: (modelId: string, providerId: string, level: string) => { setEffortPick(modelId, providerId, level); },
     permissionMode,
     setPermissionMode,
+    shazam,
+    setShazam,
     selectSession,
     renameSession,
     newSession,

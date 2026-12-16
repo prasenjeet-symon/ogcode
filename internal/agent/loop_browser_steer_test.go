@@ -1,8 +1,9 @@
 // Package agent: tests for the per-turn browser takeover steer. When the live
-// bridge reports connected, RunLoop appends a system entry steering
-// current-web checks to the takeover tools while deep_search keeps its own
-// external-knowledge section; when the bridge is dark (or no status source is
-// wired, as in the CLI), the steer is absent and nothing else moves.
+// bridge reports connected, RunLoop appends a system entry that makes the
+// granted tab the research surface, with deep_search kept as the named
+// fallback (and omitted entirely when the run built no search backend); when
+// the bridge is dark (or no status source is wired, as in the CLI), the steer
+// is absent and nothing else moves.
 package agent
 
 import (
@@ -230,16 +231,16 @@ func TestRunLoop_NoteTurnGetsNoBrowserSteerOrTools(t *testing.T) {
 }
 
 // TestBrowserSteerPromptVariants pins the two steer wordings at the unit
-// level, so an edit that drops the deep_search fallback language from either
-// fails locally.
+// level, so an edit that drops the browser-first research rule — or the
+// deep_search fallback language that refines it — fails locally.
 func TestBrowserSteerPromptVariants(t *testing.T) {
 	// The browser.md pointer rides only when a file was discovered; with
-	// none, both wordings stay byte-identical to the pre-pointer steer.
-	plain := browserSteerPrompt("build", 2)
+	// none, neither wording carries it.
+	plain := browserSteerPrompt("build", 2, true)
 	if strings.Contains(plain, "browser.md") {
 		t.Errorf("steer with no discovered browser.md still points at one: %s", plain)
 	}
-	withFile := browserSteerPrompt("build", 2, []string{"/tmp/proj/browser.md"})
+	withFile := browserSteerPrompt("build", 2, true, []string{"/tmp/proj/browser.md"})
 	if !strings.Contains(withFile, "browser.md") || !strings.Contains(withFile, "/tmp/proj/browser.md") {
 		t.Errorf("steer lost the browser.md pointer: %s", withFile)
 	}
@@ -247,24 +248,62 @@ func TestBrowserSteerPromptVariants(t *testing.T) {
 		t.Errorf("steer lost the closest-wins / skill-section rule: %s", withFile)
 	}
 
-	granted := browserSteerPrompt("build", 2)
+	granted := browserSteerPrompt("build", 2, true)
 	if !strings.Contains(granted, "2 tab(s)") {
 		t.Errorf("granted steer lost the count: %s", granted)
 	}
-	if !strings.Contains(granted, "broad multi-source synthesis") {
-		t.Errorf("granted steer lost the deep_search carve-out: %s", granted)
+	if !strings.Contains(granted, "Do web research in the granted tab") {
+		t.Errorf("granted steer lost the browser-first research rule: %s", granted)
+	}
+	if !strings.Contains(granted, "fallback, not the default") {
+		t.Errorf("granted steer lost the deep_search fallback carve-out: %s", granted)
 	}
 
-	none := browserSteerPrompt("build", 0)
+	none := browserSteerPrompt("build", 0, true)
 	if !strings.Contains(none, "newTab") {
 		t.Errorf("no-grant steer lost the newTab auto-grant: %s", none)
 	}
+	if !strings.Contains(none, "Do web research in a tab you open yourself") {
+		t.Errorf("no-grant steer lost the browser-first research rule: %s", none)
+	}
 	if strings.Contains(none, "tab(s) are granted") {
 		t.Errorf("no-grant steer still claims tabs are granted: %s", none)
+	}
+
+	// With no search backend there is no deep_search tool to name, and the
+	// external-knowledge section is absent — the tab is the only way to the
+	// web, so the steer must say so instead of pointing at a tool that is not
+	// on this run's wire.
+	noSearch := browserSteerPrompt("build", 2, false)
+	if strings.Contains(noSearch, "deep_search") {
+		t.Errorf("steer names deep_search on a run that built none: %s", noSearch)
+	}
+	if !strings.Contains(noSearch, "no web-search backend") {
+		t.Errorf("steer lost the no-search wording: %s", noSearch)
 	}
 
 	// There is no note wording any more: canControlBrowser is build-only, so
 	// the NoteAgent never receives this steer (pinned end to end by
 	// TestRunLoop_NoteTurnGetsNoBrowserSteerOrTools). The build wording
 	// above is the only wording, in both grant states.
+}
+
+// TestDeepSearchPromptDefersToTheBrowserSteer pins the cross-reference: the
+// static external-knowledge section is baked in without knowing whether a
+// browser is connected, so the build wording points at the per-turn steer
+// that decides where the research happens. The note and subagent agents never
+// receive that steer, so their wording must not name it.
+func TestDeepSearchPromptDefersToTheBrowserSteer(t *testing.T) {
+	build := deepSearchPrompt("build")
+	if !strings.Contains(build, "Browser at hand") {
+		t.Errorf("build external-knowledge section does not defer to the browser steer:\n%s", build)
+	}
+	if !strings.Contains(build, "deep_search") {
+		t.Errorf("build external-knowledge section lost deep_search:\n%s", build)
+	}
+	for _, role := range []string{"note", "subagent"} {
+		if p := deepSearchPrompt(role); strings.Contains(p, "Browser at hand") {
+			t.Errorf("%s names a browser steer it never receives:\n%s", role, p)
+		}
+	}
 }

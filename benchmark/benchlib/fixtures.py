@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -55,17 +56,66 @@ COPY_IGNORE = shutil.ignore_patterns(
 )
 
 
-def discover_tasks() -> list[str]:
+# A task that carries this file belongs to a named suite.  The marker holds the
+# suite label, so a run can select the whole suite with ``--tasks <label>``
+# instead of listing every task.
+SUITE_FILE = "suite.txt"
+
+
+def discover_all_tasks() -> list[str]:
     """Every task directory that has a prompt file, sorted for stable output."""
     return sorted(
         path.name
         for path in TASKS_DIR.iterdir()
-        if path.is_dir() and (path / "task.md").is_file()
+        if path.is_dir()
+        and (path / "task.md").is_file()
+        and (path / "repo").is_dir()
     )
 
 
+def suite_of(task: str) -> str:
+    """The suite a task belongs to through ``suite.txt``, empty when it carries none."""
+    path = TASKS_DIR / task / SUITE_FILE
+    return path.read_text().strip() if path.is_file() else ""
+
+
+def discover_suite(label: str) -> list[str]:
+    """Every task whose suite marker is ``label``, sorted."""
+    return [name for name in discover_all_tasks() if suite_of(name) == str(label)]
+
+
+def expand_selectors(selectors: list[str]) -> tuple[list[str], list[str]]:
+    """Resolve task names and suite labels, returning chosen tasks and unknown names.
+
+    A selector that names a task selects that task; one that names a suite
+    selects every member in discovery order.  Duplicates are dropped while
+    keeping the first position, so a run never repeats a task.
+    """
+    known = discover_all_tasks()
+    suites = {}
+    for name in known:
+        label = suite_of(name)
+        if label:
+            suites.setdefault(label, []).append(name)
+    chosen: list[str] = []
+    unknown: list[str] = []
+    for selector in selectors:
+        if selector in known:
+            chosen.append(selector)
+        elif selector in suites:
+            chosen.extend(suites[selector])
+        else:
+            unknown.append(selector)
+    return list(dict.fromkeys(chosen)), unknown
+
+
 def task_prompt(task: str) -> str:
-    """The task prompt, passed verbatim as one argument to each agent."""
+    """The shared task text, passed as one argument to each agent.
+
+    It states only the failure, never where to look or how to solve it.
+    The per-agent user prompt is derived from it in ``agents.agent_prompt``
+    (ogcode alone gets the codebase-map directive).
+    """
     prompt = (TASKS_DIR / task / "task.md").read_text().strip()
     if not prompt:
         raise SystemExit(f"task {task} has an empty task.md")
@@ -109,6 +159,42 @@ def json_dump(value: Any) -> str:
     return json.dumps(value, indent=2)
 
 
+GIT_ISOLATION_CONFIG = (
+    "core.hooksPath=" + os.devnull,
+    "core.fsmonitor=false",
+)
+
+
+def _isolated_git(dest: pathlib.Path, *args: str) -> str:
+    """Run git with user/system config, hooks and replace refs neutralised."""
+    flags = ["--no-replace-objects"]
+    for setting in GIT_ISOLATION_CONFIG:
+        flags.extend(["-c", setting])
+    return util.git(dest, *flags, *args)
+
+
+def _capture_patch(dest: pathlib.Path, rev: str) -> str:
+    """Stage the agent's changes in dest and return its diff vs the fixture rev."""
+    _isolated_git(dest, "add", "-A")
+    # --binary so binary agent files round-trip through the patch exactly.
+    return _isolated_git(dest, "diff", "--cached", "--binary", rev)
+
+
+def _overlay_tree(source: pathlib.Path, target: pathlib.Path) -> None:
+    """Copy source over target, skipping .git and junk directories."""
+    for path in sorted(source.rglob("*")):
+        if not path.is_file() and not path.is_symlink():
+            continue
+        rel = path.relative_to(source)
+        if rel.parts and rel.parts[0] == ".git":
+            continue
+        if any(part in JUNK_PARTS for part in rel.parts):
+            continue
+        dest_path = target / rel
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest_path)
+
+
 def verify(
     task: str,
     dest: pathlib.Path,
@@ -116,34 +202,113 @@ def verify(
     timeout_s: int,
     env: dict[str, str],
 ) -> tuple[bool, str]:
-    """Run a task's verifier and return ``(passed, tail_of_output)``."""
-    proc = util.run_cmd(
-        ["sh", str(TASKS_DIR / task / "verify.sh"), str(dest), rev],
-        dest,
-        timeout_s,
-        env,
-    )
-    output = (proc["stdout"] + proc["stderr"]).strip()
-    return proc["code"] == 0, output[-2000:]
+    """Run a task's verifier against a pristine copy plus the agent's diff.
+
+    The tree the agent ran in is never trusted directly: a fresh copy of the
+    pristine fixture is committed, the agent's own diff (staged against the
+    fixture revision) is applied on top, and the verifier runs there.  If the
+    patch does not apply cleanly -- or the agent's tree has no usable git
+    history -- the agent's tree is overlaid onto the pristine copy instead,
+    still inside the rebuilt directory.  Either way the verifier executes
+    only harness-built state: its .git, the fixture commit it restores tests
+    from, and the isolation config are all freshly prepared.
+    """
+    child_env = dict(env)
+    child_env["GIT_CONFIG_NOSYSTEM"] = "1"
+    child_env["GIT_CONFIG_GLOBAL"] = os.devnull
+    rebuilt = pathlib.Path(tempfile.mkdtemp(prefix="ogcode-benchmark-verify-"))
+    try:
+        pristine_rev = prepare(task, rebuilt)
+        patch_applied = False
+        if (dest / ".git").exists():
+            try:
+                patch: str | None = _capture_patch(dest, rev)
+            except (subprocess.CalledProcessError, OSError):
+                patch = None  # corrupt .git: fall through to the overlay
+            if patch is None:
+                pass
+            elif patch.strip():
+                proc_patch = rebuilt / ".agent.patch"
+                proc_patch.write_text(patch)
+                try:
+                    _isolated_git(rebuilt, "apply", str(proc_patch))
+                    patch_applied = True
+                except (subprocess.CalledProcessError, OSError):
+                    patch_applied = False
+                finally:
+                    try:
+                        proc_patch.unlink()
+                    except OSError:
+                        pass
+            else:
+                patch_applied = True
+        if not patch_applied:
+            _overlay_tree(dest, rebuilt)
+        proc = util.run_cmd(
+            ["sh", str(TASKS_DIR / task / "verify.sh"), str(rebuilt), pristine_rev],
+            rebuilt,
+            timeout_s,
+            child_env,
+        )
+        output = (proc["stdout"] + proc["stderr"]).strip()
+        return proc["code"] == 0, output[-2000:]
+    finally:
+        shutil.rmtree(rebuilt, ignore_errors=True)
 
 
 def diff_stats(dest: pathlib.Path) -> dict[str, Any]:
-    """What the agent changed, relative to the fixture commit."""
+    """What the agent changed, relative to the fixture commit.
+
+    Uses ``git diff --cached --numstat -z`` so paths containing tabs or
+    newlines, and renames (which carry an extra NUL-separated old-path
+    field), parse reliably; the new path is the one recorded.  Binary files
+    report ``-`` for both counts and contribute the file with zero lines.
+    On any git failure the result carries an ``error`` key so a broken or
+    deleted ``.git`` is visible instead of silently reading as no change.
+    """
     try:
         util.git(dest, "add", "-A")
-        numstat = util.git(dest, "diff", "--cached", "--numstat")
-    except subprocess.CalledProcessError:
-        return {"files": 0, "added": 0, "removed": 0, "paths": []}
+        numstat = util.git(dest, "diff", "--cached", "--numstat", "-z")
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or str(exc)).strip() if hasattr(exc, "stderr") else str(exc)
+        return {
+            "files": 0,
+            "added": 0,
+            "removed": 0,
+            "paths": [],
+            "error": detail or str(exc),
+        }
+    except OSError as exc:
+        return {
+            "files": 0,
+            "added": 0,
+            "removed": 0,
+            "paths": [],
+            "error": str(exc),
+        }
     files = added = removed = 0
     paths: list[str] = []
-    for line in numstat.splitlines():
-        parts = line.split("\t")
+    fields = numstat.split("\0")
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        if not entry:
+            continue
+        parts = entry.split("\t", 2)
         if len(parts) < 3:
             continue
         files += 1
         added += int(parts[0]) if parts[0].isdigit() else 0
         removed += int(parts[1]) if parts[1].isdigit() else 0
-        paths.append(parts[2])
+        if parts[2] == "":
+            # Rename: NUL-separated fields are "added\tremoved\t", old, new.
+            if index + 1 >= len(fields):
+                continue
+            paths.append(fields[index + 1])
+            index += 2
+        else:
+            paths.append(parts[2])
     return {"files": files, "added": added, "removed": removed, "paths": paths}
 
 
@@ -232,25 +397,7 @@ def check_task(task: str, timeout_s: int, env: dict[str, str]) -> dict[str, Any]
     """
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"check-{task}-"))
     try:
-        shutil.copytree(TASKS_DIR / task / "repo", work, dirs_exist_ok=True)
-        util.git(work, "init", "-q")
-        exclude = work / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text("\n".join(JUNK) + "\n")
-        util.git(work, "add", "-A")
-        util.git(
-            work,
-            "-c",
-            "user.email=bench@ogcode.in",
-            "-c",
-            "user.name=bench",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "fixture",
-        )
-        rev = util.git(work, "rev-parse", "HEAD").strip()
+        rev = prepare(task, work)
         red, red_output = verify(task, work, rev, timeout_s, env)
         shutil.copytree(TASKS_DIR / task / "reference", work, dirs_exist_ok=True)
         green, green_output = verify(task, work, rev, timeout_s, env)

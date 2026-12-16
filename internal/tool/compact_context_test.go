@@ -122,6 +122,35 @@ func TestCompactContextRequiresTheUserAnswersVerbatim(t *testing.T) {
 	}
 }
 
+// The newest-steps tail: the summary covers everything BEFORE the tail, the
+// tail stays verbatim within a token budget, and a later compaction swallows
+// it — so both surfaces must say the tail is kept (so the model does not
+// duplicate it) and that its verbatim items still belong in the summary.
+func TestCompactContextNamesTheKeptTail(t *testing.T) {
+	for _, desc := range []string{
+		NewCompactContextTool().Description(),
+		func() string {
+			var schema struct {
+				Properties struct {
+					Summary struct {
+						Description string `json:"description"`
+					} `json:"summary"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(NewCompactContextTool().Parameters(), &schema); err != nil {
+				t.Fatalf("parameters are not valid JSON: %v", err)
+			}
+			return schema.Properties.Summary.Description
+		}(),
+	} {
+		for _, want := range []string{"newest few steps stay verbatim", "token budget"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("compact_context surface is missing %q: %q", want, desc)
+			}
+		}
+	}
+}
+
 func TestCompactContextIDIsStable(t *testing.T) {
 	// The agent loop matches this name to decide whether to record a watermark.
 	// Renaming the tool without updating the loop would silently disable the

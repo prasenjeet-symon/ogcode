@@ -670,6 +670,7 @@ func (s *Server) spawnTeammate(ctx context.Context, parent *session.Session, par
 		// Inherited, not reset: a teammate works in the same tree under the same
 		// rules as the agent that spawned it.
 		Permission: parent.Permission,
+		Shazam:     parent.Shazam,
 		CreatedAt:  session.Now(),
 		UpdatedAt:  session.Now(),
 	}
@@ -833,6 +834,7 @@ func (s *Server) spawnBackgroundTask(cctx context.Context, sessionID, title, pro
 		// rules. Its loop is ungated (startSessionLoop skips the flag for a
 		// subagent), and its toolset is read-only, so the row is never consulted.
 		Permission: parent.Permission,
+		Shazam:     parent.Shazam,
 		CreatedAt:  session.Now(),
 		UpdatedAt:  session.Now(),
 	}

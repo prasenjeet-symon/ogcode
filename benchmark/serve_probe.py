@@ -95,7 +95,8 @@ def binary_version(binary: str, args: list[str]) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    return (proc.stdout or proc.stderr or "").strip().splitlines()[0]
+    lines = (proc.stdout or proc.stderr or "").strip().splitlines()
+    return lines[0] if lines else ""
 
 
 def child_env(agent: str, scratch: pathlib.Path) -> dict[str, str]:

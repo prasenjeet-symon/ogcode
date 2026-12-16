@@ -24,7 +24,7 @@ The same toggle lives in **Settings → Search**. With no further configuration 
 
 Two knobs tune deeper research — `fetchTopK`, how many pages it reads (default 4), and `pageChars`, how much of each (default 6000) — both in Settings; the defaults are sensible and most people never touch them.
 
-For a specific live page — today's price, an article behind your login — search is the wrong tool when the **browser takeover** is available: the agent can drive tabs you have granted in the Ogweb extension and read the page as it actually renders. See [Privacy](/docs/privacy/) for how that pairing works.
+When the **browser takeover** is connected, research happens in the tab rather than through search: the agent opens the source pages in tabs you have granted in the Ogweb extension and reads them as they actually render — your logged-in session, JavaScript pages, sites that block robots. `deep_search` stays the fallback for a question that needs many sources at once, or when the extension is not paired. That makes a live price, an article behind your login, or today's news a browser job, not a search job. See [Privacy](/docs/privacy/) for how that pairing works.
 
 ## Skills
 

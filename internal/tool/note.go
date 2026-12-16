@@ -70,13 +70,12 @@ func NoteRecord(res Result) (noteID, title, path string, ok bool) {
 func (CreateNoteTool) ID() string { return "create_note" }
 
 func (CreateNoteTool) Description() string {
-	return "Delegate a topic to the NoteAgent — the dedicated note-taking agent — ASYNCHRONOUSLY: this call starts the note and returns at once with its title, id and file path while the NoteAgent keeps working in the background. " +
-		"The NoteAgent researches the query against the project codebase (and the web when needed) from a clean context, then writes a single comprehensive, well-structured markdown document with concrete file paths and verified references. " +
-		"The note is saved under .ogcode/notes/ and shows up in the workspace's Wiki menu with a generating status until it lands; the tool result names the title, note id and file path without echoing any partial document into your context. " +
-		"Use it when the user asks you to document, explain or summarize a topic as a durable reference (\"write a wiki page on X\", \"document how Y works\") — and whenever a topic deserves a page future sessions can read instead of re-deriving. " +
-		"Give it a complete, standalone topic: it does NOT see your conversation, so spell out what the page must cover. " +
+	return "Delegate a topic to the NoteAgent — the dedicated note-taking agent — ASYNCHRONOUSLY: the call starts the note and returns at once with its title, id and file path while the NoteAgent keeps working in the background. " +
+		"The NoteAgent researches the query against the project codebase (and the web when needed) from a clean context, then writes one comprehensive, well-structured markdown document with concrete file paths and verified references. " +
+		"The note is saved under .ogcode/notes/ and appears in the workspace's Wiki menu as generating until it lands; the result names its title, note id and file path without echoing any partial document into your context. " +
+		"Use it when the user asks you to document, explain or summarize a topic as a durable reference (\"write a wiki page on X\", \"document how Y works\"), or whenever a topic deserves a page future sessions can read instead of re-deriving. " +
 		"The call NEVER blocks your turn and there is no synchronous mode: start the note, tell the user it is being written and will appear in the Wiki, and keep working — do not wait for it, poll for it, or re-call to check on it. Its content is never delivered back to you; if the user wants the page itself, point them at the Wiki. " +
-		"It produces a document only — it never edits code, and you must never write into .ogcode/notes/ yourself; this tool is the one way a note gets created."
+		"It produces a document only — it never edits code — and you must never write into .ogcode/notes/ yourself; this tool is the one way a note gets created."
 }
 
 func (CreateNoteTool) Parameters() json.RawMessage {
@@ -85,7 +84,7 @@ func (CreateNoteTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The topic or question the note should cover, stated completely and standalone — the NoteAgent does not see this conversation. Include what to document (e.g. \"How the agent loop dispatches tools, with the key files and functions\") rather than a fragment like \"write this up\"."
+				"description": "The topic or question the note should cover, completely and standalone — the NoteAgent does not see this conversation. Say what to document (e.g. \"How the agent loop dispatches tools, with the key files and functions\"), not a fragment like \"write this up\"."
 			},
 			"context": {
 				"type": "string",

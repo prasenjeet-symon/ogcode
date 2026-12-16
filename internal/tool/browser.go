@@ -328,9 +328,9 @@ func heldGrantedTab(st browser.Status) (int64, string, bool) {
 	return 0, "", false
 }
 
-// tabSchema is the optional tab selector shared by every op's schema: without
-// it the bridge drives the last granted tab in the extension's inventory.
-const tabSchema = `"tab":{"type":"integer","description":"Optional tab id to act on, from browser_status (a snapshot carries no tab id). Defaults to the last granted tab in the extension's inventory; a browser_navigate with newTab set needs no tab. Unknown or misspelled parameters are silently dropped by this Go layer, not refused."}`
+// tabSchema is the optional tab selector shared by every op's schema; the
+// family-wide tab conventions live in browser_status's Description.
+const tabSchema = `"tab":{"type":"integer","description":"Optional tab id from browser_status; omit for the last granted tab."}`
 
 // browserParams builds a Parameters schema around the given properties. The
 // variadic extras ride at the top level after properties: a required array for
@@ -350,7 +350,7 @@ type BrowserStatusTool struct{ Disp BrowserDispatcher }
 func (BrowserStatusTool) ID() string { return "browser_status" }
 
 func (BrowserStatusTool) Description() string {
-	return "Report the browser takeover connection: whether the ogcode companion extension is paired to this server, which browsers (Chrome/Firefox) are connected, and every tab's id, owning browser, URL, title and grant state. A tab marked reconnecting belongs to a browser whose worker is restarting — retry in a moment. Always available, even before pairing — call it first to check the state of the bridge."
+	return "Report the browser takeover connection: whether the ogcode companion extension is paired to this server, which browsers (Chrome/Firefox) are connected, and every tab's id, owning browser, URL, title and grant state. A tab marked reconnecting belongs to a browser whose worker is restarting — retry in a moment. Always available, even before pairing — call it first to check the state of the bridge. Every browser_* tool and cta_enumerate drives a granted tab: the companion ogweb extension must be paired, and the tab must be granted in its side panel. A tool's optional tab is an id from this tool (a snapshot carries no tab id); omit tab to drive the last granted tab in the extension's inventory; browser_navigate with newTab set needs no tab. Unknown or misspelled parameters are silently dropped by this Go layer, not refused."
 }
 
 func (BrowserStatusTool) Parameters() json.RawMessage {
@@ -389,11 +389,11 @@ type BrowserNavigateTool struct{ Disp BrowserDispatcher }
 func (BrowserNavigateTool) ID() string { return "browser_navigate" }
 
 func (BrowserNavigateTool) Description() string {
-	return "Navigate a granted browser tab to a URL and wait for the load, or set newTab to open the URL in a brand-new tab instead: the extension grants that new tab automatically and returns its tab id, so snapshot it next and act there. Re-snapshot after navigating: element refs from the previous page are stale. Prefer a URL that lands on the target itself — a search with the query in it, a product or article page — since landing there saves the click and the snapshot a browse would cost."
+	return "Navigate a granted browser tab to a URL and wait for the load, or set newTab to open a brand-new tab instead — snapshot the returned tab id next and act there. Re-snapshot after navigating: element refs from the previous page are stale. Prefer a URL that lands on the target itself — a search with the query in it, a product or article page — since landing there saves the click and the snapshot a browse would cost."
 }
 
 func (BrowserNavigateTool) Parameters() json.RawMessage {
-	return browserParams(`"url":{"type":"string","description":"The URL to open in the granted tab."},"newTab":{"type":"boolean","description":"Open a brand-new tab for this URL instead of steering the granted one; the new tab is granted automatically and its id rides the result."},`+tabSchema, `"required":["url"]`)
+	return browserParams(`"url":{"type":"string","description":"The URL to open."},"newTab":{"type":"boolean","description":"Open a brand-new tab for this URL instead of steering the granted one; the extension grants it automatically and its id rides the result."},`+tabSchema, `"required":["url"]`)
 }
 
 func (t BrowserNavigateTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -417,7 +417,7 @@ type BrowserTabTool struct{ Disp BrowserDispatcher }
 func (BrowserTabTool) ID() string { return "browser_tab" }
 
 func (BrowserTabTool) Description() string {
-	return "Close, reload, or go back/forward in a granted browser tab. A click that opens a new tab reports it in browser_click's openedTabs — grant that tab in the side panel to drive it, or close it with browser_tab."
+	return "Close, reload, or go back/forward through a granted browser tab's history. A click that opens a new tab reports it in browser_click's openedTabs — grant that tab in the side panel to drive it, or close it with browser_tab."
 }
 
 func (BrowserTabTool) Parameters() json.RawMessage {
@@ -447,15 +447,15 @@ type BrowserSnapshotTool struct{ Disp BrowserDispatcher }
 func (BrowserSnapshotTool) ID() string { return "browser_snapshot" }
 
 func (BrowserSnapshotTool) Description() string {
-	return "Read a granted browser tab as a compact list of numbered interactive elements (links, buttons, inputs, selects, textareas) with refs you act on. Always snapshot before clicking or typing: refs belong to this snapshot and go stale the moment the page changes. Element text is capped, so the whole snapshot stays small; pass query to narrow the elements or limit to cap their count. Pass scroll {x,y} to measure the page at that pixel offset, and viewport {w,h,dpr} to emulate a device size for the measurement (the tab is restored afterwards). It is the default first call when the turn ends in a click — limit around 60 keeps it viewport-first — and when the turn ends in reading the page instead, browser_content carries the text without refs."
+	return "Read a granted browser tab as a compact list of numbered interactive elements (links, buttons, inputs, selects, textareas) with refs you act on. Always snapshot before clicking or typing: refs belong to this snapshot and go stale the moment the page changes. Element text is capped, so the whole snapshot stays small. It is the default first call when the turn ends in a click — limit around 60 keeps it viewport-first — and when the turn ends in reading the page instead, browser_content carries the text without refs."
 }
 
 func (BrowserSnapshotTool) Parameters() json.RawMessage {
 	return browserParams(tabSchema + `,` +
-		`"query":{"type":"string","description":"Optional filter the extension applies: only elements whose text or value contains this string are reported."},` +
-		`"limit":{"type":"integer","description":"Optional positive cap on how many elements the extension reports; absent keeps the snapshot's normal cap (300 elements). A non-positive value is ignored."},` +
-		`"scroll":{"type":"object","description":"Optional {x,y} pixel offset applied with window.scrollTo before anything is measured, so every rect belongs to that offset.","properties":{"x":{"type":"integer"},"y":{"type":"integer"}}},` +
-		`"viewport":{"type":"object","description":"Optional {w,h,dpr} device size emulated around the measurement; w is clamped 320..3840, h 240..2160 and dpr 1..3, and the tab is restored afterwards.","properties":{"w":{"type":"integer"},"h":{"type":"integer"},"dpr":{"type":"number"}}}`)
+		`"query":{"type":"string","description":"Filter the extension applies: only elements whose text or value contains this string are reported."},` +
+		`"limit":{"type":"integer","description":"Positive cap on how many elements the extension reports; absent keeps the snapshot's normal cap (300 elements). A non-positive value is ignored."},` +
+		`"scroll":{"type":"object","description":"{x,y} pixel offset applied with window.scrollTo before anything is measured, so every rect belongs to that offset.","properties":{"x":{"type":"integer"},"y":{"type":"integer"}}},` +
+		`"viewport":{"type":"object","description":"{w,h,dpr} device size emulated around the measurement; w is clamped 320..3840, h 240..2160 and dpr 1..3, and the tab is restored afterwards.","properties":{"w":{"type":"integer"},"h":{"type":"integer"},"dpr":{"type":"number"}}}`)
 }
 
 // snapshotScroll is the snapshot tool's optional page offset: applied by the
@@ -616,7 +616,7 @@ type BrowserContentTool struct{ Disp BrowserDispatcher }
 func (BrowserContentTool) ID() string { return "browser_content" }
 
 func (BrowserContentTool) Description() string {
-	return "Read a granted browser tab's visible text (body innerText). Returns up to maxChars characters from offset (default 20000, max 200000); when truncated it reports totalChars and nextOffset, so pass nextOffset as offset to continue through a long page. Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead. When the turn ends in an answer, one read at maxChars around 4000 is the cheapest path and a second slice is worth it only when nextOffset says the text was cut; when the turn ends in a click, go straight to browser_snapshot."
+	return "Read a granted browser tab's visible text (body innerText); when truncated it reports totalChars and nextOffset, so continue through a long page with offset. Use it to read prose the snapshot's element texts do not carry; use browser_snapshot when you need to interact instead. When the turn ends in an answer, one read at maxChars around 4000 is the cheapest path and a second slice is worth it only when nextOffset says the text was cut; when the turn ends in a click, go straight to browser_snapshot."
 }
 
 func (BrowserContentTool) Parameters() json.RawMessage {
@@ -686,11 +686,11 @@ type BrowserClickTool struct{ Disp BrowserDispatcher }
 func (BrowserClickTool) ID() string { return "browser_click" }
 
 func (BrowserClickTool) Description() string {
-	return "Click an element in a granted browser tab by its ref from the latest browser_snapshot (or a CSS selector). The click is delivered as real mouse input (mousePressed + mouseReleased), so focus and click handlers work; for hover-only menus use browser_hover, then click the item. button left/right/middle, clicks 1 or 2 (double-click) and modifiers alt/ctrl/meta/shift change the gesture; the extension refuses an unknown button (unsupported button: X (left, right, middle)) or count (unsupported clicks: N (1 or 2)). A click that opens a new tab reports it in openedTabs: grant that tab in the side panel to drive it, or close it with browser_tab. Before a submit, checkout, delete, or anything that sends data — ask the user first."
+	return "Click an element in a granted browser tab by its ref from the latest browser_snapshot (or a CSS selector). The click is delivered as real mouse input (mousePressed + mouseReleased), so focus and click handlers work; for hover-only menus use browser_hover, then click the item. button, clicks and modifiers change the gesture; the extension refuses an unknown button (unsupported button: X (left, right, middle)) or count (unsupported clicks: N (1 or 2)). A click that opens a new tab reports it in openedTabs: grant that tab in the side panel to drive it, or close it with browser_tab. Before a submit, checkout, delete, or anything that sends data — ask the user first."
 }
 
 func (BrowserClickTool) Parameters() json.RawMessage {
-	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector to click; takes precedence over ref when both are given."},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button to click (default left)."},"clicks":{"type":"integer","enum":[1,2],"description":"1 for a single click, 2 for a double-click (default 1)."},"modifiers":{"type":"array","items":{"type":"string"},"description":"Keys held during the click: alt, ctrl, meta, shift (aliases control, cmd/command/win, option accepted)."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector to click; takes precedence over ref when both are given."},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button to click: left, right or middle (default left)."},"clicks":{"type":"integer","enum":[1,2],"description":"1 for a single click, 2 for a double-click (default 1)."},"modifiers":{"type":"array","items":{"type":"string"},"description":"Keys held during the click: alt, ctrl, meta, shift (aliases control, cmd/command/win, option accepted)."},`+tabSchema, `"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
 }
 
 func (t BrowserClickTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -733,11 +733,11 @@ type BrowserTypeTool struct{ Disp BrowserDispatcher }
 func (BrowserTypeTool) ID() string { return "browser_type" }
 
 func (BrowserTypeTool) Description() string {
-	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. Typing replaces the field's current value; the clear parameter is forwarded to the extension but its behaviour depends on the extension (the Chrome extension always clears an input/textarea before typing and never reads clear). With submit true it presses Enter after the text, which submits most forms. A <select> has no type path — snapshot and click it instead. Other non-text controls (button, checkbox, radio, file/range inputs) are refused before any click."
+	return "Type text into an input, textarea or contenteditable in a granted browser tab, by ref from the latest browser_snapshot. A <select> has no type path — snapshot and click it instead. Other non-text controls (button, checkbox, radio, file/range inputs) are refused before any click."
 }
 
 func (BrowserTypeTool) Parameters() json.RawMessage {
-	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"text":{"type":"string","description":"The text to type."},"submit":{"type":"boolean","description":"Press Enter after typing (submits most forms)."},"clear":{"type":"boolean","description":"Forwarded to the extension; behaviour depends on the extension. Typing always replaces the field's value, and the Chrome extension never reads this flag (it always clears an input/textarea before typing)."},`+tabSchema, `"required":["ref"]`)
+	return browserParams(`"ref":{"type":"integer","description":"The element's ref number from the latest browser_snapshot."},"text":{"type":"string","description":"The text to type."},"submit":{"type":"boolean","description":"Press Enter after typing (submits most forms)."},"clear":{"type":"boolean","description":"Forwarded to the extension; behaviour depends on the extension. Typing always replaces the field's value, and the Chrome extension always clears an input/textarea before typing and never reads this flag."},`+tabSchema, `"required":["ref"]`)
 }
 
 func (t BrowserTypeTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -767,7 +767,7 @@ type BrowserKeyTool struct{ Disp BrowserDispatcher }
 func (BrowserKeyTool) ID() string { return "browser_key" }
 
 func (BrowserKeyTool) Description() string {
-	return "Press a key in a granted browser tab: a named key (Enter, Tab, Escape, Backspace, Delete, Space, arrows, Home, End, PageUp, PageDown, Insert, F1-F12), a single printable character, or an inline combo such as Ctrl+Shift+T, Cmd+A or Meta+Enter. modifiers holds alt/ctrl/meta/shift for the same key (aliases control, cmd/command/win, option accepted). The extension refuses a name it does not know with unsupported key: X (named keys, a single character, or a Ctrl/Cmd/Alt/Shift combo) or an unknown modifier with unsupported modifier: X (Alt, Ctrl, Meta, Shift). For typing text into a field use browser_type instead; keys are for navigation, dismissal and shortcuts."
+	return "Press a key in a granted browser tab: a named key (Enter, Tab, Escape, Backspace, Delete, Space, arrows, Home, End, PageUp, PageDown, Insert, F1-F12), a single printable character, or an inline combo such as Ctrl+Shift+T, Cmd+A or Meta+Enter; modifiers holds alt/ctrl/meta/shift for the same key. The extension refuses a name it does not know with unsupported key: X (named keys, a single character, or a Ctrl/Cmd/Alt/Shift combo) or an unknown modifier with unsupported modifier: X (Alt, Ctrl, Meta, Shift). For typing text into a field use browser_type instead; keys are for navigation, dismissal and shortcuts."
 }
 
 func (BrowserKeyTool) Parameters() json.RawMessage {
@@ -799,7 +799,7 @@ type BrowserHoverTool struct{ Disp BrowserDispatcher }
 func (BrowserHoverTool) ID() string { return "browser_hover" }
 
 func (BrowserHoverTool) Description() string {
-	return "Move the mouse over an element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. It dispatches one real mouseMoved and no click, after the same snapshot drift gate and overlay hit test browser_click uses, so hover menus, tooltips and hover styles open the way a user opens them — re-snapshot before acting on what appeared. The extension refuses a stale ref (snapshot stale — run snapshot again), an offscreen element, or a point covered by an overlay."
+	return "Move the mouse over an element in a granted browser tab. It dispatches one real mouseMoved and no click, after the same snapshot drift gate and overlay hit test browser_click uses, so hover menus, tooltips and hover styles open the way a user opens them — re-snapshot before acting on what appeared. The extension refuses a stale ref (snapshot stale — run snapshot again), an offscreen element, or a point covered by an overlay."
 }
 
 func (BrowserHoverTool) Parameters() json.RawMessage {
@@ -834,7 +834,7 @@ type BrowserDragTool struct{ Disp BrowserDispatcher }
 func (BrowserDragTool) ID() string { return "browser_drag" }
 
 func (BrowserDragTool) Description() string {
-	return "Drag from one element to another in a granted browser tab with real pointer input: mouse down on the from side, interpolated moves with the button held, release on the to side. Name each side by ref from the latest browser_snapshot or a CSS selector; steps (2..60, default 12) sets how many move events are sent, which matters for sliders and drop zones that need continuous movement. A side that no longer matches the snapshot is refused with snapshot stale — run snapshot again."
+	return "Drag from one element to another in a granted browser tab with real pointer input: mouse down on the from side, interpolated moves with the button held, release on the to side. Name each side by ref from the latest browser_snapshot or a CSS selector; steps sets how many move events are sent, which matters for sliders and drop zones that need continuous movement. A side that no longer matches the snapshot is refused with snapshot stale — run snapshot again."
 }
 
 func (BrowserDragTool) Parameters() json.RawMessage {
@@ -885,7 +885,7 @@ type BrowserSelectTool struct{ Disp BrowserDispatcher }
 func (BrowserSelectTool) ID() string { return "browser_select" }
 
 func (BrowserSelectTool) Description() string {
-	return "Choose an option in a <select> element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. Give at most one of value (exact option value), label (exact trimmed option text) or index (0-based; the extension defaults to index 0 when none is given, and giving more than one is refused by this tool). The extension sets selectedIndex and fires bubbling input then change events, so framework-bound forms update. A non-select element is refused with element is not a <select>: <selector>; no matching option is no option matches value \"X\" (<select> has N options)."
+	return "Choose an option in a <select> element in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector. Give at most one of value, label or index (details on each field); giving more than one is refused by this tool. The extension sets selectedIndex and fires bubbling input then change events, so framework-bound forms update. A non-select element is refused with element is not a <select>: <selector>; no matching option is no option matches value \"X\" (<select> has N options)."
 }
 
 func (BrowserSelectTool) Parameters() json.RawMessage {
@@ -941,11 +941,11 @@ type BrowserUploadTool struct{ Disp BrowserDispatcher }
 func (BrowserUploadTool) ID() string { return "browser_upload" }
 
 func (BrowserUploadTool) Description() string {
-	return "Attach local files to an <input type=file> in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector, bypassing the user's file picker. files holds 1..10 absolute paths on the machine running ogcode; the reply names the uploaded basenames and count. A target that is not a file input is refused with element is not a file input: <selector>, and a bad list with files must be 1..10 absolute paths."
+	return "Attach local files to an <input type=file> in a granted browser tab, by ref from the latest browser_snapshot or a CSS selector, bypassing the user's file picker; the reply names the uploaded basenames and count. A target that is not a file input is refused with element is not a file input: <selector>, and a bad list with files must be 1..10 absolute paths."
 }
 
 func (BrowserUploadTool) Parameters() json.RawMessage {
-	return browserParams(`"ref":{"type":"integer","description":"The file input's ref from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector for the file input; takes precedence over ref."},"files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of 1..10 files, as a native array."},`+tabSchema, `"required":["files"],"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
+	return browserParams(`"ref":{"type":"integer","description":"The file input's ref from the latest browser_snapshot."},"selector":{"type":"string","description":"CSS selector for the file input; takes precedence over ref."},"files":{"type":"array","items":{"type":"string"},"description":"Absolute paths on the machine running ogcode, 1..10 files, as a native array."},`+tabSchema, `"required":["files"],"anyOf":[{"required":["ref"]},{"required":["selector"]}]`)
 }
 
 func (t BrowserUploadTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
@@ -980,7 +980,7 @@ type BrowserEvaluateTool struct{ Disp BrowserDispatcher }
 func (BrowserEvaluateTool) ID() string { return "browser_evaluate" }
 
 func (BrowserEvaluateTool) Description() string {
-	return "Run a JavaScript expression in a granted browser tab (up to 20000 characters) and return its value. awaitPromise waits for a returned promise; timeoutMs (100..30000) bounds the run. The result is {type, value}, truncated at 100000 characters; a page exception fails with evaluate failed: <exception text>. This is direct page scripting — read page data with it, and ask the user before an expression that changes data or spends their standing."
+	return "Run a JavaScript expression in a granted browser tab and return its value. The result is {type, value}, truncated at 100000 characters; a page exception fails with evaluate failed: <exception text>. This is direct page scripting — read page data with it, and ask the user before an expression that changes data or spends their standing."
 }
 
 func (BrowserEvaluateTool) Parameters() json.RawMessage {
@@ -1016,7 +1016,7 @@ type BrowserWaitTool struct{ Disp BrowserDispatcher }
 func (BrowserWaitTool) ID() string { return "browser_wait" }
 
 func (BrowserWaitTool) Description() string {
-	return "Wait until a selector resolves or a text substring appears in the page's visible text (document.body.innerText), then report found, elapsedMs, url and title. Give selector, text, or both (either one is enough; the extension refuses with wait requires selector or text when neither is given). timeoutMs defaults to 5000 and clamps to 100..30000; intervalMs defaults to 100 and clamps to 50..1000. A timeout is found:false, not an error — snapshot or read the page next to see what actually rendered."
+	return "Wait until a selector resolves or a text substring appears in the page's visible text (document.body.innerText), then report found, elapsedMs, url and title. Give selector, text, or both (either one is enough; the extension refuses with wait requires selector or text when neither is given). A timeout is found:false, not an error — snapshot or read the page next to see what actually rendered."
 }
 
 func (BrowserWaitTool) Parameters() json.RawMessage {
@@ -1059,7 +1059,7 @@ type BrowserDialogTool struct{ Disp BrowserDispatcher }
 func (BrowserDialogTool) ID() string { return "browser_dialog" }
 
 func (BrowserDialogTool) Description() string {
-	return "Accept or dismiss the JavaScript dialog (alert, confirm or prompt) open on a granted browser tab. accept defaults to true; promptText fills a prompt's input. While a dialog is open the extension refuses every other op on that tab with page dialog open (<type>): <message> — call the dialog op to accept or dismiss it, so handle it here before continuing. Read the dialog's own text before accepting anything that confirms a destructive or spending action."
+	return "Accept or dismiss the JavaScript dialog (alert, confirm or prompt) open on a granted browser tab. While a dialog is open the extension refuses every other op on that tab with page dialog open (<type>): <message> — call the dialog op to accept or dismiss it, so handle it here before continuing. Read the dialog's own text before accepting anything that confirms a destructive or spending action."
 }
 
 func (BrowserDialogTool) Parameters() json.RawMessage {
@@ -1091,7 +1091,7 @@ type BrowserScrollTool struct{ Disp BrowserDispatcher }
 func (BrowserScrollTool) ID() string { return "browser_scroll" }
 
 func (BrowserScrollTool) Description() string {
-	return "Scroll a granted browser tab up or down with a real wheel event, so lazy-loaded content loads. amount is pixels; defaults to 600 px."
+	return "Scroll a granted browser tab up or down with a real wheel event, so lazy-loaded content loads."
 }
 
 func (BrowserScrollTool) Parameters() json.RawMessage {
@@ -1198,7 +1198,7 @@ type BrowserNetworkTool struct{ Disp BrowserDispatcher }
 func (BrowserNetworkTool) ID() string { return "browser_network" }
 
 func (BrowserNetworkTool) Description() string {
-	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. clear:true empties the ring instead of listing it. While capture is off it is refused with capture is off — enable it in the side panel. Use it to debug the API calls, redirects and failed requests a page makes."
+	return "Read captured network requests from a granted browser tab: URL, method, status, type, sizes and timings, plus one captured response body by requestId. Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab (the debugger then stays attached while you drive it) and covers page loads and fetches since that moment. While capture is off it is refused with capture is off — enable it in the side panel. Use it to debug the API calls, redirects and failed requests a page makes."
 }
 
 func (BrowserNetworkTool) Parameters() json.RawMessage {
@@ -1238,7 +1238,7 @@ type BrowserConsoleTool struct{ Disp BrowserDispatcher }
 func (BrowserConsoleTool) ID() string { return "browser_console" }
 
 func (BrowserConsoleTool) Description() string {
-	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab. clear:true empties the ring instead of listing it. While capture is off it is refused with capture is off — enable it in the side panel. Use it to see the JavaScript errors a page hits while you drive it."
+	return "Read captured console output from a granted browser tab: console.log/warning/error calls, uncaught page exceptions, and browser log entries (CSP, network and security notices). Capture is off by default; once enabled in the side panel it starts with the first browser op on the tab. While capture is off it is refused with capture is off — enable it in the side panel. Use it to see the JavaScript errors a page hits while you drive it."
 }
 
 func (BrowserConsoleTool) Parameters() json.RawMessage {
@@ -1279,7 +1279,7 @@ type BrowserDownloadTool struct{ Disp BrowserDispatcher }
 func (BrowserDownloadTool) ID() string { return "browser_download" }
 
 func (BrowserDownloadTool) Description() string {
-	return "Download a URL through the user's browser into its Downloads folder and report where it landed: the reply carries the download id, the absolute filename it landed at, its state, its danger class when Chrome flags one, and notes with the honest caveats. filename is relative to the browser's Downloads folder — an absolute path or a path with a .. segment is refused, and the file lands in Downloads (uniquified on a name clash). waitFor complete (default) waits up to waitMs (0..120000, default 30000) for the download to finish; started returns as soon as it begins. interceptPageDownloads only helps when it is armed before the page's own download starts: Chrome's own Ask where to save dialog for a page-initiated download cannot be suppressed otherwise, and the dangerous-file interstitial cannot be auto-accepted — a danger state is reported, never silently accepted. clear empties the tracked-download list instead of downloading. Firefox has no interceptor and no UI hiding; the filename is still relative there."
+	return "Download a URL through the user's browser into its Downloads folder and report where it landed: the reply carries the download id, the absolute filename it landed at, its state, its danger class when Chrome flags one, and notes with the honest caveats. A danger state is reported, never silently accepted. Firefox has no interceptor and no UI hiding; the filename is still relative there."
 }
 
 func (BrowserDownloadTool) Parameters() json.RawMessage {

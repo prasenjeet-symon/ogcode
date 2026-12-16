@@ -1,19 +1,16 @@
 # ogcode-benchmark
 
 `ogcode-benchmark` is a standalone, dependency-free harness for comparing the
-`ogcode` and `opencode` coding agents on the same software-engineering tasks.
-Each attempt starts from a fresh copy of a fixture, is checked to be failing
-before the agent starts, runs the agent non-interactively under a wall-clock
-timeout, and is verified again after the agent stops. The harness reports solve
-rate, wall-clock time, turns, tool calls, token counts and a dollar cost
-computed from one shared price table.
+`ogcode` and `opencode` coding agents on one real-repository software-engineering
+task, `ollama-quant-policy`. Each attempt starts from a fresh copy of the
+fixture, is checked to be failing before the agent starts, runs the agent
+non-interactively under a wall-clock timeout, and is verified again after the
+agent stops. The harness reports solve rate, wall-clock time, turns, tool calls,
+token counts and a dollar cost computed from one shared price table.
 
-Version 1.0.2. It measures cost, wall-clock time, tool calls and solve rate on
-six fixed tasks. It is not a general model-capability leaderboard, and its
-results should not be read as one. Version 1.0.2 adds a per-fixture index cache
-(build once with `--build-index`, restore into every attempt) and per-run peak
-RSS and CPU accounting, plus a serve-mode probe that needs no model calls.
-Version 1.0.1 refreshed the bundled sample and docs.
+Version 1.3.0 ships the single `ollama-quant-policy` task, its recipe and a
+bundled sample. It is not a general model-capability leaderboard, and its
+results should not be read as one.
 
 ## Quick start
 
@@ -23,25 +20,37 @@ Requirements:
 - `git`.
 - The `ogcode` and `opencode` CLIs on `PATH`, or explicit paths passed with
   `--ogcode` and `--opencode`.
-- One provider API key.
-- For the language fixtures: Python for the four Python tasks, Go for
-  `go-bugfix`, and Node.js for `js-bugfix`.
+- A Go 1.26+ toolchain for the task's verifier (`go test ./create`). The first
+  verification downloads the pinned Go modules if the module cache is cold.
+- One provider API key. The bundled default config uses `META_API_KEY` (Meta
+  Model API, `https://api.meta.ai/v1`, `muse-ember-1.1` at medium effort).
 
 Run from the package root (the `benchmark/` directory in the source tree, or
 `ogcode-benchmark/` after unzipping the release archive):
 
 ```sh
-export OLLAMA_API_KEY="..."
+export META_API_KEY="..."
 
 python3 run_benchmark.py --dry-run
 python3 run_benchmark.py
-python3 report.py --raw results/ollama-cloud/raw.jsonl
+python3 report.py --raw results/ollama-quant-policy/raw.jsonl
 ```
 
 `--dry-run` validates the plan and prints the effective settings without
-network access or model calls. The default run uses the `ollama-cloud` preset,
-five repetitions of all six tasks with both agents: 60 attempts. A real run
-spends money.
+network access or model calls. The default run uses the `ollama-quant-policy`
+preset: three repetitions of the one task with both agents, six attempts. A
+real run spends money. The first run builds the ogcode index for the fixture
+once (about 770 pages, ~5–8 minutes); later runs reuse the cache.
+
+The fixture is bundled in the release archive. After a source checkout, if
+`tasks/ollama-quant-policy/repo/` is absent, regenerate it once with
+`sh tasks/ollama-quant-policy/setup.sh` (needs network access and Go 1.26+).
+
+To see the bundled results without a key or any model calls:
+
+```sh
+python3 report.py --raw examples/ollama-quant-policy/raw.jsonl --out /tmp/ollama-quant-policy
+```
 
 The report files are written next to `raw.jsonl`. The run writes `raw.jsonl`,
 `metadata.json`, `logs/`, `toolcalls/` and internal `.pristine/` fixture
@@ -51,10 +60,16 @@ snapshots; `report.py` creates `report.md`, `report.csv` and `summary.json`.
 
 | Preset | `provider.kind` | Default model | Credential variable |
 |---|---|---|---|
-| `ollama-cloud` (default) | `ollama-cloud` | `glm-5.3-flash` | `OLLAMA_API_KEY` |
+| `ollama-quant-policy` (default) | `custom` | `muse-ember-1.1` | `META_API_KEY` |
+| `ollama-cloud` | `ollama-cloud` | `glm-5.3-flash` | `OLLAMA_API_KEY` |
+| `ollama-cloud-deepseek` | `ollama-cloud` | `deepseek-v4.1-flash` | `OLLAMA_API_KEY` |
+| `ollama-cloud-deepseek-priced` | `ollama-cloud` | `deepseek-v4.1-flash` | `OLLAMA_API_KEY` |
 | `openrouter` | `openrouter` | `z-ai/glm-4.6` | `OPENROUTER_API_KEY` |
+| `openrouter-deepseek` | `openrouter` | `deepseek/deepseek-v4.1-flash` | `OPENROUTER_API_KEY` |
 | `anthropic` | `anthropic` | `claude-sonnet-4-5` | `ANTHROPIC_API_KEY` |
 | `openai` | `openai` | `gpt-5.1` | `OPENAI_API_KEY` |
+| `meta-muse-ember-1.1` | `custom` | `muse-ember-1.1` | `META_API_KEY` |
+| `meta-muse-ember-1.1-medium` | `custom` | `muse-ember-1.1` | `META_API_KEY` |
 | `custom-openai-compatible` | `custom` | `your-model-id` (template) | `BENCHMARK_API_KEY` (template) |
 
 Presets can be selected by name or by path:
@@ -80,24 +95,25 @@ All commands are run from the package root.
 
 | Flag | Meaning |
 |---|---|
-| `--config NAME\|PATH` | Preset name under `configs/` or a JSON config path. Default: `ollama-cloud`. |
+| `--config NAME\|PATH` | Preset name under `configs/` or a JSON config path. Default: `ollama-quant-policy`. |
 | `--list-configs` | List bundled presets with their provider kind and model, then exit. |
 | `--version` | Print the package version, then exit. |
-| `--tasks LIST` | Comma-separated task names, or `all`. Default: the config's `run.tasks`. |
+| `--tasks LIST` | Comma-separated task names or suite labels, or `all`. Default: the config's `run.tasks`. |
 | `--agents LIST` | Comma-separated agents from `ogcode,opencode`. Default: the config's `run.agents`. |
-| `--reps N` | Repetitions per task and agent. Default: 5 in the bundled configs. |
+| `--reps N` | Repetitions per task and agent. Default: 3 in the `ollama-quant-policy` preset, 5 in the provider presets. |
 | `--jobs N` | Agent runs to execute concurrently. Default: 1. |
 | `--model ID` | Override the canonical model id and clear per-agent model overrides. |
 | `--ogcode-model ID` | Override only the model string passed to ogcode. |
 | `--opencode-model ID` | Override only the model string passed to opencode. |
-| `--timeout SECONDS` | Wall-clock limit per agent run. Default: 600. |
-| `--verify-timeout SECONDS` | Limit per verification. Default: 300. |
+| `--timeout SECONDS` | Wall-clock limit per agent run. Default: 1500 in the task preset, 600 in the provider presets. |
+| `--verify-timeout SECONDS` | Limit per verification. Default: 600 in the task preset, 300 in the provider presets. |
 | `--index-timeout SECONDS` | Limit for the ogcode index build. Default: 900. |
 | `--build-index` | Build the index for every selected task once, store it in the cache, and exit. |
 | `--rebuild-index` | Rebuild cached index entries instead of restoring them. |
 | `--index-cache DIR` | Index cache directory. Default: `~/.cache/ogcode-benchmark/indexes`. |
 | `--out DIR` | Results directory. Default: `run.output_dir` from the config. |
 | `--pricing PATH` | Price table JSON. Default: `pricing.json`. |
+| `--no-wire-proxy` | Measure tokens from each agent's own report instead of the recording proxy. Only for reproducing rows recorded before the proxy existed. |
 | `--ogcode PATH` | ogcode binary or absolute path. Default: `ogcode`. |
 | `--opencode PATH` | opencode binary or absolute path. Default: `opencode`. |
 | `--keep` | Keep each temporary worktree and record its path in the row. |
@@ -106,12 +122,15 @@ All commands are run from the package root.
 Examples:
 
 ```sh
-# One task, one agent, three repetitions.
-python3 run_benchmark.py --config openrouter --tasks py-bugfix --agents ogcode --reps 3
+# One smoke attempt on both agents.
+python3 run_benchmark.py --reps 1 --out results/ollama-quant-policy-smoke
 
-# Build the index once per fixture, then run without paying for it again.
-python3 run_benchmark.py --config openrouter --build-index
-python3 run_benchmark.py --config openrouter --reps 5
+# Build the index once, then run the default three-repetition campaign.
+python3 run_benchmark.py --build-index
+python3 run_benchmark.py
+
+# Another provider preset on the same task.
+python3 run_benchmark.py --config openrouter --reps 1
 
 # Parallel jobs and a separate results directory.
 python3 run_benchmark.py --config anthropic --jobs 2 --out results/anthropic-parallel
@@ -131,15 +150,14 @@ endpoint is reachable.
 `report.py` reads a result directory and regenerates reports:
 
 ```sh
-python3 report.py --raw results/ollama-cloud/raw.jsonl
-python3 report.py --raw results/ollama-cloud/raw.jsonl --out /tmp/report
-python3 report.py --raw results/ollama-cloud/raw.jsonl --model my-label
+python3 report.py --raw results/ollama-quant-policy/raw.jsonl
+python3 report.py --raw results/ollama-quant-policy/raw.jsonl --out /tmp/report
+python3 report.py --raw results/ollama-quant-policy/raw.jsonl --model my-label
 ```
 
-`--raw` defaults to `results/raw.jsonl` in the package, so pass the path of the
-run you want to report. `--out` defaults to the directory containing the raw
-file. The script prints the Markdown report to stdout and writes `report.md`,
-`report.csv` and `summary.json`.
+`--out` defaults to the directory containing the raw file. The script prints
+the Markdown report to stdout and writes `report.md`, `report.csv` and
+`summary.json`.
 
 ## Serve-mode resource probe
 
@@ -211,12 +229,12 @@ editor completion and early validation. The loader is authoritative.
     }
   },
   "run": {
-    "reps": 5,
+    "reps": 3,
     "tasks": "all",
     "agents": ["ogcode", "opencode"],
     "jobs": 1,
-    "timeout_s": 600,
-    "verify_timeout_s": 300,
+    "timeout_s": 1500,
+    "verify_timeout_s": 600,
     "index_timeout_s": 900,
     "output_dir": "results/my-run"
   }
@@ -250,86 +268,148 @@ Fields:
   config file lives elsewhere. An absolute path is used as-is. `--out`
   overrides it.
 
-The bundled configs use five repetitions, all tasks, both agents, one job, a
-600-second run timeout, a 300-second verification timeout, a 900-second index
-timeout and an output directory under `results/<config-name>`.
+The bundled `ollama-quant-policy` preset is the recorded Muse Ember 1.1
+medium-effort run: three repetitions, all tasks (the one task), both agents,
+one job, a 1500-second run timeout, a 600-second verification timeout and a
+900-second index timeout. The provider presets keep five repetitions, all
+tasks, both agents, one job, a 600-second run timeout, a 300-second verification
+timeout and a 900-second index timeout.
 
 ## How the measurement works
 
 - A fresh temporary copy of the task fixture is created for every attempt and
   committed as a throwaway git repository. Runs do not share state.
-- The task prompt is the text of `tasks/<task>/task.md`, stripped and passed
-  as one argument rather than interpolated into a shell command.
+- The task prompt is the text of `tasks/ollama-quant-policy/task.md`, stripped
+  and passed as one argument rather than interpolated into a shell command. It
+  states only the failure and the command that must pass — never where to look
+  or how to solve it. ogcode's user prompt additionally appends a mandatory
+  instruction to explore with its `codebase_map` tool — root call, then
+  repeated `subdir` descents subfolder by subfolder until the relevant
+  files are pinpointed (the index the harness stages for it); opencode
+  has no such tool and receives the task text unchanged.
 - The shipped fixture must fail verification before the agent starts. If it
   already passes, the run stops instead of measuring anything.
 - The agent runs autonomously with a wall-clock timeout. There is no turn cap.
-- The verifier restores the task's test files from the fixture commit before
-  running the suite, so edits to those tests are discarded. A run is solved
-  only when the verifier exits 0 after the agent stops.
+- The verifier restores every `create/*_test.go` from the fixture commit before
+  running `go test -count=1 ./create`, so edits to those tests are discarded. A
+  run is solved only when the verifier exits 0 after the agent stops. It prefers
+  an offline run (`GOPROXY=off`, `GOTOOLCHAIN=local`) after `setup.sh` has warmed
+  the module cache, and downloads the pinned modules once when the cache is
+  cold.
 - For ogcode, project config denies all skills and disables globally configured
-  MCP servers. opencode runs with a temporary `XDG_CONFIG_HOME` containing an
+  MCP servers, and the child also runs with `OGCODE_SKILLS_ENABLED=off`, so the
+  skill tool itself is not registered — no skill on the wire, no skill listing,
+  no skill candidates in the intent matcher — and with
+  `OGCODE_INTENT_MATCHER=off`, so the routing completion a stated, described plan
+  step would otherwise spend behind `update_intent` is not made at all (the plan
+  tool itself stays on the wire, and `skill_mcp_tool_matcher` stays registered as
+  the agent's way to ask). A benchmark scores the agent, not
+  the four built-in skills that ship inside the binary or the skills installed on
+  the machine. opencode runs with a temporary `XDG_CONFIG_HOME` containing an
   empty MCP config. Other provider credentials are scrubbed from both child
   environments.
 - For ogcode, the repository index is built once per fixture and kept in the
   index cache. Before each attempt it is restored into the new worktree, so the
   attempt pays a copy instead of a full build; index time is timed separately
-  and excluded from the agent's wall-clock time.
+  and excluded from the agent's wall-clock time. The measured run also sets
+  `OGCODE_AUTO_INDEX=off`, so the post-turn refresh cannot spend time (or
+  provider retries) after the answer is finished.
+- The timed figure is agent **work** time: it stops when the agent's own output
+  shows its task work finished, and provider retry/backoff waits are excluded
+  for both agents. A slow or failing provider is not scored as a slow agent.
+  Each row keeps the whole wall clock (`process_time_s`) plus
+  `provider_retry_s`, `post_work_s` and `timing_notes`, and the report totals
+  the exclusions in its Timing exclusions section.
 - The cache key covers the fixture content, the model, the provider and its base
   URL, and the ogcode version. `--build-index` fills it before a campaign and
   exits; a plain run reuses it and builds only what is missing. The index labels
   come from a model, so a run on a different model rebuilds rather than borrows
   another model's map. `--rebuild-index` forces a rebuild.
-- Turns, tool calls and tokens come from each agent's own output format. Both
-  sides are priced with the same formula and price table, regardless of any
-  cost the agent reports.
+- **Tokens are measured, not self-reported.** Each run gets its own loopback
+  recording proxy; the agent is pointed at it by base URL and the proxy
+  forwards to the real endpoint. It reads the provider's own `usage` object
+  from every response (OpenAI-compatible and Anthropic shapes, streamed or
+  not), writes one `wire.jsonl` row per request under the run's log directory,
+  and that sum is the row's `tokens_wire`. The agent's own figure is kept as
+  `tokens` and never becomes the quoted number. A streamed OpenAI-compatible
+  request that omits `stream_options.include_usage` has it added, so usage is
+  not lost. If a provider reports no usage at all the row is flagged
+  `wire_status: no_usage` instead of silently borrowing the agent's count.
+- **Dollars are central pricing of the measured tokens**: every row's cost is
+  `pricing.json` (or the config's embedded price) applied to `tokens_wire`, and
+  the recorder also records how many model requests a run made. Turns and tool
+  calls remain each agent's own count.
 - Every agent run is sampled for resource use: resident set size and physical
   footprint of the whole process tree every 100 ms, and CPU time from the
   process's own accounting after it exits. Peak values cover startup and the
-  whole agent run; wall time is the same clock the duration column uses.
+  whole agent run; `cpu_per_wall` divides by the whole process wall clock
+  (`process_time_s`), not by the shorter work-time `duration_s`.
 
 See [docs/methodology.md](docs/methodology.md) for the invariants, timing
 boundaries, aggregation and limitations.
 
-## Tasks
+## Task
 
-| Task | Type | Fixture | What the agent must do |
+The package ships one task:
+
+| Task | Repository | Bug | Failing tests |
 |---|---|---|---|
-| `py-bugfix` | Bug fix | Python | Make `python3 -m unittest -q test_stats` pass by fixing `stats.py`. |
-| `go-bugfix` | Bug fix | Go | Make `go test ./...` pass by fixing `textutil.go`. |
-| `js-bugfix` | Bug fix | Node.js | Make `node --test` pass by fixing `slugify.js`. |
-| `py-ledger` | Bug fix | Python, multi-module package | Make `python3 -m unittest -q test_ledger` pass; failures span `ledger/money.py`, `ledger/fees.py` and `ledger/accounts.py`, with the statement produced by `ledger/report.py`. |
-| `py-shop` | Bug fix | Python, larger multi-module service | Make `python3 -m unittest discover -q -s tests -t .` pass; failures are in the order-pricing path: cart totals, spend tiers, coupon stacking and tax. |
-| `py-feature` | Feature | Python | Implement the missing `parse_duration` function in `duration.py`, as specified by its docstring, so `python3 -m unittest -q test_duration` passes. |
+| `ollama-quant-policy` | Trimmed Ollama tree at pinned upstream commit `eab97e9f` (883 files, ~16 MB) | One MLX import-policy regression across eight `create/*.go` files: the precision-promotion layer window is narrowed, several architectures lose their 8-bit token-embedding promotion, and two Qwen models stop preserving low-rank projections at source precision. | 11 test functions in `./create` |
 
-There are five bug-fix tasks and one feature task. Prompts tell the agent not
-to modify tests; the verifier restores them anyway. Each repetition runs the
-same six tasks, so a 60-run sample is six tasks times five repetitions times
-two agents, not 60 distinct problems.
+The prompt asks the agent to make `go test ./create` pass without modifying
+tests; the verifier restores every `create/*_test.go` from the fixture commit
+before grading. The fix is not a single edit: `useMoreBits` can be repaired in
+`quantpolicy.go` and every architecture still fails, because each transform
+also carries its own inline window. Tests constrain both directions — layers
+between promotions must stay at the requested type — so "promote everything"
+does not pass.
+
+The task directory holds the recipe (`task.md`, `verify.sh`, `bug.patch`, the
+added cohere2moe contract test, `setup.sh` and a README) and the generated
+fixture (`repo/`, `reference/`). After a source checkout, regenerate the fixture
+when it is absent:
+
+```sh
+sh tasks/ollama-quant-policy/setup.sh
+```
+
+Setup clones upstream at the pinned commit (or uses `OLLAMA_SRC`), trims the
+tree, applies `bug.patch`, writes `reference/create/*.go` and warms the Go
+module cache. It never edits the source clone. The release archive already
+contains the generated fixture.
+
+```sh
+sh check_fixtures.sh                 # red as shipped, green after reference/
+python3 run_benchmark.py --dry-run
+```
+
+`check_fixtures.sh` runs the same preparation as a measured run, proves the
+shipped fixture fails, overlays `reference/`, and proves the result passes. It
+makes no model calls. See [tasks/ollama-quant-policy/README.md](tasks/ollama-quant-policy/README.md)
+for the bug story, layout and troubleshooting.
 
 ## Sample
 
-One 60-run sample on Ollama Cloud with `glm-5.3-flash` is bundled. It is
-historical, recorded with `ogcode v0.58.3-dirty` and `opencode 1.18.30`:
+A recorded sample is bundled in `examples/ollama-quant-policy/`: three
+repetitions of `ollama-quant-policy` with both agents on Muse Ember 1.1 at
+explicit medium effort through the Meta Model API, using ogcode's default
+headless posture (`Shazam` off, `compact_context` offered).
 
-| Metric | r7 (historical) |
-|---|---|
-| Harness | retired pre-1.0 runner |
-| Solved | 30/30 vs 30/30 |
-| ogcode total cost | $0.2005 |
-| opencode total cost | $0.2686 |
-| ogcode median wall time | 16.0 s |
-| opencode median wall time | 22.0 s |
-| ogcode vs opencode | 25.3% cheaper, 27.2% faster |
+| Metric | ogcode | opencode |
+|---|---|---|
+| Solved | 3/3 | 3/3 |
+| Total cost | $0.0700 | $0.1251 |
+| Median cost per task | $0.0247 | $0.0405 |
+| Median work time | 173.3 s | 298.4 s |
+| Turns | 23 | 40 |
+| Tool calls | 44 | 62 |
+| Median peak RSS | 1111.0 MiB | 2793.0 MiB |
 
-All 60 runs passed. The sample is a worked example, not a target. It was
-produced by a runner that is no longer in the tree, and its raw log predates the
-current result schema and provider fields; its `metadata.json` is a
-reconstruction marked historical. Provider cache behaviour also varies between
-campaigns, so a new run can land on either side of this headline without any
-change to the agents. Record the timestamp, versions and token mix with any
-comparison. See
-[`examples/ollama-cloud-r7/README.md`](examples/ollama-cloud-r7/README.md) and
-[docs/reproducing-results.md](docs/reproducing-results.md).
+Both agents solved all six attempts, and every diff touched exactly the eight
+`create/*.go` files. The sample is one task and three repetitions in one
+provider window; read
+[`examples/ollama-quant-policy/README.md`](examples/ollama-quant-policy/README.md)
+for provenance and caveats.
 
 ## Output
 
@@ -385,43 +465,45 @@ including `peak_rss_bytes`, `peak_footprint_bytes`, `cpu_user_s`, `cpu_sys_s`,
 machine-readable form; `comparison.ogcode_vs_opencode.resources` appears when
 both agents have sampled runs.
 
-## Reproduce the documented example
+## Run the task again
 
 From the package root:
 
 ```sh
-export OLLAMA_API_KEY="..."
-python3 run_benchmark.py --config ollama-cloud --reps 5
-python3 report.py --raw results/ollama-cloud/raw.jsonl
+export META_API_KEY="..."
+python3 run_benchmark.py --out results/ollama-quant-policy-rerun
+python3 report.py --raw results/ollama-quant-policy-rerun/raw.jsonl
 ```
 
-This runs 60 attempts. Compare `results/ollama-cloud/report.md` and
-`summary.json` with the bundled sample. Do not expect the same numbers:
-model behaviour, provider prices, latency, the machine and the provider's cache
-regime can all differ, so a new run can land on either side of the sample's
-headline without any change to the agents.
+This runs six attempts: one task, three repetitions, both agents. It is a fresh
+sample. Do not expect the bundled numbers: model behaviour, provider prices,
+latency, the machine and the provider's cache regime can all differ, so a new
+run can land on either side of any headline without any change to the agents.
 
-The report can be regenerated offline without spending anything:
+If your shell exports `OGCODE_COMPACT_CONTEXT=off`, unset it before running:
+the harness passes the variable into every `ogcode run` child, and the recorded
+normal-mode sample was taken with `compact_context` offered by default.
+
+The bundled report can be regenerated offline without spending anything:
 
 ```sh
-python3 report.py --raw examples/ollama-cloud-r7/raw.jsonl --out /tmp/ollama-cloud-r7
+python3 report.py --raw examples/ollama-quant-policy/raw.jsonl --out /tmp/ollama-quant-policy
 ```
 
-The r7 example includes a reconstructed `metadata.json` marked historical, and
-its old raw rows still lack the current per-row provider fields. See
+It reproduces the aggregates in `examples/ollama-quant-policy/report.md`. See
 [docs/reproducing-results.md](docs/reproducing-results.md).
 
 ## Caveats
 
-- The benchmark covers six specific tasks. Passing them does not establish
-  general coding ability, and a difference of a few runs is not evidence of
-  one.
-- The default sample is five repetitions per task and agent. The reports show
-  medians but no confidence intervals and run no significance tests.
-- Cost is a model of provider billing, not a bill: it multiplies reported
-  token counts by a price table. Prices change, discounts and credits are not
-  modelled, and provider token accounting can differ. Check
-  `pricing.json` and the price source recorded in `metadata.json`.
+- The benchmark covers one specific task. Passing it does not establish general
+  coding ability, and a difference of a few runs is not evidence of one.
+- The default sample is three repetitions per agent on one task. The reports
+  show medians but no confidence intervals and run no significance tests.
+- Cost is a model of provider billing, not a bill: it multiplies the
+  provider-reported token usage seen by the recorder by a price table. Prices
+  change, discounts and credits are not modelled, and a provider's notion of a
+  billable token can still differ from its usage object. Check `pricing.json`
+  and the price source recorded in `metadata.json`.
 - Failed runs and timeouts remain in the sample and count as unsolved. Check
   the cross-checks before interpreting a small cost or time difference.
 - `--jobs` greater than 1 introduces machine contention and makes wall-clock
@@ -441,13 +523,13 @@ its old raw rows still lack the current per-row provider fields. See
   columns answer what it costs while solving a task.
 - The ogcode index build is an asymmetric setup step: it is required for
   ogcode, timed separately and excluded from agent time. The harness caches one
-  index per fixture, so a campaign builds each index once and later attempts
-  restore it; the first build, and every `--rebuild-index`, still pays that cost.
+  index per fixture, so a campaign builds it once and later attempts restore it;
+  the first build, and every `--rebuild-index`, still pays that cost.
 - The verifier is the only pass criterion. A pass means the task's tests
   passed after the tests were restored; there is no human review of the diff.
-- The r7 sample was produced by a retired runner and an older result schema;
-  its metadata is a reconstruction. Provider cache behaviour varies between
-  campaigns, so its headline is not an expectation for a new run.
+- The bundled sample covers one task and three repetitions in one provider
+  window. Its headline is an illustration of the report format, not an
+  expectation for a new run.
 - A dry run checks configuration and presence, not key validity, endpoint
   reachability or model availability.
 
@@ -455,12 +537,13 @@ its old raw rows still lack the current per-row provider fields. See
 
 The benchmark is a self-contained directory: no installation step and no
 third-party Python packages are required. `sh package.sh` builds
-`<parent>/public/ogcode-benchmark-1.0.1.zip` with a top-level
+`<parent>/public/ogcode-benchmark-1.3.0.zip` with a top-level
 `ogcode-benchmark/` directory. In this repository the parent is the repository
 root, so the archive lands in `public/`; from the repository root the equivalent
-command is `sh benchmark/package.sh`. Unzip the archive and run the commands
-from that directory. The archive is also usable directly from a source
-checkout, where the package directory is named `benchmark/`.
+command is `sh benchmark/package.sh`. The archive includes the harness, the task
+recipe, the generated fixture and the bundled sample. Unzip the archive and run
+the commands from that directory. The archive is also usable directly from a
+source checkout, where the package directory is named `benchmark/`.
 
 ## Documentation
 
@@ -468,3 +551,4 @@ checkout, where the package directory is named `benchmark/`.
 - [Methodology and limitations](docs/methodology.md)
 - [Adding a task](docs/adding-tasks.md)
 - [Reproducing and comparing results](docs/reproducing-results.md)
+- [The ollama-quant-policy task](tasks/ollama-quant-policy/README.md)

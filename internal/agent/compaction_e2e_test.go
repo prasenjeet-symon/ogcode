@@ -108,11 +108,18 @@ func TestRunLoop_CompactContextNarrowsTheNextRequest(t *testing.T) {
 		t.Fatalf("pre-compaction request should carry 2 tool_use blocks, got %d", got)
 	}
 
-	// After compacting, everything before the compact_context call is gone.
+	// After compacting: with only two folded steps before the call, both are
+	// the newest-steps tail and stay verbatim after the summary (the tail
+	// feature). Nothing before them exists to drop, so the watermark sits at
+	// the first step and the summary covers... nothing yet — but the request
+	// must still be structurally valid and carry the summary (asserted
+	// below). The dropping half of the contract (oldest step gone, newest
+	// kept) is pinned by TestRunLoop_CompactContextKeepsTheNewestStepsVerbatim
+	// on a longer script.
 	uses := toolUseIDs(after)
-	for _, dropped := range []string{"call_1", "call_2"} {
-		if containsString(uses, dropped) {
-			t.Errorf("%s survived the compaction — the watermark did not narrow the request", dropped)
+	for _, kept := range []string{"call_1", "call_2"} {
+		if !containsString(uses, kept) {
+			t.Errorf("kept-tail call %s was dropped; uses=%v", kept, uses)
 		}
 	}
 	if !containsString(uses, "call_3") {
@@ -144,6 +151,161 @@ func TestRunLoop_CompactContextNarrowsTheNextRequest(t *testing.T) {
 		}
 	}
 
+}
+
+// tailScriptProvider drives a longer turn than compactionScriptProvider:
+// four ordinary grep rounds, then compact_context, then a final answer. The
+// four folded steps before the call exceed the newest-3-steps tail, so
+// call_2..call_4 must survive verbatim while call_1 (the oldest) is covered
+// by the summary and dropped.
+type tailScriptProvider struct {
+	mu       sync.Mutex
+	summary  string
+	window   int
+	calls    int
+	messages [][]provider.ModelMessage
+}
+
+func (m *tailScriptProvider) ID() string { return "mock" }
+func (m *tailScriptProvider) Models() []provider.ModelInfo {
+	return []provider.ModelInfo{{ID: "mock-model", ProviderID: "mock", ContextWindow: m.window}}
+}
+
+func (m *tailScriptProvider) StreamChat(ctx context.Context, req provider.StreamRequest) (<-chan provider.StreamEvent, error) {
+	m.mu.Lock()
+	m.calls++
+	call := m.calls
+	snapshot := make([]provider.ModelMessage, len(req.Messages))
+	copy(snapshot, req.Messages)
+	m.messages = append(m.messages, snapshot)
+	m.mu.Unlock()
+
+	ch := make(chan provider.StreamEvent, 8)
+	go func() {
+		defer close(ch)
+		emit := func(name string, input string) {
+			callID := fmt.Sprintf("call_%d", call)
+			ch <- provider.StreamEvent{Type: provider.EventToolCallStart, ToolCallID: callID, ToolName: name}
+			ch <- provider.StreamEvent{Type: provider.EventToolCallDelta, ToolCallID: callID, ToolInput: []byte(input)}
+			ch <- provider.StreamEvent{Type: provider.EventToolCallEnd, ToolCallID: callID}
+			fr := "tool_use"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &fr}
+		}
+		switch call {
+		case 1, 2, 3, 4:
+			emit("grep", `{}`)
+		case 5:
+			args, _ := json.Marshal(map[string]string{"summary": m.summary})
+			emit("compact_context", string(args))
+		default:
+			ch <- provider.StreamEvent{Type: provider.EventTextDelta, Text: "done"}
+			fr := "stop"
+			ch <- provider.StreamEvent{Type: provider.EventFinish, FinishReason: &fr}
+		}
+	}()
+	return ch, nil
+}
+
+func TestRunLoop_CompactContextKeepsTheNewestStepsVerbatim(t *testing.T) {
+	t.Setenv(compactContextEnv, "true")
+	reqs := runTailScript(t, 200000)
+
+	if len(reqs) != 6 {
+		t.Fatalf("expected 6 provider calls, got %d", len(reqs))
+	}
+	after := reqs[5]
+	if refusal := toolResultText(after, "call_5"); strings.Contains(refusal, "not available") {
+		t.Fatalf("compact_context was offered but rejected at execution: %q", refusal)
+	}
+	uses := toolUseIDs(after)
+	// The kept tail: the three newest folded steps (call_2, call_3, call_4)
+	// and the tool_results answering them stay verbatim; the compact_context
+	// call itself (call_5) and its result stay too.
+	for _, kept := range []string{"call_2", "call_3", "call_4", "call_5"} {
+		if !containsString(uses, kept) {
+			t.Errorf("kept-tail call %s was dropped; uses=%v", kept, uses)
+		}
+	}
+	// The oldest step is covered by the summary and gone.
+	if containsString(uses, "call_1") {
+		t.Error("call_1 survived the compaction; the summary did not cover it")
+	}
+	// Structural validity on the real wire shape, as in the four-step test.
+	if after[0].Role != "user" {
+		t.Errorf("post-compaction request opens with role %q, want user", after[0].Role)
+	}
+	var lead string
+	if err := json.Unmarshal(after[0].Content, &lead); err != nil {
+		t.Fatalf("leading message content is not a JSON string: %v", err)
+	}
+	if !strings.Contains(lead, "do the task") || !strings.Contains(lead, e2eSummary) {
+		t.Errorf("lead lost the prompt or the summary:\n%s", lead)
+	}
+	results := toolResultIDs(after)
+	for _, id := range uses {
+		if !results[id] {
+			t.Errorf("tool_use %q has no tool_result in the post-compaction request", id)
+		}
+	}
+}
+
+func runTailScript(t *testing.T, window int) [][]provider.ModelMessage {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := session.SetModelCapability(database, &session.ModelCapability{
+		ImagesProbed: true,
+		ModelID:      "mock-model", SupportsImages: false, ProbedAt: session.Now(),
+	}); err != nil {
+		t.Fatalf("set capability: %v", err)
+	}
+	store := session.NewStore(database)
+	reg := provider.NewRegistry()
+	mock := &tailScriptProvider{summary: e2eSummary, window: window}
+	reg.Register(mock)
+	tools := tool.NewRegistry()
+	tools.Register(noopGrepTool{})
+	tools.Register(tool.NewUpdateIntentTool())
+	tools.Register(tool.NewCompactContextTool())
+	lr := &LoopRunner{
+		Store: store, Bus: bus.New(64), Registry: reg, Tools: tools,
+		Dir: t.TempDir(), MaxSteps: 20,
+	}
+	sess := &session.Session{
+		ID: session.NewSessionID(), Directory: t.TempDir(),
+		Title: "t", Model: "mock-model", SessionType: "build",
+		CreatedAt: session.Now(), UpdatedAt: session.Now(),
+	}
+	if err := store.Create(sess); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	userMsg := &session.MessageInfo{ID: session.NewMessageID(), SessionID: sess.ID, Role: session.RoleUser, CreatedAt: session.Now()}
+	if err := store.CreateMessage(userMsg); err != nil {
+		t.Fatalf("create user msg: %v", err)
+	}
+	textData, _ := json.Marshal(session.TextPartData{Text: "do the task"})
+	if err := store.CreatePart(&session.Part{
+		ID: session.NewPartID(), MessageID: userMsg.ID, SessionID: sess.ID,
+		Type: session.PartText, Data: textData, CreatedAt: session.Now(), UpdatedAt: session.Now(),
+	}); err != nil {
+		t.Fatalf("create user part: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- lr.RunLoop(context.Background(), sess.ID, "build", 0, 0) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunLoop returned error: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("RunLoop did not complete in time")
+	}
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	return mock.messages
 }
 
 func TestRunLoop_RejectedSummaryLeavesContextIntact(t *testing.T) {
@@ -194,8 +356,9 @@ func runCompactionScriptWithSummary(t *testing.T, summary string) ([][]provider.
 // runCompactionScriptFull additionally controls whether compact_context is
 // actually registered, so a test can drive the case where the tool is offered
 // but its execution fails. tweak, when non-nil, adjusts the LoopRunner before
-// the turn starts.
-func runCompactionScriptFull(t *testing.T, summary string, registerTool bool, tweak func(*LoopRunner)) ([][]provider.ModelMessage, [][]string) {
+// the turn starts; presetSess, when non-nil, adjusts the session row before
+// it is created (Shazam mode rides the row, so a test drives it from there).
+func runCompactionScriptFull(t *testing.T, summary string, registerTool bool, tweak func(*LoopRunner), presetSess ...func(*session.Session)) ([][]provider.ModelMessage, [][]string) {
 	t.Helper()
 
 	database, err := db.Open(filepath.Join(t.TempDir(), "ogcode.db"))
@@ -237,6 +400,11 @@ func runCompactionScriptFull(t *testing.T, summary string, registerTool bool, tw
 		ID: session.NewSessionID(), Directory: t.TempDir(),
 		Title: "t", Model: "mock-model", SessionType: "build",
 		CreatedAt: session.Now(), UpdatedAt: session.Now(),
+	}
+	for _, preset := range presetSess {
+		if preset != nil {
+			preset(sess)
+		}
 	}
 	if err := store.Create(sess); err != nil {
 		t.Fatalf("create session: %v", err)
@@ -386,26 +554,64 @@ func TestRunLoop_CompactContextEnvWithholdsTheTool(t *testing.T) {
 	}
 }
 
-// The default — no OGCODE_COMPACT_CONTEXT in the environment — is off. Only
-// an explicit truthy value turns the tool on.
+// The default flipped with Shazam mode: no OGCODE_COMPACT_CONTEXT in the
+// environment leaves compaction ON (normal mode offers compact_context
+// automatically). Only an explicit falsey spelling vetoes it process-wide;
+// a truthy or unrecognised value never forces anything — the per-session
+// Shazam flag decides, and this helper only reports the veto's absence.
 func TestCompactContextEnabledDefaultsToOff(t *testing.T) {
-	for _, env := range []string{"", " ", "garbage"} {
-		t.Setenv(compactContextEnv, env)
-		if compactContextEnabled() {
-			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should leave compaction off by default", env)
-		}
-	}
-	for _, env := range []string{"1", "true", "yes", "on"} {
+	for _, env := range []string{"", " ", "garbage", "1", "true", "yes", "on"} {
 		t.Setenv(compactContextEnv, env)
 		if !compactContextEnabled() {
-			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should turn compaction on", env)
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should leave compaction enabled (default on, truthy never forces)", env)
+		}
+		if compactContextEnvVetoes() {
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should not veto compaction", env)
 		}
 	}
 	for _, env := range []string{"0", "false", "no", "off", "FALSE", " Off "} {
 		t.Setenv(compactContextEnv, env)
 		if compactContextEnabled() {
-			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should withhold compaction", env)
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should veto compaction", env)
 		}
+		if !compactContextEnvVetoes() {
+			t.Errorf("OGCODE_COMPACT_CONTEXT=%q should report the explicit veto", env)
+		}
+	}
+}
+
+// TestRunLoop_ShazamWithholdsTheTool drives the same four-step script with
+// the session in Shazam mode. The model still asks to compact — the script
+// is fixed — and the turn must simply carry on with its full history,
+// because the tool was never on the wire to begin with. This is the
+// per-session twin of the environment veto above.
+func TestRunLoop_ShazamWithholdsTheTool(t *testing.T) {
+	reqs, toolLists := runCompactionScriptFull(t, e2eSummary, true, nil, func(sess *session.Session) {
+		sess.Shazam = true
+	})
+
+	for step, tools := range toolLists {
+		if containsString(tools, "compact_context") {
+			t.Errorf("step %d offered compact_context although Shazam mode is on: %v", step, tools)
+		}
+	}
+
+	for step := range lastSystems {
+		if systemMentions(step, "Reclaiming Your Own Context") {
+			t.Errorf("step %d carried the compact_context guidance although Shazam mode is on", step)
+		}
+	}
+
+	last := reqs[len(reqs)-1]
+	uses := toolUseIDs(last)
+	for _, kept := range []string{"call_1", "call_2"} {
+		if !containsString(uses, kept) {
+			t.Errorf("%s was dropped even though Shazam mode withholds compaction", kept)
+		}
+	}
+	var lead string
+	if json.Unmarshal(last[0].Content, &lead) == nil && strings.Contains(lead, "compacted to reclaim context") {
+		t.Error("a compaction summary was prepended although Shazam mode withheld the tool")
 	}
 }
 

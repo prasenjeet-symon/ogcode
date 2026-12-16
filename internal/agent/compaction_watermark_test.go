@@ -329,6 +329,263 @@ func TestProactiveBoundaryStopsTheRecompactionLoop(t *testing.T) {
 	}
 }
 
+// steppedMsgs builds a working set shaped like a real folding loop: m0 is the
+// turn's user prompt, then per step an assistant message followed by `results`
+// tool_result user messages. Each assistant carries a tiny tool call and each
+// result a short output, so a step costs a handful of tokens unless a test
+// inflates one via sizedMsgs.
+func steppedMsgs(steps, results int) []*session.MessageWithParts {
+	extra := func(id string, out string) session.Part {
+		data, _ := json.Marshal(session.ToolPartData{
+			Tool:   "grep",
+			CallID: id,
+			State:  session.ToolState{Output: &out},
+		})
+		return session.Part{Type: session.PartTool, Data: data}
+	}
+	call := func(id string) session.Part {
+		data, _ := json.Marshal(session.ToolPartData{
+			Tool:   "grep",
+			CallID: id,
+			State:  session.ToolState{Input: json.RawMessage(`{}`)},
+		})
+		return session.Part{Type: session.PartTool, Data: data}
+	}
+	prompt, _ := json.Marshal(session.TextPartData{Text: "do the task"})
+	out := make([]*session.MessageWithParts, 0, 1+steps*(1+results))
+	out = append(out, &session.MessageWithParts{
+		Info:  session.MessageInfo{ID: "m0", Role: session.RoleUser},
+		Parts: []session.Part{{Type: session.PartText, Data: prompt}},
+	})
+	for s := 0; s < steps; s++ {
+		aid := fmt.Sprintf("a%d", s+1)
+		parts := make([]session.Part, 0, results)
+		for r := 0; r < results; r++ {
+			parts = append(parts, call(fmt.Sprintf("c%d_%d", s+1, r)))
+		}
+		out = append(out, &session.MessageWithParts{
+			Info:  session.MessageInfo{ID: session.MessageID(aid), Role: session.RoleAssistant},
+			Parts: parts,
+		})
+		res := make([]session.Part, 0, results)
+		for r := 0; r < results; r++ {
+			res = append(res, extra(fmt.Sprintf("c%d_%d", s+1, r), "match"))
+		}
+		out = append(out, &session.MessageWithParts{
+			Info:  session.MessageInfo{ID: session.MessageID(fmt.Sprintf("r%d", s+1)), Role: session.RoleUser},
+			Parts: res,
+		})
+	}
+	return out
+}
+
+// sizedMsgs is steppedMsgs with one result's output replaced by `filler`
+// tokens of text (4 chars per byte-estimate token), so stepTokens prices that
+// step at roughly filler tokens.
+func sizedMsgs(steps, results, fillerStep int, filler int) []*session.MessageWithParts {
+	msgs := steppedMsgs(steps, results)
+	big := strings.Repeat("x", filler*4)
+	for _, m := range msgs {
+		if string(m.Info.ID) != fmt.Sprintf("r%d", fillerStep) {
+			continue
+		}
+		for i, p := range m.Parts {
+			var data session.ToolPartData
+			json.Unmarshal(p.Data, &data)
+			data.State.Output = &big
+			raw, _ := json.Marshal(data)
+			msgs[indexOfMessage(msgs, m.Info.ID)].Parts[i].Data = raw
+		}
+	}
+	return msgs
+}
+
+func TestAgentCompactBoundaryKeepsTheNewestStepsVerbatim(t *testing.T) {
+	// Five steps folded; the calling compact_context assistant is not among
+	// them (it folds in next iteration), so the walk starts at r5/a5. With
+	// tiny steps the tail is the newest agentCompactMaxSteps steps: a3..r5.
+	working := steppedMsgs(5, 1)
+	if got := agentCompactBoundary(working, 0, 200000); got != 5 {
+		t.Errorf("boundary = %d, want 5 (a3), got %v", got, working[got].Info.ID)
+	}
+	if id := working[agentCompactBoundary(working, 0, 200000)].Info.ID; id != "a3" {
+		t.Errorf("boundary message = %q, want a3", id)
+	}
+}
+
+func TestAgentCompactBoundaryCountsStepsNotMessages(t *testing.T) {
+	// Three parallel results per step: raw-message counting would keep a
+	// different cut than step counting. The boundary must stay on an
+	// assistant message with every result of its step after it.
+	working := steppedMsgs(5, 3)
+	b := agentCompactBoundary(working, 0, 200000)
+	if b < 0 || working[b].Info.Role != session.RoleAssistant {
+		t.Fatalf("boundary %d is not an assistant message", b)
+	}
+	if id := working[b].Info.ID; id != "a3" {
+		t.Errorf("boundary message = %q, want a3 (3 steps back, pairs intact)", id)
+	}
+}
+
+func TestAgentCompactBoundaryTokenBudgetStopsTheTail(t *testing.T) {
+	// r4 prices at ~14k estimated tokens: a5 alone fits the 12k budget, but
+	// a5+a4 does not, so the walk stops at a5 — the newest step alone.
+	working := sizedMsgs(5, 1, 4, 28000)
+	b := agentCompactBoundary(working, 0, 200000)
+	if b < 0 || working[b].Info.ID != "a5" {
+		t.Fatalf("boundary = %d, want a5 alone (index 9)", b)
+	}
+}
+
+func TestAgentCompactBoundaryOversizedNewestStepKeepsNoTail(t *testing.T) {
+	// The newest step alone busts the budget (~40k estimated tokens against
+	// a 12k budget): no tail at all (-1), so the caller stays at the calling
+	// message instead of keeping the very weight the compaction exists to
+	// shed (or splitting the step's pairs).
+	working := sizedMsgs(5, 1, 5, 56000)
+	if got := agentCompactBoundary(working, 0, 200000); got != -1 {
+		t.Errorf("boundary = %d, want -1 (oversized newest step sheds whole)", got)
+	}
+}
+
+func TestAgentCompactBoundaryReturnsMinusOneWhenTurnTooShort(t *testing.T) {
+	// One folded step: the only assistant is a1. Keeping it verbatim and
+	// dropping everything before it drops nothing (only the turn prompt
+	// precedes it, and sliceTurn keeps that anyway), so there is no tail to
+	// take — -1 keeps the caller at the calling message and the summary
+	// simply covers the one step.
+	if got := agentCompactBoundary(steppedMsgs(1, 1), 0, 200000); got != -1 {
+		t.Errorf("boundary = %d, want -1 for a one-step turn", got)
+	}
+	// Three folded steps: the walk keeps all three (the calling step is
+	// still to come, so this is NOT a no-op — every folded step stays
+	// verbatim after the summary and only the calling step is new).
+	if b := agentCompactBoundary(steppedMsgs(3, 1), 0, 200000); b != 1 {
+		t.Errorf("boundary = %d, want 1 (a1, all three folded steps kept)", b)
+	}
+	// Turn start only (the prompt itself): no assistant to anchor on.
+	if got := agentCompactBoundary(steppedMsgs(0, 1), 0, 200000); got != -1 {
+		t.Errorf("boundary = %d, want -1 with no steps", got)
+	}
+	if got := agentCompactBoundary(steppedMsgs(3, 1), -1, 200000); got != -1 {
+		t.Errorf("boundary = %d, want -1 for a negative turn start", got)
+	}
+}
+
+func TestAgentCompactBoundaryNeverReachesIntoAnEarlierTurn(t *testing.T) {
+	// Turn start at index 5 (a3): only a4 and a5 lie after it. The walk may
+	// keep both, but it must never step to a3 or earlier — the previous
+	// turn's steps are the summary's to cover, not the tail's to re-admit.
+	working := steppedMsgs(5, 1)
+	b := agentCompactBoundary(working, 5, 200000)
+	if b <= 5 {
+		t.Fatalf("boundary = %d, want strictly after turn start 5", b)
+	}
+	if working[b].Info.ID != "a4" {
+		t.Errorf("boundary message = %q, want a4 (the oldest step inside the turn)", working[b].Info.ID)
+	}
+	// Turn start at index 1 (a1): only a2 lies strictly after it. The walk
+	// keeps that single step; the boundary (3) stays strictly after
+	// turnStart — never at or before it, so the previous turn is never
+	// re-admitted.
+	if b := agentCompactBoundary(steppedMsgs(2, 1), 1, 200000); b <= 1 {
+		t.Errorf("boundary = %d, want strictly after turn start 1", b)
+	}
+}
+
+func TestAgentCompactBoundaryScalesWithTheWindow(t *testing.T) {
+	for _, tc := range []struct {
+		window int
+		want   int
+	}{
+		{0, agentCompactTailTokensUnknown},
+		{8000, 2000},     // quarter-window floor
+		{32000, 8000},    // quarter-window floor (window/10 = 3200 < 8000)
+		{128000, 12000},  // window/10 = 12800, capped at the fixed ceiling
+		{200000, 12000},  // never grows past the ceiling
+	} {
+		if got := agentCompactTailBudget(tc.window); got != tc.want {
+			t.Errorf("agentCompactTailBudget(%d) = %d, want %d", tc.window, got, tc.want)
+		}
+	}
+	// An unknown window still keeps a small tail: tiny steps fit the 8k budget.
+	working := steppedMsgs(5, 1)
+	if b := agentCompactBoundary(working, 0, 0); b != 5 {
+		t.Errorf("unknown-window boundary = %d, want 5", b)
+	}
+}
+
+func TestAgentCompactTailStepsEnvOverride(t *testing.T) {
+	// Two kept steps: the walk stops at a4 instead of a3.
+	t.Setenv(compactTailStepsEnv, "2")
+	working := steppedMsgs(5, 1)
+	if b := agentCompactBoundary(working, 0, 200000); b < 0 || working[b].Info.ID != "a4" {
+		t.Fatalf("boundary = %d, want a4 (2 steps)", b)
+	}
+	// Zero disables the tail entirely — the watermark stays at the caller.
+	t.Setenv(compactTailStepsEnv, "0")
+	if got := agentCompactBoundary(steppedMsgs(5, 1), 0, 200000); got != -1 {
+		t.Errorf("boundary = %d, want -1 with %s=0", got, compactTailStepsEnv)
+	}
+	// An oversized value clamps to the max, which over a five-step turn keeps
+	// every folded step (a1).
+	t.Setenv(compactTailStepsEnv, "500")
+	if b := agentCompactBoundary(steppedMsgs(5, 1), 0, 200000); b != 1 {
+		t.Errorf("boundary = %d, want 1 (clamped to the default turn's five steps)", b)
+	}
+	// An unparseable value falls back to the built-in default of 3 steps.
+	t.Setenv(compactTailStepsEnv, "not-a-number")
+	if b := agentCompactBoundary(steppedMsgs(5, 1), 0, 200000); b != 5 {
+		t.Errorf("boundary = %d, want 5 (default 3 steps)", b)
+	}
+}
+
+func TestAgentCompactTailTokensEnvOverride(t *testing.T) {
+	// r4 prices at ~14k estimated tokens: under the default 12k ceiling only
+	// a5 fits (TestAgentCompactBoundaryTokenBudgetStopsTheTail); raising the
+	// ceiling to 20k keeps all three steps the count cap allows (a3..a5).
+	t.Setenv(compactTailTokensEnv, "20000")
+	working := sizedMsgs(5, 1, 4, 28000)
+	if b := agentCompactBoundary(working, 0, 200000); b < 0 || working[b].Info.ID != "a3" {
+		t.Fatalf("boundary = %d, want a3 (raised token ceiling keeps three steps)", b)
+	}
+	// The override replaces the unknown-window 8k default too: a model whose
+	// window could not be probed is where raising the cap by hand matters most.
+	if got := agentCompactTailBudget(0); got != 20000 {
+		t.Errorf("agentCompactTailBudget(0) = %d, want 20000", got)
+	}
+	// A too-small value clamps to the floor rather than shrinking to zero.
+	t.Setenv(compactTailTokensEnv, "10")
+	if got := agentCompactTailBudget(200000); got != agentCompactTailTokensMin {
+		t.Errorf("agentCompactTailBudget(200000) = %d, want clamp floor %d", got, agentCompactTailTokensMin)
+	}
+}
+
+func TestAgentCompactTailThroughWatermarkKeepsPromptAndPairs(t *testing.T) {
+	// End to end at the watermark level: set at the boundary, sliceTurn keeps
+	// the turn prompt at index 0 and every message from the boundary on
+	// (pairs intact), dropping only what the summary covers.
+	working := steppedMsgs(5, 1)
+	b := agentCompactBoundary(working, 0, 200000)
+	if b < 0 {
+		t.Fatal("no boundary for a five-step turn")
+	}
+	var w compactionWatermark
+	if !w.set(working[b].Info.ID, goodSummary, working) {
+		t.Fatal("watermark rejected the boundary")
+	}
+	narrowed := w.sliceTurn(working, 0)
+	want := []session.MessageID{"m0", "a3", "r3", "a4", "r4", "a5", "r5"}
+	if len(narrowed) != len(want) {
+		t.Fatalf("narrowed len = %d, want %d", len(narrowed), len(want))
+	}
+	for i, id := range want {
+		if narrowed[i].Info.ID != id {
+			t.Errorf("narrowed[%d] = %q, want %q", i, narrowed[i].Info.ID, id)
+		}
+	}
+}
+
 func TestCanCompactContextTracksTheToolThatFillsContext(t *testing.T) {
 	if !canCompactContext(BuildAgent) {
 		t.Error("build agent should be offered compaction")

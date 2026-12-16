@@ -1,3 +1,98 @@
+# Release Notes — v0.67.0
+
+## Major: Shazam mode — `compact_context` is offered by default and withheld per session
+
+The agent-callable `compact_context` tool is now on unless the session asks it
+off: `OGCODE_COMPACT_CONTEXT` keeps its veto (only an explicit falsey value —
+`0`/`false`/`off` — disables the tool process-wide; unset, truthy or
+unrecognised leaves the session in charge). The per-session switch is Shazam
+mode, a lightning pill beside the approval mode in the composer. On, it
+withholds `compact_context` for that session — the tool, its roughly 2.5 KB
+system entry and the read-pressure reminders travel together, so the cached
+prompt prefix stays byte-stable across steps; off (the default), normal mode
+offers it automatically. The flag persists on the session row (migration 101
+adds `session.shazam`, with a machine-wide `ui_prefs.session_shazam` default
+where the last toggle wins), new and hosted sessions start in the stored
+default, teammates and background tasks inherit their spawner's flag, `PATCH
+/session/{id}` accepts `{"shazam": bool}`, and the composer wears an
+accent-tinted border with a breathing halo while engaged (stilled under
+reduced motion). Overflow compaction — proactive and reactive — is unaffected
+in both modes.
+
+## Minor: `compact_context` keeps the newest steps verbatim after the summary
+
+An agent-driven compaction no longer cuts at the calling message exactly: it
+keeps the newest few steps verbatim after the summary, because the exact paths,
+error text and tool-result shape of the work in flight are what a paraphrase
+loses worst. The tail is the newest assistant steps — up to 3 by default, each
+step charged with its tool results and reasoning — bounded by a token budget of
+a quarter of the model's window, capped at 12,000 tokens (8,000 on an unknown
+window). If even the newest step alone busts the budget the tail is abandoned
+whole and the watermark stays at the calling message, and a cut never lands
+inside a step, so parallel tool calls and their results are never split.
+`OGCODE_COMPACT_TAIL_STEPS` and `OGCODE_COMPACT_TAIL_TOKENS` override the
+step count and ceiling (clamped), and the tool's description and summary
+guidance say the tail is kept so the agent writes its summary for everything
+before it.
+
+## Minor: Smaller system prompts and tool wire, with every rule kept
+
+The prompts and tool definitions were audited and tightened without dropping
+behaviour. The five-agent system-prompt dump went 123,228 → 114,842 bytes
+(−6.8%) and 76 measured blocks 218,544 → 201,517 bytes (−7.8%), with headings,
+role variants, format examples and pinned phrases unchanged. The audit behind
+it also made shared sections role-aware: Note, Subagent, Index and Memory
+Recall stop telling the agent to ask a developer it has no channel to, viewport
+and writer-only wording stays out of their prompts, and the helper prompts
+(vision, audio, video, search routing, turn summary, compaction, memory scribe)
+mark their inputs as data rather than instructions. In parallel, the lazy-tool
+set grew from 10 to 16 — `task`, `board`+`teammate`, `analyze_image`+
+`view_image` and `cta_enumerate` now arrive on demand (the picture tools pair
+with each other and ride the browser family with `cta_enumerate`), and the
+matcher-on prompt carries a hand-written one-line inventory of every lazy tool
+so the agent knows what exists before calling `skill_mcp_tool_matcher`. All 57
+native tool definitions were then compressed and deduplicated — 99,955 →
+84,896 bytes (−15.1%), browser shared conventions stated once in
+`browser_status` — bringing the eager build wire's tool block from 48,206 to
+29,176 bytes across the two steps (about 12.0K → 7.1K tokens).
+
+## Minor: A connected browser is the research surface
+
+When the Ogweb extension is paired and a tab granted, the per-turn steer now
+tells the agent to do web research in the granted tab — opening source pages
+and reading them as they render — with `deep_search` named as the fallback for
+breadth one tab cannot carry, a site that refuses to be driven, or a bridge
+that drops mid-turn. The steer is gated on the bridge alone (a search-less run
+drops the `deep_search` sentence), and the `browser-takeover` skill and docs
+say the same.
+
+## Minor: Memory files are found by walking up the tree
+
+`HISTORY.md` and `HOWTO.md` are now discovered like `MEMORY.md` and
+`AGENTS.md`: searched upward from the working directory, outermost first,
+closest file most specific, and listed in the prompt by the paths that were
+found rather than assumed at the project root. Neither is loaded into the
+prompt — the agent is pointed at them and opens what it needs.
+
+## Minor: The benchmark package ships one task, ready to run
+
+The bundled `ogcode-benchmark` harness is now 1.3.0: `ollama-quant-policy` is
+the only task, its pinned fixture is bundled in the package so the archive runs
+without setup, and it is the CLI default configuration (Muse Ember 1.1 at
+medium, three reps). The seven removed deep tasks, their sample and the
+external `bench/` adapters are gone, and the verifier warms a cold Go module
+cache once before falling back to offline mode.
+
+## Patch: Plumbing
+
+macOS malloc-debugging variables (`MallocStackLogging`, `MallocStackLoggingLite`,
+`MallocStackLoggingNoExit`) are stripped at startup after `.env` loads and
+before anything spawns a child, so a leaked variable no longer injects banner
+lines into every tool output, log and MCP child; `OGCODE_KEEP_MALLOC_LOGGING=1`
+opts back in. The intent and search router prompts share the same compression
+pass as the agent prompts, `browser.md` gains live google.com AI Mode notes,
+and the docs site's memory and search pages describe the shipped behaviour.
+
 # Release Notes — v0.66.0
 
 ## Major: One stored proxy routes every outbound call

@@ -17,7 +17,7 @@ type WebSearchTool struct {
 
 func (WebSearchTool) ID() string { return "web_search" }
 func (WebSearchTool) Description() string {
-	return "Search the web for information. Returns titles, URLs, and snippets for the top results, with a Provider line naming the search backend that actually served them (a fallback chain may pick a different one than the configured default). Call multiple times in parallel for different sub-queries. For a synthesised answer use deep_search instead, and fetch_page to read a known URL."
+	return "Search the web for information. Returns titles, URLs and snippets for the top results, with a Provider line naming the backend that served them (a fallback chain may pick a different one than the configured default). Call multiple times in parallel for different sub-queries. For a synthesised answer use deep_search instead, and fetch_page to read a known URL."
 }
 func (WebSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -25,11 +25,11 @@ func (WebSearchTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The search query"
+				"description": "The search query."
 			},
 			"limit": {
 				"type": "integer",
-				"description": "Maximum number of results to return (1–15, default 8; values above 15 fall back to the default 8)"
+				"description": "Maximum results to return (1–15, default 8; values above 15 fall back to the default 8)."
 			}
 		},
 		"required": ["query"]

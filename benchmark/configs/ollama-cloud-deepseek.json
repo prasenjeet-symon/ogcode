@@ -1,7 +1,7 @@
 {
   "$schema": "../config.schema.json",
   "name": "ollama-cloud-deepseek",
-  "description": "DeepSeek V4.1 Flash on Ollama Cloud. The account hit its session usage limit on 2026-11-05, so this preset has not been run end to end. No published price exists for this model, so the pricing block is zero and every cost column is 0 — read the token and resource columns, not cost.",
+  "description": "DeepSeek V4.1 Flash on Ollama Cloud. The account hit its session usage limit on 2026-11-05, so this preset has not been run end to end. No published price exists for this model, so the pricing block is zero and every cost column is 0 — read the token and resource columns, not cost. A real run now requires --allow-zero-price because zero pricing is rejected by default.",
   "provider": {
     "kind": "ollama-cloud",
     "api_key_env": "OLLAMA_API_KEY"

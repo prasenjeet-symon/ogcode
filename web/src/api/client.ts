@@ -85,6 +85,8 @@ export interface Session {
   effort?: string;
   sessionType?: string;
   permission?: string;
+  /** Shazam mode: true withholds the compact_context tool for this session. */
+  shazam?: boolean;
   compactionSummary?: string;
   /** In-flight turn state: 'running', 'failed', or absent when idle/clean. */
   status?: string;
@@ -126,7 +128,7 @@ export function createSession(directory?: string, model?: string, provider?: str
   });
 }
 
-export function updateSession(id: string, updates: { title?: string; model?: string; provider?: string; effort?: string; permission?: string }): Promise<Session> {
+export function updateSession(id: string, updates: { title?: string; model?: string; provider?: string; effort?: string; permission?: string; shazam?: boolean }): Promise<Session> {
   return fetchAPI(`/session/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),

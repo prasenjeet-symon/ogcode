@@ -5,7 +5,7 @@
   "description": "A complete benchmark definition. The Python loader in benchlib/config.py is authoritative; this schema exists for editor completion and early validation.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "provider", "model"],
+  "required": ["provider", "model"],
   "properties": {
     "$schema": {
       "type": "string",
@@ -107,7 +107,7 @@
             {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
           ],
           "default": "all",
-          "description": "Task names under tasks/, or 'all'."
+          "description": "Task names under tasks/ (ollama-quant-policy), or 'all'."
         },
         "agents": {
           "type": "array",
@@ -145,6 +145,17 @@
           "minLength": 1,
           "default": "results",
           "description": "Relative paths are resolved against the benchmark package root."
+        },
+        "wire_proxy": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record every provider request through a local reverse proxy and quote that measurement (tokens and dollars) instead of what the agents report about themselves. Disable only to reproduce pre-proxy rows."
+        },
+        "ogcode_env": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "default": {},
+          "description": "Extra environment for the measured ogcode child only, recorded with every row. An arm's env knob (e.g. OGCODE_READ_PRESSURE_THRESHOLD_TOKENS) belongs here rather than in the launching shell. Additive: the harness's own pins always win."
         }
       }
     }

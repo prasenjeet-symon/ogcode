@@ -21,6 +21,7 @@ the summed footprint and the largest single process are kept.
 from __future__ import annotations
 
 import ctypes
+import statistics
 import subprocess
 import sys
 import threading
@@ -169,12 +170,8 @@ def _backend() -> Any:
     return _PsTree()
 
 
-def _median(values: list[int]) -> int:
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) // 2
+def _median(values: list[float]) -> float:
+    return float(statistics.median(values))
 
 
 def _thin(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:

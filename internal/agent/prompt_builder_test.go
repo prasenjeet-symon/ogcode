@@ -156,10 +156,10 @@ func TestMemoryMDPromptSendsHistoryToHistoryMDPrompt(t *testing.T) {
 // what the file is and when to open it, and nothing from the file is loaded.
 func TestHistoryMDPrompt_CommonSection(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
-		p := historyMDPrompt(canWrite)
+		p := historyMDPrompt(canWrite, "/tmp/proj", nil)
 		for _, want := range []string{
 			"## HISTORY.md — Project History",
-			"`HISTORY.md` at the project root",
+			"`HISTORY.md` is the project's log",
 			"dated changes",
 			"measurements with",
 			"experiments and what they ruled out",
@@ -174,12 +174,14 @@ func TestHistoryMDPrompt_CommonSection(t *testing.T) {
 }
 
 func TestHistoryMDPrompt_WritableRecordsEntries(t *testing.T) {
-	p := historyMDPrompt(true)
+	p := historyMDPrompt(true, "/tmp/proj", nil)
 	for _, want := range []string{
 		"### Adding an entry",
 		"after the work and before you finish",
 		"Create the file at the project root",
 		"newest entry last",
+		"exactly one entry per finding",
+		"what it supersedes",
 		"## <date> — <what changed or was learned>",
 		"what was rejected",
 	} {
@@ -190,7 +192,7 @@ func TestHistoryMDPrompt_WritableRecordsEntries(t *testing.T) {
 }
 
 func TestHistoryMDPrompt_ReadOnlyCarriesNoAuthoringRules(t *testing.T) {
-	readOnly := historyMDPrompt(false)
+	readOnly := historyMDPrompt(false, "/tmp/proj", nil)
 	for _, unwanted := range []string{"### Adding an entry", "newest entry last", "Create the file"} {
 		if strings.Contains(readOnly, unwanted) {
 			t.Errorf("read-only HISTORY.md section carries %q", unwanted)
@@ -202,10 +204,10 @@ func TestHistoryMDPrompt_ReadOnlyCarriesNoAuthoringRules(t *testing.T) {
 // the file is and when to open it, and no agent is given an index of it.
 func TestHowToMDPrompt_CommonSection(t *testing.T) {
 	for _, canWrite := range []bool{true, false} {
-		prompt := howToMDPrompt(canWrite)
+		prompt := howToMDPrompt(canWrite, "/tmp/proj", nil)
 		for _, want := range []string{
 			"## HOWTO.md — Project Procedures",
-			"`HOWTO.md` at the project root",
+			"`HOWTO.md` records procedures",
 			"Before you start a task that looks like one it may already cover",
 			"when no heading matches",
 			"`Verified:`",
@@ -222,12 +224,13 @@ func TestHowToMDPrompt_CommonSection(t *testing.T) {
 // The writable branch is the only place the authoring rules reach the agent, so
 // every field of an entry and the read-before-writing dedupe are pinned here.
 func TestHowToMDPrompt_WritableRecordsEntries(t *testing.T) {
-	prompt := howToMDPrompt(true)
+	prompt := howToMDPrompt(true, "/tmp/proj", nil)
 	for _, want := range []string{
 		"### Adding an entry",
 		"record it before you finish",
 		"already answers it",
-		"creating it at the project root if it does not exist",
+		"creating it at the project root if none was found",
+		"Read the closest `HOWTO.md` found above first",
 		"update it in place, never a second copy",
 		"Name the heading for the task, not the tool",
 		"about 30 lines",
@@ -244,11 +247,80 @@ func TestHowToMDPrompt_WritableRecordsEntries(t *testing.T) {
 // A read-only agent cannot write the file, so it is not handed authoring rules
 // it could never carry out.
 func TestHowToMDPrompt_ReadOnlyCarriesNoAuthoringRules(t *testing.T) {
-	readOnly := howToMDPrompt(false)
+	readOnly := howToMDPrompt(false, "/tmp/proj", nil)
 	for _, unwanted := range []string{"### Adding an entry", "Verified: <date>", "record it before you finish"} {
 		if strings.Contains(readOnly, unwanted) {
 			t.Errorf("read-only HOWTO.md section carries %q", unwanted)
 		}
+	}
+}
+
+// The AGENT-vs-MEMORY gotcha boundary: AGENTS.md/AGENT.md carries the
+// imperative (must / must not) a gotcha leaves behind; MEMORY.md carries
+// the declarative facts. Without the sentence both files claim traps and
+// the fact lands in whichever was written last.
+func TestAgentMDPromptNamesImperativeBoundary(t *testing.T) {
+	wip := agentMDPrompt(true, "/tmp/proj", nil)
+	for _, want := range []string{
+		"These files hold imperative rules",
+		"`MEMORY.md` holds the matching declarative facts",
+		"belong in `MEMORY.md`; the imperative",
+	} {
+		if !strings.Contains(wip, want) {
+			t.Errorf("writable AGENTS.md section missing %q", want)
+		}
+	}
+	mp := memoryMDPrompt(true, "/tmp/proj", nil)
+	if !strings.Contains(mp, "is declarative (what is true, what pins it)") {
+		t.Error("MEMORY.md section does not name the declarative side of the boundary")
+	}
+}
+
+// Memory files are commonly gitignored, so a restructure has no undo. The
+// MEMORY.md section must warn to snapshot first (the rule previously lived
+// only in HOWTO's defragmentation procedure).
+func TestMemoryMDPromptWarnsNoUndoWhenGitignored(t *testing.T) {
+	for _, canWrite := range []bool{true, false} {
+		p := memoryMDPrompt(canWrite, "/tmp/proj", nil)
+		for _, want := range []string{
+			"no version-control undo",
+			"snapshot the file first",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("MEMORY.md section missing %q (canWrite=%v)", want, canWrite)
+			}
+		}
+	}
+}
+
+// HISTORY.md and HOWTO.md are discovered root-to-leaf like MEMORY.md, so a
+// nested project hears about its closest file instead of a root-only
+// constant.
+func TestHistoryAndHowToPromptListsDiscoveredPaths(t *testing.T) {
+	dir := "/tmp/proj"
+	history := historyMDPrompt(true, dir, []string{dir + "/HISTORY.md"})
+	for _, want := range []string{
+		"Files found, outermost first — the closest file is the most specific:",
+		"- `HISTORY.md`",
+	} {
+		if !strings.Contains(history, want) {
+			t.Errorf("HISTORY.md section missing %q", want)
+		}
+	}
+	howto := howToMDPrompt(true, dir, []string{dir + "/HOWTO.md"})
+	for _, want := range []string{
+		"Files found, outermost first — the closest file is the most specific:",
+		"- `HOWTO.md`",
+	} {
+		if !strings.Contains(howto, want) {
+			t.Errorf("HOWTO.md section missing %q", want)
+		}
+	}
+	if strings.Contains(howto, "Read the closest") == false {
+		t.Error("writable HOWTO.md section does not point at the closest discovered file")
+	}
+	if strings.Contains(history, "No HISTORY.md was found") || strings.Contains(howto, "No HOWTO.md was found") {
+		t.Error("section claims the file is absent when discovery found one")
 	}
 }
 
@@ -1503,6 +1575,14 @@ func TestCompactContextPrompt_CarriesTheUserAnswersVerbatim(t *testing.T) {
 	// rule it cannot carry out.
 	if !strings.Contains(p, "if you spawned teammates") {
 		t.Error("the teammates clause is not stated conditionally")
+	}
+
+	// The newest-steps tail: the summary covers everything before the kept
+	// tail, and the tail is insurance that a second compaction sheds.
+	for _, want := range []string{"keeping the newest few steps verbatim", "token budget", "The kept tail is insurance, not coverage"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("compactContextPrompt is missing %q", want)
+		}
 	}
 }
 

@@ -18,12 +18,7 @@ except ImportError:
 from benchlib import fixtures
 
 TOOLCHAINS = {
-    "go-bugfix": ("go",),
-    "js-bugfix": ("node",),
-    "py-bugfix": ("python3",),
-    "py-feature": ("python3",),
-    "py-ledger": ("python3",),
-    "py-shop": ("python3",),
+    "ollama-quant-policy": ("go",),
 }
 
 
@@ -76,7 +71,7 @@ class TreeTest(FixtureTestCase):
 
     def test_diff_stats_counts_modified_and_added_files(self) -> None:
         work = self.tmp / "work"
-        rev = fixtures.prepare("py-bugfix", work)
+        rev = fixtures.prepare("ollama-quant-policy", work)
         self.assertRegex(rev, r"^[0-9a-f]{40}$")
 
         clean = fixtures.diff_stats(work)
@@ -84,7 +79,7 @@ class TreeTest(FixtureTestCase):
             clean, {"files": 0, "added": 0, "removed": 0, "paths": []}
         )
 
-        target = sorted(path for path in work.rglob("*.py") if path.is_file())[0]
+        target = sorted(path for path in work.rglob("*.go") if path.is_file())[0]
         target.write_text(target.read_text() + "\n# test change\n")
         (work / "added.txt").write_text("one\ntwo\n")
 
@@ -98,16 +93,19 @@ class TreeTest(FixtureTestCase):
         plain = self.tmp / "plain"
         plain.mkdir()
         (plain / "file.txt").write_text("not a repo")
-        self.assertEqual(
-            fixtures.diff_stats(plain),
-            {"files": 0, "added": 0, "removed": 0, "paths": []},
-        )
+        stats = fixtures.diff_stats(plain)
+        self.assertEqual(stats["files"], 0)
+        self.assertEqual(stats["added"], 0)
+        self.assertEqual(stats["removed"], 0)
+        self.assertEqual(stats["paths"], [])
+        # Failure is visible, not silently reported as "agent changed nothing".
+        self.assertIn("error", stats)
 
 
 class PrepareTest(FixtureTestCase):
     def test_prepare_commits_the_fixture_and_excludes_isolation_config(self) -> None:
         work = self.tmp / "work"
-        rev = fixtures.prepare("py-bugfix", work)
+        rev = fixtures.prepare("ollama-quant-policy", work)
         self.assertRegex(rev, r"^[0-9a-f]{40}$")
 
         self.assertTrue((work / "ogcode.json").is_file())
@@ -123,11 +121,11 @@ class PrepareTest(FixtureTestCase):
         self.assertEqual(fixtures.diff_stats(work)["files"], 0)
 
     def test_task_prompt_is_the_readme_text(self) -> None:
-        prompt = fixtures.task_prompt("py-bugfix")
+        prompt = fixtures.task_prompt("ollama-quant-policy")
         self.assertTrue(prompt)
         self.assertEqual(
             prompt,
-            (support.TASKS_DIR / "py-bugfix" / "task.md").read_text().strip(),
+            (support.TASKS_DIR / "ollama-quant-policy" / "task.md").read_text().strip(),
         )
 
     def test_task_prompt_rejects_an_empty_prompt(self) -> None:
@@ -138,32 +136,63 @@ class PrepareTest(FixtureTestCase):
                 fixtures.task_prompt("empty")
         self.assertIn("task empty has an empty task.md", str(caught.exception))
 
-    def test_discover_tasks_requires_task_markdown(self) -> None:
+    def test_discover_all_tasks_requires_task_markdown(self) -> None:
         tasks_root = self.tmp / "tasks"
         self.make_tree(
             tasks_root,
             {
                 "beta/task.md": "beta",
+                "beta/repo/keep": "",
                 "alpha/task.md": "alpha",
+                "alpha/repo/keep": "",
                 "no-prompt/README.md": "not a task",
+                "no-prompt/repo/keep": "",
+                "no-repo/task.md": "missing repo",
             },
         )
         (tasks_root / "empty-dir").mkdir()
         with mock.patch.object(fixtures, "TASKS_DIR", tasks_root):
-            self.assertEqual(fixtures.discover_tasks(), ["alpha", "beta"])
+            self.assertEqual(
+                fixtures.discover_all_tasks(), ["alpha", "beta"]
+            )
+
+    def test_suite_marker_selects_suite_members(self) -> None:
+        tasks_root = self.tmp / "tasks"
+        self.make_tree(
+            tasks_root,
+            {
+                "alpha/task.md": "alpha",
+                "alpha/repo/keep": "",
+                "beta/task.md": "beta",
+                "beta/repo/keep": "",
+                "beta/suite.txt": "quant\n",
+                "gamma/task.md": "gamma",
+                "gamma/repo/keep": "",
+            },
+        )
+        with mock.patch.object(fixtures, "TASKS_DIR", tasks_root):
+            self.assertEqual(fixtures.discover_all_tasks(), ["alpha", "beta", "gamma"])
+            self.assertEqual(fixtures.discover_suite("quant"), ["beta"])
+            self.assertEqual(fixtures.suite_of("beta"), "quant")
+            self.assertEqual(fixtures.suite_of("alpha"), "")
+            self.assertEqual(
+                fixtures.expand_selectors(["quant", "beta", "alpha"]),
+                (["beta", "alpha"], []),
+            )
+            self.assertEqual(
+                fixtures.expand_selectors(["alpha", "nope"]), (["alpha"], ["nope"])
+            )
 
 
 class DigestTest(unittest.TestCase):
     def test_digest_is_stable_and_task_specific(self) -> None:
-        first = fixtures.fixture_digest("py-bugfix")
-        self.assertEqual(first, fixtures.fixture_digest("py-bugfix"))
+        first = fixtures.fixture_digest("ollama-quant-policy")
+        self.assertEqual(first, fixtures.fixture_digest("ollama-quant-policy"))
         self.assertRegex(first, r"^[0-9a-f]{64}$")
-
-        digests = {task: fixtures.fixture_digest(task) for task in support.SIX_TASKS}
-        self.assertEqual(len(set(digests.values())), len(support.SIX_TASKS))
+        self.assertEqual(first, "2566b74f09f1bf06a8ade98624f2d8f5de0bac60a5b162eb7b007e2fde1bd71d")
 
     def test_digest_matches_a_manual_sha256(self) -> None:
-        task = "py-ledger"
+        task = "ollama-quant-policy"
         expected = hashlib.sha256()
         for rel, content in sorted(
             fixtures.tree_bytes(support.TASKS_DIR / task / "repo").items()
@@ -243,31 +272,47 @@ class SnapshotTest(FixtureTestCase):
 class RedGreenTest(FixtureTestCase):
     """The slow test: every checked-in fixture must fail before the fix and
     pass after the reference solution is applied.  The runs copy each fixture
-    into a temporary directory, so nothing checked in is modified."""
+    into a temporary directory, so nothing checked in is modified.
 
-    @unittest.skipUnless(shutil.which("git"), "git is required for fixtures")
-    def test_all_six_fixtures_are_red_then_green(self) -> None:
-        env = support.providers.scrub_provider_env()
-        env["NO_COLOR"] = "1"
+    One test method per task (generated below), so a missing toolchain skips
+    only its own task instead of aborting the whole loop from inside a
+    subTest.
+    """
 
-        for task in support.SIX_TASKS:
-            with self.subTest(task=task):
-                missing = next(
-                    (binary for binary in TOOLCHAINS[task] if not shutil.which(binary)),
-                    None,
-                )
-                if missing:
-                    self.skipTest(f"{missing} is not installed")
+    @staticmethod
+    def _check_one(self: "RedGreenTest", task: str) -> None:
+        if not shutil.which("git"):
+            self.skipTest("git is required for fixtures")
+        missing = next(
+            (binary for binary in TOOLCHAINS[task] if not shutil.which(binary)),
+            None,
+        )
+        if missing:
+            self.skipTest(f"{missing} is not installed")
 
-                result = fixtures.check_task(task, 120, env)
-                self.assertTrue(
-                    result["red_as_expected"],
-                    msg=f"{task} passed before the fix:\n{result['red_output']}",
-                )
-                self.assertTrue(
-                    result["reference_green"],
-                    msg=f"{task} failed after the reference fix:\n{result['green_output']}",
-                )
+        env = support.providers.verifier_env()
+        result = fixtures.check_task(task, 300, env)
+        self.assertTrue(
+            result["red_as_expected"],
+            msg=f"{task} passed before the fix:\n{result['red_output']}",
+        )
+        self.assertTrue(
+            result["reference_green"],
+            msg=f"{task} failed after the reference fix:\n{result['green_output']}",
+        )
+
+
+def _red_green_test_name(task: str) -> str:
+    return "test_" + task.replace("-", "_") + "_is_red_then_green"
+
+
+for _task in support.TASKS:
+    setattr(
+        RedGreenTest,
+        _red_green_test_name(_task),
+        (lambda task: lambda self: RedGreenTest._check_one(self, task))(_task),
+    )
+del _task
 
 
 if __name__ == "__main__":

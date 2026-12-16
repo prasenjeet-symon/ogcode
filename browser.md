@@ -26,6 +26,12 @@
 - Devconsole text ops (snapshot/content/evaluate) die on CSP (`call to eval() blocked by CSP` in Firefox; Chrome: "extensions gallery cannot be scripted"), but `browser_navigate` and `browser_screenshot` still work — use them to verify dashboard state (e.g. ogweb Package page: Draft 2.2.0, Status: Pending review) instead of giving up on reads (verified 2026-12-12).
 - Submit can be blocked solely by missing Privacy justifications for newly added permissions (`alarms`, `downloads` on ogweb 2.2.0); the dialog names them, texts are in `browser-extension/STORE_LISTING.md:104-115`, fill + Save Draft + Submit again — no re-upload needed (verified 2026-12-12).
 
+## google.com
+
+- AI Mode is `https://www.google.com/search?udm=50&q=<query>&hl=en`; the reply renders async, so `browser_content` straight after `browser_navigate` can return only "Hi <name>, what's on your mind?" — `browser_wait` on a phrase from the expected answer returns as soon as it paints (~2.8s) (verified 2026-12-14).
+- Some AI Mode queries first show a `[role=dialog]` gate "Continue with this search? Malicious queries could result in unsafe or harmful actions."; the answer never renders until it is answered. `browser_snapshot query="continue"` → `browser_click` the "Yes, continue" ref → the reply appears at once (verified 2026-12-14).
+- The AI Mode reply and its source chips all come back in one `browser_content` read (maxChars ~6000), but the cited pages are worth opening directly: model pricing claims verified on the vendor's own docs page (api-docs.deepseek.com/quick_start/pricing, openrouter.ai/<vendor>/<model>) rather than trusted from the summary.
+
 ## reddit.com
 
 - Submit-form title is a shadow-DOM textarea (`post-composer-title` → shadowRoot `textarea[placeholder=Title]`) and the Post button is equally buried (`r-post-form-submit-button` → shadowRoot `#inner-post-submit-button`); `browser_snapshot` does not surface either, so drive both via `browser_evaluate`. The Lexical body editor flattens `insertParagraph` into one run-on paragraph — instead select-all then `execCommand('insertHTML')` with `<p>`-wrapped HTML, which lands as proper paragraphs (verified 2026-12-13, r/opencode submit).

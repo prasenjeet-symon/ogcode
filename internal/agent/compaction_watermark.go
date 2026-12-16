@@ -15,10 +15,13 @@ import (
 //
 // The zero value means nothing has been compacted this turn.
 type compactionWatermark struct {
-	// messageID is the assistant message that carried the compact_context call.
-	// The watermark points AT that message rather than past it: its tool_call and
-	// the tool_result that answers it must stay together, or the next request is
-	// structurally invalid.
+	// messageID is the assistant message the narrowed history resumes at. For
+	// an agent-driven compact_context it is the oldest message of the verbatim
+	// tail kept after the summary (see agentCompactBoundary); for proactive
+	// and reactive compaction it is proactiveCompactionBoundary's cut. Either
+	// way it points AT an assistant message rather than past it: that message's
+	// tool_calls and the tool_result(s) answering them must stay together, or
+	// the next request is structurally invalid.
 	messageID session.MessageID
 	// summary is what the agent wrote in place of everything before messageID.
 	summary string
@@ -28,10 +31,11 @@ type compactionWatermark struct {
 //
 // It deliberately does NOT require messageID to be present in the working set.
 // The loop folds each iteration's new messages in at the top of the following
-// iteration, so the assistant message that carried the compact_context call is
-// written to the store but not yet in the slice when this is called. Requiring
-// presence here would reject every real compaction. The ID is resolved lazily
-// instead, by sliceStart, once the fold has happened.
+// iteration, so the assistant message that carried the compact_context call —
+// and often the whole tail agentCompactBoundary picks — is written to the
+// store but not yet in the slice when this is called. Requiring presence here
+// would reject every real compaction. The ID is resolved lazily instead, by
+// sliceStart, once the fold has happened.
 //
 // It refuses to move backwards when both watermarks are resolvable: a summary
 // can only ever describe more of the turn than the one before it, so an earlier
@@ -199,4 +203,194 @@ func proactiveCompactionBoundary(messages []*session.MessageWithParts, turnStart
 		return -1
 	}
 	return b
+}
+
+// compactTailStepsEnv and compactTailTokensEnv override the verbatim tail's
+// built-in step count and token ceiling. Read per call, so a long-lived server
+// picks up an override and tests can drive it with t.Setenv.
+const compactTailStepsEnv = "OGCODE_COMPACT_TAIL_STEPS"
+const compactTailTokensEnv = "OGCODE_COMPACT_TAIL_TOKENS"
+
+// agentCompactMaxSteps is how many assistant steps the agent-driven
+// compact_context keeps verbatim after the summary: the current step's own
+// working state (the exact paths, error text, and tool-result shape a paraphrase
+// loses worst) without re-admitting the finished work the call exists to shed.
+// Counted in assistant messages — one step — never raw working-set messages,
+// so a step with many parallel tool results still counts once and its pairs
+// can never be split by the cut. Override with OGCODE_COMPACT_TAIL_STEPS.
+const agentCompactMaxSteps = 3
+
+// agentCompactTailTokens is the verbatim tail's token budget ceiling on a known
+// window: the steps just before a compaction call are often the largest reads
+// the turn has produced, and a count-only tail would keep exactly the weight the
+// model was trying to shed. An unknown window (0) keeps
+// agentCompactTailTokensUnknown. Override the ceiling with
+// OGCODE_COMPACT_TAIL_TOKENS.
+const agentCompactTailTokens = 12000
+const agentCompactTailTokensUnknown = 8000
+
+// agentCompactTailStepsMin/Max and agentCompactTailTokensMin/Max clamp the env
+// overrides so a mistyped value cannot disable the tail by accident or park it
+// past any window. Steps 0 is a deliberate "no tail" (the watermark stays at
+// the calling message).
+const (
+	agentCompactTailStepsMin  = 0
+	agentCompactTailStepsMax  = 50
+	agentCompactTailTokensMin = 1000
+	agentCompactTailTokensMax = 2000000
+)
+
+// agentCompactTailSteps returns how many assistant steps the verbatim tail may
+// keep: agentCompactMaxSteps, overridden by OGCODE_COMPACT_TAIL_STEPS and
+// clamped into [agentCompactTailStepsMin, agentCompactTailStepsMax].
+func agentCompactTailSteps() int {
+	return envInt(compactTailStepsEnv, agentCompactMaxSteps,
+		agentCompactTailStepsMin, agentCompactTailStepsMax)
+}
+
+// agentCompactTailBudget returns the token budget for the verbatim tail kept
+// by an agent-driven compaction: a quarter of the model's window, capped at
+// agentCompactTailTokens (or OGCODE_COMPACT_TAIL_TOKENS when set). Scaling with
+// the window is what lets a small model keep a usable tail at all (a fixed 12k
+// budget could never fit an 8k window); the cap stops a 200k model keeping a
+// proportionally huge tail (50k), because the agent-driven path's reader chose
+// to reclaim aggressively (the overflow path keeps more, 8–40 messages, because
+// it must guarantee the request fits). An unknown window uses 8k, or the
+// override itself when one is set — a model whose window could not be probed is
+// exactly where the developer may need to raise the cap by hand.
+func agentCompactTailBudget(contextWindow int) int {
+	if contextWindow <= 0 {
+		return envInt(compactTailTokensEnv, agentCompactTailTokensUnknown,
+			agentCompactTailTokensMin, agentCompactTailTokensMax)
+	}
+	ceiling := envInt(compactTailTokensEnv, agentCompactTailTokens,
+		agentCompactTailTokensMin, agentCompactTailTokensMax)
+	budget := contextWindow / 4
+	if budget > ceiling {
+		budget = ceiling
+	}
+	return budget
+}
+
+// agentCompactBoundary returns the working-set index the model-facing history
+// should resume at after an agent-driven compact_context, or -1 to keep the
+// caller at the calling assistant message. Unlike the proactive path it does
+// NOT keep a fixed count of the last messages; it keeps the newest few STEPS
+// verbatim — up to agentCompactMaxSteps assistant messages walking back from
+// the end of the working set — bounded by agentCompactTailBudget tokens.
+//
+// The working set at the call site does not yet hold the calling assistant
+// message or its tool_result (both fold in next iteration), so the newest
+// message in the slice is the previous step's tool_result. Walking back from
+// the end therefore counts that previous step as the newest kept step, which
+// is also the largest-read case the token budget exists for. If even the
+// newest step busts the budget the tail is abandoned entirely (-1) and the
+// watermark stays at the calling message: keeping one oversized step verbatim
+// would defeat the compaction, and a cut inside it would split its pairs.
+// A LATER step busting the budget merely stops the walk there — the steps
+// already kept stay kept.
+//
+// Everything before the returned index is covered by the agent's summary;
+// everything from it onward stays verbatim. The boundary is always an
+// assistant message strictly after turnStart, for the same pairing reason as
+// proactiveCompactionBoundary.
+func agentCompactBoundary(messages []*session.MessageWithParts, turnStart, contextWindow int) int {
+	if turnStart < 0 {
+		return -1
+	}
+	budget := agentCompactTailBudget(contextWindow)
+	maxSteps := agentCompactTailSteps()
+	boundary := -1
+	tokens := 0
+	steps := 0
+	for i := len(messages) - 1; i > turnStart && steps < maxSteps; i-- {
+		if messages[i].Info.Role != session.RoleAssistant {
+			continue
+		}
+		tokens += stepTokens(messages, i)
+		if tokens > budget {
+			if steps == 0 {
+				return -1 // the newest step alone busts: no tail at all
+			}
+			break // keep the steps already collected; shed this one whole
+		}
+		steps++
+		boundary = i
+	}
+	// Nothing before the boundary is dropped when the walk kept a single
+	// step and it is the first one after turnStart (boundary == turnStart+1):
+	// the tail would be that step alone, which the calling message's own
+	// neighbourhood already keeps. A multi-step walk that reaches the first
+	// step IS a tail — the calling step is still to come, and every folded
+	// step stays verbatim after the summary.
+	if boundary <= turnStart {
+		return -1
+	}
+	if steps == 1 && boundary == turnStart+1 {
+		return -1
+	}
+	return boundary
+}
+
+// stepTokens estimates the tokens of the one step anchored at messages[idx]:
+// the assistant message itself plus every following non-assistant message up
+// to the next assistant message (its tool_result(s), and any display-only
+// rows in between, which convertMessages drops but which are counted here
+// anyway — over-counting only shrinks the tail, the safe direction). It
+// mirrors the parts convertMessages actually sends, using tokens.go's
+// estimator, so the tail budget prices what the wire carries.
+func stepTokens(messages []*session.MessageWithParts, idx int) int {
+	tokens := 0
+	for i := idx; i < len(messages); i++ {
+		if i > idx && messages[i].Info.Role == session.RoleAssistant {
+			break
+		}
+		tokens += messageTokens(messages[i])
+	}
+	return tokens
+}
+
+// messageTokens estimates one working-set message's wire cost. Text, tool
+// inputs, tool outputs/errors, reasoning, and tool images are counted; user
+// attachments are charged the flat imageTokenEstimate (their base64 is never
+// sent as text). A PartFile on a user message is charged the same flat rate:
+// convertMessages does not expand it into text today (attachmentOnlyRequest
+// names it), but pricing it keeps a file-heavy step from sneaking past the
+// budget if that ever changes.
+func messageTokens(m *session.MessageWithParts) int {
+	tokens := 1 // role + framing, as in estimateRequestTokens
+	for _, p := range m.Parts {
+		switch p.Type {
+		case session.PartText:
+			var data session.TextPartData
+			if json.Unmarshal(p.Data, &data) == nil {
+				tokens += estimateTokens(data.Text)
+			}
+		case session.PartTool:
+			var data session.ToolPartData
+			if json.Unmarshal(p.Data, &data) == nil {
+				tokens += estimateTokens(data.Tool)
+				tokens += estimateTokens(string(data.State.Input))
+				if data.State.Output != nil {
+					tokens += estimateTokens(*data.State.Output)
+				}
+				if data.State.Error != nil {
+					tokens += estimateTokens(*data.State.Error)
+				}
+				if data.State.Image != nil {
+					tokens += imageTokenEstimate
+				}
+				tokens += estimateTokens(string(data.Extra))
+			}
+		case session.PartReasoning:
+			var data session.ReasoningPartData
+			if json.Unmarshal(p.Data, &data) == nil {
+				tokens += estimateTokens(data.Text)
+				tokens += estimateTokens(data.RedactedData)
+			}
+		case session.PartImage, session.PartFile:
+			tokens += imageTokenEstimate
+		}
+	}
+	return tokens
 }

@@ -24,10 +24,9 @@ func (CTAEnumerateTool) ID() string { return "cta_enumerate" }
 
 func (CTAEnumerateTool) Description() string {
 	return "Enumerate every CTA visible in the live Chrome tab under focus, with live coordinates. " +
-		"Drive it at the tab the user is on: pass tab from browser_status, or omit it to use the last granted tab. " +
-		"The companion ogweb extension must be paired, and the tab must be granted in its side panel. " +
+		"Drive it at the tab the user is on. " +
 		"One measure-only snapshot at the page's current scroll returns each button, link, input, select, textarea, tab, checkbox, radio and contenteditable in the viewport: " +
-		"its ref (use it with browser_click or browser_type once those tools are offered — on a turn where the matcher has not offered them yet the refs are unactionable until a skill match or the tools arriving puts them on your toolset), role, text, viewport-relative rect and center, and enabled/checked state. " +
+		"its ref (act on it with browser_click or browser_type once those tools are offered — a plan step or skill_mcp_tool_matcher that names the browser-takeover skill puts the whole browser family, including this tool, on your toolset), role, text, viewport-relative rect and center, and enabled/checked state. " +
 		"It never clicks or types. Re-run it after the page changes — refs belong to the enumeration that produced them. " +
 		"Reach for it when you need each element's role and viewport box, or the viewport-only cut; when the turn only needs refs to act on, browser_snapshot with limit or query is cheaper."
 }
@@ -36,7 +35,7 @@ func (CTAEnumerateTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"tab": {"type": "integer", "description": "Optional tab id to enumerate, from browser_status (a snapshot carries no tab id). Defaults to the last granted tab in the extension's inventory."}
+			"tab": {"type": "integer", "description": "Optional tab id from browser_status; omit for the last granted tab."}
 		}
 	}`)
 }

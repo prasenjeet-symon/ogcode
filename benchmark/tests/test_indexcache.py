@@ -45,11 +45,19 @@ create table if not exists index_exclude_seed(directory text primary key, seeded
 create table if not exists session(id text primary key, cwd text);
 create table if not exists message(id text primary key);
 create table if not exists part(id text primary key);
-create table if not exists usage_event(id text primary key);
+create table if not exists usage_event(id text primary key, input integer, output integer, reasoning integer, cache_read integer, cache_write integer);
 create table if not exists note(id text primary key);
 create table if not exists provider_config(id text primary key, api_key text);
 create table if not exists ogx_account(id text primary key, token text);
 create table if not exists index_consent(directory text primary key, allowed integer, time_updated integer);
+create table if not exists permission_grant(id text primary key, note text);
+create table if not exists board_agent(id text primary key, note text);
+create table if not exists web_cache(id text primary key, url text);
+create table if not exists file_change(id text primary key, path text);
+create table if not exists turn_summary(id text primary key, note text);
+create virtual table if not exists memory_search using fts5(body);
+create table if not exists goose_db_version(id integer primary key autoincrement, version_id integer not null, is_applied integer not null, tstamp timestamp default (datetime('now')));
+insert or ignore into goose_db_version(version_id, is_applied) values (0, 1), (96, 1);
 \"\"\")
 docs = [
     path
@@ -66,17 +74,24 @@ con.execute("insert or replace into index_exclude_seed values (?, 1)", (str(root
 con.execute("insert or replace into session values ('session-1', ?)", (str(root),))
 con.execute("insert or replace into message values ('message-1')")
 con.execute("insert or replace into part values ('part-1')")
-con.execute("insert or replace into usage_event values ('usage-1')")
+con.execute("insert or replace into usage_event values ('usage-1', 100, 50, 10, 20, 5)")
 con.execute("insert or replace into note values ('note-1')")
 con.execute("insert or replace into provider_config values ('provider-1', 'sk-secret')")
 con.execute("insert or replace into ogx_account values ('account-1', 'token-secret')")
 con.execute("insert or replace into index_consent values (?, 1, 1)", (str(root),))
+con.execute("insert or replace into permission_grant values ('grant-1', 'secret')")
+con.execute("insert or replace into board_agent values ('agent-1', 'secret')")
+con.execute("insert or replace into web_cache values ('cache-1', 'http://secret.example')")
+con.execute("insert or replace into file_change values ('change-1', '/secret/path')")
+con.execute("insert or replace into turn_summary values ('turn-1', 'secret')")
+con.execute("insert into memory_search(body) values ('secret memory text')")
 con.commit()
 con.close()
 print("index built")
 """
 
-RUN_STATE = (
+# Tables outside the index allowlist: dropped entirely from stored entries.
+DROPPED_TABLES = (
     "session",
     "message",
     "part",
@@ -85,6 +100,17 @@ RUN_STATE = (
     "provider_config",
     "ogx_account",
     "index_consent",
+    "permission_grant",
+    "board_agent",
+    "web_cache",
+    "file_change",
+    "turn_summary",
+    "memory_search",
+    "memory_search_data",
+    "memory_search_idx",
+    "memory_search_content",
+    "memory_search_docsize",
+    "memory_search_config",
 )
 
 
@@ -111,7 +137,7 @@ class IndexCacheTestCase(unittest.TestCase):
         self.binary.write_text(FAKE_OGCODE)
         self.binary.chmod(0o755)
         self.cfg = support.load_config_data(
-            self.tmp, self.config_data(tasks=["py-ledger"]), "config.json"
+            self.tmp, self.config_data(tasks=["ollama-quant-policy"]), "config.json"
         )
         self.provider = providers.resolve_provider(self.cfg.provider)
         self.context = FakeContext(
@@ -142,7 +168,7 @@ class IndexCacheTestCase(unittest.TestCase):
 
     def spec(self, **overrides):
         spec = indexcache.Spec.of(
-            "py-ledger",
+            "ollama-quant-policy",
             config=self.cfg,
             provider=self.provider,
             ogcode_version=self.context.ogcode_version,
@@ -160,7 +186,7 @@ class IndexCacheTestCase(unittest.TestCase):
     def test_entry_is_keyed_by_fixture_model_provider_and_version(self) -> None:
         base = self.spec()
         self.assertEqual(base.key, self.spec().key)
-        self.assertEqual(base.entry.name, f"py-ledger-{base.key[:12]}")
+        self.assertEqual(base.entry.name, f"ollama-quant-policy-{base.key[:12]}")
         for overrides in (
             {"fixture_sha256": "0" * 64},
             {"model": "other-model"},
@@ -181,17 +207,48 @@ class IndexCacheTestCase(unittest.TestCase):
 
         meta = indexcache.read_meta(spec)
         self.assertEqual(meta["key"], spec.key)
+        self.assertEqual(meta["schema"], 3)
         self.assertEqual(meta["pages"], result["pages"])
         self.assertFalse(pathlib.Path(meta["source_root"]).exists())
+        self.assertEqual(
+            meta.get("build_tokens"),
+            {"input": 100, "output": 50, "reasoning": 10, "cache_read": 20, "cache_write": 5},
+        )
+        self.assertEqual(result.get("tokens"), meta["build_tokens"])
+        self.assertIn("cost_shared_usd", result)
 
         con = sqlite3.connect(spec.db)
         try:
-            for table in RUN_STATE:
+            present = {
+                row[0]
+                for row in con.execute(
+                    "select name from sqlite_master where type = 'table'"
+                )
+            }
+            for table in DROPPED_TABLES:
                 with self.subTest(table=table):
-                    self.assertEqual(
-                        con.execute(f"select count(*) from {table}").fetchone()[0], 0
-                    )
+                    self.assertNotIn(table, present)
             self.assertEqual(con.execute("select count(*) from index_excludes").fetchone()[0], 1)
+            # Goose is rewound to version 0 so ogcode replays its
+            # migrations and recreates the dropped run tables on open;
+            # mod_time is dropped so migration 049's bare ADD COLUMN
+            # succeeds on replay (restore() re-stamps it).
+            self.assertEqual(
+                con.execute("select version_id from goose_db_version").fetchall(),
+                [(0,)],
+            )
+            cols = {
+                row[1]
+                for row in con.execute("pragma table_info(doc_page_index)")
+            }
+            self.assertNotIn("mod_time", cols)
+            # The DROP must name the column as a quoted identifier: an
+            # unquoted `drop column mod_time` is parsed by SQLite as
+            # dropping a column named `mod_time`... in every build —
+            # except the shipped one silently no-ops it, leaving the
+            # column in place to fail migration 049 on replay. Pin the
+            # observable contract instead: the column is gone above.
+            self.assertEqual(len(self.paths(spec.db)), result["pages"])
         finally:
             con.close()
         self.assertEqual(len(self.paths(spec.db)), result["pages"])
@@ -225,15 +282,24 @@ class IndexCacheTestCase(unittest.TestCase):
                 con.execute("select directory from index_exclude_seed").fetchone()[0],
                 str(work.resolve()),
             )
-            self.assertEqual(
-                con.execute("select min(mod_time) from doc_page_index").fetchone()[0] > 1000,
-                True,
-            )
-            for table in RUN_STATE:
+            # mod_time stays absent after restore: the scrub dropped
+            # it so migration 049 re-adds it (default 0, reads stale,
+            # refreshes once) when ogcode replays on open. Re-adding
+            # it here would make that replay die on a duplicate column.
+            cols = {
+                row[1]
+                for row in con.execute("pragma table_info(doc_page_index)")
+            }
+            self.assertNotIn("mod_time", cols)
+            present = {
+                row[0]
+                for row in con.execute(
+                    "select name from sqlite_master where type = 'table'"
+                )
+            }
+            for table in DROPPED_TABLES:
                 with self.subTest(table=table):
-                    self.assertEqual(
-                        con.execute(f"select count(*) from {table}").fetchone()[0], 0
-                    )
+                    self.assertNotIn(table, present)
         finally:
             con.close()
 
@@ -277,7 +343,7 @@ class IndexCacheTestCase(unittest.TestCase):
         first_work = self.tmp / "first"
         first_work.mkdir()
         first = indexcache.acquire(
-            "py-ledger", first_work, self.context, self.tmp / "logs-first"
+            "ollama-quant-policy", first_work, self.context, self.tmp / "logs-first"
         )
         self.assertTrue(first["ok"], first)
         self.assertEqual(first["origin"], "built")
@@ -285,7 +351,7 @@ class IndexCacheTestCase(unittest.TestCase):
         second_work = self.tmp / "second"
         second_work.mkdir()
         second = indexcache.acquire(
-            "py-ledger", second_work, self.context, self.tmp / "logs-second"
+            "ollama-quant-policy", second_work, self.context, self.tmp / "logs-second"
         )
         self.assertTrue(second["ok"], second)
         self.assertEqual(second["origin"], "restored")
@@ -305,7 +371,7 @@ class IndexCacheTestCase(unittest.TestCase):
         cached = indexcache.prebuild([spec], self.context)
         self.assertEqual(cached[0]["origin"], "cached")
         self.assertEqual(cached[0]["duration_s"], 0.0)
-        self.assertEqual(cached[0]["task"], "py-ledger")
+        self.assertEqual(cached[0]["task"], "ollama-quant-policy")
 
         forced = indexcache.prebuild([spec], self.context, force=True)
         self.assertEqual(forced[0]["origin"], "built")
@@ -313,7 +379,7 @@ class IndexCacheTestCase(unittest.TestCase):
 
     def test_build_index_flag_fills_the_cache_and_exits(self) -> None:
         cfg_path = support.write_config(
-            self.tmp, self.config_data(tasks=["py-ledger"]), "fake.json"
+            self.tmp, self.config_data(tasks=["ollama-quant-policy"]), "fake.json"
         )
         env = support.cli_env(BENCHMARK_API_KEY="test-key")
         args = (
@@ -332,7 +398,7 @@ class IndexCacheTestCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("built", proc.stdout)
         self.assertIn("1 index(es) ready", proc.stdout)
-        entries = list(self.cache.glob("py-ledger-*"))
+        entries = list(self.cache.glob("ollama-quant-policy-*"))
         self.assertEqual(len(entries), 1, entries)
         self.assertTrue((entries[0] / "index.json").is_file())
         self.assertTrue((entries[0] / "ogcode.db").is_file())

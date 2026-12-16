@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-16T08:16:37Z",
+  "model": "muse-ember-1.1",
+  "provider": "custom",
+  "config": "ollama-quant-policy-normal-mode",
+  "pricing_source": "config",
+  "runs": 6,
+  "tasks": [
+    "ollama-quant-policy"
+  ],
+  "agents": {
+    "ogcode": {
+      "runs": 3,
+      "solved": 3,
+      "total_cost_usd": 0.06995477,
+      "cost_per_solved_usd": 0.023318256666666665,
+      "solved_only_median_cost_per_task_usd": 0.0247025,
+      "median_duration_per_task_s": 173.31,
+      "median_cost_per_task_usd": 0.0247025,
+      "mean_cost_per_task_usd": 0.0247025,
+      "total_duration_s": 573.31,
+      "median_duration_s": 173.31,
+      "median_turns": 23.0,
+      "median_requests": 24.0,
+      "median_model_requests": 23.0,
+      "wire_runs": 3,
+      "median_tool_calls": 44.0,
+      "token_totals": {
+        "input": 380801,
+        "output": 77042,
+        "reasoning": 34235,
+        "cache_read": 2333428,
+        "cache_write": 0
+      },
+      "resource_runs": 3,
+      "median_peak_rss_bytes": 1164951552.0,
+      "max_peak_rss_bytes": 1311178752.0,
+      "median_cpu_s": 85.939,
+      "total_cpu_s": 244.10299999999998,
+      "median_cpu_per_wall": 0.496
+    },
+    "opencode": {
+      "runs": 3,
+      "solved": 3,
+      "total_cost_usd": 0.12506577,
+      "cost_per_solved_usd": 0.04168859,
+      "solved_only_median_cost_per_task_usd": 0.04050603,
+      "median_duration_per_task_s": 298.35,
+      "median_cost_per_task_usd": 0.04050603,
+      "mean_cost_per_task_usd": 0.04050603,
+      "total_duration_s": 836.44,
+      "median_duration_s": 298.35,
+      "median_turns": 40.0,
+      "median_requests": 41.0,
+      "median_model_requests": 41.0,
+      "wire_runs": 3,
+      "median_tool_calls": 62.0,
+      "token_totals": {
+        "input": 319905,
+        "output": 128822,
+        "reasoning": 96670,
+        "cache_read": 8226388,
+        "cache_write": 0
+      },
+      "resource_runs": 3,
+      "median_peak_rss_bytes": 2928640000.0,
+      "max_peak_rss_bytes": 3115532288.0,
+      "median_cpu_s": 128.277,
+      "total_cpu_s": 403.69899999999996,
+      "median_cpu_per_wall": 0.526
+    }
+  },
+  "cross_checks": {
+    "wire_runs": 6,
+    "wire_no_usage_runs": 0,
+    "wire_requests": 196,
+    "wire_usage_requests": 193,
+    "wire_injected_stream_options": 0,
+    "max_wire_token_delta_pct": 412.892904197252,
+    "max_wire_cost_delta_pct": 52.03043961232009,
+    "reported_cost_runs": 3,
+    "max_reported_cost_drift_pct": 100.0,
+    "max_reported_cost_drift_usd": 0.03371477,
+    "failed_verification": 0,
+    "errors_or_timeouts": 0,
+    "indexed_ogcode_runs": 3,
+    "index_pages_min": 770,
+    "index_pages_max": 770,
+    "index_median_build_s": null,
+    "index_built_runs": 0,
+    "index_restored_runs": 3,
+    "audited_tool_runs": 3,
+    "provider_routes_checked": 3,
+    "provider_route_failures": 0,
+    "timing_breakdown_runs": 6,
+    "provider_retry_runs": 0,
+    "provider_retry_waits": 0,
+    "provider_retry_excluded_s": 0,
+    "provider_retry_unmeasured_runs": 0,
+    "post_work_excluded_s": 0.5
+  },
+  "comparison": {
+    "ogcode_vs_opencode": {
+      "total_cost_reduction_pct": 44.06561443630819,
+      "median_cost_per_task_reduction_pct": 39.01525279075733,
+      "median_duration_reduction_pct": 41.910507792860734,
+      "cost_per_solved_reduction_pct": 44.065614436308195,
+      "total_duration_reduction_pct": 31.458323370474883,
+      "median_tool_calls_ratio": 0.7096774193548387,
+      "resources": {
+        "median_peak_rss_reduction_pct": 60.22209790209791,
+        "median_peak_rss_ratio": 0.39777902097902096,
+        "median_cpu_reduction_pct": 33.0051373200184,
+        "median_cpu_ratio": 0.669948626799816
+      }
+    }
+  }
+}

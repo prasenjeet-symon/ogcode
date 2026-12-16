@@ -13,13 +13,13 @@ type GlobTool struct{}
 
 func (GlobTool) ID() string { return "glob" }
 func (GlobTool) Description() string {
-	return "Find files matching a glob pattern. ** walks the directory tree under the session dir only, but the part that follows it is matched against file base names only — \"**/*.go\" matches at any depth while \"dir/**/*.go\" matches nothing: a ** walk has no per-directory filtering, so scope a simple pattern like \"pkg/*.go\" to one level instead. A malformed simple pattern is an error; a malformed ** pattern errors only if a file is reached. The ** walk skips hidden (dot-prefixed) files and dirs, node_modules and vendor; a simple pattern (no **) is matched against directory entries and matches hidden files too. Relative patterns resolve against the session dir; \"..\" works for simple patterns only. An empty pattern returns \".\"."
+	return "Find files matching a glob pattern. ** walks the directory tree under the session dir only; a simple pattern (no **) matches directory entries, including hidden files. A malformed simple pattern is an error; a malformed ** pattern errors only if a file is reached."
 }
 func (GlobTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"pattern": {"type": "string", "description": "Glob pattern to match (e.g. **/*.go). ** walks only inside the session dir; the part after it matches file base names only, not path segments. The ** walk skips hidden (dot-prefixed) files and hidden/node_modules/vendor dirs — a simple pattern (no **) matches hidden files too. A malformed simple pattern is an error; a malformed ** pattern errors only if a file is reached. Relative patterns resolve against the session dir; \"..\" works for simple patterns only. Empty pattern returns \".\"."}
+			"pattern": {"type": "string", "description": "Glob pattern to match (e.g. **/*.go). The part after ** matches file base names only, not path segments — \"**/*.go\" matches at any depth while \"dir/**/*.go\" matches nothing: a ** walk has no per-directory filtering, so scope a simple pattern like \"pkg/*.go\" to one level instead. The ** walk skips hidden (dot-prefixed) files and dirs, node_modules and vendor. Relative patterns resolve against the session dir; \"..\" works for simple patterns only. Empty pattern returns \".\"."}
 		},
 		"required": ["pattern"]
 	}`)

@@ -15,13 +15,13 @@ type GrepTool struct{}
 
 func (GrepTool) ID() string { return "grep" }
 func (GrepTool) Description() string {
-	return "Search file contents for a pattern (RE2 regex dialect); alternate patterns (a|b|c) to search several in one call. Prefer scoping the search with path or include (e.g. to a directory or *.go) and use codebase_map to locate relevant files first — an unscoped search that would produce a large output is rejected outright, so narrow it before calling. Hidden (dot-prefixed) dirs and node_modules/vendor dirs are skipped — the search root itself is always searched, and hidden FILES are still searched. Result paths are relative to the search root (the scoped path), so a path printed from a scoped search may not resolve as-is in read. Binary files are skipped; a line over 64KB refuses the whole call. A malformed include pattern silently matches nothing."
+	return "Search file contents for a pattern (RE2 regex dialect). Prefer scoping the search with path or include (e.g. to a directory or *.go) and use codebase_map to locate relevant files first — an unscoped search that would produce a large output is rejected outright, so narrow it before calling. Hidden (dot-prefixed) dirs and node_modules/vendor dirs are skipped — the search root itself is always searched, and hidden FILES are still searched. Result paths are relative to the search root (the scoped path), so a path printed from a scoped search may not resolve as-is in read."
 }
 func (GrepTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"pattern": {"type": "string", "description": "Regex pattern to search for (RE2 dialect). Search several at once by alternating them: \"foo|bar|baz\". A search matching more than 100 lines is rejected, not partially returned — narrow the pattern, path or include instead. Results are relative to the search root; binary files are skipped; a line over 64KB refuses the whole call."},
+			"pattern": {"type": "string", "description": "Regex pattern to search for (RE2 dialect); alternate them (a|b|c) to search several in one call, e.g. \"foo|bar|baz\". A search matching more than 100 lines is rejected, not partially returned — narrow the pattern, path or include instead. Binary files are skipped; a line over 64KB refuses the whole call."},
 			"path": {"type": "string", "description": "Directory or file to search in"},
 			"include": {"type": "string", "description": "File glob to include (e.g. *.go), matched against file base names. A malformed pattern silently matches nothing."}
 		},

@@ -22,32 +22,32 @@ from benchlib import agents, config, fixtures, pricing, providers, reporting, ut
 
 CONFIGS_DIR = BENCHMARK_ROOT / "configs"
 TASKS_DIR = BENCHMARK_ROOT / "tasks"
-EXAMPLE_R7 = BENCHMARK_ROOT / "examples" / "ollama-cloud-r7"
-RAW_R7 = EXAMPLE_R7 / "raw.jsonl"
-METADATA_R7 = EXAMPLE_R7 / "metadata.json"
+EXAMPLE_DIR = BENCHMARK_ROOT / "examples" / "ollama-quant-policy"
+EXAMPLE_RAW = EXAMPLE_DIR / "raw.jsonl"
+EXAMPLE_METADATA = EXAMPLE_DIR / "metadata.json"
+EXAMPLE_MODEL = "muse-ember-1.1"
 RUN_SCRIPT = BENCHMARK_ROOT / "run_benchmark.py"
 VERSION = (BENCHMARK_ROOT / "VERSION").read_text().strip()
 
-SIX_TASKS = [
-    "go-bugfix",
-    "js-bugfix",
-    "py-bugfix",
-    "py-feature",
-    "py-ledger",
-    "py-shop",
-]
+TASKS = ["ollama-quant-policy"]
+
+# The task set recorded in the bundled ``examples/ollama-quant-policy`` sample:
+# three repetitions with both agents on Muse Ember 1.1 at explicit medium effort.
+EXAMPLE_TASKS = ["ollama-quant-policy"]
 
 __all__ = [
     "BENCHMARK_ROOT",
     "REPO_ROOT",
     "CONFIGS_DIR",
     "TASKS_DIR",
-    "EXAMPLE_R7",
-    "RAW_R7",
-    "METADATA_R7",
+    "EXAMPLE_DIR",
+    "EXAMPLE_RAW",
+    "EXAMPLE_METADATA",
+    "EXAMPLE_MODEL",
     "RUN_SCRIPT",
     "VERSION",
-    "SIX_TASKS",
+    "TASKS",
+    "EXAMPLE_TASKS",
     "agents",
     "config",
     "fixtures",

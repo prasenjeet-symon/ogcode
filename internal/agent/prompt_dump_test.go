@@ -31,7 +31,7 @@ func TestDumpFullSystemPrompt(t *testing.T) {
 		t.Fatal("OGCODE_DUMP_DIR and OGCODE_DUMP_OUT are required")
 	}
 
-	agents := []Agent{BuildAgent, NoteAgent, SubagentAgent}
+	agents := []Agent{BuildAgent, NoteAgent, SubagentAgent, IndexAgent, MemoryRecallAgent}
 	var b strings.Builder
 	for i, a := range agents {
 		if i > 0 {

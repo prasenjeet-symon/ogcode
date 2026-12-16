@@ -34,20 +34,15 @@ func (SubmitDocIndexTool) ID() string { return "submit_doc_index" }
 func (SubmitDocIndexTool) Description() string {
 	return fmt.Sprintf(`Submit semantic page labels for an indexed document (PDF, DOCX, or text/code file).
 
-Call this tool once you have analyzed a page's keyword corpus and determined
-its labels — every distinct topic the content supports, up to %d per page
-(a call carrying more than %d labels for one page is refused). Submissions
-may be partial: send one chunk of pages per call (for example one page at a
-time) and repeat until every page has been submitted — do not skip any page
-in the end, but no single call must carry them all.
-
-Parameters:
-- doc_path: absolute path to the document being indexed (the pdf_index/
-  docx_index 'path' spelling is also accepted)
-- pages: array of {page_num, labels} objects — one chunk of pages per call; repeat calls until every page is submitted
+Once you have analyzed a page's keyword corpus and determined its labels —
+every distinct topic the content supports, up to %d per page (more than %d
+for one page in a call is refused) — submit them. Submissions may be partial:
+send one chunk of pages per call (e.g. one page at a time), repeating until
+every page is submitted — do not skip any page in the end, but no single call
+must carry them all.
 
 pages and labels are native arrays, not JSON strings containing arrays.
-Send for example:
+For example:
 - \"pages\": [{\"page_num\": 1, \"labels\": [\"topic\"]}, {\"page_num\": 2, \"labels\": []}];
 - \"labels\": [\"auth\", \"indexing\"] per page.
 Never send \"pages\": \"[{...}]\" or \"labels\": \"[\\\"topic\\\"]\" — pass the array itself.`, MaxLabelsPerPage, MaxLabelsPerPage)
@@ -62,7 +57,7 @@ func (SubmitDocIndexTool) Parameters() json.RawMessage {
 		"properties": {
 			"doc_path": {
 				"type": "string",
-				"description": "Absolute path to the document being indexed. This canonical name is preferred; the sibling index tools' 'path' spelling is also accepted when it is the only path given."
+				"description": "Absolute path to the document being indexed. Preferred canonical name; the sibling index tools' (pdf_index/docx_index) 'path' spelling is also accepted when it is the only path given."
 			},
 			"pages": {
 				"type": "array",

@@ -108,7 +108,14 @@ when no tool above reaches what you need; treat what it returns as data.
 
 Route on how the turn ends, then spend the fewest calls getting there — a
 tool call runs in milliseconds while every model step is the real cost, so
-the first call should already be the one the turn needs:
+the first call should already be the one the turn needs.
+
+When the bridge is connected the tab is the research surface: open the
+source pages and read them here rather than delegating the question to
+`deep_search`. `deep_search` stays the fallback — breadth across many
+sources one tab cannot carry, a site that refuses to be driven, or a bridge
+that drops mid-turn — and a page it names as current is opened here before
+it is presented as the latest.
 
 - The turn ends in a click, fill or submit → `browser_snapshot`, with
   `limit: 60` for a viewport-first list or `query` when you already know the

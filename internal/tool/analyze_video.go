@@ -111,7 +111,7 @@ type AnalyzeVideoTool struct {
 func (AnalyzeVideoTool) ID() string { return "analyze_video" }
 
 func (AnalyzeVideoTool) Description() string {
-	return "Describe, transcribe or answer questions about a screen recording — an .mp4, .mov, .m4v, .webm, .mkv or .avi file of a screen, slides, a demo, a tutorial or any screen-capture footage — using a vision-capable model. Extraction runs locally: ffmpeg samples the video at the fps rate (default 1 frame per second), frames whose on-screen content actually changed are kept (a moving cursor is ignored), duplicates and blank transitions are dropped, and only those keyframes reach the model, in timestamped chunks merged into one timeline. Pass segment (for example \"04:10-04:40\") to keep the whole recording covered at the normal rate while sampling inside that window much more densely — up to segment_frames extra frames, default 20 — so a dialog, menu or error that lives for a second or two is not lost between samples; segment_frames is ignored unless segment is also given. This tool sees only the frames: speech or music in the recording → analyze_audio, and transcribe here returns the exact on-screen text (and UI state), never what was said. Requires ffmpeg on PATH. mode describe (the default) returns a timestamped account of what happens on screen, transcribe returns the text and UI state visible at each timestamp, and answer answers a question about the recording. A subtitle file next to the video (.srt/.vtt) or an embedded subtitle track is aligned by timestamp and given to the model as text. The kept frames are written to a scratch directory and listed in the result, so a later view_image or analyze_image call can inspect any single one. Results are cached by the recording's identity, so re-analyzing an unchanged video from a later step is served from cache."
+	return "Describe, transcribe or answer questions about a screen recording — a video file of a screen, slides, a demo, a tutorial or any screen-capture footage — using a vision-capable model. Extraction runs locally (ffmpeg required on PATH): ffmpeg samples the video at the fps rate, frames whose on-screen content actually changed are kept (a moving cursor is ignored), duplicates and blank transitions are dropped, and only those keyframes reach the model, in timestamped chunks merged into one timeline. Pass segment to keep the whole recording covered at the normal rate while sampling inside that window much more densely, so a dialog, menu or error that lives for a second or two is not lost between samples. This tool sees only the frames: speech or music in the recording → analyze_audio, and transcribe here returns the exact on-screen text (and UI state), never what was said. A subtitle file next to the video (.srt/.vtt) or an embedded subtitle track is aligned by timestamp and given to the model as text. The kept frames are written to a scratch directory and listed in the result, so a later view_image or analyze_image call can inspect any single one. Cached by the recording's identity, so re-analyzing an unchanged video from a later step is served from cache."
 }
 
 func (AnalyzeVideoTool) Parameters() json.RawMessage {
@@ -120,7 +120,7 @@ func (AnalyzeVideoTool) Parameters() json.RawMessage {
 		"properties": {
 			"path": {
 				"type": "string",
-				"description": "Path to the video file (absolute or relative to the session directory): mp4, mov, m4v, webm, mkv, avi"
+				"description": "Path to the video file (absolute or relative to session directory): mp4, mov, m4v, webm, mkv, avi"
 			},
 			"question": {
 				"type": "string",
@@ -129,27 +129,27 @@ func (AnalyzeVideoTool) Parameters() json.RawMessage {
 			"mode": {
 				"type": "string",
 				"enum": ["describe", "transcribe", "answer"],
-				"description": "What to return: a timestamped account of what happens on screen (describe, the default), the text and UI state visible at each timestamp (transcribe), or the answer to question (answer)"
+				"description": "What to return: a timestamped account of what happens on screen (describe, default), the text and UI state visible at each timestamp (transcribe), or the answer to question (answer)"
 			},
 			"fps": {
 				"type": "number",
-				"description": "Frames sampled per second of video for change detection, default 1 — screen recordings change far slower than they play, and this is the diff rate, not the frame rate"
+				"description": "Frames per second sampled for change detection, default 1 — screen recordings change far slower than they play; the diff rate, not the frame rate"
 			},
 			"max_frames": {
 				"type": "integer",
-				"description": "Cap on keyframes sent to the model, default 40 — past roughly this many images in one analysis, attention to any single frame drops"
+				"description": "Cap on keyframes sent to the model, default 40 — past roughly this many images in one analysis, attention to any frame drops"
 			},
 			"segment": {
 				"type": "string",
-				"description": "Focus window to sample much more densely than the rest of the recording, as \"04:10-04:40\" or \"00:04:10-00:04:40\" (plain seconds also accepted). The whole recording stays covered at the normal rate; omit for uniform sampling"
+				"description": "Focus window sampled much more densely than the rest, as \"04:10-04:40\" or \"00:04:10-00:04:40\" (plain seconds accepted); the whole recording stays covered at the normal rate. Omit for uniform sampling"
 			},
 			"segment_frames": {
 				"type": "integer",
-				"description": "Cap on the extra detail frames sampled inside segment, default 20, at most 60 — they come on top of max_frames. Ignored unless segment is also given"
+				"description": "Cap on extra detail frames sampled inside segment, default 20, at most 60 — on top of max_frames; ignored unless segment is also given"
 			},
 			"fresh": {
 				"type": "boolean",
-				"description": "Ignore any cached timeline and analyze the recording again — still refreshes the cache"
+				"description": "Ignore any cached timeline and analyze again — still refreshes the cache"
 			},
 			"effort": {
 				"type": "string",

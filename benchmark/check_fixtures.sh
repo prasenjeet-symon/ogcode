@@ -9,7 +9,8 @@
 #
 # Usage:
 #   sh check_fixtures.sh                 # every task
-#   sh check_fixtures.sh py-bugfix ...   # selected tasks
+#   sh check_fixtures.sh deep            # every task in a suite
+#   sh check_fixtures.sh py-shop-billing # selected tasks
 #
 # Set BENCHMARK_VERIFY_TIMEOUT to change the per-check timeout in seconds.
 set -eu
@@ -25,14 +26,22 @@ from __future__ import annotations
 import os
 import sys
 
-from benchlib import fixtures
+from benchlib import fixtures, providers
 
-names = sys.argv[1:] or fixtures.discover_tasks()
+selectors = sys.argv[1:]
+if selectors:
+    names, unknown = fixtures.expand_selectors(selectors)
+else:
+    names, unknown = fixtures.discover_all_tasks(), []
 timeout_s = int(os.environ.get("BENCHMARK_VERIFY_TIMEOUT", "300"))
-env = dict(os.environ)
+env = providers.verifier_env()
 
-known = set(fixtures.discover_tasks())
+known = set(fixtures.discover_all_tasks())
 failed: list[str] = []
+
+for name in unknown:
+    print(f"FAIL {name}: no such task or suite (known: {', '.join(sorted(known))})")
+    failed.append(name)
 
 for name in names:
     if name not in known:

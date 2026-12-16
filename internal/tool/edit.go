@@ -17,7 +17,7 @@ type EditTool struct{}
 
 func (EditTool) ID() string { return "edit" }
 func (EditTool) Description() string {
-	return "Make one or more edits to a file. Every change goes in the \"edits\" array — a single change is an array of one — and an entry is EITHER positioned (\"at\" plus \"find\"/\"replace\") OR anchored (\"old_string\"/\"new_string\"). Prefer positioned: \"at\" is the line number a read showed you, so \"find\" covers only the lines that change rather than the whole region it sits in, and no unique-match hunt is needed. The call applies all-or-nothing, and the result reports any syntax error the edits introduced, so a broken edit surfaces immediately rather than at the next build."
+	return "Make one or more edits to a file; every change goes in the \"edits\" array. Prefer positioned: \"at\" is the line number a read showed you, so \"find\" covers only the lines that change, with no unique-match hunt. The call applies all-or-nothing, and the result reports any syntax error the edits introduced, so a broken edit surfaces immediately rather than at the next build."
 }
 
 func (EditTool) Parameters() json.RawMessage {
@@ -42,14 +42,14 @@ func (EditTool) Parameters() json.RawMessage {
 			"edits": {
 				"type": "array",
 				"minItems": 1,
-				"description": "Every change to this file. ONE change is an array of one entry. Two entry shapes, and one call uses only one of them: POSITIONED {at, find, replace} is the cheap default — at is a line number a read showed you, so find needs only the lines that change; ANCHORED {old_string, new_string} needs a unique match and makes you echo the whole region. They apply all-or-nothing: each is checked first, and if any fails the file is left untouched, so a refactor can never half-apply.",
+				"description": "The edits to apply; ONE change is an array of one entry, and only one of the two shapes is used per call: POSITIONED {at, find, replace} is the cheap default; ANCHORED {old_string, new_string} needs a unique match and echoes the whole region. Applied all-or-nothing: each is checked first; if any fails the file is left untouched, so a refactor can never half-apply.",
 				"items": {
 					"type": "object",
 					"properties": {
-						"at": {"type": "integer", "minimum": 1, "description": "Positioned form: the 1-based line number to edit, taken from the read this change is based on. Entries are applied bottom-up, so at always means the line you read, never one shifted by another entry. If find has drifted from it, the nearest occurrence wins and the result says how far."},
-						"find": {"type": "string", "description": "Positioned form: exact text to replace, copied from the read — only the part that changes, not the whole region, and it need not be unique: at says which occurrence. Omit it to insert replace before line at. Write newlines as plain \\n even in a CRLF file."},
+						"at": {"type": "integer", "minimum": 1, "description": "Positioned form: 1-based line number to edit, from the read this change is based on. Entries apply bottom-up, so at means the line you read, never one shifted by another entry. If find drifts from it, the nearest occurrence wins and the result says how far."},
+						"find": {"type": "string", "description": "Positioned form: exact text to replace, copied from the read — only the part that changes, not the whole region; need not be unique, at says which occurrence. Omit to insert replace before line at. Write newlines as plain \\n even in a CRLF file."},
 						"replace": {"type": "string", "description": "Positioned form: text to put where find was (\"\" deletes it), or the text to insert before line at when find is omitted. Always send it."},
-						"old_string": {"type": "string", "description": "Anchored form: exact text to find, including indentation. Copy it from what a read of this file shows — no line-number prefix, no truncation marker — and never retype it from memory. Must match EXACTLY ONE place unless replace_all is true; when it repeats, extend it with neighbouring lines instead. Prefer the positioned form: it needs neither the unique match nor the whole block."},
+						"old_string": {"type": "string", "description": "Anchored form: exact text to find, including indentation. Copy it from a read of this file — no line-number prefix or truncation marker — never retype from memory. Must match EXACTLY ONE place unless replace_all is true; if it repeats, extend it with neighbouring lines."},
 						"new_string": {"type": "string", "description": "Anchored form: text to replace it with. Always send it, even when replacing with nothing: \"\" means delete old_string, and omitting the field is rejected rather than read as a deletion."},
 						"replace_all": {"type": "boolean", "description": "Anchored form only: replace every occurrence instead of requiring a unique match. The result reports how many were replaced."},
 						"expected_count": {"type": "integer", "description": "Anchored form only: fail unless old_string matches exactly this many times. Must be a non-negative integer — 0 (the default) checks nothing."}

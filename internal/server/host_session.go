@@ -40,6 +40,13 @@ func (s *Server) HostSession(id session.SessionID, dir, prompt, agentName string
 		return func() { s.cancelLoop(id) }, true, nil
 	}
 
+	// Hosted sessions start in the stored Shazam default too (off unless
+	// toggled anywhere); a read error leaves it off, the safe default.
+	shazamDefault, serr := session.GetDefaultShazam(s.globalDB)
+	if serr != nil {
+		slog.Warn("failed to read default shazam mode", "err", serr)
+	}
+
 	sess := &session.Session{
 		ID:          id,
 		Directory:   dir,
@@ -49,6 +56,7 @@ func (s *Server) HostSession(id session.SessionID, dir, prompt, agentName string
 		// Hosted sessions are gated exactly like browser-driven ones, so they
 		// start in the stored default mode too rather than silently on Ask.
 		Permission: s.permissions.DefaultMode(),
+		Shazam:     shazamDefault,
 		CreatedAt:  session.Now(),
 		UpdatedAt:  session.Now(),
 	}

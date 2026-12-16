@@ -9,6 +9,7 @@ reached, so these tests never make a network call.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -30,6 +31,17 @@ class CliTestCase(unittest.TestCase):
 
     def run_cli(self, *args: str, env=None):
         return support.run_cli(*args, env=env)
+
+    def _zero_priced_config(self) -> pathlib.Path:
+        data = {
+            "provider": {"kind": "openai", "api_key_env": "OPENAI_API_KEY"},
+            "model": {
+                "id": "zero-priced-model",
+                "pricing": {"input": 0.0, "output": 0.0},
+            },
+            "run": {"tasks": ["ollama-quant-policy"], "agents": ["ogcode"], "reps": 1},
+        }
+        return support.write_config(self.tmp, data, "zero-priced.json")
 
     def assert_ok(self, proc) -> None:
         self.assertEqual(
@@ -54,13 +66,18 @@ class MetaCommandsTest(CliTestCase):
             [
                 "anthropic",
                 "custom-openai-compatible",
+                "meta-muse-ember-1.1",
+                "meta-muse-ember-1.1-medium",
                 "ollama-cloud",
                 "ollama-cloud-deepseek",
+                "ollama-cloud-deepseek-priced",
+                "ollama-quant-policy",
                 "openai",
                 "openrouter",
                 "openrouter-deepseek",
             ],
         )
+        self.assertIn("model=muse-ember-1.1", proc.stdout)
         self.assertIn("model=glm-5.3-flash", proc.stdout)
         self.assertIn("model=deepseek/deepseek-v4.1-flash", proc.stdout)
         self.assertIn("model=gpt-5.1", proc.stdout)
@@ -83,6 +100,8 @@ class MetaCommandsTest(CliTestCase):
             "--reps",
             "--jobs",
             "--model",
+            "--allow-zero-price",
+            "--resume",
             "--ogcode-model",
             "--opencode-model",
             "--timeout",
@@ -114,12 +133,11 @@ class DryRunTest(CliTestCase):
         self.assertIn("opencode         ollama-cloud (built-in)", out)
         self.assertIn("model            glm-5.3-flash", out)
         self.assertIn(
-            "price            input $0.15/M, output $0.5/M, cache-read $0.03/M (source: config)",
+            "price            input $0.15/M, output $0.5/M, cache-read $0.03/M, cache-write $0.1875/M (est. 1.25x input) (source: config)",
             out,
         )
         self.assertIn(
-            "tasks            go-bugfix, js-bugfix, py-bugfix, py-feature, "
-            "py-ledger, py-shop",
+            "tasks            ollama-quant-policy",
             out,
         )
         self.assertIn("agents           ogcode, opencode", out)
@@ -132,11 +150,11 @@ class DryRunTest(CliTestCase):
         )
         self.assertIn("commands (task prompt abbreviated):", out)
         self.assertIn(
-            "ogcode run --model glm-5.3-flash --output-format json '<task prompt>'",
+            "ogcode run --model glm-5.3-flash --output-format json --yes '<task prompt>'",
             out,
         )
         self.assertIn(
-            "opencode run --model ollama-cloud/glm-5.3-flash --format json --auto '<task prompt>'",
+            "opencode run --model ollama-cloud/glm-5.3-flash --format json --auto --print-logs --log-level INFO '<task prompt>'",
             out,
         )
         self.assertIn("warnings:", out)
@@ -155,12 +173,12 @@ class DryRunTest(CliTestCase):
         self.assertIn("api key          OPENROUTER_API_KEY=<missing>", out)
         self.assertIn("model            z-ai/glm-4.6", out)
         self.assertIn(
-            "price            input $0.5/M, output $2/M, cache-read $0.1/M (source: config)",
+            "price            input $0.5/M, output $2/M, cache-read $0.1/M, cache-write $0.625/M (est. 1.25x input) (source: config)",
             out,
         )
         self.assertIn(
             "opencode run --model openrouter/z-ai/glm-4.6 "
-            "--format json --auto '<task prompt>'",
+            "--format json --auto --print-logs --log-level INFO '<task prompt>'",
             out,
         )
 
@@ -174,7 +192,7 @@ class DryRunTest(CliTestCase):
         self.assertIn("opencode         anthropic (built-in)", out)
         self.assertNotIn("base URL", out)
         self.assertIn(
-            "ogcode run --model claude-sonnet-4-5 --output-format json",
+            "ogcode run --model claude-sonnet-4-5 --output-format json --yes",
             out,
         )
 
@@ -225,15 +243,14 @@ class DryRunTest(CliTestCase):
             "--config",
             "ollama-cloud",
             "--tasks",
-            "py-bugfix,js-bugfix",
+            "ollama-quant-policy",
             "--agents",
             "ogcode",
             "--dry-run",
         )
         self.assert_ok(proc)
         out = proc.stdout
-        self.assertIn("tasks            py-bugfix, js-bugfix", out)
-        self.assertNotIn("go-bugfix", out)
+        self.assertIn("tasks            ollama-quant-policy", out)
         self.assertIn("agents           ogcode", out)
         self.assertNotIn("agents           ogcode, opencode", out)
         self.assertIn("  ogcode ", out)
@@ -244,11 +261,7 @@ class DryRunTest(CliTestCase):
             "--config", "ollama-cloud", "--tasks", "all", "--dry-run"
         )
         self.assert_ok(proc)
-        self.assertIn(
-            "tasks            go-bugfix, js-bugfix, py-bugfix, py-feature, "
-            "py-ledger, py-shop",
-            proc.stdout,
-        )
+        self.assertIn("tasks            ollama-quant-policy", proc.stdout)
 
     def test_model_override_clears_agent_models(self) -> None:
         proc = self.run_cli(
@@ -262,12 +275,12 @@ class DryRunTest(CliTestCase):
         out = proc.stdout
         self.assertIn("model            replacement-model", out)
         self.assertIn(
-            "ogcode run --model replacement-model --output-format json",
+            "ogcode run --model replacement-model --output-format json --yes",
             out,
         )
         self.assertIn(
             "opencode run --model ollama-cloud/replacement-model "
-            "--format json --auto",
+            "--format json --auto --print-logs --log-level INFO",
             out,
         )
 
@@ -298,7 +311,7 @@ class DryRunTest(CliTestCase):
         self.assert_ok(proc)
         out = proc.stdout
         self.assertIn(
-            f"price            input $1/M, output $2/M (source: {pricing.resolve()})", out
+            f"price            input $1/M, output $2/M, cache-read $0.1/M (est. 0.10x input), cache-write $1.25/M (est. 1.25x input) (source: {pricing.resolve()})", out
         )
         self.assertNotIn("no price for this model", out)
 
@@ -315,6 +328,43 @@ class DryRunTest(CliTestCase):
         self.assert_ok(proc)
         self.assertIn("reps             2", proc.stdout)
         self.assertIn("jobs             3", proc.stdout)
+
+    def test_duplicate_agents_and_tasks_are_deduped(self) -> None:
+        proc = self.run_cli(
+            "--config",
+            "ollama-cloud",
+            "--tasks",
+            "ollama-quant-policy,ollama-quant-policy",
+            "--agents",
+            "ogcode,ogcode",
+            "--dry-run",
+        )
+        self.assert_ok(proc)
+        out = proc.stdout
+        self.assertIn("agents           ogcode", out)
+        self.assertNotIn("agents           ogcode, ogcode", out)
+        self.assertEqual(out.count("  ogcode "), 1)
+
+    def test_model_override_clears_embedded_pricing(self) -> None:
+        # ollama-cloud embeds a price for glm-5.3-flash; --model must clear
+        # it so the new id resolves (here: missing) instead of inheriting
+        # the old model's 0.15/0.5 rates.
+        proc = self.run_cli(
+            "--config", "ollama-cloud", "--model", "replacement-model", "--dry-run"
+        )
+        self.assert_ok(proc)
+        out = proc.stdout
+        self.assertIn("price            missing (source: missing)", out)
+        self.assertNotIn("input $0.15/M", out)
+        self.assertNotIn("source: config", out)
+
+    def test_zero_price_dry_run_warns_but_succeeds(self) -> None:
+        proc = self.run_cli(
+            "--config", str(self._zero_priced_config()), "--dry-run"
+        )
+        self.assert_ok(proc)
+        self.assertIn("price is all zero", proc.stdout)
+        self.assertIn("unless --allow-zero-price is passed", proc.stdout)
 
     def test_dry_run_performs_no_real_run(self) -> None:
         # Scrub every provider credential and point both binaries at Python:
@@ -345,15 +395,35 @@ class CliErrorTest(CliTestCase):
         )
         self.assert_failed(proc, "config file not found: no/such/config.json")
 
+    def test_default_config_is_ollama_quant_policy(self) -> None:
+        proc = self.run_cli("--dry-run")
+        self.assert_ok(proc)
+        out = proc.stdout
+        self.assertIn(
+            f"config           ollama-quant-policy ({support.CONFIGS_DIR / 'ollama-quant-policy.json'})",
+            out,
+        )
+        self.assertIn("provider         custom — Meta Model API", out)
+        self.assertIn("base URL         https://api.meta.ai/v1", out)
+        self.assertIn("api key          META_API_KEY=<missing>", out)
+        self.assertIn("model            muse-ember-1.1", out)
+        self.assertIn("tasks            ollama-quant-policy", out)
+        self.assertIn("reps             3", out)
+        self.assertIn("timeouts         run=1500s verify=600s index=900s", out)
+        self.assertIn(
+            f"out              {(config.PACKAGE_ROOT / 'results/ollama-quant-policy').resolve()}",
+            out,
+        )
+
     def test_unknown_task(self) -> None:
         proc = self.run_cli(
             "--config",
             "ollama-cloud",
             "--tasks",
-            "go-bugfix,not-a-task",
+            "ollama-quant-policy,not-a-task",
             "--dry-run",
         )
-        self.assert_failed(proc, "unknown task(s): not-a-task")
+        self.assert_failed(proc, "unknown task(s) or suite(s): not-a-task")
         self.assertIn("available:", proc.stderr)
 
     def test_unknown_agent(self) -> None:
@@ -383,7 +453,7 @@ class CliErrorTest(CliTestCase):
             "--config",
             "ollama-cloud",
             "--tasks",
-            "py-bugfix",
+            "ollama-quant-policy",
             "--out",
             str(self.tmp / "out"),
             "--ogcode",
@@ -395,6 +465,30 @@ class CliErrorTest(CliTestCase):
         self.assert_failed(proc, "OLLAMA_API_KEY is not set")
         self.assertNotIn("Dry run only", proc.stdout)
         self.assertFalse((self.tmp / "out").exists())
+
+    def test_real_run_zero_price_gate(self) -> None:
+        # With a (fake) key present, a real run on an all-zero price must stop
+        # at the gate before any binary is resolved or run; dry-run still OK.
+        path = self._zero_priced_config()
+        fake_env = support.cli_env(OPENAI_API_KEY="sk-test-fake")
+        proc = self.run_cli(
+            "--config", str(path), "--out", str(self.tmp / "zero-out"), env=fake_env
+        )
+        # The embedded zero price is rejected at load; the CLI gate is the
+        # second line of defence for prices resolved from a table.
+        self.assert_failed(proc, "must not be all zero")
+        self.assertIn("--allow-zero-price", proc.stderr + proc.stdout)
+        self.assertNotIn("Dry run only", proc.stdout)
+
+        proc = self.run_cli("--config", str(path), "--dry-run", env=fake_env)
+        self.assert_ok(proc)
+
+    def test_jobs_above_cap_is_rejected(self) -> None:
+        cap = max(1, (os.cpu_count() or 2) // 2)
+        proc = self.run_cli(
+            "--config", "ollama-cloud", "--jobs", str(cap + 1), "--dry-run"
+        )
+        self.assert_failed(proc, f"--jobs must be at most {cap}")
 
 
 if __name__ == "__main__":

@@ -84,6 +84,38 @@ func init() {
 // normalized (and a malformed one warned about and ignored) by
 // agent.PreviewDomain, exactly as a value arriving through the environment
 // or ogcode.json is.
+// mallocDebugEnvVars are macOS malloc-debugging switches the dyld/malloc
+// runtime reads at process start. MallocStackLogging (and its Lite variant)
+// print two lines to stderr of *every* process that inherits them:
+//
+//	prog(PID) MallocStackLogging: could not tag MSL-related memory as no_footprint …
+//	prog(PID) MallocStackLogging: recording malloc (and VM allocation) stacks using lite mode
+//
+// ogcode spawns many short-lived children (the bash tool's sh, git, ffmpeg,
+// pdflatex, the hub, MCP servers), so one leaked variable turns into a
+// stream of those lines polluting tool output and logs. Verified on macOS:
+// MallocStackLogging=1 and MallocStackLoggingLite=1 each trigger the banner
+// on /usr/bin/true; the all-caps MALLOC_STACK_LOGGING spelling does not.
+//
+// Unsetting them here cannot affect ogcode itself — its own malloc runtime
+// already read them before main ran — it only stops the inheritance.
+// OGCODE_KEEP_MALLOC_LOGGING=1 opts back in for anyone stacking-logging a
+// child on purpose.
+var mallocDebugEnvVars = []string{
+	"MallocStackLogging",
+	"MallocStackLoggingLite",
+	"MallocStackLoggingNoExit",
+}
+
+func stripMallocDebugEnv() {
+	if v, ok := os.LookupEnv("OGCODE_KEEP_MALLOC_LOGGING"); ok && v != "" && v != "0" {
+		return
+	}
+	for _, name := range mallocDebugEnvVars {
+		os.Unsetenv(name)
+	}
+}
+
 func applyExplicitFlagEnv() {
 	if ollamaURLFlag != "" {
 		os.Setenv("OLLAMA_BASE_URL", ollamaURLFlag)
@@ -384,6 +416,9 @@ func serve(cmd *cobra.Command, args []string) error {
 
 func Execute() error {
 	_ = godotenv.Load()
+	// After .env loading (so a stray entry there is stripped too) and before
+	// anything spawns a child: see stripMallocDebugEnv.
+	stripMallocDebugEnv()
 	// Whatever way Execute returns — an error, a normal return, a panic in a
 	// command — the records queued behind rotation must make it to disk, so
 	// closing the logger is unconditional.

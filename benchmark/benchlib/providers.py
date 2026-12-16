@@ -139,6 +139,10 @@ class ResolvedProvider:
     ogcode_provider: str
     opencode_provider: str
     uses_custom_opencode: bool
+    # True when this copy was built by :func:`via_proxy`: the client-facing
+    # base URL is the recording proxy, and opencode's built-in providers need
+    # an explicit endpoint override.
+    wire_proxy: bool = False
 
 
 def resolve_provider(config: ProviderConfig) -> ResolvedProvider:
@@ -183,9 +187,86 @@ def resolve_provider(config: ProviderConfig) -> ResolvedProvider:
     )
 
 
+def via_proxy(provider: ResolvedProvider, proxy_base_url: str) -> ResolvedProvider:
+    """The same provider, with the client pointed at a recording proxy.
+
+    Provider id, model string and key variable are untouched -- only the base
+    URL an agent dials changes -- so the run still resolves the same lane and
+    the same catalogue entry.  opencode cannot override the endpoint of its
+    built-in providers through the environment, so it is switched to the
+    generated OpenAI-compatible config (Anthropic keeps its built-in provider
+    and gets an ``options.baseURL`` overlay instead).
+    """
+    base = proxy_base_url.rstrip("/")
+    return ResolvedProvider(
+        kind=provider.kind,
+        api_key_env=provider.api_key_env,
+        base_url=base,
+        display_name=provider.display_name,
+        ogcode_provider=provider.ogcode_provider,
+        opencode_provider=provider.opencode_provider,
+        uses_custom_opencode=provider.kind != "anthropic",
+        wire_proxy=True,
+    )
+
+
+def proxied_env(provider: ResolvedProvider) -> dict[str, str]:
+    """Environment that points an agent's own client at ``provider.base_url``.
+
+    ogcode reads ``OPENAI_BASE_URL``/``ANTHROPIC_BASE_URL``; opencode reads its
+    endpoint from the generated config, but setting the variable is harmless
+    and keeps the two agents on one declaration.
+    """
+    if not provider.base_url:
+        return {}
+    if provider.ogcode_provider == "anthropic":
+        return {"ANTHROPIC_BASE_URL": provider.base_url}
+    return {"OPENAI_BASE_URL": provider.base_url}
+
+
 def opencode_model_string(provider: ResolvedProvider, model_id: str) -> str:
     """opencode requires ``provider/model``; the first slash is the split."""
     return f"{provider.opencode_provider}/{model_id}"
+
+
+# The only variables a task verifier legitimately needs: locating toolchain
+# binaries (PATH), a home for caches under the isolated HOME, and locale/
+# timezone stability.  Everything else -- PYTHONPATH, NODE_OPTIONS,
+# GOFLAGS, LD_PRELOAD/DYLD_*, GIT_* and every credential -- is dropped by
+# construction, so agent-controlled code cannot smuggle loader or interpreter
+# redirection into the grader through the parent environment.
+VERIFIER_ENV_VARS = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ComSpec",
+    "PATHEXT",
+    "NUMBER_OF_PROCESSORS",
+)
+
+
+def verifier_env(base: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Build the verifier's environment from scratch, allowlist only.
+
+    Unlike :func:`scrub_provider_env` (a denylist used for agent children),
+    this starts empty and copies only :data:`VERIFIER_ENV_VARS`, so a new
+    dangerous variable is safe by default.  ``NO_COLOR=1`` keeps verifier
+    output plain regardless of the caller's terminal.
+    """
+    source = os.environ if base is None else base
+    child = {name: source[name] for name in VERIFIER_ENV_VARS if name in source}
+    child["NO_COLOR"] = "1"
+    return child
 
 
 def scrub_provider_env(env: Optional[dict[str, str]] = None) -> dict[str, str]:
@@ -237,14 +318,54 @@ def provider_env(
     return env
 
 
-def opencode_custom_config(provider: ResolvedProvider, model_id: str) -> dict[str, Any]:
+def _opencode_variant_level(extra_args: list[str]) -> Optional[str]:
+    """The level named by a ``--variant <level>`` extra arg, if any.
+
+    opencode only honours ``--variant`` when the generated config declares
+    that variant on the model; an undeclared variant silently sends no
+    reasoning control at all.  Reading the level back out of the configured
+    extra args keeps the command line the single declaration of intent:
+    ``--variant medium`` in the config both selects the variant and causes
+    its declaration to be generated.
+    """
+    level: Optional[str] = None
+    args = list(extra_args)
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--variant" and i + 1 < len(args):
+            level = args[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--variant="):
+            level = arg.split("=", 1)[1]
+        i += 1
+    return level or None
+
+
+def opencode_custom_config(
+    provider: ResolvedProvider,
+    model_id: str,
+    extra_args: Optional[list[str]] = None,
+) -> dict[str, Any]:
     """Temporary opencode config for a custom OpenAI-compatible endpoint.
 
     opencode's v1 schema uses a singular top-level ``provider`` map.  The API
     key is written as an interpolation token, so the file on disk contains no
     secret and can be safely left in a temp directory until the run ends.
+
+    When the run's extra args select a variant (``--variant <level>``), the
+    model declares that variant with a flat ``reasoningEffort`` setting:
+    verified against opencode 1.19.6, selecting it puts
+    ``reasoning_effort: <level>`` on every chat request (including the title
+    call), while a variant declared under ``settings``/``options`` keys is
+    merged as a literal body field and sends nothing.
     """
     provider_id = provider.opencode_provider
+    model_block: dict[str, Any] = {"name": model_id}
+    level = _opencode_variant_level(extra_args or [])
+    if level:
+        model_block["variants"] = {level: {"reasoningEffort": level}}
     return {
         "$schema": "https://opencode.ai/config.json",
         "mcp": {},
@@ -256,7 +377,7 @@ def opencode_custom_config(provider: ResolvedProvider, model_id: str) -> dict[st
                     "baseURL": provider.base_url,
                     "apiKey": "{env:" + provider.api_key_env + "}",
                 },
-                "models": {model_id: {"name": model_id}},
+                "models": {model_id: model_block},
             }
         },
     }

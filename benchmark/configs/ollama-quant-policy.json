@@ -1,0 +1,38 @@
+{
+  "$schema": "../config.schema.json",
+  "name": "ollama-quant-policy",
+  "description": "Muse Ember 1.1 through the Meta Model API (OpenAI-compatible) at explicit medium effort on both arms for the ollama-quant-policy task. ogcode runs in its default headless posture (Shazam off, compact_context offered) with --effort medium; opencode runs with --variant medium. Three repetitions, one job, timeouts sized for go test ./create.",
+  "provider": {
+    "kind": "custom",
+    "base_url": "https://api.meta.ai/v1",
+    "api_key_env": "META_API_KEY",
+    "name": "Meta Model API"
+  },
+  "model": {
+    "id": "muse-ember-1.1",
+    "pricing": {
+      "input": 0.07,
+      "output": 0.35
+    }
+  },
+  "agents": {
+    "ogcode": {
+      "model": "muse-ember-1.1",
+      "extra_args": ["--effort", "medium"]
+    },
+    "opencode": {
+      "model": "benchmark/muse-ember-1.1",
+      "extra_args": ["--variant", "medium"]
+    }
+  },
+  "run": {
+    "reps": 3,
+    "tasks": "all",
+    "agents": ["ogcode", "opencode"],
+    "jobs": 1,
+    "timeout_s": 1500,
+    "verify_timeout_s": 600,
+    "index_timeout_s": 900,
+    "output_dir": "results/ollama-quant-policy"
+  }
+}

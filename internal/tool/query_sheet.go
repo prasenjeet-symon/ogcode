@@ -143,7 +143,7 @@ const (
 func (QuerySheetTool) ID() string { return "query_sheet" }
 
 func (QuerySheetTool) Description() string {
-	return "Run one read-only SQL query against a spreadsheet file (CSV, TSV, XLSX or XLSM). Every sheet becomes a SQLite table named after the sheet (a CSV is loaded as Sheet1), with column types inferred from the data. Use it for filtering, aggregating, counting or sampling structured data — far cheaper than reading a large file whole. The statement may open with SELECT, WITH, VALUES or EXPLAIN; bound parameters (?, $1, :name) and REPLACE( are refused — write literal values (quoted) into the query instead. The result lists each sheet's schema, then the query output as CSV, capped at 200 rows. At most the first 100,000 rows of a sheet are loaded into the tables (the result notes when rows past the cap stayed out), so an aggregate over a bigger sheet is an aggregate over its head."
+	return "Run one read-only SQL query against a spreadsheet file (CSV, TSV, XLSX or XLSM). Every sheet becomes a SQLite table, with column types inferred from the data. Use it for filtering, aggregating, counting or sampling structured data — far cheaper than reading a large file whole. The result lists each sheet's schema, then CSV query output capped at 200 rows. At most the first 100,000 rows of a sheet load into its table (the result notes when rows past the cap stayed out), so an aggregate over a bigger sheet is an aggregate over its head."
 }
 
 func (QuerySheetTool) Parameters() json.RawMessage {
@@ -157,7 +157,7 @@ func (QuerySheetTool) Parameters() json.RawMessage {
 			},
 			"sql": {
 				"type": "string",
-				"description": "A single read-only SQL statement opening with SELECT, WITH, VALUES or EXPLAIN. Tables are named after the sheets; one CSV file is 'Sheet1'. Writes, ATTACH, PRAGMA, REPLACE(, bound parameters (?, $1, :name) and multiple statements are refused."
+				"description": "A single read-only SQL statement opening with SELECT, WITH, VALUES or EXPLAIN. Tables are named after the sheets; one CSV file is 'Sheet1'. Writes, ATTACH, PRAGMA, REPLACE(, bound parameters (?, $1, :name) and multiple statements are refused — write quoted literals into the query instead."
 			}
 		}
 	}`)

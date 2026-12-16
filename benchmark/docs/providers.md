@@ -8,6 +8,7 @@ resolves the effective endpoint, key variable and model string before any run.
 
 | Preset | `provider.kind` | Default key variable | Default base URL | ogcode slot | opencode provider id | Bundled `model.id` |
 |---|---|---|---|---|---|---|
+| `ollama-quant-policy` (default) | `custom` | `META_API_KEY` | `https://api.meta.ai/v1` | `openai` | `benchmark` (generated config) | `muse-ember-1.1` |
 | `ollama-cloud` | `ollama-cloud` | `OLLAMA_API_KEY` | `https://ollama.com/v1` | `openai` | `ollama-cloud` (built-in) | `glm-5.3-flash` |
 | `openrouter` | `openrouter` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` | `openai` | `openrouter` (built-in) | `z-ai/glm-4.6` |
 | `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic default | `anthropic` | `anthropic` (built-in) | `claude-sonnet-4-5` |
@@ -236,13 +237,14 @@ cost = (input_tokens        * input_price
 
 `cache_read` and `cache_write` fall back to the input price when the selected
 table omits them. Reasoning tokens are retained in the raw row and CSV for
-audit but are not priced as a separate category. Token counts are those each
-agent reports; the harness does not independently tokenize.
+audit but are not priced as a separate category. Token counts are read from
+the provider's responses by the harness's recording proxy (see
+[methodology.md](methodology.md)); the harness does not tokenize text itself.
 
-Each run's dollar figure is computed with this formula from that run's token
-counts, and reports aggregate the recorded figures. The agent-reported cost is
-kept as a cross-check and is never the authoritative number. The report's
-cross-checks section shows the largest gap between the two.
+Each run's dollar figure is computed with this formula from that run's
+wire-measured counts, and reports aggregate the recorded figures. The agent's
+own cost is kept as a cross-check and is never the authoritative number. The
+report shows the largest gap between the two.
 
 The bundled `pricing.json` records its sources and the date they were fetched
 (2026-11-04). Prices and model ids change; verify current provider pricing
@@ -297,4 +299,4 @@ by the built-in provider id or by the generated temporary config.
 | Authentication fails although the key is set | A dry run checks presence, not validity, and model access can be restricted. | Check the key, endpoint and model on the provider side, then inspect the agent log. |
 | A price entry exists but is reported missing | The key is not exactly `model.id`; for OpenRouter it includes the slash. | Use the canonical id, not opencode's `provider/model` string. |
 | No `report.md` after a run | Reports are generated separately. | Run `python3 report.py --raw results/<config>/raw.jsonl`. |
-| `unknown task(s): ...` | `--tasks` names a task with no `tasks/<name>/task.md`. | Use `--tasks all` or one of the six task names. |
+| `unknown task(s): ...` | `--tasks` names a task with no `tasks/<name>/task.md` and `repo/`. | Use `--tasks all` or `--tasks ollama-quant-policy`; run `tasks/ollama-quant-policy/setup.sh` after a source checkout if its fixture is absent. |

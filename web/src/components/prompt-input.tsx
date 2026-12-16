@@ -7,6 +7,7 @@ import ModelSelector from './model-selector';
 import EffortSelector from './effort-selector';
 import PermissionPrompt from './permission-prompt';
 import PermissionModeToggle from './permission-mode-toggle';
+import ShazamToggle from './shazam-toggle';
 import { trackKeyboardInset } from '../lib/keyboard';
 import { prepareImageAttachment } from '../lib/images';
 import {
@@ -480,7 +481,7 @@ export default function PromptInput() {
       <form onSubmit={handleSubmit} class="chat-col px-4 md:px-8 pb-3">
         <div
           class="composer relative rounded-[13px] border bg-[color:var(--bg-surface)] transition-[border-color,box-shadow] duration-200"
-          classList={{ 'is-focused': focused(), 'is-dragging': dragging(), 'is-remembered': remembered() }}
+          classList={{ 'is-focused': focused(), 'is-dragging': dragging(), 'is-remembered': remembered(), 'is-shazam': session.shazam() }}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -640,6 +641,9 @@ export default function PromptInput() {
 
             {/* Approval mode: Ask (default), Auto (risk-gated), Yolo (unguarded) */}
             <PermissionModeToggle />
+
+            {/* Shazam mode: on withholds compact_context for this session */}
+            <ShazamToggle />
 
             <input
               ref={fileInputRef}

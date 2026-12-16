@@ -1,9 +1,9 @@
 # Adding a task
 
 A task is a self-contained fixture under `tasks/`. The harness discovers every
-directory that contains a `task.md`; there is no registry to edit and no Python
-change to make. A new task changes the composition of the suite, so a
-"60-run" sample is only 60 runs while the suite has six tasks.
+directory that contains both a `task.md` and a `repo/` tree; there is no
+registry to edit and no Python change to make. The package ships one task,
+`ollama-quant-policy`; a new task would join it in `all` runs.
 
 Read [methodology.md](methodology.md) for the attempt lifecycle and
 [providers.md](providers.md) for model and pricing configuration.
@@ -12,14 +12,28 @@ Read [methodology.md](methodology.md) for the attempt lifecycle and
 
 ```text
 tasks/<name>/
-  repo/       starting tree copied into the worktree
+  repo/       starting tree copied into the worktree (required for discovery)
   task.md     prompt text passed to both agents (stripped)
   verify.sh   grader run before and after the agent
   reference/  known-good tree overlaid to prove the task is solvable
+  suite.txt   optional suite label, for selecting several tasks by label
 ```
+
+The bundled `ollama-quant-policy` task keeps its recipe (`task.md`,
+`verify.sh`, `bug.patch`, the contract test, `setup.sh` and a README) beside
+its generated `repo/` and `reference/`: `sh tasks/ollama-quant-policy/setup.sh`
+regenerates those two directories from upstream. The release archive bundles
+the generated fixture; after a source checkout run `setup.sh` once if `repo/`
+is absent. See
+[`tasks/ollama-quant-policy/README.md`](../tasks/ollama-quant-policy/README.md).
 
 Use a short lowercase-hyphenated name. Task names are selected with
 `--tasks name,other` and appear in result paths, so avoid commas and spaces.
+
+`all`, an empty `run.tasks` and no selector run every discovered task, labelled
+or not. A `suite.txt` only gives the tasks sharing that label a handle:
+`--tasks <label>` runs every task whose `suite.txt` holds it, and
+`check_fixtures.sh` takes the same selector.
 
 ### `repo/`
 
@@ -41,15 +55,19 @@ therefore still reach the agent, so remove them.
 
 The file is stripped of leading and trailing whitespace and passed as one
 argument to each agent; it is not interpolated into a shell command. Write the
-prompt the way the bundled tasks do:
+prompt the way the bundled task does:
 
-- name the command that currently fails, and what must pass at the end;
-- give the scope the agent needs without giving away the fix;
+- name the command that currently fails, and that it must pass at the end;
 - state that tests must not be edited, because the grader restores them;
 - keep it self-contained and identical for both agents.
 
-An empty `task.md` is an error. Do not put the solution, a patch or
-agent-specific instructions in the prompt.
+The prompt states the bug only. Never name the code area, package, file or
+symptom location, and never say how to solve it: locating the failure is part
+of what the benchmark measures. An empty `task.md` is an error. Do not put the
+solution, a patch or agent-specific instructions in the prompt — the harness
+appends ogcode's codebase-map directive itself
+(`benchlib/agents.py: agent_prompt`), and opencode has no codebase map to be
+told about.
 
 ### `verify.sh`
 
@@ -71,8 +89,8 @@ Standard output and standard error are combined and the tail is stored in the
 raw row; the harness does not parse the text.
 
 Use POSIX `sh`, quote paths and enable `set -eu`. The script must be
-deterministic, must not use the network, and must not write outside the
-worktree. A minimal template:
+deterministic and must not write outside the worktree. The bundled verifier
+restores every `create/*_test.go` from `$2` and runs `go test -count=1 ./create`:
 
 ```sh
 #!/bin/sh
@@ -91,8 +109,7 @@ exec python3 -m unittest -q test_feature
 Restore every file that can change the result, not only the main test file.
 That includes additional test modules, `conftest.py`, fixtures, golden files,
 test data and any harness the tests import. If the suite has several test
-files or a test directory, restore each of them. The bundled `py-shop`
-verifier restores the whole `tests` directory this way.
+files or a test directory, restore each of them.
 
 The verifier is the only pass criterion. There is no human review of the diff
 and no hidden test suite, so a verifier that trusts agent-modified tests can be
@@ -119,21 +136,21 @@ selected task, checks that the shipped fixture fails, overlays `reference/`,
 and checks that the result passes. It makes no model calls.
 
 ```sh
-# All discovered tasks.
+# All discovered tasks (the one bundled task).
 sh check_fixtures.sh
 
 # Selected tasks.
-sh check_fixtures.sh py-bugfix py-ledger
+sh check_fixtures.sh ollama-quant-policy
 
 # A slower fixture.
-BENCHMARK_VERIFY_TIMEOUT=600 sh check_fixtures.sh py-shop
+BENCHMARK_VERIFY_TIMEOUT=600 sh check_fixtures.sh
 ```
 
 Successful output looks like:
 
 ```text
-ok   py-bugfix: red as shipped
-ok   py-bugfix: reference fix is green
+ok   ollama-quant-policy: red as shipped
+ok   ollama-quant-policy: reference fix is green
 ALL FIXTURES OK
 ```
 
@@ -159,7 +176,7 @@ per-check timeout and defaults to 300 seconds.
 9. Regenerate the report and inspect the diff, verifier output, turns, tool
    calls and errors:
    `python3 report.py --raw results/<name>-smoke/raw.jsonl`.
-10. If the suite changed, update the task table and sample-size wording in
+10. If the task set changed, update the task table and sample-size wording in
     `README.md`.
 
 ## Review checklist
@@ -167,21 +184,21 @@ per-check timeout and defaults to 300 seconds.
 - [ ] `sh check_fixtures.sh <name>` ends with `ALL FIXTURES OK`.
 - [ ] The shipped `repo/` fails for the intended reason; the failure is not a
       missing dependency, broken import or absent test file.
-- [ ] `task.md` names the failing command, scopes the work, forbids test edits
-      and does not reveal the implementation.
+- [ ] `task.md` names only the failing command and the done condition,
+      forbids test edits, and names no code area, file or approach.
 - [ ] `verify.sh` restores every test file and test-affecting data file from
       `$2`, uses `$1` and `$2`, quotes paths and exits non-zero on failure.
-- [ ] The verifier is deterministic, offline, does not write outside the
-      worktree and finishes inside the verification timeout.
+- [ ] The verifier is deterministic, does not write outside the worktree and
+      finishes inside the verification timeout.
 - [ ] `reference/` contains implementation changes only, no test edits, no
       caches and no unrelated files.
 - [ ] `repo/` and `reference/` contain no `.git`, secrets, absolute paths,
       `__pycache__`, `node_modules`, `.ogcode` or other generated state.
 - [ ] A one-repetition smoke run on both agents produces a passing row with a
       diff limited to the intended files.
-- [ ] The new fixture's digest is recorded, and the documentation no longer
+- [ ] The fixture's digest is recorded, and the documentation no longer
       describes the old task count or sample size.
 
-Adding or changing a task changes its fixture digest and the suite being
+Adding or changing a task changes its fixture digest and the task being
 measured. Results from before the change should not be compared with results
 from after it without saying so.

@@ -14,12 +14,14 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import resource
 import shutil
 import signal
 import subprocess
+import threading
 import time
-from typing import Any
+from typing import Any, Callable, Optional
 
 from . import resources
 
@@ -65,12 +67,38 @@ def find_binary(name: str, fallbacks: list[str] | None = None) -> str:
     raise SystemExit(f"{name} not found on PATH (also tried: {tried})")
 
 
+def parse_go_duration(text: Any) -> Optional[float]:
+    """Parse a Go ``time.Duration`` string (``1m9.91s``, ``500ms``) to seconds.
+
+    Returns None for anything that is not a duration, so a log line that merely
+    contains a number is never mistaken for a wait.
+    """
+    if not isinstance(text, str):
+        return None
+    text = text.strip().strip("\"")
+    if text == "0":
+        return 0.0
+    match = re.fullmatch(
+        r"([+-]?)(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(\d+(?:\.\d+)?)(ns|us|µs|ms|s)",
+        text,
+    )
+    if not match:
+        return None
+    sign, hours, minutes, seconds, unit = match.groups()
+    scale = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0}[unit]
+    total = (
+        float(hours or 0) * 3600.0 + float(minutes or 0) * 60.0 + float(seconds)
+    ) * scale
+    return -total if sign == "-" else total
+
+
 def run_cmd(
     cmd: list[str],
     cwd: pathlib.Path,
     timeout_s: int,
     env: dict[str, str],
     sample_resources: bool = False,
+    work_end_predicate: Optional[Callable[[str], bool]] = None,
 ) -> dict[str, Any]:
     """Run one child process and always return a result dictionary.
 
@@ -88,8 +116,22 @@ def run_cmd(
     moment the kernel can account for a process that already exited -- while
     peak RSS has to be polled, since no finished process reports it.  Both are
     read around the same window so they describe the same run.
+
+    ``work_end_predicate`` is an optional callable taking the stdout text
+    accumulated so far; every time it returns True, ``work_end_s`` is
+    re-stamped (seconds from process start), so the stamp ends up at the
+    LAST matching line -- what an agent that repeats a per-step marker
+    (opencode's ``step_finish``) needs: the end of its last step, not its
+    first.  The benchmark uses it to stop the measured clock when the
+    agent's task work is done, before any post-run draining the agent does
+    while exiting.  Both streams are drained on reader threads so a child
+    cannot deadlock on a full pipe while the timed thread waits.
+
+    ``duration_s`` remains the whole process wall clock (``process_time_s``);
+    callers that pass a predicate derive the measured duration from
+    ``work_end_s`` instead.
     """
-    started = time.time()
+    started = time.monotonic()
     child_env = dict(env)
     child_env["PWD"] = str(cwd)
     before = (
@@ -108,22 +150,58 @@ def run_cmd(
     if sample_resources:
         sampler = resources.Sampler(proc.pid)
         sampler.start()
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
+    work_end: dict[str, Any] = {"s": None, "epoch": None}
+
+    def _drain(stream: Any, chunks: list[str], watch: bool) -> None:
+        try:
+            for chunk in iter(stream.readline, ""):
+                chunks.append(chunk)
+                if watch and work_end_predicate is not None:
+                    try:
+                        if work_end_predicate("".join(out_chunks)):  # type: ignore[operator]
+                            work_end["s"] = round(time.monotonic() - started, 4)
+                            work_end["epoch"] = time.time()
+                    except Exception:
+                        pass
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks, True), daemon=True)
+    err_thread = threading.Thread(target=_drain, args=(proc.stderr, err_chunks, False), daemon=True)
+    out_thread.start()
+    err_thread.start()
     timed_out = False
     try:
-        out, err = proc.communicate(timeout=timeout_s)
+        proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         timed_out = True
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except ProcessLookupError:
             pass
-        out, err = proc.communicate()
-    duration_s = round(time.time() - started, 2)
+        proc.wait()
+    out_thread.join(timeout=5)
+    err_thread.join(timeout=5)
+    out, err = "".join(out_chunks), "".join(err_chunks)
+    process_time_s = round(max(time.monotonic() - started, 0.0), 2)
+    duration_s = process_time_s
     result = {
         "stdout": out or "",
         "stderr": err or "",
         "code": proc.returncode,
         "duration_s": duration_s,
+        "process_time_s": process_time_s,
+        "work_end_s": work_end["s"],
+        # Wall-clock epoch of the same instant, comparable with the agents'
+        # own log timestamps (retry lines are filtered by it).
+        "work_end_epoch": work_end["epoch"],
         "timed_out": timed_out,
     }
     if sampler is not None and before is not None:

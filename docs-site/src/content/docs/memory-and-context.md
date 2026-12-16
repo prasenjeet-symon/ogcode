@@ -16,9 +16,9 @@ Neither file is pasted into the prompt. The agent is told which files exist and 
 
 That is also why the headings matter: `## Migrations — goose keys by version number only` tells the agent, from the outline alone, whether the section is worth opening.
 
-A third file, **`HOWTO.md`**, records procedures the project has verified: ordered steps plus the check that says they worked. It lives at the project root and is **not** loaded into the prompt: the agent is told the file exists there and opens it when a task looks like one it already covers, so it can grow without costing every request. Record an entry at the end of a turn that ran the procedure end to end.
+A third file, **`HOWTO.md`**, records procedures the project has verified: ordered steps plus the check that says they worked. It is searched upward from your working directory like `MEMORY.md` (closest match wins) and is **not** loaded into the prompt: the agent is told which files exist and opens the closest when a task looks like one it already covers, so it can grow without costing every request. Record an entry at the end of a turn that ran the procedure end to end.
 
-A fourth, **`HISTORY.md`**, is the project's log at the project root: dated changes, measurements and their numbers, experiments and what they ruled out. It is not loaded either; the agent opens it when a task touches past work or before re-running an experiment. Anything that only matters once someone is investigating the same area belongs there rather than in `MEMORY.md`.
+A fourth, **`HISTORY.md`**, is the project's log, likewise searched upward from your working directory: dated changes, measurements and their numbers, experiments and what they ruled out. It is not loaded either; the agent opens it when a task touches past work or before re-running an experiment. Anything that only matters once someone is investigating the same area belongs there rather than in `MEMORY.md`.
 
 Each conversation also has its own **session-memory** file at `.ogcode/memory/sessions/<key>.md` — what this conversation settled, shared with its teammates, and discarded with the conversation. The split is deliberate: facts only this conversation needs stay there; anything every future session must know is promoted into `MEMORY.md`. The prompt points at the file rather than pasting it, so it can be edited mid-session like the files above.
 
@@ -50,7 +50,7 @@ This walks the tree (honouring `.gitignore` and your exclude rules) and indexes 
 
 ## Where it lives
 
-Instruction and memory files travel with the checkout: `AGENTS.md`/`AGENT.md` and `MEMORY.md` are found by walking up from your working directory, and `HOWTO.md` and `HISTORY.md` live at the project root. Per-project runtime state (the session database, turn summaries, session memory, notes, and the project index) lives under `.ogcode/` inside the project. Machine-wide file configuration is `~/.config/ogcode/config.json` (a project `ogcode.json` is searched up to the repo root), and machine-wide runtime state — the global database with UI-saved keys and grants, logs, skills — lives in `~/.ogcode/`. None of this needs any setup; it is created on first run.
+Instruction and memory files travel with the checkout: `AGENTS.md`/`AGENT.md`, `MEMORY.md`, `HOWTO.md` and `HISTORY.md` are all found by walking up from your working directory, outermost first, closest file most specific. Per-project runtime state (the session database, turn summaries, session memory, notes, and the project index) lives under `.ogcode/` inside the project. Machine-wide file configuration is `~/.config/ogcode/config.json` (a project `ogcode.json` is searched up to the repo root), and machine-wide runtime state — the global database with UI-saved keys and grants, logs, skills — lives in `~/.ogcode/`. None of this needs any setup; it is created on first run.
 
 ## Next
 

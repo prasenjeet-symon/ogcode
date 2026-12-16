@@ -22,7 +22,7 @@ type LatexToPdfTool struct{}
 func (LatexToPdfTool) ID() string { return "latex_to_pdf" }
 
 func (LatexToPdfTool) Description() string {
-	return "Compile LaTeX source code to PDF. Returns the path to the generated PDF file. Requires a TeX distribution (pdflatex) installed on the system. Use this to render full LaTeX documents (reports, papers, resumes, etc.) to PDF. The LaTeX source should be a complete document with \\documentclass and \\begin{document}...\\end{document}. For vision-capable models the rendered first page is attached as an image."
+	return "Compile LaTeX source code to PDF and return the path to the generated PDF file. Requires a TeX distribution (pdflatex) installed on the system. Use this to render full LaTeX documents (reports, papers, resumes, etc.) to PDF; for vision-capable models the rendered first page is attached as an image."
 }
 
 func (LatexToPdfTool) Parameters() json.RawMessage {

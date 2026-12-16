@@ -34,6 +34,39 @@ func TestMemoryMDPaths_WalksUpRootToLeaf(t *testing.T) {
 	}
 }
 
+// HISTORY.md and HOWTO.md are discovered root-to-leaf like MEMORY.md, so a
+// nested project gets its closest file's pointer — not a root-only constant.
+func TestHistoryHowToMDPaths_WalkUpRootToLeaf(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootHistory := filepath.Join(root, "HISTORY.md")
+	projectHistory := filepath.Join(project, "HISTORY.md")
+	rootHowTo := filepath.Join(root, "HOWTO.md")
+	projectHowTo := filepath.Join(project, "HOWTO.md")
+	mustWrite(t, rootHistory, "Root history.")
+	mustWrite(t, projectHistory, "Project history.")
+	mustWrite(t, rootHowTo, "Root howto.")
+	mustWrite(t, projectHowTo, "Project howto.")
+
+	got := discoverMemoryFiles(project, "ses_hist")
+	if len(got.historyMD) != 2 || got.historyMD[0] != rootHistory || got.historyMD[1] != projectHistory {
+		t.Errorf("historyMD = %v, want root-to-leaf [%s %s]", got.historyMD, rootHistory, projectHistory)
+	}
+	if len(got.howToMD) != 2 || got.howToMD[0] != rootHowTo || got.howToMD[1] != projectHowTo {
+		t.Errorf("howToMD = %v, want root-to-leaf [%s %s]", got.howToMD, rootHowTo, projectHowTo)
+	}
+}
+
+func TestDiscoverMemoryFiles_NoHistoryOrHowTo(t *testing.T) {
+	got := discoverMemoryFiles(t.TempDir(), "ses_empty2")
+	if len(got.historyMD) != 0 || len(got.howToMD) != 0 {
+		t.Errorf("a directory with no HISTORY.md/HOWTO.md must discover none; got %v / %v", got.historyMD, got.howToMD)
+	}
+}
+
 // discoverMemoryFiles is the one call the loop makes: project instructions,
 // long-term memory, and the per-session path — paths only, never contents.
 func TestDiscoverMemoryFiles_CollectsAllThreeStores(t *testing.T) {

@@ -24,24 +24,25 @@ func (s *Store) DB() *db.DB { return s.db }
 
 func (s *Store) Create(session *Session) error {
 	_, err := s.db.Exec(
-		`INSERT INTO session (id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		session.ID, session.Directory, session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.CompactionSummary, session.CreatedAt, session.UpdatedAt,
+		`INSERT INTO session (id, directory, title, model, provider, effort, complexity, workload, session_type, permission, shazam, compaction_summary, time_created, time_updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		session.ID, session.Directory, session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, boolToInt(session.Shazam), session.CompactionSummary, session.CreatedAt, session.UpdatedAt,
 	)
 	return err
 }
 
 func (s *Store) Get(id SessionID) (*Session, error) {
 	row := s.db.QueryRow(
-		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, shazam, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session WHERE id = ?`, id,
 	)
 	var sess Session
 	var uIn, uOut, uReason, uCacheRead, uCacheWrite int
+	var shazam int
 	var intentRaw string
-	err := row.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+	err := row.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &shazam, &sess.CompactionSummary,
 		&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -49,14 +50,24 @@ func (s *Store) Get(id SessionID) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get session: %w", err)
 	}
+	sess.Shazam = shazam != 0
 	sess.UtilityTokens = utilityTokens(uIn, uOut, uReason, uCacheRead, uCacheWrite)
 	sess.Intent = parseIntent(intentRaw)
 	return &sess, nil
 }
 
+// boolToInt renders a stored boolean column's 0/1 value (the compact_turns
+// convention): session.shazam is INTEGER, so writes go through here.
+func boolToInt(on bool) int {
+	if on {
+		return 1
+	}
+	return 0
+}
+
 func (s *Store) List(directory string) ([]*Session, error) {
 	rows, err := s.db.Query(
-		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, shazam, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session WHERE directory = ? AND session_type NOT IN ('note', 'index', 'search') ORDER BY time_updated DESC`, directory,
@@ -70,11 +81,13 @@ func (s *Store) List(directory string) ([]*Session, error) {
 	for rows.Next() {
 		var sess Session
 		var uIn, uOut, uReason, uCacheRead, uCacheWrite int
+		var shazam int
 		var intentRaw string
-		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &shazam, &sess.CompactionSummary,
 			&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw); err != nil {
 			return nil, err
 		}
+		sess.Shazam = shazam != 0
 		sess.UtilityTokens = utilityTokens(uIn, uOut, uReason, uCacheRead, uCacheWrite)
 		sess.Intent = parseIntent(intentRaw)
 		sessions = append(sessions, &sess)
@@ -87,7 +100,7 @@ func (s *Store) List(directory string) ([]*Session, error) {
 // project identity onto nodes written before that column existed.
 func (s *Store) ListAll() ([]*Session, error) {
 	rows, err := s.db.Query(
-		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, compaction_summary,
+		`SELECT id, directory, title, model, provider, effort, complexity, workload, session_type, permission, shazam, compaction_summary,
 		        utility_input, utility_output, utility_reasoning, utility_cache_read, utility_cache_write,
 		        time_created, time_updated, status, intent
 		 FROM session ORDER BY time_updated DESC`,
@@ -101,11 +114,13 @@ func (s *Store) ListAll() ([]*Session, error) {
 	for rows.Next() {
 		var sess Session
 		var uIn, uOut, uReason, uCacheRead, uCacheWrite int
+		var shazam int
 		var intentRaw string
-		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &sess.CompactionSummary,
+		if err := rows.Scan(&sess.ID, &sess.Directory, &sess.Title, &sess.Model, &sess.Provider, &sess.Effort, &sess.Complexity, &sess.Workload, &sess.SessionType, &sess.Permission, &shazam, &sess.CompactionSummary,
 			&uIn, &uOut, &uReason, &uCacheRead, &uCacheWrite, &sess.CreatedAt, &sess.UpdatedAt, &sess.Status, &intentRaw); err != nil {
 			return nil, err
 		}
+		sess.Shazam = shazam != 0
 		sess.UtilityTokens = utilityTokens(uIn, uOut, uReason, uCacheRead, uCacheWrite)
 		sess.Intent = parseIntent(intentRaw)
 		sessions = append(sessions, &sess)
@@ -123,8 +138,8 @@ func (s *Store) ListAll() ([]*Session, error) {
 // setters (SetTitle, SetModelProviderEffort) for single-field changes.
 func (s *Store) Update(session *Session) error {
 	_, err := s.db.Exec(
-		`UPDATE session SET title = ?, model = ?, provider = ?, effort = ?, complexity = ?, workload = ?, session_type = ?, permission = ?, time_updated = ? WHERE id = ?`,
-		session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, session.UpdatedAt, session.ID,
+		`UPDATE session SET title = ?, model = ?, provider = ?, effort = ?, complexity = ?, workload = ?, session_type = ?, permission = ?, shazam = ?, time_updated = ? WHERE id = ?`,
+		session.Title, session.Model, session.Provider, session.Effort, session.Complexity, session.Workload, session.SessionType, session.Permission, boolToInt(session.Shazam), session.UpdatedAt, session.ID,
 	)
 	return err
 }
@@ -142,6 +157,14 @@ func (s *Store) SetTitle(id SessionID, title string) error {
 // model or compaction change from a stale whole-row copy.
 func (s *Store) SetPermission(id SessionID, permission string) error {
 	_, err := s.db.Exec(`UPDATE session SET permission = ?, time_updated = ? WHERE id = ?`, permission, Now(), id)
+	return err
+}
+
+// SetShazam updates only the Shazam mode flag (and time_updated) of a
+// session, like SetPermission, so a composer toggle cannot clobber a
+// concurrent model or compaction change from a stale whole-row copy.
+func (s *Store) SetShazam(id SessionID, shazam bool) error {
+	_, err := s.db.Exec(`UPDATE session SET shazam = ?, time_updated = ? WHERE id = ?`, boolToInt(shazam), Now(), id)
 	return err
 }
 

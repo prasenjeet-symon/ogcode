@@ -90,7 +90,7 @@ func DeepSearchRecord(res Result) (query string, cached, ok bool) {
 
 func (DeepSearchTool) ID() string { return "deep_search" }
 func (DeepSearchTool) Description() string {
-	return "Delegate a research query to the deep-search pipeline. A single web search of the query verbatim is run, results pooled and ranked, the top pages fetched in parallel, and a synthesised answer with a sources list returned. Use for any question requiring current web information. This is the synthesised-answer tool (two LLM calls, up to ~180s, cached same-day): use web_search for raw hits and fetch_page for a known URL instead when you only need those. While the answer cache is enabled, repeating an identical query with the same context, model, and provider (keyed on the local date) returns the stored answer immediately instead of running the pipeline again, so re-asking a question this conversation already researched is cheap and fast; the answer says when it was served from cache and how to research it again."
+	return "Delegate a research query to the deep-search pipeline: one verbatim web search, results pooled and ranked, top pages fetched in parallel, and a synthesised answer with a sources list returned. Use for any question needing current web information. This is the synthesised-answer tool (two LLM calls, up to ~180s, cached same-day): use web_search for raw hits and fetch_page for a known URL instead when you only need those. While the cache is enabled, an identical query with the same context, model and provider (keyed on the local date) is served at once from the stored answer instead of rerunning the pipeline — cheap and fast for re-asking what this conversation already researched; the answer says when it was cached and how to research again."
 }
 func (DeepSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -98,15 +98,15 @@ func (DeepSearchTool) Parameters() json.RawMessage {
 		"properties": {
 			"query": {
 				"type": "string",
-				"description": "The research question or topic to investigate"
+				"description": "The research question or topic to investigate."
 			},
 			"context": {
 				"type": "string",
-				"description": "Optional: extra context to focus the search (e.g. language, framework, constraints)"
+				"description": "Optional: extra context to focus the search (e.g. language, framework, constraints)."
 			},
 			"fresh": {
 				"type": "boolean",
-				"description": "Ignore any cached answer and research the question again from scratch — a full pipeline run, only worth it when the cached findings are out of date"
+				"description": "Ignore any cached answer and research again from scratch — a full pipeline run, only worth it when the cached findings are out of date."
 			}
 		},
 		"required": ["query"]

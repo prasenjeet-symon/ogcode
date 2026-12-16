@@ -76,13 +76,13 @@ func (TeammateTool) ID() string { return "teammate" }
 
 func (TeammateTool) Description() string {
 	return "Spawn and supervise a teammate: another build agent in this same project directory, working at the same time as you. " +
-		"`spawn` starts one with a complete standalone prompt and returns its handle and session immediately — work continues in parallel, so it is for work that can happen now, on different files, not for research (`task` is cheaper and read-only). " +
-		"`wait` blocks for a bounded time until the teammates it names are done, then reports each one's status and its last message; timing out is normal and reports \"still running\". With handles omitted it watches only your non-terminal (still-running) children, and an unread board post addressed to you also ends the wait early. " +
-		"A teammate reports back by finishing — its last message is its result and is handed to you when its turn ends, whether or not you called `wait`. " +
+		"`spawn` starts one from a complete standalone prompt and returns its handle and session immediately — work continues in parallel, so use it for implementation now, on different files, not research (`task` is cheaper and read-only; `board` shows the agent tree and posts notes between agents). " +
+		"`wait` blocks a bounded time until the teammates it names finish, then reports each one's status and last message; timing out is normal and reports \"still running\". " +
+		"A teammate reports back by finishing — its last message is its result, delivered when its turn ends whether or not you called `wait`. " +
 		"`status` shows one teammate's row and last message; `stop` cancels its session and cascades to the teammates it spawned. " +
-		"Give it a slug name so the tree stays readable. Two agents editing the same file see a refusal and have to re-read, so split the work by file. " +
-		"A teammate can spawn teammates of its own, and there is no limit on how many run at once; spawning costs money and is asked of the user when permissions require it. " +
-		"Classify the task you hand over in \"complexity\" — easy, medium or hard — and in \"workload\" — read-heavy or write-heavy — because both ride the teammate's model calls as routing hints."
+		"Give it a slug name so the tree stays readable. Two agents editing the same file see a refusal and must re-read, so split work by file. " +
+		"A teammate can spawn teammates of its own; there is no limit on how many run at once. Spawning costs money and is asked of the user when permissions require it. " +
+		"Classify the task with \"complexity\" and \"workload\"; both ride the teammate's model calls as routing hints."
 }
 
 func (TeammateTool) Parameters() json.RawMessage {
@@ -92,7 +92,7 @@ func (TeammateTool) Parameters() json.RawMessage {
 			"op": {
 				"type": "string",
 				"enum": ["spawn", "wait", "stop", "status"],
-				"description": "The operation — spawn starts a teammate from name + prompt, wait blocks for spawned teammates to finish, stop cancels one by handle, status peeks at one by handle. Required; a call carrying only a prompt is treated as a spawn."
+				"description": "Operation (required): spawn, wait, stop or status; a prompt-only call is treated as spawn."
 			},
 			"name": {
 				"type": "string",
@@ -100,17 +100,17 @@ func (TeammateTool) Parameters() json.RawMessage {
 			},
 			"prompt": {
 				"type": "string",
-				"description": "spawn: the complete, standalone task, required for that op. The teammate does not see this conversation, so include the files, the goal and what to report back."
+				"description": "spawn: the complete, standalone task (required). The teammate does not see this conversation, so include the files, the goal and what to report back."
 			},
 			"complexity": {
 				"type": "string",
 				"enum": ["easy", "medium", "hard"],
-				"description": "spawn: your prediction of how hard the task you hand over is: \"easy\" for a lookup or a one-file rename, \"medium\" for ordinary work across a couple of files, \"hard\" for work that spans packages or needs a design decision. It rides the teammate's model calls as a routing hint. Omit it to spawn without a classification."
+				"description": "spawn: your prediction of how hard the task is: \"easy\" for a lookup or one-file rename, \"medium\" for ordinary work across a couple of files, \"hard\" for work spanning packages or needing a design decision. Rides the teammate's model calls as a routing hint; omit to spawn unclassified."
 			},
 			"workload": {
 				"type": "string",
 				"enum": ["read-heavy", "write-heavy"],
-				"description": "spawn: your prediction of whether the task you hand over is read-heavy or write-heavy: \"read-heavy\" for exploration, reading and questions answered from what is already there, \"write-heavy\" for implementation across files, refactors and edits. It rides the teammate's model calls as a second routing hint. Omit it to spawn without a classification."
+				"description": "spawn: your prediction of whether the task is read-heavy or write-heavy: \"read-heavy\" for exploration, reading and questions answered from what is already there, \"write-heavy\" for implementation across files, refactors and edits. Rides the teammate's model calls as a second routing hint; omit to spawn unclassified."
 			},
 			"handles": {
 				"type": "array",
@@ -119,11 +119,11 @@ func (TeammateTool) Parameters() json.RawMessage {
 			},
 			"handle": {
 				"type": "string",
-				"description": "stop/status: the teammate's handle, required for those ops."
+				"description": "stop/status: the teammate's handle (required for those ops)."
 			},
 			"timeout": {
 				"type": "integer",
-				"description": "wait: seconds to wait, at most 120. Defaults to 60."
+				"description": "wait: seconds to wait, at most 120; defaults to 60."
 			}
 		},
 		"required": ["op"],

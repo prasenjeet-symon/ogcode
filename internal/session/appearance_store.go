@@ -105,6 +105,44 @@ func SetCompactTurns(database *db.DB, on bool) error {
 	return nil
 }
 
+// GetDefaultShazam reports the Shazam mode a NEW session starts in: the last
+// toggle anywhere wins (the permission-default convention), and with nothing
+// stored it is off — compact_context offered automatically. It shares the
+// machine-wide ui_prefs row with the theme mode and compact-turns switch.
+func GetDefaultShazam(database *db.DB) (bool, error) {
+	if database == nil {
+		return false, nil
+	}
+	var on int
+	err := database.QueryRow(`SELECT session_shazam FROM ui_prefs WHERE id = 1`).Scan(&on)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get default shazam: %w", err)
+	}
+	return on != 0, nil
+}
+
+// SetDefaultShazam upserts the singleton UI-preferences row's session_shazam
+// column, leaving the theme mode and compact-turns switch untouched.
+func SetDefaultShazam(database *db.DB, on bool) error {
+	if database == nil {
+		return nil
+	}
+	_, err := database.Exec(`
+		INSERT INTO ui_prefs (id, session_shazam, time_updated)
+		VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			session_shazam = excluded.session_shazam,
+			time_updated   = excluded.time_updated
+	`, boolToInt(on), Now())
+	if err != nil {
+		return fmt.Errorf("set default shazam: %w", err)
+	}
+	return nil
+}
+
 // BackgroundModelPref holds the machine-wide model override for behind-the-scenes
 // LLM calls (title generation, turn memory summary, context compaction, command
 // risk assessment, intent tool matching, auto-indexing, deep search, memory

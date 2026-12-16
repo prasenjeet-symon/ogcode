@@ -192,51 +192,51 @@ const rangedReadTrailer = `Need more of this file? Ask for every window at once 
 
 func (ReadTool) ID() string { return "read" }
 func (ReadTool) Description() string {
-	return "Read file contents or list directory contents. One file reads with path, optionally with ranges/offset/limit. Two or more files read together in ONE call with files=[{\"path\": ..., \"ranges\": [...]}, ...] — the shape a grep or file_map fan-out leaves you with, and never one call per file. files and ranges are native arrays, not JSON strings containing arrays: send \"files\": [{\"path\": \"a.go\", \"ranges\": [{\"start_line\": 1, \"end_line\": 20}]}] — never \"files\": \"[{...}]\". Each line comes back as its line number, a '|', then the line exactly as it is in the file — so everything after the FIRST '|' is literal content, including its leading tabs or spaces, and that is what an edit anchor must copy. To read part of a file, pass ranges: a list of {start_line, end_line} objects, 1-based and inclusive, taking the ranges printed by file_map or the line numbers grep printed directly. One entry reads one region; several read every grep hit or file_map entry you need in one call, returned in the order given under a file:start-end heading with the same numbering. A single region is just ranges with one entry — there is no separate start_line/end_line form. ranges carries its own windows and cannot be combined with offset or limit. Each files entry takes the single-file form — {path, ranges} or {path} alone for a whole file or a directory listing — and every file comes back in the order given under a '== path ==' heading. path and files are exclusive, and a files entry carries its own windows instead of a top-level ranges/offset/limit. A file that fails inside files does not discard the others — its section names the error. A binary file is flagged as such with a pointer to the right tool, never read as garbage lines. IMPORTANT: reading a file longer than 200 lines with no window at all — no ranges, no offset, no limit — returns that file's map instead of its contents, so map first and read the range you need. If you truly need an entire long file, say so explicitly with a single range covering it, e.g. ranges=[{\"start_line\":1,\"end_line\":1234}]. Use offset/limit to page through a file once you know its shape: a positive offset is a placed window that pages raw content past the map, and a bare limit is honoured on its own at any size — but offset:0 alone does NOT bypass the map. The interception needs a file the mapper recognizes — long prose, data or config carries no symbols, so a bare whole-file read of one falls through to a plain read with no map and no notice. Exactly one of path or files is required (never both, never neither). Output is uncapped — a read is never truncated. A directory path lists its entries and ignores any window."
+	return "Read file contents or list directory contents. One file reads with path, optionally with ranges/offset/limit. Two or more files read together in ONE call with files=[{\"path\": ..., \"ranges\": [...]}, ...] — the shape a grep or file_map fan-out leaves you with, and never one call per file. files and ranges are native arrays, not JSON strings containing arrays: send \"files\": [{\"path\": \"a.go\", \"ranges\": [{\"start_line\": 1, \"end_line\": 20}]}] — never \"files\": \"[{...}]\". Each line comes back as its line number, a '|', then the line exactly as it is in the file — everything after the FIRST '|' is literal content, including its leading tabs or spaces, and is what an edit anchor must copy. ranges takes the ranges printed by file_map or the line numbers grep printed directly; a single region is one range, and there is no separate start_line/end_line form. One entry reads one region; several read every grep hit or file_map entry you need in one call, in the order given under a file:start-end heading with the same numbering. ranges carries its own windows and cannot be combined with offset or limit. Every file comes back in the order given under a '== path ==' heading. path and files are exclusive (exactly one is required, never both, never neither); a files entry carries its own windows instead of a top-level ranges/offset/limit. A file that fails inside files does not discard the others — its section names the error. A binary file is flagged as such with a pointer to the right tool, never read as garbage lines. IMPORTANT: a file longer than 200 lines read with no window at all — no ranges, no offset, no limit — returns that file's map instead of its contents, so map first and read the range you need; if you truly need an entire long file, say so explicitly with a single range covering it, e.g. ranges=[{\"start_line\":1,\"end_line\":1234}]. Use offset/limit to page through a file once you know its shape: a positive offset is a placed window that pages raw content past the map, and a bare limit is honoured on its own at any size — but offset:0 alone does NOT bypass the >200-line map interception. The interception needs a file the mapper recognizes — long prose, data or config carries no symbols, so a bare whole-file read of one falls through to a plain read with no map and no notice. Output is uncapped — a read is never truncated. A directory path lists its entries and ignores any window."
 }
 func (ReadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "File or directory path. One file: for several files in one call use files instead."},
+			"path": {"type": "string", "description": "File or directory path. For several files in one call use files instead."},
 			"files": {
 				"type": "array",
 				"minItems": 1,
-				"description": "Several files in one call, read in the order given. Each entry is one {path, ranges} (or {path} alone for the whole file or a directory listing) and accepts the same fields as the single-file form. Use after a grep or file_map fan-out so one call returns every window. Cannot be combined with path or with a top-level ranges/offset/limit.",
+				"description": "Each entry is one {path, ranges} (or {path} alone for the whole file or a directory listing) and accepts the single-file fields.",
 				"items": {
 					"type": "object",
 					"properties": {
 						"path": {"type": "string", "description": "File or directory path for this entry"},
 						"ranges": {
 							"type": "array",
-							"description": "Line windows within this file, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive). Same rules as the top-level ranges.",
+							"description": "Line windows within this file, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive); same rules as top-level ranges.",
 							"items": {
 								"type": "object",
 								"properties": {
-									"start_line": {"type": "integer", "description": "First line of this window, 1-based and inclusive. Defaults to 1 when only end_line is given."},
-									"end_line": {"type": "integer", "description": "Last line of this window, 1-based and inclusive. If omitted (or ≤ 0), reads to the end of the file."}
+									"start_line": {"type": "integer", "description": "First line of window (1-based, inclusive); defaults to 1 if only end_line is given."},
+									"end_line": {"type": "integer", "description": "Last line of window (1-based, inclusive); omitted or ≤ 0 reads to end of file."}
 								}
 							}
 						},
-						"offset": {"type": "integer", "description": "Line offset to start reading from (0-based). For paging this file; cannot be combined with this entry's ranges."},
-						"limit": {"type": "integer", "description": "Maximum number of lines to read from this file (default: every line)"}
+						"offset": {"type": "integer", "description": "0-based line offset to start reading from; for paging this file, cannot be combined with this entry's ranges."},
+						"limit": {"type": "integer", "description": "Max lines to read from this file (default: every line)"}
 					},
 					"required": ["path"]
 				}
 			},
 			"ranges": {
 				"type": "array",
-				"description": "Line windows to read, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive). One entry reads one region; several read every grep hit or file_map entry you need in one call. Send it alone: it cannot be combined with offset or limit.",
+				"description": "Line windows to read, each {\"start_line\": N, \"end_line\": M} (1-based, inclusive).",
 				"items": {
 					"type": "object",
 					"properties": {
-						"start_line": {"type": "integer", "description": "First line of this window, 1-based and inclusive. Defaults to 1 when only end_line is given."},
-						"end_line": {"type": "integer", "description": "Last line of this window, 1-based and inclusive. If omitted (or ≤ 0), reads to the end of the file."}
+						"start_line": {"type": "integer", "description": "First line of window (1-based, inclusive); defaults to 1 if only end_line is given."},
+						"end_line": {"type": "integer", "description": "Last line of window (1-based, inclusive); omitted or ≤ 0 reads to end of file."}
 					}
 				}
 			},
-			"offset": {"type": "integer", "description": "Line offset to start reading from (0-based). For paging; cannot be combined with ranges. offset:0 alone does not bypass the >200-line map interception — use a positive offset, a limit, or ranges."},
-			"limit": {"type": "integer", "description": "Maximum number of lines to read (default: every line)"}
+			"offset": {"type": "integer", "description": "Line offset to start reading from (0-based); cannot be combined with ranges."},
+			"limit": {"type": "integer", "description": "Max lines to read (default: every line)"}
 		}
 	}`)
 }

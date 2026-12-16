@@ -1,0 +1,36 @@
+{
+  "$schema": "../config.schema.json",
+  "name": "meta-muse-ember-1.1",
+  "description": "Muse Ember 1.1 through the Meta Model API (OpenAI-compatible). No effort is set: both agents run at the endpoint default.",
+  "provider": {
+    "kind": "custom",
+    "base_url": "https://api.meta.ai/v1",
+    "api_key_env": "META_API_KEY",
+    "name": "Meta Model API"
+  },
+  "model": {
+    "id": "muse-ember-1.1",
+    "pricing": {
+      "input": 0.07,
+      "output": 0.35
+    }
+  },
+  "agents": {
+    "ogcode": {
+      "model": "muse-ember-1.1"
+    },
+    "opencode": {
+      "model": "benchmark/muse-ember-1.1"
+    }
+  },
+  "run": {
+    "reps": 5,
+    "tasks": "all",
+    "agents": ["ogcode", "opencode"],
+    "jobs": 1,
+    "timeout_s": 600,
+    "verify_timeout_s": 300,
+    "index_timeout_s": 900,
+    "output_dir": "results/meta-muse-ember-1.1"
+  }
+}

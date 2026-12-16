@@ -221,7 +221,7 @@ type ReadDocxPageTool struct{}
 func (ReadDocxPageTool) ID() string { return "read_docx_page" }
 
 func (ReadDocxPageTool) Description() string {
-	return "Extract the plain text of one or more consecutive pseudo-pages from a Word document (.docx, .docm or .dotx): one pseudo-page by default, or the range page..end_page in one call. Use docx_index first to identify which pages are relevant, then call this tool to read their content. (read_pdf_page reads exactly one page per call and takes no range; this tool's end_page range is the difference.) Word documents do not have inherent page boundaries, so pages are grouped by explicit page breaks or word count limits, with a section heading starting a new pseudo-page once the current page is already full. Footnotes are numbered in document order and their references appear inline as [^N], with the footnote body appended as a [^N]: line at the end of the page that references it; endnotes render the same way as [^eN] and [^eN]:. Headers and footers are not extracted; text inside text boxes is. An end_page past the document is clamped to its last pseudo-page, not refused."
+	return "Extract the plain text of one or more consecutive pseudo-pages from a Word document (.docx, .docm or .dotx). Use docx_index first to find relevant pages, then call this to read their content. (read_pdf_page reads exactly one page per call and takes no range; this tool's end_page range is the difference.) Word documents have no inherent page boundaries, so pages are grouped by explicit page breaks or word count limits, with a section heading starting a new pseudo-page once the current page is already full. Footnotes are numbered in document order, references inline as [^N], and the footnote body appended as a [^N]: line at the end of the page that references it; endnotes render the same way as [^eN] and [^eN]:. Headers and footers are not extracted; text inside text boxes is."
 }
 
 func (ReadDocxPageTool) Parameters() json.RawMessage {
@@ -239,7 +239,7 @@ func (ReadDocxPageTool) Parameters() json.RawMessage {
 			},
 			"end_page": {
 				"type": "integer",
-				"description": "Last pseudo-page to read (1-based, inclusive); omit to read only the single page, or pass it with page to read the range page..end_page"
+				"description": "Last pseudo-page to read (1-based, inclusive); omit to read only the single page, or pass it with page to read the range page..end_page. An end_page past the document is clamped to its last pseudo-page, not refused"
 			}
 		}
 	}`)
