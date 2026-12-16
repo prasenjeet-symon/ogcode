@@ -125,3 +125,17 @@ MEMORY.md
 
 # Chrome Web Store upload builds (make extension-zip)
 /ogweb-*.zip
+
+# Local side projects, research and prototypes — machine-local work kept out of
+# the published repo (objects-of-craft and prototypes/macos-fsm keep their own
+# nested .gitignore files for when they are worked on in place).
+/objects-of-craft/
+/papers/
+/prototypes/
+
+# Root research report — generated from a local .tex source alongside the
+# ignored /*.log build log; not part of the repo.
+/wispr-flow-meta-ads-report.aux
+/wispr-flow-meta-ads-report.pdf
+/wispr-flow-meta-ads-report.tex
+/wispr-flow-meta-ads-report.toc
