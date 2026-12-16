@@ -4,8 +4,8 @@ description: "A big Excel file does not fit in a context window, and RAG quietly
 pubDate: 2026-10-31
 updatedDate: 2026-11-03
 tags: ["agents", "spreadsheets", "excel", "rag", "context-engine"]
-hero: "/blog/media/spreadsheets-query-dont-read-hero.jpg"
-heroAlt: "A dark isometric warehouse of stacked spreadsheet cards; a glowing orange agent orb holds one small clipboard card lit up in brand orange while a thin thread pulls a single answer slip out of the stacks."
+hero: "/blog/media/covers/spreadsheets-query-dont-read.svg"
+heroAlt: "A spreadsheet grid with an orange cord threaded down one column, over and under the rows, to an eyelet in the last cell."
 ogImage: "https://ogcode.in/blog/media/spreadsheets-query-dont-read-hero.jpg"
 ---
 

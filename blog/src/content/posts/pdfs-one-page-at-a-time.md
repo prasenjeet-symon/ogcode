@@ -3,8 +3,8 @@ title: "Your agent doesn't need RAG to read PDFs"
 description: "Hand an agent a 1,151-page book and most assistants either load the whole thing into context or bolt a RAG pipeline onto it. Ogcode takes a third path: label every page once, keep the labels in a table you can read, open only the pages a question actually needs, and answer with a page number you can check."
 pubDate: 2026-11-01
 tags: ["agents", "pdf", "context-engine"]
-hero: "/blog/media/pdfs-one-page-at-a-time-hero.jpg"
-heroAlt: "A dark isometric filing cabinet folder filled with page cards; each card tab glows with a short handwritten label, and a small orange agent orb pulls out exactly one page card lit up in brand orange while the rest stay filed."
+hero: "/blog/media/covers/pdfs-one-page-at-a-time.svg"
+heroAlt: "A row of filed pages with one, page 7, pulled up by an orange cord tied through a hole in it."
 ogImage: "https://ogcode.in/blog/media/pdfs-one-page-at-a-time-hero.jpg"
 ---
 

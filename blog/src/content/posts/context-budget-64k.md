@@ -4,8 +4,8 @@ description: "Models advertise a huge context window. The second number, how muc
 pubDate: 2026-11-03
 updatedDate: 2026-11-03
 tags: ["agents", "context-window", "context-engine", "accuracy", "speed", "compaction", "research"]
-hero: "/blog/media/context-budget-64k-hero.jpg"
-heroAlt: "A dark isometric scene: a tall chaotic stack of grey paper sheets dissolving into shadow on the left, a glowing orange slot cut through a dark slab in the middle, and a small neat stack of three orange cards on the right, joined by a thin thread of orange light."
+hero: "/blog/media/covers/context-budget-64k.svg"
+heroAlt: "A long measuring window. An orange cord lies neatly folded in its first stretch, up to a dotted line; past the line a grey cord trails off in loose loops."
 ogImage: "https://ogcode.in/blog/media/context-budget-64k-hero.jpg"
 ---
 

@@ -21,15 +21,12 @@ export interface DocPage {
 export interface DocGroup {
   /** Sidebar heading. */
   group: string;
-  /** Icon key; the landing page maps it to an inline SVG. */
-  icon: string;
   items: DocPage[];
 }
 
 const nav: DocGroup[] = [
   {
     group: 'Getting started',
-    icon: 'rocket',
     items: [
       {
         title: 'Introduction',
@@ -55,7 +52,6 @@ const nav: DocGroup[] = [
   },
   {
     group: 'Guides',
-    icon: 'book',
     items: [
       {
         title: 'Sessions & modes',

@@ -6,6 +6,8 @@ import Base from './Base.astro';
 import Search from '../components/Search.astro';
 import CtaSlab from '../components/CtaSlab.astro';
 import { navGroups, flatPages, groupFor, pageUrl, type DocPage } from '../lib/nav';
+import { iconFor } from '../lib/icons';
+import '../styles/prose.css';
 
 interface Heading {
   depth: number;
@@ -34,6 +36,7 @@ const prev: DocPage | undefined = idx > 0 ? pages[idx - 1] : undefined;
 const next: DocPage | undefined = idx >= 0 && idx < pages.length - 1 ? pages[idx + 1] : undefined;
 
 const groups = navGroups();
+const icon = iconFor(slug);
 const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
 const isActive = (p: DocPage) => p.slug === slug;
 ---
@@ -43,13 +46,6 @@ const isActive = (p: DocPage) => p.slug === slug;
     <div class="ds-frame">
       <aside class="ds-side">
         <div class="ds-side-in">
-          <div class="ds-side-top">
-            <span class="ds-side-label">Documentation</span>
-            <a class="ds-side-back" href="/docs/">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
-              All docs
-            </a>
-          </div>
           <Search />
           <nav class="ds-nav-desktop" aria-label="Docs">
             {groups.map((g) => (
@@ -66,12 +62,11 @@ const isActive = (p: DocPage) => p.slug === slug;
         </div>
       </aside>
 
-      <div class="ds-article">
-        <details class="ds-mobile">
+      <div class="ds-article" data-pagefind-body>
+        <details class="ds-mobile" data-pagefind-ignore>
           <summary>
-            <span class="ds-mobile-k">Menu</span>
-            Documentation
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            All docs pages
+            <svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
           </summary>
           <div class="ds-mobile-body">
             <nav aria-label="Docs (mobile)">
@@ -90,34 +85,35 @@ const isActive = (p: DocPage) => p.slug === slug;
         </details>
 
         <header class="ds-head">
-          <nav class="ds-crumbs" aria-label="Breadcrumb">
-            <a href="/docs/">Docs</a>
-            {group && <span class="sep" aria-hidden="true">/</span>}
+          <nav class="ds-crumbs" aria-label="Breadcrumb" data-pagefind-ignore>
+            <a class="link" href="/docs/">Docs</a>
+            {group && <span aria-hidden="true">/</span>}
             {group && <span>{group.group}</span>}
-            <span class="sep" aria-hidden="true">/</span>
-            <span aria-current="page">{title}</span>
           </nav>
-          <h1 class="ds-title">{title}</h1>
-          {lede && <p class="ds-lede">{lede}</p>}
+          <div class="ds-title-row">
+            {icon && <svg class="ico" viewBox="0 0 48 48" aria-hidden="true" set:html={icon} />}
+            <h1 class="ds-title">{title}</h1>
+          </div>
+          {lede && <p class="lead">{lede}</p>}
         </header>
 
-        <div class="ds-prose">
+        <div class="prose">
           <slot />
         </div>
 
-        <nav class="ds-pager" aria-label="Previous and next page">
-          {prev
-            ? <a class="prev" href={pageUrl(prev.slug)}>
-                <span class="ds-pager-dir">Previous</span>
-                <span class="ds-pager-t">{prev.title}</span>
-              </a>
-            : <span class="empty" aria-hidden="true"></span>}
-          {next
-            ? <a class="next" href={pageUrl(next.slug)}>
-                <span class="ds-pager-dir">Next</span>
-                <span class="ds-pager-t">{next.title}</span>
-              </a>
-            : <span class="empty" aria-hidden="true"></span>}
+        <nav class="ds-pager" aria-label="Previous and next page" data-pagefind-ignore>
+          {prev && (
+            <a class="prev" href={pageUrl(prev.slug)}>
+              <span class="ds-pager-dir">Previous</span>
+              <span class="ds-pager-t">{prev.title}</span>
+            </a>
+          )}
+          {next && (
+            <a class="next" href={pageUrl(next.slug)}>
+              <span class="ds-pager-dir">Next</span>
+              <span class="ds-pager-t">{next.title}</span>
+            </a>
+          )}
         </nav>
       </div>
 
@@ -158,7 +154,7 @@ const isActive = (p: DocPage) => p.slug === slug;
     targets.forEach((t) => io.observe(t));
   }
 
-  // Install-page platform tabs (a pill tablist). No-op on every other page.
+  // Install-page platform tabs (a tablist). No-op on every other page.
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-install-tab]'));
   if (tabs.length) {
     const select = (tab: HTMLButtonElement) => {

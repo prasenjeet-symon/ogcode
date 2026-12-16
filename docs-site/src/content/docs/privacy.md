@@ -3,8 +3,6 @@ title: Privacy
 description: What the Ogcode server and the Ogweb browser extension handle on your machine, and what leaves it.
 ---
 
-# Privacy
-
 Ogcode is local-first software. This page describes what data it handles, where it lives, and what (if anything) leaves your machine. It covers the ogcode binary and server, and the Ogweb Chrome extension that pairs with it.
 
 ## The ogcode server

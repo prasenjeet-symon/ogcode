@@ -3,8 +3,8 @@ title: "Your coding agents don't need git worktrees"
 description: "When you let many AI agents work on one project, they can overwrite each other. The usual fix is giving everyone a separate copy of the project, then merging it all by hand. Ogcode skips that and uses one simple rule instead: never write over a change you haven't seen."
 pubDate: 2026-10-28
 tags: ["agents", "parallelism", "editing"]
-hero: "/blog/media/hedit-no-worktrees-hero.jpg"
-heroAlt: "A dark isometric grid of file cards; seven glowing orange agent orbs send threads across the grid that all converge on one floating card lit up in brand orange, passing through a small gate with a receipt slip underneath it."
+hero: "/blog/media/covers/hedit-no-worktrees.svg"
+heroAlt: "Three cords, orange, grey and dark green, woven into one even plait."
 ogImage: "https://ogcode.in/blog/media/hedit-no-worktrees-hero.jpg"
 ---
 

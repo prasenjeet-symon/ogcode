@@ -4,8 +4,8 @@ description: "A .docx is a zip of XML with no pages in it. Ogcode reads Word doc
 pubDate: 2026-11-06
 updatedDate: 2026-11-09
 tags: ["agents", "docx", "context-engine"]
-hero: "/blog/media/docx-without-word-hero.jpg"
-heroAlt: "A dark desk seen from above: a grid of blank frosted tiles glowing faintly orange, with one tile lifted clear of the grid by a small orange orb."
+hero: "/blog/media/covers/docx-without-word.svg"
+heroAlt: "A document page that is also a zip: a zipper runs down its middle, half open, with an orange cord for the pull."
 ogImage: "https://ogcode.in/blog/media/docx-without-word-hero.jpg"
 ---
 

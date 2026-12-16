@@ -6,6 +6,7 @@ import Comments from '../components/Comments.astro';
 import CtaSlab from '../components/CtaSlab.astro';
 import { publishedPosts, formatDate, type Post } from '../lib/posts';
 import { AUTHOR } from '../lib/author';
+import '../styles/prose.css';
 import '../styles/post.css';
 
 export async function getStaticPaths() {
@@ -54,87 +55,52 @@ const jsonLd = JSON.stringify({
   </Fragment>
 
   <article class="bp" aria-labelledby="bp-title">
-    <header class="bp-head frame">
-      <div class="bp-head-in rise">
-        <a class="btn btn-line btn-sm bp-back" href="/blog/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
-          All posts
-        </a>
-
-        <p class="meta-row bp-meta">
-          <time datetime={post.data.pubDate.toISOString()}>{formatDate(post.data.pubDate)}</time>
-          <span class="sep" aria-hidden="true">·</span>
-          <span>{readingTime} min read</span>
-          {post.data.draft && <span class="chip chip-draft">DRAFT</span>}
-        </p>
-
-        <h1 class="bp-title" id="bp-title">{post.data.title}</h1>
-        <p class="bp-lede">{post.data.description}</p>
-
-        <div class="bp-credits">
-          <div class="bp-byline">
-            {byDefaultAuthor ? (
-              <img class="bp-avatar" src={AUTHOR.avatar} alt="" width="30" height="30" />
-            ) : (
-              <span class="bp-avatar bp-avatar-initial" aria-hidden="true">{post.data.author.charAt(0)}</span>
-            )}
-            <div class="bp-byline-text">
-              <span class="bp-byline-name">{post.data.author}</span>
-              <span class="bp-byline-role">Building Ogcode</span>
-            </div>
-          </div>
-          {post.data.tags.length > 0 && (
-            <ul class="bp-tags" aria-label="Tags">
-              {post.data.tags.map((tag) => <li class="chip">{tag}</li>)}
-            </ul>
-          )}
-        </div>
+    <header class="bp-head">
+      <p class="meta">
+        <time datetime={post.data.pubDate.toISOString()}>{formatDate(post.data.pubDate)}</time>
+        <span>{readingTime} min read</span>
+        {post.data.draft && <span class="meta-draft">Draft</span>}
+      </p>
+      <h1 id="bp-title">{post.data.title}</h1>
+      <p class="lead">{post.data.description}</p>
+      <div class="bp-byline">
+        {byDefaultAuthor && <img src={AUTHOR.avatar} alt="" width="44" height="44" />}
+        <p><b>{post.data.author}</b> Building Ogcode</p>
       </div>
     </header>
 
-    {post.data.hero ? (
+    {post.data.hero && (
       <div class="frame">
-        <figure class="box bp-hero">
-          <span class="cn tl" aria-hidden="true"></span>
-          <span class="cn tr" aria-hidden="true"></span>
-          <span class="cn bl" aria-hidden="true"></span>
-          <span class="cn br" aria-hidden="true"></span>
-          <img
-            src={post.data.hero}
-            alt={post.data.heroAlt ?? ''}
-            width="1344"
-            height="768"
-            loading="eager"
-            fetchpriority="high"
-            decoding="async"
-          />
-        </figure>
-      </div>
-    ) : (
-      <div class="frame bp-rule" aria-hidden="true">
-        <span class="cn tl"></span>
-        <span class="cn tr"></span>
+        <img
+          class="cover bp-cover"
+          src={post.data.hero}
+          alt={post.data.heroAlt ?? ''}
+          width="1280"
+          height="720"
+          fetchpriority="high"
+          decoding="async"
+        />
       </div>
     )}
 
-    <div class="bp-body frame">
-      <div class="bp-prose">
-        <Content />
-      </div>
+    <div class="bp-prose prose">
+      <Content />
+    </div>
+
+    <div class="bp-end">
+      {post.data.tags.length > 0 && (
+        <ul class="bp-tags" aria-label="Tags">
+          {post.data.tags.map((tag) => <li>{tag}</li>)}
+        </ul>
+      )}
 
       {byDefaultAuthor && <AuthorCard />}
 
       <Comments />
 
       <nav class="bp-foot" aria-label="More from the blog">
-        <a class="btn btn-line btn-sm bp-back" href="/blog/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
-          All posts
-        </a>
-        <a class="bp-rss" href="/blog/rss.xml">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
-          Subscribe via RSS
-        </a>
+        <a class="link" href="/blog/">All posts</a>
+        <a class="link" href="/blog/rss.xml">Subscribe by RSS</a>
       </nav>
     </div>
   </article>

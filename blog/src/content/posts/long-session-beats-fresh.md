@@ -3,8 +3,8 @@ title: "Why a Long Session Beats a Fresh One"
 description: "Most agents tell you to start a new session to save tokens, because they re-send the whole conversation on every turn. Ogcode is built the other way: a turn's request never grows with the session's age, the agent keeps notes about the task it is on, and a keyword search finds a year-old conversation in milliseconds. Here is why we tell people to keep one session per task, for as long as the task lives."
 pubDate: 2026-11-11
 tags: ["agents", "session-memory", "session-search", "context-engine"]
-hero: "/blog/media/long-session-beats-fresh-hero.jpg"
-heroAlt: "A dark hall of tall glass columns. One column glows orange and is packed with stacked note cards; the other columns stand grey and empty."
+hero: "/blog/media/covers/long-session-beats-fresh.svg"
+heroAlt: "One unbroken pale cord coils across the whole orange frame; below it, seven short dark lengths each start from a new eyelet and stop."
 ogImage: "https://ogcode.in/blog/media/long-session-beats-fresh-hero.jpg"
 ---
 

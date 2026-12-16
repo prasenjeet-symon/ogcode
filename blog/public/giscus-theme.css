@@ -3,121 +3,125 @@
 
    giscus takes a full URL in `data-theme`, so the Comments widget
    points here and the iframe uses this file instead of a stock
-   giscus theme. Dark only, matching the blog: an iframe cannot see
-   the blog's CSS variables, so the palette in src/styles/blog.css
-   is written out as literal values below.
+   giscus theme. It matches the blog: an iframe cannot see the
+   blog's CSS variables, so the palette in src/styles/cord.css is
+   written out as literal values below.
    ═══════════════════════════════════════════════════════════════ */
 
 :root {
-  /* Canvas: --bg, --bg-2, --bg-3 (inset sits one step under --bg) */
-  --color-canvas-default: #151414;
-  --color-canvas-subtle: #191817;
-  --color-canvas-inset: #111010;
-  --color-canvas-overlay: #211f1e;
+  /* Canvas: --ground, --raise, a step darker, --raise */
+  --color-canvas-default: #e6ece8;
+  --color-canvas-subtle: #f6f9f7;
+  --color-canvas-inset: #dbe4df;
+  --color-canvas-overlay: #f6f9f7;
 
-  /* Text: --text, --muted, --dim */
-  --color-fg-default: #f0e3de;
-  --color-fg-muted: #9a9390;
-  --color-fg-subtle: #8a827e;
+  /* Text: --ink, --ink-2 */
+  --color-fg-default: #0f2b25;
+  --color-fg-muted: #3d5952;
+  --color-fg-subtle: #48645d;
 
-  /* Accent: --brand for ink; --brand-btn where white on orange needs 4.5:1 */
-  --color-accent-fg: #ff5e1f;
-  --color-accent-emphasis: #d1440c;
-  --color-accent-muted: rgba(255, 94, 31, .45);
-  --color-accent-subtle: rgba(255, 94, 31, .16);
+  /* Accent: ink for text; the cord is the underline and the button */
+  --color-accent-fg: #0f2b25;
+  --color-accent-emphasis: #0f2b25;
+  --color-accent-muted: rgba(15, 43, 37, .45);
+  --color-accent-subtle: rgba(255, 94, 31, .10);
 
-  /* Hairlines: --line-2, --line, --line-3 */
-  --color-border-default: rgba(240, 227, 222, .16);
-  --color-border-muted: rgba(240, 227, 222, .09);
-  --color-neutral-muted: rgba(240, 227, 222, .09);
+  /* Lines */
+  --color-border-default: rgba(15, 43, 37, .4);
+  --color-border-muted: rgba(15, 43, 37, .2);
+  --color-neutral-muted: rgba(15, 43, 37, .1);
   --color-primer-shadow-inset: 0 0 transparent;
 
-  /* Secondary buttons: --bg-3 fill, --bg-4 hover */
-  --color-btn-text: #f0e3de;
-  --color-btn-bg: #211f1e;
-  --color-btn-border: rgba(240, 227, 222, .16);
+  /* Secondary buttons: raised fill */
+  --color-btn-text: #0f2b25;
+  --color-btn-bg: #f6f9f7;
+  --color-btn-border: rgba(15, 43, 37, .4);
   --color-btn-shadow: 0 0 transparent;
   --color-btn-inset-shadow: 0 0 transparent;
-  --color-btn-hover-bg: #2a2927;
-  --color-btn-hover-border: rgba(240, 227, 222, .28);
-  --color-btn-active-bg: #2a2927;
-  --color-btn-active-border: rgba(240, 227, 222, .28);
-  --color-btn-selected-bg: #191817;
+  --color-btn-hover-bg: #dbe4df;
+  --color-btn-hover-border: rgba(15, 43, 37, .55);
+  --color-btn-active-bg: #dbe4df;
+  --color-btn-active-border: rgba(15, 43, 37, .55);
+  --color-btn-selected-bg: #dbe4df;
 
-  /* Primary button: solid #ff5e1f with near-black text (6.4:1) */
-  --color-btn-primary-text: #151414;
+  /* Primary button: solid #0b6b55 (--brand-ink) with white text */
+  --color-btn-primary-text: #0f2b25;
   --color-btn-primary-bg: #ff5e1f;
   --color-btn-primary-border: #ff5e1f;
-  --color-btn-primary-hover-bg: #ff7038;
-  --color-btn-primary-hover-border: #ff7038;
-  --color-btn-primary-selected-bg: #ff5e1f;
+  --color-btn-primary-hover-bg: #ff7a45;
+  --color-btn-primary-hover-border: #ff7a45;
+  --color-btn-primary-selected-bg: #ff7a45;
   --color-btn-primary-shadow: 0 0 transparent;
   --color-btn-primary-inset-shadow: 0 0 transparent;
   --color-btn-primary-selected-shadow: 0 0 transparent;
-  --color-btn-primary-disabled-text: rgba(21, 20, 20, .6);
-  --color-btn-primary-disabled-bg: rgba(255, 94, 31, .45);
+  --color-btn-primary-disabled-text: rgba(15, 43, 37, .7);
+  --color-btn-primary-disabled-bg: rgba(255, 94, 31, .4);
   --color-btn-primary-disabled-border: transparent;
 
   /* Segmented control + hover rows */
-  --color-segmented-control-bg: rgba(240, 227, 222, .08);
-  --color-segmented-control-button-bg: #151414;
-  --color-segmented-control-button-selected-border: rgba(240, 227, 222, .28);
-  --color-action-list-item-default-hover-bg: rgba(240, 227, 222, .08);
+  --color-segmented-control-bg: rgba(15, 43, 37, .08);
+  --color-segmented-control-button-bg: #f6f9f7;
+  --color-segmented-control-button-selected-border: rgba(15, 43, 37, .55);
+  --color-action-list-item-default-hover-bg: rgba(15, 43, 37, .06);
 
-  /* Status and reaction tints: --ok, --bad, --warn */
-  --color-success-fg: #3ecf8e;
-  --color-danger-fg: #ef5b5b;
-  --color-danger-muted: rgba(239, 91, 91, .45);
-  --color-danger-subtle: rgba(239, 91, 91, .12);
-  --color-attention-fg: #f2a53a;
-  --color-attention-muted: rgba(242, 165, 58, .45);
-  --color-attention-subtle: rgba(242, 165, 58, .12);
-  --color-scale-gray-7: #2a2927;
-  --color-scale-blue-8: #3a1e12;
-  --color-social-reaction-bg-hover: #2a2927;
-  --color-social-reaction-bg-reacted-hover: #3a1e12;
+  /* Status and reaction tints */
+  --color-success-fg: #0b6b55;
+  --color-danger-fg: #a3261c;
+  --color-danger-muted: rgba(163, 38, 28, .45);
+  --color-danger-subtle: rgba(163, 38, 28, .10);
+  --color-attention-fg: #8c4a00;
+  --color-attention-muted: rgba(140, 74, 0, .45);
+  --color-attention-subtle: rgba(140, 74, 0, .10);
+  --color-scale-gray-7: #cfdad4;
+  --color-scale-blue-8: #fbdccd;
+  --color-social-reaction-bg-hover: #dbe4df;
+  --color-social-reaction-bg-reacted-hover: #fbdccd;
 
-  /* Code blocks: a warm palette instead of GitHub's blues and greens.
+  /* Code blocks: the palette of prose.css instead of GitHub's blues and greens.
      Every --color-prettylights-syntax-* name the stock theme sets. */
-  --color-prettylights-syntax-comment: #8a827e;   --color-prettylights-syntax-constant: #f2a53a;
-  --color-prettylights-syntax-entity: #ff7038;    --color-prettylights-syntax-entity-tag: #3ecf8e;
-  --color-prettylights-syntax-keyword: #ff8a5c;   --color-prettylights-syntax-string: #f5b547;
-  --color-prettylights-syntax-string-regexp: #3ecf8e;
-  --color-prettylights-syntax-variable: #ff7038;
-  --color-prettylights-syntax-storage-modifier-import: #f0e3de;
-  --color-prettylights-syntax-constant-other-reference-link: #f2a53a;
-  --color-prettylights-syntax-markup-list: #f5b547; --color-prettylights-syntax-markup-heading: #ff5e1f;
-  --color-prettylights-syntax-markup-italic: #f0e3de; --color-prettylights-syntax-markup-bold: #fffbf5;
-  --color-prettylights-syntax-markup-deleted-text: #ffd9d9;
-  --color-prettylights-syntax-markup-deleted-bg: #4a1515;
-  --color-prettylights-syntax-markup-inserted-text: #c9f5df;
-  --color-prettylights-syntax-markup-inserted-bg: #103026;
-  --color-prettylights-syntax-markup-changed-text: #ffe4c4;
-  --color-prettylights-syntax-markup-changed-bg: #43240c;
-  --color-prettylights-syntax-markup-ignored-text: #f0e3de;
-  --color-prettylights-syntax-markup-ignored-bg: #2a2927;
-  --color-prettylights-syntax-meta-diff-range: #ff7038;
-  --color-prettylights-syntax-brackethighlighter-angle: #9a9390;
-  --color-prettylights-syntax-brackethighlighter-unmatched: #ef5b5b;
-  --color-prettylights-syntax-invalid-illegal-text: #fffbf5;
-  --color-prettylights-syntax-invalid-illegal-bg: #7a1f1f;
-  --color-prettylights-syntax-carriage-return-text: #fffbf5;
-  --color-prettylights-syntax-carriage-return-bg: #a02a2a;
-  --color-prettylights-syntax-sublimelinter-gutter-mark: #2a2927;
+  --color-prettylights-syntax-comment: #48645d;   --color-prettylights-syntax-constant: #8a2f63;
+  --color-prettylights-syntax-entity: #0b6b55;    --color-prettylights-syntax-entity-tag: #0b6b55;
+  --color-prettylights-syntax-keyword: #0b6b55;   --color-prettylights-syntax-string: #0b6b55;
+  --color-prettylights-syntax-string-regexp: #a3261c;
+  --color-prettylights-syntax-variable: #1f5291;
+  --color-prettylights-syntax-storage-modifier-import: #0f2b25;
+  --color-prettylights-syntax-constant-other-reference-link: #8a2f63;
+  --color-prettylights-syntax-markup-list: #0b6b55; --color-prettylights-syntax-markup-heading: #0b6b55;
+  --color-prettylights-syntax-markup-italic: #0f2b25; --color-prettylights-syntax-markup-bold: #0f2b25;
+  --color-prettylights-syntax-markup-deleted-text: #7a1510;
+  --color-prettylights-syntax-markup-deleted-bg: #fbe3e1;
+  --color-prettylights-syntax-markup-inserted-text: #145a36;
+  --color-prettylights-syntax-markup-inserted-bg: #e1f3e9;
+  --color-prettylights-syntax-markup-changed-text: #6b4500;
+  --color-prettylights-syntax-markup-changed-bg: #f7ecd2;
+  --color-prettylights-syntax-markup-ignored-text: #48645d;
+  --color-prettylights-syntax-markup-ignored-bg: #dbe4df;
+  --color-prettylights-syntax-meta-diff-range: #0b6b55;
+  --color-prettylights-syntax-brackethighlighter-angle: #48645d;
+  --color-prettylights-syntax-brackethighlighter-unmatched: #a3261c;
+  --color-prettylights-syntax-invalid-illegal-text: #a3261c;
+  --color-prettylights-syntax-invalid-illegal-bg: #fbe3e1;
+  --color-prettylights-syntax-carriage-return-text: #a3261c;
+  --color-prettylights-syntax-carriage-return-bg: #fbe3e1;
+  --color-prettylights-syntax-sublimelinter-gutter-mark: #93aba0;
 }
+
+@font-face { font-family: 'Go'; src: url('https://ogcode.in/fonts/go-regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Go'; src: url('https://ogcode.in/fonts/go-bold.woff2') format('woff2'); font-weight: 600 700; font-display: swap; }
 
 html, body {
   background: var(--color-canvas-default);
   color: var(--color-fg-default);
+  color-scheme: light;
 }
 
-main a { color: var(--color-accent-fg); }
+main a { color: var(--color-accent-fg); text-decoration-color: #ff5e1f; text-underline-offset: 3px; }
 
 /* Text fields, including the new-comment and reply boxes. */
 .gsc-comment-box, .gsc-reply-box, .gsc-input {
-  background: var(--color-canvas-inset);
+  background: var(--color-canvas-subtle);
   border-color: var(--color-border-default);
-  border-radius: 8px;
+  border-radius: 14px;
 }
 
 textarea, input, .gsc-comment-box-textarea { color: var(--color-fg-default); }
@@ -129,19 +133,20 @@ textarea:focus, input:focus, .gsc-comment-box-textarea:focus {
 }
 
 /* Buttons: giscus sets its own sizes, so only colour and radius change. */
-.gsc-btn, .gsc-direct-reaction-button, button { border-radius: 6px; }
+.gsc-btn, .gsc-direct-reaction-button, button { border-radius: 99px; }
 .gsc-btn-primary, button[type="submit"] { color: var(--color-btn-primary-text); }
 
-/* Comment cards and their chrome: the blog's warm hairlines, not GitHub grey. */
-.gsc-comment { border-color: var(--color-border-muted); border-radius: 12px; }
+/* Comment cards and their chrome: the blog's lines, not GitHub grey. */
+.gsc-comment { border-color: var(--color-border-muted); border-radius: 20px; }
 .gsc-comment-header, .gsc-comment-box-tabs, .gsc-toolbar-item {
   border-color: var(--color-border-muted);
 }
 
 /* Markdown inside comments follows the site's tones. */
-pre, code { border-radius: 6px; }
-pre { background: var(--color-canvas-inset); border: 1px solid var(--color-border-muted); }
+pre, code { border-radius: 8px; }
+pre { background: var(--color-canvas-inset); border: 1px solid var(--color-border-muted); color: var(--color-fg-default); }
+code { background: var(--color-canvas-inset); color: var(--color-fg-default); }
 blockquote { border-left: 3px solid var(--color-accent-muted); color: var(--color-fg-muted); }
 hr { border-color: var(--color-border-muted); }
 
-::selection { background: rgba(255, 94, 31, .45); color: #fffbf5; }
+::selection { background: rgba(255, 94, 31, .22); color: #0f2b25; }

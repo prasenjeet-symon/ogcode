@@ -1,6 +1,6 @@
 ---
-// The post's comment thread: giscus paints GitHub Discussions into a
-// blueprint box at the foot of the article. This is the blog's one
+// The post's comment thread: giscus paints GitHub Discussions at the foot
+// of the article. This is the blog's one
 // deliberate exception to "zero client-side JavaScript", so it must never
 // cost the first paint — the giscus client.js is injected only once the
 // mount comes within ~400px of the viewport (IntersectionObserver), and
@@ -28,19 +28,10 @@ const giscusAttrs: Record<string, string> = {
 };
 ---
 <section class="bp-comments" aria-labelledby="bp-comments-title">
-  <div class="bp-comments-head">
-    <p class="bp-comments-kicker">Comments</p>
-    <h2 class="bp-comments-title" id="bp-comments-title">Join the discussion</h2>
-    <p class="bp-comments-sub">Comments run on GitHub Discussions — sign in with GitHub, and the thread lives alongside the repo.</p>
-  </div>
-  <div class="box bp-comments-box">
-    <span class="cn tl" aria-hidden="true"></span>
-    <span class="cn tr" aria-hidden="true"></span>
-    <span class="cn bl" aria-hidden="true"></span>
-    <span class="cn br" aria-hidden="true"></span>
-    <div class="bp-comments-mount" data-giscus></div>
-    <p class="bp-comments-fallback"><a class="link" href="https://github.com/prasenjeet-symon/ogcode/discussions" target="_blank" rel="noopener">Open the discussion on GitHub</a></p>
-  </div>
+  <h2 id="bp-comments-title">Join the discussion</h2>
+  <p>Comments run on GitHub Discussions. Sign in with GitHub, and the thread lives alongside the repo.</p>
+  <div class="bp-comments-mount" data-giscus></div>
+  <p class="small"><a class="link" href="https://github.com/prasenjeet-symon/ogcode/discussions" target="_blank" rel="noopener">Open the discussion on GitHub</a></p>
 </section>
 <script is:inline define:vars={{ giscusAttrs }}>
   (() => {

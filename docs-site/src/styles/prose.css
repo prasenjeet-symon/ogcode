@@ -1,0 +1,112 @@
+/* ═══════════════════════════════════════════════════════════════
+   Long-form reading: blog posts and docs pages.
+   This file is the same in blog/src/styles and docs-site/src/styles:
+   change one, copy it to the other.
+   ═══════════════════════════════════════════════════════════════ */
+:root {
+  /* Shiki's css-variables theme, on the raised paper. */
+  --astro-code-foreground: var(--ink);
+  --astro-code-background: var(--raise);
+  --astro-code-token-keyword: #0b6b55;
+  --astro-code-token-string: #8c4a00;
+  --astro-code-token-string-expression: #8c4a00;
+  --astro-code-token-function: #1f5291;
+  --astro-code-token-constant: #8a2f63;
+  --astro-code-token-comment: #55706a;
+  --astro-code-token-punctuation: var(--ink-2);
+  --astro-code-token-parameter: var(--ink);
+  --astro-code-token-link: #1f5291;
+  --astro-code-token-inserted: #0b6b55;
+  --astro-code-token-deleted: #a33a0a;
+  --astro-code-token-changed: #8c4a00;
+}
+
+.prose { font-size: 18px; line-height: 1.68; overflow-wrap: break-word; }
+.prose :where(p, ul, ol, blockquote, pre, table, figure, hr, img, video, h2, h3, h4, h5, h6, details, section) { margin: 0; }
+.prose > * + * { margin-top: 1.1em; }
+.prose > :first-child { margin-top: 0; }
+
+.prose h2 { margin-top: 2.1em; font-size: clamp(1.75rem, 2.6vw, 2.2rem); line-height: 1.1; letter-spacing: -.04em; }
+.prose h3 { margin-top: 1.9em; font-size: 1.4rem; line-height: 1.22; }
+.prose :where(h4, h5, h6) { margin-top: 1.8em; font-size: 1.1rem; line-height: 1.35; font-weight: 700; letter-spacing: -.015em; }
+.prose h2 + * { margin-top: .75em; }
+.prose :where(h3, h4, h5, h6) + * { margin-top: .5em; }
+
+.prose strong { font-weight: 700; }
+.prose a {
+  text-decoration: underline; text-decoration-color: var(--cord);
+  text-decoration-thickness: 2px; text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+.prose a:hover { text-decoration-thickness: 4px; }
+
+.prose :where(ul, ol) { padding-left: 1.35em; }
+.prose li { padding-left: .3em; }
+.prose li + li { margin-top: .5em; }
+.prose li > :where(ul, ol, p) { margin-top: .5em; }
+.prose ul > li::marker { color: var(--cord); }
+.prose ol > li::marker { font-weight: 700; }
+
+/* Two loops of cord open a quotation. */
+.prose blockquote {
+  margin-block: 1.8em; padding: 2px 0 2px 68px;
+  font-size: 1.16em; line-height: 1.5;
+  background: var(--quote) no-repeat 0 6px / 46px auto;
+}
+.prose blockquote > * + * { margin-top: .8em; }
+
+.prose hr { height: 52px; margin-block: 2.6em; border: 0; background: var(--knot) no-repeat center / contain; }
+
+/* ── Code ─────────────────────────────────────────────────────── */
+.prose :not(pre) > code {
+  padding: .1em .38em; border-radius: 7px; background: var(--raise);
+  font-size: .88em; overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+/* Blocks scroll inside themselves; Shiki's wrap setting is overridden so
+   trees and tables keep their columns. The language gets a line of its own,
+   never a corner: on a phone a corner label covers the command. Shell blocks
+   go without, since a command says what it is. */
+.prose pre {
+  position: relative; margin-block: 1.7em; padding: 22px 26px;
+  border-radius: 22px; background: var(--raise) !important;
+  font: 400 15px/1.66 var(--mono); tab-size: 4;
+  overflow-x: auto; white-space: pre !important; overflow-wrap: normal !important; word-wrap: normal !important;
+  scrollbar-width: thin; scrollbar-color: var(--lichen) transparent;
+}
+.prose pre > code { display: block; font: inherit; }
+.prose pre[data-language]::before {
+  content: attr(data-language); display: block; position: sticky; left: 0; width: max-content;
+  margin-bottom: 8px; font: 400 14px/1.3 var(--font); color: var(--ink-2);
+  -webkit-user-select: none; user-select: none;
+}
+.prose pre:is([data-language="plaintext"], [data-language="text"], [data-language="txt"], [data-language="plain"], [data-language="bash"], [data-language="sh"], [data-language="shell"], [data-language="zsh"], [data-language="console"], [data-language="powershell"])::before { content: none; }
+
+/* ── Tables: the benchmark table's rules, scrolling inside ────── */
+.prose table {
+  display: block; width: max-content; max-width: 100%; overflow-x: auto;
+  margin-block: 1.8em; border-collapse: collapse;
+  font-size: 16px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  scrollbar-width: thin; scrollbar-color: var(--lichen) transparent;
+}
+.prose :where(th, td) { padding: 13px 28px 13px 0; border-bottom: 2px solid var(--line); text-align: left; vertical-align: top; }
+.prose :where(th, td):last-child { padding-right: 0; }
+.prose th { padding-top: 0; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.prose td { min-width: 7em; }
+.prose td:first-child { font-weight: 500; }
+.prose td:last-child:not(:first-child) { min-width: 13em; }
+.prose td code { white-space: nowrap; }
+
+/* ── Media ────────────────────────────────────────────────────── */
+.prose :where(img, video) { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 22px; }
+.prose figure { margin-block: 2em; }
+.prose figcaption, .prose p > img + em { display: block; margin-top: 14px; font-size: 15px; font-style: normal; line-height: 1.5; color: var(--ink-2); }
+
+.prose kbd { padding: .12em .45em; border: 2px solid var(--line); border-radius: 8px; font: 400 .84em/1 var(--mono); }
+.prose .footnotes { margin-top: 3em; padding-top: 24px; border-top: 2px solid var(--line); font-size: 16px; color: var(--ink-2); }
+
+@media (max-width: 680px) {
+  .prose { font-size: 17.5px; line-height: 1.64; }
+  .prose pre { padding: 18px 20px; font-size: 14px; border-radius: 18px; }
+  .prose blockquote { padding-left: 54px; background-size: 38px auto; }
+}

@@ -4,8 +4,8 @@ description: "Across 43 real AI coding-agent sessions, turn summaries cost a med
 pubDate: 2026-11-24
 updatedDate: 2026-11-24
 tags: ["agents", "session-memory", "context-engine", "context-window", "evaluation"]
-hero: "/blog/media/last-message-not-memory-hero.jpg"
-heroAlt: "A dark isometric desk. On the left sits a short, tidy stack of orange cards. On the right, a tall messy pile of grey cards spills off the edge."
+hero: "/blog/media/covers/last-message-not-memory.svg"
+heroAlt: "Two cords from two eyelets, drawn to scale: a short orange one with a single loop for the turn summary, and a grey one more than twice as long that wanders across the frame for the last message."
 ogImage: "https://ogcode.in/blog/media/last-message-not-memory-hero.jpg"
 ---
 
