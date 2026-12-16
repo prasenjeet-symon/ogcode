@@ -9,7 +9,7 @@
 </a>
 </p>
 
-**Ogcode is an open-source coding agent that remembers your project and sends only what each turn needs.** It runs on your machine, opens in your browser and works with your own model keys.
+**Ogcode is an open-source coding agent powered by agentic loop memory.** It runs on your machine, opens in your browser and works with your own model keys.
 
 [![Latest release](https://img.shields.io/github/v/release/prasenjeet-symon/ogcode?style=flat-square&labelColor=0f2b25&color=3d5952&label=release)](https://github.com/prasenjeet-symon/ogcode/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3d5952?style=flat-square&labelColor=0f2b25)](#license)

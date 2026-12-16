@@ -195,6 +195,7 @@
 
     /* ══ Hero ═══════════════════════════════════════════════════ */
     .hero { padding: clamp(36px, 4.6vw, 64px) 0 clamp(48px, 6vw, 84px); }
+    .hero h1 { text-align: center; }
     .hero-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(560px, 1fr); gap: 32px clamp(40px, 6vw, 96px); margin-top: clamp(24px, 2.6vw, 36px); align-items: start; }
 
     .install-tabs { display: flex; gap: 22px; }
@@ -294,6 +295,7 @@
     .docs-trio .hole, .docs-trio .eye { fill: var(--ground); stroke-width: 5; }
     .docs-trio text { font: 700 19px var(--font); fill: var(--ink); stroke: none; }
     .docs-trio .ask { margin-top: 18px; padding-top: 16px; border-top: 2px solid var(--line); color: var(--ink); }
+    .docs-trio .deep { margin-top: 14px; font-size: 15px; }
     .ask b { display: block; font-weight: 500; }
     .ask code { font-size: 14.5px; }
 
@@ -582,7 +584,7 @@
         <h1 id="heroTitle">The most efficient agent on every frontier.</h1>
 
         <div class="hero-row">
-          <p class="lead">Ogcode is an open-source coding agent that remembers your project and sends only what each turn needs. Against opencode on the same task, it used 63% fewer tokens, cost 44% less, ran on 60% less memory and finished in 42% less time.</p>
+          <p class="lead">Ogcode is an open-source coding agent powered by agentic loop memory. Against opencode on the same task, it used 63% fewer tokens, cost 44% less, ran on 60% less memory and finished in 42% less time.</p>
 
           <!-- One command per platform, defaulting to the visitor's own. Every
                [data-install] on the site lands here. -->
@@ -725,18 +727,21 @@
             <h3>PDFs, one page at a time</h3>
             <p>Every page is read on its own, so tables, figures and footnotes stay attached to the page they belong to.</p>
             <p class="ask"><b>What does the spec say about retries?</b> Figure 3, on page 7.</p>
+            <p class="deep"><a class="link" href="/blog/pdfs-one-page-at-a-time/">Read the technical deep dive →</a></p>
           </li>
           <li>
             <svg viewBox="-4 -18 384 258" aria-hidden="true" focusable="false"><path class="pg" d="M66 8H250L290 48V236H56V18A10 10 0 0 1 66 8Z"/><path class="ln" d="M250 8V48H290"/><path class="hd" d="M84 46H176"/><path class="tx" d="M84 70H222M84 88H196"/><path class="hd" d="M102 126H206"/><path class="tx" d="M102 150H246M102 168H252M102 186H214"/><path class="cord" d="M-2 230C40 232 66 213 108 211C168 208 236 214 262 200C290 184 288 124 262 110C232 96 130 94 98 110C68 124 64 188 90 210C98 217 105 222 112 230"/><path class="gap cut" d="M74 217C84 213.5 96 211.5 108 211"/><path class="cord cut" d="M70 218.5C82 214 96 211.5 111 211"/></svg>
             <h3>Word files, structure intact</h3>
             <p>Headings, paragraphs and sections come through as written, without Microsoft Word, so the agent can find the clause you mean.</p>
             <p class="ask"><b>Where do we promise a rate limit?</b> Requirements, section 2.</p>
+            <p class="deep"><a class="link" href="/blog/docx-without-word/">Read the technical deep dive →</a></p>
           </li>
           <li>
             <svg viewBox="-4 -18 384 258" aria-hidden="true" focusable="false"><path class="pg" d="M50 20H310A10 10 0 0 1 320 30V220A10 10 0 0 1 310 230H50A10 10 0 0 1 40 220V30A10 10 0 0 1 50 20Z"/><path class="ln" d="M110 20V230"/><path class="ln" d="M180 20V230"/><path class="ln" d="M250 20V230"/><path class="ln" d="M40 62H320"/><path class="ln" d="M40 104H320"/><path class="ln" d="M40 146H320"/><path class="ln" d="M40 188H320"/><path class="tx" d="M56 83H94"/><path class="tx" d="M56 125H80"/><path class="tx" d="M56 167H90"/><path class="tx" d="M56 209H84"/><path class="tx" d="M126 83H154"/><path class="tx" d="M126 125H156"/><path class="tx" d="M126 167H164"/><path class="tx" d="M126 209H150"/><path class="tx" d="M266 83H296"/><path class="tx" d="M266 125H304"/><path class="tx" d="M266 167H290"/><path class="tx" d="M266 209H300"/><path class="hd" d="M56 41H84"/><path class="hd" d="M126 41H154"/><path class="hd" d="M266 41H294"/><path class="cord" d="M384 -2C330 -14 215 -20 215 30V54"/><path class="cord cut" d="M215 30V56M215 69V140M215 153V196"/><circle class="eye" cx="215" cy="209" r="11"/></svg>
             <h3>Spreadsheets you can question</h3>
             <p>It queries .xlsx, .csv and .tsv files directly instead of pouring thousands of rows into the prompt, and answers from the real numbers.</p>
             <p class="ask"><b>Which region spent the most?</b> <code>SELECT region, SUM(amount)</code></p>
+            <p class="deep"><a class="link" href="/blog/spreadsheets-query-dont-read/">Read the technical deep dive →</a></p>
           </li>
         </ul>
       </div>
@@ -925,10 +930,6 @@
             <div class="ans"><p>Ogcode is free and open source under the AGPL-3.0 (a commercial license is available for embedding and hosted use). You pay your model provider for tokens, which is rather the point of spending fewer of them. With Ollama, it costs nothing.</p></div>
           </details>
           <details>
-            <summary>I already use Claude Code or Cursor. Why switch?<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3V21M3 12H7.5M16.5 12H21"/></svg></summary>
-            <div class="ans"><p>You may not need to. Ogcode is strongest when sessions run long, when you want a feature handled end to end rather than a file edited, or when you want to stay off a subscription and off the cloud. If you mostly want inline completions in your editor, keep what you have.</p></div>
-          </details>
-          <details>
             <summary>How is this different from just a bigger context window?<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3V21M3 12H7.5M16.5 12H21"/></svg></summary>
             <div class="ans"><p>A bigger window still re-sends everything, every turn; you pay for it either way, and models get less accurate as the prompt grows. Ogcode brings back only what's relevant, so requests stay small and the bill stays flat no matter how long you work.</p></div>
           </details>
@@ -1021,7 +1022,7 @@
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, Windows",
     "url": "https://ogcode.in/",
-    "description": "An open-source, self-hosted coding agent that remembers what it learns and sends only what each turn needs. Native PDF, Word and Excel support; any model, your keys.",
+    "description": "An open-source, self-hosted coding agent powered by agentic loop memory. Native PDF, Word and Excel support; any model, your keys.",
     "license": "https://www.gnu.org/licenses/agpl-3.0.html",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
