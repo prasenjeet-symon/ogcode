@@ -4,7 +4,7 @@
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="assets/readme/hero-dark-phone.svg">
   <source media="(max-width: 640px)" srcset="assets/readme/hero-light-phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img src="assets/readme/hero-light.svg" alt="Ogcode. Does more with fewer tokens. On the same task, ogcode used 1.02M tokens in 2 min 53 s and opencode used 2.80M tokens in 4 min 58 s." width="100%">
+  <img src="assets/readme/hero-light.svg" alt="Ogcode. The most efficient agent on every frontier. On the same task, ogcode used 1.02M tokens in 2 min 53 s and opencode used 2.80M tokens in 4 min 58 s." width="100%">
 </picture>
 </a>
 </p>
@@ -68,8 +68,6 @@ docker run -p 127.0.0.1:9595:9595 \
 The same image is on Docker Hub as `prasenjeetsimon/ogcode:latest`.
 
 </details>
-
-<img src="docs/media/ogcode-demo.gif" alt="Ogcode in the browser: a session, the permission picker, the project index and a reply" width="100%">
 
 ## What it does
 
@@ -182,11 +180,11 @@ Most agents re-send the whole conversation every turn: every file, every failed 
 
 Ogcode keeps a map of your codebase and goes folder by folder to the exact lines. Above is Go's own source tree, one stitch for every file.
 
-- **The map stays short.** Every folder is one line, whatever it holds. The first look took 28 lines for a project of 271 files and 24 lines for one of 2,668.
-- **The line numbers are right.** Checked against Go's own parser, all 79,387 functions in 6,356 files had the exact first and last line.
+- **The map stays short.** Every folder is one line, whatever it holds, so the first look stays small however big the project.
+- **It points at real code.** Every file, function and line it names is read from your source, not guessed.
 - **Each package keeps its rules.** Put shared rules in an `AGENTS.md` at the top and local ones in a package. Ogcode follows both, and the closest one wins.
 
-Build the map from the Source page or with `ogcode index`. It uses your model to label each file, then re-reads only what changes. [How indexing works](https://ogcode.in/docs/memory-and-context/#indexing-a-project)
+Build the map from the Source page or with `ogcode index`, and it keeps itself up to date from then on. [How indexing works](https://ogcode.in/docs/memory-and-context/#indexing-a-project)
 
 ## You decide what it may do
 
