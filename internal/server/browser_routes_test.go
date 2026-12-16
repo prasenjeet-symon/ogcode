@@ -43,6 +43,30 @@ func browserWaitStatus(t *testing.T, url string, want bool) browser.Status {
 	return last
 }
 
+// browserWaitGreeted polls until the bridge has processed the extension's hello
+// frame: Connected flips when the socket is accepted, while version and tabs
+// arrive with the hello read on the Serve goroutine just after.
+func browserWaitGreeted(t *testing.T, url string) browser.Status {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var last browser.Status
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(url + "/api/browser/status")
+		if err == nil {
+			var st browser.Status
+			_ = json.NewDecoder(resp.Body).Decode(&st)
+			resp.Body.Close()
+			last = st
+			if st.Greeted {
+				return st
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("browser status never received a hello frame (last: %#v)", last)
+	return last
+}
+
 // browserRequest drives h with a request from a loopback peer — the address a
 // real extension or tunnel client connects from. httptest.NewRequest stamps a
 // non-loopback RemoteAddr, which the pair and bridge gates refuse.
@@ -272,7 +296,7 @@ func TestBrowserBridgePairsAnExtensionEndToEnd(t *testing.T) {
 		t.Fatalf("write hello: %v", err)
 	}
 
-	st := browserWaitStatus(t, live.URL, true)
+	st := browserWaitGreeted(t, live.URL)
 	if st.Version != "1" {
 		t.Errorf("version = %q, want 1, from the hello frame", st.Version)
 	}

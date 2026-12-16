@@ -94,7 +94,7 @@ func TestCTAEnumerateDrivesThePairedLiveTab(t *testing.T) {
 	if err := conn.Write(context.Background(), websocket.MessageText, []byte(hello)); err != nil {
 		t.Fatalf("write hello: %v", err)
 	}
-	browserWaitStatus(t, live.URL, true)
+	browserWaitGreeted(t, live.URL)
 
 	res, err := (tool.CTAEnumerateTool{Disp: srv.browserBridge}).Execute(context.Background(), json.RawMessage(`{}`), tool.Context{})
 	if err != nil {
