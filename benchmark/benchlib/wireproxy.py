@@ -516,6 +516,7 @@ class WireProxy:
         bytes_down = 0
         models: dict[str, int] = {}
         protocols: dict[str, int] = {}
+        efforts: dict[str, int] = {}
         errors: list[str] = []
         durations: list[float] = []
         ttfts: list[float] = []
@@ -537,6 +538,9 @@ class WireProxy:
             protocol = row.get("protocol")
             if isinstance(protocol, str) and protocol:
                 protocols[protocol] = protocols.get(protocol, 0) + 1
+            effort = row.get("effort")
+            if isinstance(effort, str) and effort:
+                efforts[effort] = efforts.get(effort, 0) + 1
             duration = row.get("duration_s")
             if isinstance(duration, (int, float)):
                 durations.append(float(duration))
@@ -556,6 +560,7 @@ class WireProxy:
             "usage_requests": usages,
             "model": max(models, key=models.get) if models else None,
             "protocol": max(protocols, key=protocols.get) if protocols else None,
+            "efforts": efforts,
             "tokens": tokens,
             "injected_stream_options": injected,
             "client_closed": client_closed,
@@ -622,6 +627,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if proxy.inject_usage and raw and not _looks_anthropic(self.path, raw):
             body, injected = _inject_usage(raw)
         request_model, request_stream = _request_shape(body)
+        request_effort = _request_effort(body)
         headers = proxy.request_headers(self.headers, body)
 
         row: dict[str, Any] = {
@@ -632,6 +638,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             "status": None,
             "model": request_model,
             "stream": request_stream,
+            "effort": request_effort,
             "protocol": None,
             "usage": None,
             "request_bytes": len(raw),
@@ -802,6 +809,33 @@ def _request_shape(body: bytes) -> tuple[Optional[str], bool]:
         return None, False
     model = obj.get("model")
     return (model if isinstance(model, str) and model else None), obj.get("stream") is True
+
+
+def _request_effort(body: bytes) -> Optional[str]:
+    """The reasoning effort a request body names, if any.
+
+    OpenAI-compatible clients send a top-level ``reasoning_effort``; some send
+    ``reasoning: {effort: ...}``; Anthropic Messages uses
+    ``output_config: {effort: ...}``.  Recording it on the row is how an effort
+    sweep proves a requested level reached the provider instead of trusting a
+    CLI flag that may have been dropped.
+    """
+    if not body:
+        return None
+    try:
+        obj = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    for value in (
+        obj.get("reasoning_effort"),
+        (obj.get("reasoning") or {}).get("effort") if isinstance(obj.get("reasoning"), dict) else None,
+        (obj.get("output_config") or {}).get("effort") if isinstance(obj.get("output_config"), dict) else None,
+    ):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def start(

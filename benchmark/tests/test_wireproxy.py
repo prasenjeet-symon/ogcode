@@ -183,6 +183,38 @@ class WireProxyTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["usage"]["cache_read"], 900)
 
+    def test_request_effort_is_recorded_on_row_and_summary(self) -> None:
+        event = {
+            "choices": [{"delta": {"content": "hi"}}],
+            "model": "m-1",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+        proxy = self._start(lambda h, _r: _chunked_sse(h, [event]))
+        _post(
+            proxy.client_base_url,
+            {
+                "model": "m-1",
+                "stream": True,
+                "reasoning_effort": "low",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        _post(
+            proxy.client_base_url,
+            {
+                "model": "m-1",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        summary = proxy.stop()
+        rows = [json.loads(line) for line in self.sink.read_text().splitlines()]
+        self.assertEqual([row["effort"] for row in rows], ["low", None])
+        self.assertEqual(summary["efforts"], {"low": 1})
+        # The field is recorded, never injected or altered on the wire.
+        sent = json.loads(self.upstream.requests[0]["body"])  # type: ignore[union-attr]
+        self.assertEqual(sent["reasoning_effort"], "low")
+
     def test_include_usage_already_set_is_not_injected(self) -> None:
         event = {
             "choices": [],
