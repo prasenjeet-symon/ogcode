@@ -230,6 +230,28 @@ def memory_is_table_stakes():
     return out + f'<g class="cord x" style="--w:16px"><path class="gap" d="{tails}"/><path class="round" d="{tails}"/><path class="gap" d="{bow}"/><path d="{bow}"/></g>'
 
 
+@cover('deep')
+def harness_sets_the_thinking():
+    # Same start and finish. Orange takes the short route; the quiet cord
+    # wanders the long one, at the median reasoning-token ratio (40,628 / 8,922).
+    direct = flatten('M64 150 C210 138 420 140 576 150')
+    target = length(direct) * 40628 / 8922
+
+    def wander(amp):
+        return [(64 + 512 * t,
+                 150 + amp * (math.sin(math.pi * t) ** .55) * (1 + 0.55 * math.sin(29 * math.pi * t)))
+                for t in (i / 1499 for i in range(1500))]
+
+    lo, hi = 0.0, 160.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if length(wander(mid)) < target else (lo, mid)
+    pts = wander(lo)
+    ys = [y for _, y in pts]
+    assert 45 <= min(ys) and max(ys) <= 312, (min(ys), max(ys))
+    return strand(pts, 13, 'quiet') + strand(direct, 15) + eyelet(64, 150) + eyelet(576, 150)
+
+
 def svg(name):
     ground, draw = COVERS[name]
     g, paper, ink, quiet, cord = GROUNDS[ground]

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="t d">
+<title id="t">The harness sets how far a model has to think</title>
+<desc id="d">Two panels. Left, ogcode, drawn as an airport: one short orange cord runs from start to answer, with every sign pointing the same way. Right, opencode, drawn as a maze: the same start and the same answer, joined by a long grey-green cord that winds through the corridors and doubles back at two dead ends. A key underneath says a short route means less thinking and a long route means much more thinking.</desc>
+<rect width="960" height="480" fill="#0f2b25"/>
+
+<!-- header -->
+<text x="24" y="34" fill="#eef3f0" font-size="15" font-weight="600">Same model, same task, two environments</text>
+<text x="24" y="54" fill="#b4c8bf" font-size="12">the harness, not the task, sets how far the model has to think</text>
+<text x="936" y="34" fill="#8fb0a4" font-size="11" text-anchor="end">sketch &#183; not to scale</text>
+
+<!-- left: the airport -->
+<rect x="24" y="84" width="444" height="330" rx="14" fill="#143530" stroke="#2a5348"/>
+<circle cx="52" cy="112" r="4" fill="#ff5e1f"/>
+<text x="64" y="116" fill="#eef3f0" font-size="12.5" font-weight="600">ogcode &#183; the airport</text>
+<text x="48" y="136" fill="#b4c8bf" font-size="11">one clear route, every sign agrees</text>
+
+<path d="M64 352 C150 340 180 230 260 225 C330 220 380 200 428 152" fill="none" stroke="#ff5e1f" stroke-width="6" stroke-linecap="round"/>
+<circle cx="64" cy="352" r="7" fill="#143530" stroke="#b4c8bf" stroke-width="3"/>
+<circle cx="64" cy="352" r="2.5" fill="#b4c8bf"/>
+<circle cx="428" cy="152" r="7" fill="#143530" stroke="#eef3f0" stroke-width="3"/>
+<circle cx="428" cy="152" r="2.5" fill="#eef3f0"/>
+<text x="64" y="378" fill="#b4c8bf" font-size="10.5" text-anchor="middle">start</text>
+<text x="428" y="140" fill="#b4c8bf" font-size="10.5" text-anchor="middle">answer</text>
+
+<g transform="translate(150 250) rotate(-33)">
+  <rect x="-27" y="-11" width="54" height="22" rx="11" fill="#173831" stroke="#5f8478"/>
+  <path d="M-13 0 H11 M4 -6 L11 0 L4 6" fill="none" stroke="#eef3f0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(262 188) rotate(-8)">
+  <rect x="-27" y="-11" width="54" height="22" rx="11" fill="#173831" stroke="#5f8478"/>
+  <path d="M-13 0 H11 M4 -6 L11 0 L4 6" fill="none" stroke="#eef3f0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(360 162) rotate(-35)">
+  <rect x="-27" y="-11" width="54" height="22" rx="11" fill="#173831" stroke="#5f8478"/>
+  <path d="M-13 0 H11 M4 -6 L11 0 L4 6" fill="none" stroke="#eef3f0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+
+<!-- right: the maze -->
+<rect x="492" y="84" width="444" height="330" rx="14" fill="#143530" stroke="#2a5348"/>
+<circle cx="520" cy="112" r="4" fill="#8fb0a4"/>
+<text x="532" y="116" fill="#eef3f0" font-size="12.5" font-weight="600">opencode &#183; the maze</text>
+<text x="516" y="136" fill="#b4c8bf" font-size="11">dead ends, backtracking, many turns</text>
+
+<g fill="none" stroke="#5f8478" stroke-width="2.5" stroke-linecap="round">
+<rect x="558" y="150" width="312" height="240" rx="4"/>
+<line x1="558" y1="330" x2="792" y2="330"/>
+<line x1="636" y1="270" x2="870" y2="270"/>
+<line x1="636" y1="210" x2="714" y2="210"/>
+<line x1="636" y1="150" x2="636" y2="210"/>
+<line x1="714" y1="150" x2="714" y2="210"/>
+<line x1="792" y1="150" x2="792" y2="210"/>
+</g>
+
+<path d="M597 360 L831 360 L831 300 L597 300 L597 240 L592 240 L592 186 Q592 178 597 178 Q602 178 602 186 L602 240 L597 240 L753 240 L748 240 L748 186 Q748 178 753 178 Q758 178 758 186 L758 240 L753 240 L831 240 L831 180" fill="none" stroke="#8fb0a4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="597" cy="360" r="7" fill="#143530" stroke="#b4c8bf" stroke-width="3"/>
+<circle cx="597" cy="360" r="2.5" fill="#b4c8bf"/>
+<circle cx="831" cy="180" r="7" fill="#143530" stroke="#eef3f0" stroke-width="3"/>
+<circle cx="831" cy="180" r="2.5" fill="#eef3f0"/>
+<text x="597" y="384" fill="#b4c8bf" font-size="10.5" text-anchor="middle">start</text>
+<text x="831" y="166" fill="#b4c8bf" font-size="10.5" text-anchor="middle">answer</text>
+
+<!-- key -->
+<line x1="24" y1="456" x2="56" y2="456" stroke="#ff5e1f" stroke-width="5" stroke-linecap="round"/>
+<text x="66" y="460" fill="#b4c8bf" font-size="11">short route, less thinking</text>
+<path d="M300 456 q8 -6 16 0 t16 0 t16 0 t16 0 t16 0" fill="none" stroke="#8fb0a4" stroke-width="5" stroke-linecap="round"/>
+<text x="390" y="460" fill="#b4c8bf" font-size="11">long route, much more thinking</text>
+</svg>

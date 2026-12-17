@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="450" viewBox="0 0 960 450" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" role="img" aria-labelledby="ttl dsc">
+<title id="ttl">Reasoning tokens per task</title>
+<desc id="dsc">Horizontal bars on a linear scale: median reasoning tokens per task, 8,922 for ogcode and 40,628 for opencode. The difference is 31,706 tokens, 78 percent less. Dots show every run: ogcode 6,976, 8,922 and 9,543; opencode 32,728, 42,726 and 40,628.</desc>
+<rect width="960" height="450" fill="#0f2b25"/>
+<text x="24.0" y="34.0" fill="#eef3f0" font-size="15" font-weight="600">Reasoning tokens per task</text>
+<text x="24.0" y="54.0" fill="#b4c8bf" font-size="12">median of three runs &#183; same model, same task &#183; both solved 3 of 3</text>
+<text x="936.0" y="42.0" fill="#ff5e1f" font-size="30" text-anchor="end" font-weight="700">78% less</text>
+<text x="936.0" y="62.0" fill="#b4c8bf" font-size="11.5" text-anchor="end">reasoning tokens</text>
+<text x="24.0" y="104.0" fill="#eef3f0" font-size="14" font-weight="600">ogcode</text>
+<text x="198.7" y="146.0" fill="#ff5e1f" font-size="26" font-weight="700">8,922</text>
+<text x="24.0" y="204.0" fill="#eef3f0" font-size="14" font-weight="600">opencode</text>
+<text x="777.1" y="246.0" fill="#eef3f0" font-size="26" font-weight="700">40,628</text>
+<rect x="24.0" y="112" width="162.7" height="48" rx="6" fill="#ff5e1f"/>
+<clipPath id="ocbar"><rect x="24.0" y="212" width="741.1" height="48" rx="6"/></clipPath><g clip-path="url(#ocbar)"><rect x="24.0" y="212" width="741.1" height="48" fill="#5f8478"/><rect x="186.7" y="212" width="578.3" height="48" fill="#8fb0a4"/></g>
+<line x1="186.7" y1="92" x2="186.7" y2="272" stroke="#b4c8bf" stroke-width="1.5" stroke-dasharray="5 5"/>
+<text x="475.9" y="240.0" fill="#0f2b25" font-size="13" text-anchor="middle" font-weight="700">31,706 fewer tokens per run</text>
+<text x="24.0" y="306.0" fill="#b4c8bf" font-size="11.5">every run, same scale</text>
+<line x1="24.0" y1="344" x2="936.0" y2="344" stroke="#5f8478" stroke-width="1"/>
+<line x1="24.0" y1="344" x2="24.0" y2="350" stroke="#b4c8bf" stroke-width="1"/>
+<text x="24.0" y="366.0" fill="#b4c8bf" font-size="11" text-anchor="middle">0</text>
+<line x1="206.4" y1="344" x2="206.4" y2="350" stroke="#b4c8bf" stroke-width="1"/>
+<text x="206.4" y="366.0" fill="#b4c8bf" font-size="11" text-anchor="middle">10k</text>
+<line x1="388.8" y1="344" x2="388.8" y2="350" stroke="#b4c8bf" stroke-width="1"/>
+<text x="388.8" y="366.0" fill="#b4c8bf" font-size="11" text-anchor="middle">20k</text>
+<line x1="571.2" y1="344" x2="571.2" y2="350" stroke="#b4c8bf" stroke-width="1"/>
+<text x="571.2" y="366.0" fill="#b4c8bf" font-size="11" text-anchor="middle">30k</text>
+<line x1="753.6" y1="344" x2="753.6" y2="350" stroke="#b4c8bf" stroke-width="1"/>
+<text x="753.6" y="366.0" fill="#b4c8bf" font-size="11" text-anchor="middle">40k</text>
+<circle cx="151.2" cy="333" r="5" fill="#ff5e1f"/>
+<circle cx="186.7" cy="333" r="5" fill="#ff5e1f"/>
+<circle cx="198.1" cy="333" r="5" fill="#ff5e1f"/>
+<circle cx="621.0" cy="333" r="5" fill="#8fb0a4"/>
+<circle cx="803.3" cy="333" r="5" fill="#8fb0a4"/>
+<circle cx="765.1" cy="333" r="5" fill="#8fb0a4"/>
+<text x="24.0" y="392.0" fill="#b4c8bf" font-size="11.5">Runs: ogcode 6,976 &#183; 8,922 &#183; 9,543. opencode 32,728 &#183; 42,726 &#183; 40,628.</text>
+<text x="24.0" y="410.0" fill="#b4c8bf" font-size="11.5">Every ogcode run used fewer reasoning tokens than every opencode run.</text>
+<text x="24.0" y="428.0" fill="#b4c8bf" font-size="11">Wire-measured &#183; ollama-quant-policy, 17 December 2026 &#183; Muse Ember 1.1, medium effort &#183; Ogcode v0.67.0 vs opencode 1.19.6</text>
+</svg>
