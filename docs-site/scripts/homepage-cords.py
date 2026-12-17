@@ -24,8 +24,8 @@ from cordlib import Cord, bridges, flatten, length
 
 # Median tokens per run, wire-measured:
 # benchmark/examples/ollama-quant-policy/raw.jsonl -> tokens_wire.total
-OG_TOKENS = 1_024_368
-OC_TOKENS = 2_801_048
+OG_TOKENS = 688_322
+OC_TOKENS = 2_421_487
 
 PAGE = pathlib.Path(__file__).resolve().parents[2] / 'docs' / 'index.html'
 

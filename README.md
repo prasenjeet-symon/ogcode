@@ -4,7 +4,7 @@
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="assets/readme/hero-dark-phone.svg">
   <source media="(max-width: 640px)" srcset="assets/readme/hero-light-phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img src="assets/readme/hero-light.svg" alt="Ogcode. The most efficient agent on every frontier. On the same task, ogcode used 1.02M tokens in 2 min 53 s and opencode used 2.80M tokens in 4 min 58 s." width="100%">
+  <img src="assets/readme/hero-light.svg" alt="Ogcode. The most efficient agent on every frontier. On the same task, ogcode used 0.69M tokens in 1 min 40 s and opencode used 2.42M tokens in 4 min 51 s." width="100%">
 </picture>
 </a>
 </p>
@@ -147,14 +147,14 @@ One Go binary with a web UI and no account. Keep it local, or host it [behind a 
 
 | | ogcode | opencode | Saved |
 | :-- | --: | --: | --: |
-| Cost | $0.070 | $0.125 | **44%** |
-| Time | 173.3 s | 298.4 s | **42%** |
-| Thinking | 11,049 | 33,541 | **67%** |
-| Tokens | 1.02M | 2.80M | **63%** |
-| Memory | 1.1 GiB | 2.7 GiB | **60%** |
-| Turns | 23 | 40 | **42%** |
+| Cost | $0.056 | $0.121 | **53%** |
+| Time | 100.1 s | 291.4 s | **66%** |
+| Thinking | 8,922 | 40,628 | **78%** |
+| Tokens | 0.69M | 2.42M | **72%** |
+| Memory | 1.2 GiB | 2.7 GiB | **56%** |
+| Turns | 18 | 41 | **56%** |
 
-Ogcode v0.66.0 and opencode 1.19.6 each ran the same real task three times on Muse Ember 1.1 at medium effort, on 16 December 2026, and solved it every time. A proxy between the agents and the model provider counted the tokens, so neither one marked its own work. Cost is the total for three runs; everything else is the median run. Thinking is the model's hidden reasoning, in tokens, and memory is the peak.
+Ogcode v0.67.0 and opencode 1.19.6 each ran the same real task three times on Muse Ember 1.1 at medium effort, on 17 December 2026, and solved it every time. A proxy between the agents and the model provider counted the tokens, so neither one marked its own work. Cost is the total for three runs; everything else is the median run. Thinking is the model's hidden reasoning, in tokens, and memory is the peak.
 
 Ogcode's project index was built before the runs, and building it is not counted here. It is also one task in one repository, so read it as a sample: the [full report](benchmark/examples/ollama-quant-policy/report.md) has every number, and you can [run it yourself](benchmark/README.md).
 
