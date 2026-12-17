@@ -147,14 +147,14 @@ One Go binary with a web UI and no account. Keep it local, or host it [behind a 
 
 | | ogcode | opencode | Saved |
 | :-- | --: | --: | --: |
-| Cost | $0.056 | $0.121 | **53%** |
+| Cost | $0.0161 | $0.0402 | **60.1%** |
 | Time | 100.1 s | 291.4 s | **66%** |
 | Thinking | 8,922 | 40,628 | **78%** |
 | Tokens | 0.69M | 2.42M | **72%** |
 | Memory | 1.2 GiB | 2.7 GiB | **56%** |
 | Turns | 18 | 41 | **56%** |
 
-Ogcode v0.67.0 and opencode 1.19.6 each ran the same real task three times on Muse Ember 1.1 at medium effort, on 17 December 2026, and solved it every time. A proxy between the agents and the model provider counted the tokens, so neither one marked its own work. Cost is the total for three runs; everything else is the median run. Thinking is the model's hidden reasoning, in tokens, and memory is the peak.
+Ogcode v0.67.0 and opencode 1.19.6 each ran the same real task three times on Muse Ember 1.1 at medium effort, on 17 December 2026, and solved it every time. A proxy between the agents and the model provider counted the tokens, so neither one marked its own work. Every row is the median run. Thinking is the model's hidden reasoning, in tokens, and memory is the peak.
 
 Ogcode's project index was built before the runs, and building it is not counted here. It is also one task in one repository, so read it as a sample: the [full report](benchmark/examples/ollama-quant-policy/report.md) has every number, and you can [run it yourself](benchmark/README.md).
 

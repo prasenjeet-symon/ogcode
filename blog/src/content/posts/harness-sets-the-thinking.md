@@ -101,7 +101,7 @@ None of this is a trick to make a model think less. It is a set of decisions tha
 
 There are four reasons to care about a 78% drop in reasoning tokens, and only the first one is the bill.
 
-**It costs less.** On this task, the median run cost $0.0161 with Ogcode and $0.0402 with opencode. Thinking tokens are billed, and they add up fastest on the tasks where the agent is unsure of itself, which are exactly the hard tasks where you least want the budget vanishing.
+**It costs less.** On this task, the median run cost $0.0161 with Ogcode and $0.0402 with opencode, 60.1% less. Thinking tokens are billed, and they add up fastest on the tasks where the agent is unsure of itself, which are exactly the hard tasks where you least want the budget vanishing.
 
 **It is faster.** The median task took 100.1 seconds with Ogcode and 291.4 seconds with opencode. A model cannot act while it is still deliberating. The time is in the thinking before the action, so less thinking means the answer arrives sooner.
 
