@@ -129,6 +129,40 @@ func TestStreamChatStripsRefusedEffortAndRemembersIt(t *testing.T) {
 	}
 }
 
+// TestStreamChatStripsExplicitEffortRefusedOnUnknownHost pins the fallback for
+// a proxied/custom endpoint: the explicit level is sent in reasoning_effort,
+// and a host that refuses it gets the same stripped resend and remembered
+// refusal as any known host.
+func TestStreamChatStripsExplicitEffortRefusedOnUnknownHost(t *testing.T) {
+	const model = "muse-ember-1.1"
+	const providerID = "custom-api-meta-ai"
+	t.Cleanup(func() { rejectedEfforts.Delete(overrideKey(model, providerID)) })
+
+	bodies := effortResponses(t, http.StatusBadRequest, refusedEffortBody)
+	p := &OpenAIProvider{id: providerID, apiKey: "k", baseURL: "http://127.0.0.1:9000/v1"}
+	req := StreamRequest{
+		Model:    model,
+		Effort:   EffortMedium,
+		Thinking: true,
+		Messages: []ModelMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	}
+	ch, err := p.StreamChat(context.Background(), req)
+	if err != nil {
+		t.Fatalf("StreamChat = %v, want the stripped retry to open the stream", err)
+	}
+	for range ch {
+	}
+	if len(*bodies) != 2 {
+		t.Fatalf("requests = %d, want 2 (the refused send plus one without the effort)", len(*bodies))
+	}
+	if got := (*bodies)[0]["reasoning_effort"]; got != EffortMedium {
+		t.Errorf("first request reasoning_effort = %v, want medium", got)
+	}
+	if _, ok := (*bodies)[1]["reasoning_effort"]; ok {
+		t.Errorf("retried request still carries reasoning_effort: %v", (*bodies)[1]["reasoning_effort"])
+	}
+}
+
 // TestStreamChatLeavesOther400sAlone keeps the blast radius: a 400 that is not
 // about the effort must reach the caller, with the effort still in the body and
 // no second send.

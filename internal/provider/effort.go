@@ -78,6 +78,14 @@ type EffortSpecifier interface {
 	EffortSpec(model string) EffortSpec
 }
 
+// explicitEffortSpecifier is implemented by providers that can still carry a
+// level the session explicitly chose where EffortSpec offers no ladder — an
+// endpoint whose host ogcode does not recognise (a proxy or a custom gateway),
+// so the user's choice is the only evidence of what it takes.
+type explicitEffortSpecifier interface {
+	acceptsExplicitEffort(model string) bool
+}
+
 // EffortSpecFor reports what a session may pick for the model on the given
 // provider. A provider that carries no effort, or a model it cannot carry one
 // to, yields an empty spec.
@@ -119,10 +127,13 @@ func (r *Registry) EffortSpec(providerID, modelID string) EffortSpec {
 // model does not take fails the whole request on most hosts, so it is dropped
 // here rather than sent.
 func ResolveEffort(p Provider, model, chosen string) string {
-	if chosen == "" {
+	if chosen == "" || !IsEffort(chosen) {
 		return ""
 	}
 	if EffortSpecFor(p, model).Allows(chosen) {
+		return chosen
+	}
+	if es, ok := p.(explicitEffortSpecifier); ok && es.acceptsExplicitEffort(model) {
 		return chosen
 	}
 	return ""

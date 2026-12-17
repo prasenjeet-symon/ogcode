@@ -265,11 +265,14 @@ func TestOpenAICompatibleEffortOnTheWire(t *testing.T) {
 			t.Errorf("reasoning_effort = %v, want high", body["reasoning_effort"])
 		}
 	})
-	t.Run("an unknown host is sent nothing", func(t *testing.T) {
+	t.Run("an explicit level on an unknown host is sent in reasoning_effort", func(t *testing.T) {
 		body := wire(effortProvider("openai", "http://localhost:1234/v1"), effortRequest("gpt-oss-20b", EffortHigh, true))
-		for _, k := range []string{"reasoning_effort", "reasoning", "thinking", "enable_thinking"} {
+		if body["reasoning_effort"] != EffortHigh {
+			t.Errorf("reasoning_effort = %v, want high: the session's choice is the user saying what the endpoint takes", body["reasoning_effort"])
+		}
+		for _, k := range []string{"reasoning", "thinking", "enable_thinking"} {
 			if _, ok := body[k]; ok {
-				t.Errorf("%s sent to an endpoint that may reject it: %v", k, body[k])
+				t.Errorf("%s sent beside reasoning_effort: %v", k, body[k])
 			}
 		}
 	})

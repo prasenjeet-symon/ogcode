@@ -242,6 +242,20 @@ func (p *OpenAIProvider) EffortSpec(model string) EffortSpec {
 	return spec
 }
 
+// acceptsExplicitEffort reports whether an explicitly chosen level may be sent
+// even though effortPlan offers no ladder: only on a host ogcode does not
+// recognise (a proxy or a custom gateway), where the host rules cannot say
+// what the model takes. The level goes out in reasoning_effort — the protocol's
+// common spelling — and a host that refuses it answers 400, which StreamChat
+// recovers from by dropping the field (see clearEffort). A user-asserted ladder
+// or a recognised host is never overruled by this fallback.
+func (p *OpenAIProvider) acceptsExplicitEffort(model string) bool {
+	if _, ok := userEffortFor(p.id, model); ok {
+		return false
+	}
+	return p.effortHost() == hostUnknown
+}
+
 // effortWriter puts a level the spec allows into a request body.
 type effortWriter func(body *oaiRequest, level string)
 
@@ -660,7 +674,11 @@ func (p *OpenAIProvider) applyEffort(body *oaiRequest, req StreamRequest) {
 		// an unknown ladder is left alone rather than guessed at, since a value
 		// a host does not document is a failed request.
 		if req.Effort == EffortNone && body.ReasoningEffort == "" {
-			if spec, write := p.effortPlan(body.Model); write != nil && spec.Allows(EffortNone) &&
+			spec, write := p.effortPlan(body.Model)
+			if write == nil && p.acceptsExplicitEffort(body.Model) {
+				spec, write = EffortSpec{Levels: []string{EffortNone}}, writeOnOffAsEffort
+			}
+			if write != nil && spec.Allows(EffortNone) &&
 				!effortRejected(p.id, body.Model, EffortNone) {
 				write(body, EffortNone)
 			}
@@ -679,6 +697,12 @@ func (p *OpenAIProvider) applyEffort(body *oaiRequest, req StreamRequest) {
 		if req.StepMechanical {
 			level = EffortNone
 		}
+	}
+	if write == nil && !defaulted && IsEffort(level) && p.acceptsExplicitEffort(body.Model) {
+		// No ladder for this endpoint: the session's explicit choice is the
+		// user saying what the endpoint takes. Send it in the protocol's
+		// common spelling; a refusal is stripped and remembered below.
+		spec, write = EffortSpec{Levels: []string{level}}, writeOnOffAsEffort
 	}
 	if write == nil || !spec.Allows(level) {
 		// A level the model does not take is dropped rather than sent. A

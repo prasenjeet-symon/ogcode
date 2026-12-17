@@ -172,4 +172,13 @@ func TestResolveEffort(t *testing.T) {
 	if got := ResolveEffort(nil, "claude-opus-5-5", EffortMax); got != "" {
 		t.Errorf("no provider resolves nothing, got %q", got)
 	}
+	// An unrecognised endpoint (a proxy/custom gateway) has no host ladder to
+	// check the choice against, so an explicit level passes through as given.
+	proxy := effortProvider("custom", "http://127.0.0.1:9000/v1")
+	if got := ResolveEffort(proxy, "muse-ember-1.1", EffortMedium); got != EffortMedium {
+		t.Errorf("explicit effort through an unknown host = %q, want %q", got, EffortMedium)
+	}
+	if got := ResolveEffort(proxy, "muse-ember-1.1", "bogus"); got != "" {
+		t.Errorf("a token outside the vocabulary must not pass, got %q", got)
+	}
 }
