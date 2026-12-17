@@ -90,26 +90,26 @@ class OllamaExampleTest(unittest.TestCase):
             for agent in ("ogcode", "opencode")
         }
         self.assertAlmostEqual(
-            summaries["ogcode"]["total_cost_usd"], 0.06995477, delta=1e-9
+            summaries["ogcode"]["total_cost_usd"], 0.05618462, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["total_cost_usd"], 0.12506577, delta=1e-9
+            summaries["opencode"]["total_cost_usd"], 0.12061687, delta=1e-9
         )
         self.assertEqual(summaries["ogcode"]["runs"], 3)
         self.assertEqual(summaries["ogcode"]["solved"], 3)
         self.assertEqual(summaries["opencode"]["runs"], 3)
         self.assertEqual(summaries["opencode"]["solved"], 3)
         self.assertAlmostEqual(
-            summaries["ogcode"]["median_duration_s"], 173.31, delta=1e-9
+            summaries["ogcode"]["median_duration_s"], 100.06, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["median_duration_s"], 298.35, delta=1e-9
+            summaries["opencode"]["median_duration_s"], 291.35, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["ogcode"]["median_tool_calls"], 44.0, delta=1e-9
+            summaries["ogcode"]["median_tool_calls"], 53.0, delta=1e-9
         )
         self.assertAlmostEqual(
-            summaries["opencode"]["median_tool_calls"], 62.0, delta=1e-9
+            summaries["opencode"]["median_tool_calls"], 61.0, delta=1e-9
         )
         self.assertEqual(
             set(summaries["ogcode"]["token_totals"]),
@@ -121,7 +121,7 @@ class OllamaExampleTest(unittest.TestCase):
         assert self.metadata is not None
         self.assertEqual(self.metadata["provider"]["kind"], "custom")
         self.assertEqual(
-            self.metadata["benchmark"]["config"], "ollama-quant-policy-normal-mode"
+            self.metadata["benchmark"]["config"], "ollama-quant-policy"
         )
 
     def test_summary_schema_and_comparison(self) -> None:
@@ -147,7 +147,7 @@ class OllamaExampleTest(unittest.TestCase):
         self.assertEqual(summary["schema"], 1)
         self.assertEqual(summary["model"], support.EXAMPLE_MODEL)
         self.assertEqual(summary["provider"], "custom")
-        self.assertEqual(summary["config"], "ollama-quant-policy-normal-mode")
+        self.assertEqual(summary["config"], "ollama-quant-policy")
         self.assertEqual(summary["pricing_source"], "config")
         self.assertEqual(summary["runs"], 6)
         self.assertEqual(summary["tasks"], support.EXAMPLE_TASKS)
@@ -157,46 +157,46 @@ class OllamaExampleTest(unittest.TestCase):
 
         comparison = summary["comparison"]["ogcode_vs_opencode"]
         self.assertAlmostEqual(
-            comparison["total_cost_reduction_pct"], 44.06561443630819, delta=1e-6
+            comparison["total_cost_reduction_pct"], 53.41893716857351, delta=1e-6
         )
         self.assertAlmostEqual(
             comparison["median_cost_per_task_reduction_pct"],
-            39.01525279075733,
+            60.057828104120425,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["median_duration_reduction_pct"],
-            41.910507792860734,
+            65.65642697786168,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["cost_per_solved_reduction_pct"],
-            44.065614436308195,
+            53.41893716857352,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["total_duration_reduction_pct"],
-            31.458323370474883,
+            60.92053598550904,
             delta=1e-6,
         )
         self.assertAlmostEqual(
             comparison["median_tool_calls_ratio"],
-            0.7096774193548387,
+            0.8688524590163934,
             delta=1e-9,
         )
         resources = comparison["resources"]
         self.assertAlmostEqual(
-            resources["median_peak_rss_reduction_pct"], 60.22209790209791, delta=1e-6
+            resources["median_peak_rss_reduction_pct"], 56.00190091209427, delta=1e-6
         )
         self.assertAlmostEqual(
-            resources["median_cpu_reduction_pct"], 33.0051373200184, delta=1e-6
+            resources["median_cpu_reduction_pct"], 52.49983205696628, delta=1e-6
         )
 
     def test_cross_checks(self) -> None:
         checks = reporting.cross_checks(self.rows)
         self.assertEqual(checks["reported_cost_runs"], 3)
         self.assertAlmostEqual(
-            checks["max_reported_cost_drift_usd"], 0.03371477, delta=1e-9
+            checks["max_reported_cost_drift_usd"], 0.02943689, delta=1e-9
         )
         self.assertAlmostEqual(
             checks["max_reported_cost_drift_pct"], 100.0, delta=1e-6
@@ -218,13 +218,13 @@ class OllamaExampleTest(unittest.TestCase):
         self.assertIn("# Cost per task: ogcode vs opencode", markdown)
         self.assertIn(
             "Model: `muse-ember-1.1` · Provider: `custom` · "
-            "Config: `ollama-quant-policy-normal-mode` · 6 runs",
+            "Config: `ollama-quant-policy` · 6 runs",
             markdown,
         )
         self.assertIn("## Headline", markdown)
         self.assertIn(
-            "- **Cost:** $0.0700 vs $0.1251 total (-44.1%); "
-            "$0.0247 vs $0.0405 median per task (-39.0%).",
+            "- **Cost:** $0.0562 vs $0.1206 total (-53.4%); "
+            "$0.0161 vs $0.0402 median per task (-60.1%).",
             markdown,
         )
         self.assertIn("## Per task (median of the repetitions)", markdown)
@@ -262,7 +262,7 @@ class OllamaExampleTest(unittest.TestCase):
         for row in table[1:]:
             self.assertEqual(row[positions["provider_kind"]], "custom")
             self.assertEqual(
-                row[positions["config_name"]], "ollama-quant-policy-normal-mode"
+                row[positions["config_name"]], "ollama-quant-policy"
             )
             self.assertEqual(row[positions["pricing_source"]], "config")
         ogcode = next(

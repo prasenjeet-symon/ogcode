@@ -2,12 +2,12 @@
   "schema": 1,
   "benchmark": {
     "name": "ogcode-benchmark",
-    "version": "1.1.0",
-    "config": "ollama-quant-policy-normal-mode",
+    "version": "1.3.0",
+    "config": "ollama-quant-policy",
     "config_path": "configs/ollama-quant-policy.json"
   },
-  "started_at": "2026-12-16T07:51:06Z",
-  "finished_at": "2026-12-16T08:16:28Z",
+  "started_at": "2026-12-17T16:52:41Z",
+  "finished_at": "2026-12-17T17:14:37Z",
   "provider": {
     "kind": "custom",
     "display_name": "Meta Model API",
@@ -27,7 +27,7 @@
   "agents": {
     "ogcode": {
       "binary": "ogcode",
-      "version": "ogcode v0.66.0-dirty (darwin/arm64)",
+      "version": "ogcode v0.67.0-4-g23debf2-dirty (darwin/arm64)",
       "model": "muse-ember-1.1",
       "extra_args": [
         "--effort",
@@ -70,7 +70,7 @@
         "origin": "cached",
         "pages": 770,
         "duration_s": 0.0,
-        "key": "a90f4eae648535f3b23a3c8d575a2ed773c14d4673bb0f49aa80c631c8a61dd0",
+        "key": "e7aa8f403752675214342288dfa6bebe4928539ba3a4dd355ddb1daa06683faa",
         "build_tokens": {
           "input": 0,
           "output": 0,
@@ -83,8 +83,8 @@
     ]
   },
   "config": {
-    "name": "ollama-quant-policy-normal-mode",
-    "description": "Normal (non-Shazam) mode run of the ollama-quant-policy task: the same arm as control-r3 with compact_context offered by default (Shazam off, no OGCODE_COMPACT_CONTEXT veto on the child), measured with the latest ogcode binary against opencode on Muse Ember 1.1 at explicit medium effort.",
+    "name": "ollama-quant-policy",
+    "description": "Muse Ember 1.1 through the Meta Model API (OpenAI-compatible) at explicit medium effort on both arms for the ollama-quant-policy task. ogcode runs in its default headless posture (Shazam off, compact_context offered) with --effort medium; opencode runs with --variant medium. Three repetitions, one job, timeouts sized for go test ./create.",
     "source": "configs/ollama-quant-policy.json",
     "provider": {
       "kind": "custom",
@@ -118,9 +118,7 @@
     },
     "run": {
       "reps": 3,
-      "tasks": [
-        "ollama-quant-policy"
-      ],
+      "tasks": "all",
       "agents": [
         "ogcode",
         "opencode"
@@ -129,7 +127,7 @@
       "timeout_s": 1500,
       "verify_timeout_s": 600,
       "index_timeout_s": 900,
-      "output_dir": "results/ollama-quant-policy-normal-mode-r3",
+      "output_dir": "results/ollama-quant-policy",
       "wire_proxy": true,
       "ogcode_env": {}
     }
