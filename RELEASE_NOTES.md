@@ -1,13 +1,171 @@
-# Release Notes — v0.67.0
+# Release Notes: v0.68.0
 
-## Major: Shazam mode — `compact_context` is offered by default and withheld per session
+## Major: `ogcode app`: a desktop shell with a real built-in browser
+
+`ogcode app` opens the project's ogcode UI in a native desktop window whose
+right-hand Browser panel is a real browser: one native Chromium
+`WebContentsView` per tab, with the user and the agent driving the same view
+at once. The Electron 45.8.2 runtime is pinned and provisioned under
+`~/.ogcode/electron/<version>/…` (never the project directory), and the
+embedded shell files are rewritten there on every launch. The panel belongs to
+the session: each session gets its own Chrome profile, and its open state,
+mode and last page are stored per session (migration 105, `session_ui_prefs`)
+and restored when switching back. The agent's `browser_*` tools and
+`cta_enumerate` run against the same views through a loopback control bridge,
+and the per-turn steer names the surface an op without a tab will land on.
+Each project window carries its own identity: the project name beside
+ogcode, a project colour (the theme accent, or one derived from the path
+while the accent is the default), a tinted icon, and on macOS a per-project
+app bundle with a distinct bundle id. A new accent in Settings re-tints the
+icons within about two seconds, and windows for different projects get
+separate Electron profiles, so two `ogcode app` windows no longer share one
+Chromium profile.
+
+## Major: Session Changes: the cumulative diff of everything a session mutated
+
+A new Changes panel tracks the files a session changed, cumulatively from the
+session's first touch to what is on disk now, deleted files included. At the
+first mutation of a file the before-bytes are captured (migration 106,
+`file_change_baseline`) by `write`, `edit` and a pre-command snapshot for
+shell commands, and `GET /api/session/{id}/changes` diffs them against the
+current file on demand, with `?file=` returning the full unified diff. A file
+that came back to its baseline is omitted; files over the 512 KB cap or
+binary are listed with `diffOmitted`. The panel is two screens, a FILES list
+and a full-height DIFF, with a back button and the usual right-panel resize
+and fold state (migration 107); clicking a changed file at the end of a turn
+opens its DIFF straight, and the panel's polls settle to the identical object
+so the list no longer blanks every few seconds.
+
+## Major: Dreaming: a periodic offer to defragment project memory
+
+At most about once every two days (checked only at turn-end, never from a
+timer), the active session shows a card offering a dreaming pass. Accepting
+it posts a server-owned prompt as the next turn in the same session, so the
+pass is visible and steerable like any other; "Not now" snoozes the full
+interval. The contract makes each memory file `file_map`-suitable in place
+(one claim-carrying `##` per topic), keeps `AGENTS.md`/`AGENT.md` in place
+with no content moves, splits `MEMORY.md` by its own admission test and moves
+dated history to `HISTORY.md` and procedures to `HOWTO.md` only where each
+file's contract already puts them, snapshotting first and proving nothing
+dropped with a span and token diff. The throttle lives per project (migration
+103, `dreaming_state`).
+
+## Major: `file_map` reads SQL and YAML
+
+Two new codebase-map grammars. SQL is vendored in-tree with its scanner
+(cgo); DDL statements are named schema-qualified and unquoted (a `DROP INDEX`
+takes its name from the statement node), `-- +goose` markers never become a
+table's doc comment, and since the grammar is Postgres-shaped its parse note
+says so instead of sending a reader after a syntax error an SQLite or MySQL
+file does not have. YAML comes from tree-sitter-yaml, with its quirk handled:
+a comment the grammar parks inside a following collection no longer extends
+the declaration above it, and a comment documents the node below it only at
+that node's own column.
+
+## Major: Declared context windows, a refreshed catalogue and long-context pricing
+
+`ogcode.json` gains a `models` block:
+`{"models": {"<model-id>": {"contextWindow": N}}}` declares a window the
+serving host omits or understates, merged global then
+project and authoritative like a window set in Settings (a learned window can
+only shrink it). The CLI also now authenticates its own `/v1/models` listing
+on a loopback base URL, which the cloud-URL gate had refused, so a served
+`context_length` or `limit.context` is learned instead of discarded. The
+catalogue is refreshed against live vendor pages to 198 models, 28 of them
+carrying a long-context tier: OpenAI's 272K tier, Gemini 3.1 Pro and 2.5 Pro
+over 200K, Claude Haiku 5.5 over 100K, MiniMax M3 over 512K and the existing
+xAI 200K rows; long-context cache-write rates are carried end to end
+(migration 102, `cache_write_price_per_m_long`).
+
+## Minor: Generated reports open in the built-in browser when the turn ends
+
+A browser-renderable file the turn produced (an HTML report, a PDF, an image)
+is staged into the project's `public/` shelf and opened in a new tab of that
+session's Browser panel when the turn ends, whichever way it ends, on the
+interactive build agent only. A pane tab is addressed explicitly, so a
+generated asset never lands in the user's own Chrome tab; the panel opens
+with it.
+
+## Minor: A compaction keeps the map the agent walked
+
+A summarizer-driven compaction now appends an exact record of the session's
+exploration (folders listed with `codebase_map`, files outlined with
+`file_map`, files read and files changed), rebuilt from the trimmed tool
+calls and their arguments rather than paraphrased by a model. It keeps the
+newest 150 entries per list, travels with the summary wherever the summary
+goes, and merges rather than re-summarizes when a later compaction folds the
+earlier summary in. Measured on 13- and 20-file tasks in a 6,000-file
+repository, the agent had been re-walking the same map after every
+compaction.
+
+## Minor: Browser control is fenced to the machine and the app's own origins
+
+The browser-control routes now require a loopback Host and a same-host
+Origin, so a tunnel Host or a page on another localhost port is refused
+(403), the pair URL can no longer advertise `wss://` behind a TLS-terminating
+tunnel, and the hub health endpoint refuses a foreign Host (DNS rebinding).
+The hub's `?key=` query transport is removed from the server (ogweb 2.x
+already sends the key as a subprotocol), a reconnecting extension keeps its
+held tab inventory through a hello-less reconnect instead of dropping it, and
+the native host's `filedata` op caps the file before reading it and denies
+the user's private state: any dot-first segment under the home directory, and
+credential or private-key files by name or extension anywhere.
+
+## Minor: The composer measures itself, not the window
+
+The composer is now a CSS container: below a 640px composer the three
+permission pills collapse to one chooser trigger opening a menu (a bottom
+sheet on phones), the Shazam pill drops its label below 460px, the effort
+control becomes a gauge below 400px, and the toolbar is two clusters so any
+wrap is one clean right-aligned row. This fixes the ragged three-row toolbar
+when the browser panel squeezed the chat column inside a wide window. Theme
+tokens are aliased to shadcn-style names across the stylesheet (rendering
+identical; the radius ladder gains a step and prose gets a typeset rhythm).
+
+## Minor: Benchmark: the Telegraf suite, offline agents and Harbor adapters
+
+The bundled benchmark adds the Telegraf suite: fifteen symptom-only tasks on
+one Telegraf v1.39.3 tree (about 6,200 files, 2,300 Go sources) carrying every
+regression at once, nine of them spread over 10–20 source files. A new
+`sandbox: "offline"` run setting puts the measured agent under macOS
+`sandbox-exec` (loopback-only network, no access to task sources, results or
+`hidden_paths`), proved on the machine before the first paid request;
+`workdir`, `agent_env` and `ogcode_directive` join it, `model.context_window`
+declares a window to the ogcode arm, and the wire proxy records each
+request's reasoning effort. The `bench/` Harbor adapters return (ogcode,
+opencode and the shared wire meter).
+
+## Minor: Headless search Chrome on macOS uses a mock keychain
+
+macOS Chrome launched for headless search gets `--use-mock-keychain`, so a
+throwaway profile no longer pops a "Keychain Not Found" dialog.
+
+## Minor: Effort on unrecognised hosts; site and docs refresh
+
+An explicit effort level is now sent to an unrecognised OpenAI-compatible
+host (a proxy or custom gateway) instead of being dropped. The homepage, blog
+and docs site move to the light, editorial "Daylight journal" design, the
+README and homepage quote the matched-medium benchmark rerun (60.1% median
+cost saving), and every em dash is gone from the public surfaces: README,
+site, blog, docs, notices and these release notes.
+
+## Patch: Plumbing
+
+Migration 104 (`project_ui_prefs.browser_panel_collapsed`) drops its column in
+the Down step, so the down/up replay in the migration test passes again. The
+browser extension's own harnesses stay green, and `browser.md`, the extension
+protocol docs and the site pages describe the shipped behaviour.
+
+# Release Notes: v0.67.0
+
+## Major: Shazam mode: `compact_context` is offered by default and withheld per session
 
 The agent-callable `compact_context` tool is now on unless the session asks it
-off: `OGCODE_COMPACT_CONTEXT` keeps its veto (only an explicit falsey value —
-`0`/`false`/`off` — disables the tool process-wide; unset, truthy or
+off: `OGCODE_COMPACT_CONTEXT` keeps its veto (only an explicit falsey value,
+`0`/`false`/`off`, disables the tool process-wide; unset, truthy or
 unrecognised leaves the session in charge). The per-session switch is Shazam
 mode, a lightning pill beside the approval mode in the composer. On, it
-withholds `compact_context` for that session — the tool, its roughly 2.5 KB
+withholds `compact_context` for that session: the tool, its roughly 2.5 KB
 system entry and the read-pressure reminders travel together, so the cached
 prompt prefix stays byte-stable across steps; off (the default), normal mode
 offers it automatically. The flag persists on the session row (migration 101
@@ -16,7 +174,7 @@ where the last toggle wins), new and hosted sessions start in the stored
 default, teammates and background tasks inherit their spawner's flag, `PATCH
 /session/{id}` accepts `{"shazam": bool}`, and the composer wears an
 accent-tinted border with a breathing halo while engaged (stilled under
-reduced motion). Overflow compaction — proactive and reactive — is unaffected
+reduced motion). Overflow compaction, proactive and reactive, is unaffected
 in both modes.
 
 ## Minor: `compact_context` keeps the newest steps verbatim after the summary
@@ -24,8 +182,8 @@ in both modes.
 An agent-driven compaction no longer cuts at the calling message exactly: it
 keeps the newest few steps verbatim after the summary, because the exact paths,
 error text and tool-result shape of the work in flight are what a paraphrase
-loses worst. The tail is the newest assistant steps — up to 3 by default, each
-step charged with its tool results and reasoning — bounded by a token budget of
+loses worst. The tail is the newest assistant steps (up to 3 by default, each
+step charged with its tool results and reasoning), bounded by a token budget of
 a quarter of the model's window, capped at 12,000 tokens (8,000 on an unknown
 window). If even the newest step alone busts the budget the tail is abandoned
 whole and the watermark stays at the calling message, and a cut never lands
@@ -46,21 +204,21 @@ Recall stop telling the agent to ask a developer it has no channel to, viewport
 and writer-only wording stays out of their prompts, and the helper prompts
 (vision, audio, video, search routing, turn summary, compaction, memory scribe)
 mark their inputs as data rather than instructions. In parallel, the lazy-tool
-set grew from 10 to 16 — `task`, `board`+`teammate`, `analyze_image`+
+set grew from 10 to 16: `task`, `board`+`teammate`, `analyze_image`+
 `view_image` and `cta_enumerate` now arrive on demand (the picture tools pair
 with each other and ride the browser family with `cta_enumerate`), and the
 matcher-on prompt carries a hand-written one-line inventory of every lazy tool
 so the agent knows what exists before calling `skill_mcp_tool_matcher`. All 57
-native tool definitions were then compressed and deduplicated — 99,955 →
+native tool definitions were then compressed and deduplicated: 99,955 →
 84,896 bytes (−15.1%), browser shared conventions stated once in
-`browser_status` — bringing the eager build wire's tool block from 48,206 to
+`browser_status`, bringing the eager build wire's tool block from 48,206 to
 29,176 bytes across the two steps (about 12.0K → 7.1K tokens).
 
 ## Minor: A connected browser is the research surface
 
 When the Ogweb extension is paired and a tab granted, the per-turn steer now
-tells the agent to do web research in the granted tab — opening source pages
-and reading them as they render — with `deep_search` named as the fallback for
+tells the agent to do web research in the granted tab, opening source pages
+and reading them as they render, with `deep_search` named as the fallback for
 breadth one tab cannot carry, a site that refuses to be driven, or a bridge
 that drops mid-turn. The steer is gated on the bridge alone (a search-less run
 drops the `deep_search` sentence), and the `browser-takeover` skill and docs
@@ -72,7 +230,7 @@ say the same.
 `AGENTS.md`: searched upward from the working directory, outermost first,
 closest file most specific, and listed in the prompt by the paths that were
 found rather than assumed at the project root. Neither is loaded into the
-prompt — the agent is pointed at them and opens what it needs.
+prompt; the agent is pointed at them and opens what it needs.
 
 ## Minor: The benchmark package ships one task, ready to run
 
@@ -93,22 +251,22 @@ opts back in. The intent and search router prompts share the same compression
 pass as the agent prompts, `browser.md` gains live google.com AI Mode notes,
 and the docs site's memory and search pages describe the shipped behaviour.
 
-# Release Notes — v0.66.0
+# Release Notes: v0.66.0
 
 ## Major: One stored proxy routes every outbound call
 
 ogcode now carries its own outbound proxy setting instead of relying on
 whatever `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` the launcher happened to
 export. The setting lives machine-wide in `ui_prefs` (migration 098),
-with a per-scheme field each — HTTP, HTTPS, an `ALL_PROXY` catch-all and
-`NO_PROXY` — plus an include-list (migration 099): when
+with a per-scheme field each, HTTP, HTTPS, an `ALL_PROXY` catch-all and
+`NO_PROXY`, plus an include-list (migration 099): when
 `proxy_only_proxy` is set, only the hosts it names go through the proxy
 and everything else dials direct, so a tunnel can be scoped to one
 region-blocked provider lane (opencode-go answering 403 `RegionError`
 through an `ssh -D` SOCKS5 or privoxy tunnel) without rerouting every
 other call. The same block can be written as `{"proxy":{...}}` in
 `ogcode.json`, and Settings → General gains a Proxy group that shows a
-field read-only when the environment already names it — the environment
+field read-only when the environment already names it: the environment
 still wins per variable, and loopback always bypasses, so a local model
 is never tunnelled. What changes underneath is that there is now exactly
 one resolver (`internal/proxy`), and every transport asks it: provider
@@ -125,7 +283,7 @@ Three pieces of database hardening land together. Migrations now take an
 exclusive lock per database: two processes opening the shared
 `~/.ogcode/config.db` while a migration is pending used to both read the
 applied-version list and race their transactions, and now the second
-waits — up to two minutes, polling with backoff — for the first to
+waits (up to two minutes, polling with backoff) for the first to
 finish. Crash recovery is marked instead of repeated: a completed
 recovery records its finish in `maintenance_mark` (migration 100's
 companion), and later starts only re-read sessions still marked running
@@ -137,7 +295,7 @@ its mark and is retried next boot. And migration 100 adds the
 `idx_turn_summary_session` as the unique index migration 082 declared
 (renumbering any colliding turn summaries rather than deleting them),
 while session deletion now removes its dependent board, timer, search
-and bookmark rows in the same transaction — `file_change` rows stay, as
+and bookmark rows in the same transaction; `file_change` rows stay, as
 permanent mutation history that outlives its author.
 
 ## Minor: Tool descriptions tell the truth about the tools
@@ -146,14 +304,14 @@ The built-in tool descriptions were audited against behaviour and
 rewritten where they had drifted. `bash` now says what it does: a
 catastrophic-command denylist (recursive root/home deletion, `mkfs`,
 raw-disk writes), tail truncation at 50 KB / 2,000 lines, and
-unattributed-mutation tracking — files a shell command changes refuse a
+unattributed-mutation tracking: files a shell command changes refuse a
 later edit until re-read. `grep` names its RE2 dialect, that result
 paths are relative to the search root, that binary files are skipped and
 a line over 64 KB refuses the search, and that a malformed `include`
 pattern silently matches nothing. `read` warns that `offset: 0` alone
 does not bypass the long-file map interception, `file_map` describes
 markdown heading maps (ATX and setext, exact by construction) and its
-2 MiB refusal, and `edit`'s `description` is now genuinely optional —
+2 MiB refusal, and `edit`'s `description` is now genuinely optional:
 skipped, it applies under a generated note instead of costing the whole
 payload. The prompt's documents/pictures/recordings guidance is
 restructured to match, and the map-before-read flow is stated as ordered
@@ -166,7 +324,7 @@ query ends when its context does.
 
 `OGCODE_SKILLS_ENABLED=off` in `ogcode run` removes skill machinery from
 the run outright: no skill tool on the wire, no loader on the loop, no
-listing and no matcher candidates in the prompt — what `benchmark/`
+listing and no matcher candidates in the prompt: what `benchmark/`
 uses, so a benchmark scores the agent rather than the skills installed
 on the machine. Interactive sessions keep their per-skill switches in
 Settings → Skills. Around the matcher, MCP catalogue entries now carry
@@ -189,24 +347,24 @@ the board roster query is written so SQLite can use its partial
 start now releases its project database handle instead of leaving a
 worker process holding a write connection and checkpoint loop forever;
 and `modernc.org/libc` is a direct dependency for the sheet-query
-interrupt. The extensive test churn behind this release — proxy
+The extensive test churn behind this release (proxy
 resolution and routing, migration locking, recovery marks, tool
-contracts, headless skill isolation — runs in CI.
+contracts, headless skill isolation) runs in CI.
 
-# Release Notes — v0.65.0
+# Release Notes: v0.65.0
 
-## Major: The agent can hear a recording — `analyze_audio`
+## Major: The agent can hear a recording: `analyze_audio`
 
 A new `analyze_audio` tool, the hearing counterpart of `analyze_video`:
-give it an `.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac` or `.aac` file — a
-meeting, a voice note, an interview, a lecture, music — or a video file
+give it an `.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac` or `.aac` file (a
+meeting, a voice note, an interview, a lecture, music) or a video file
 whose audio track should be heard, and it returns a timestamped
 transcript, a summary, or an answer to a question about what was said,
 sung and heard. Long recordings are prepared locally with ffmpeg/ffprobe:
 chunked, normalized and loudness-matched before anything is sent, and a
 `segment` window hears one stretch (for example `00:04:10–00:04:40`) of
 a long file. Two engines can hear it. The native engine sends one
-compact clip to an audio-input model — past a 20-minute line it is never
+compact clip to an audio-input model; past a 20-minute line it is never
 attempted, because per-request duration limits and audio-token billing
 make it a refusal waiting to happen. The transcription engine sends one
 clip per chunk to a speech-to-text endpoint (`gpt-transcribe` first,
@@ -215,19 +373,19 @@ segments locally; auto mode picks native first and falls back to
 transcription from the probed duration, never after a failed request.
 Results cache for seven days keyed by content hash plus mode, question,
 engine and resolved models, so a native hearing never serves a
-transcription-configured call. Settings gains an Audio section — engine
+transcription-configured call. Settings gains an Audio section: engine
 mode (`auto`/`native`/`transcribe`) and both model pickers, saved together
-through `/audio-prefs` (migration 094) — and a force-ON `supports_audio`
+through `/audio-prefs` (migration 094), and a force-ON `supports_audio`
 flag on custom and catalogue models (migration 095) that resolves beside
 `supports_images`.
 
-## Major: Capability probing is gone — no canary requests are ever sent
+## Major: Capability probing is gone: no canary requests are ever sent
 
 The background probe that sent tiny test audio and images at the selected
 model to learn what it accepts has been removed entirely
 (`capability_probe.go`, `probe.go`, and the `OGCODE_CAPABILITY_PROBE`
 switch go with it). Model support now resolves from the user force-ON
-flag, then the built-in catalogue, then the provider's own listing —
+flag, then the built-in catalogue, then the provider's own listing.
 xAI's listing stays authoritative for images, and its Grok rows are
 authoritative for audio likewise. The `model_capability` table survives
 only for the learned context window; the probe verdict and attempt
@@ -246,9 +404,9 @@ ungated behaviour explicitly. `--timeout` bounds the wall clock (the run
 drains and reports itself aborted), `--ephemeral` deletes the run's
 session row when it ends (notes it created still persist), and
 `--agent` selects build, note, index, subagent or memory-recall. The
-run's provider resolution is the server's shared loader — custom
+run's provider resolution is the server's shared loader (custom
 providers from `ogcode.json`, OGX accounts and persisted catalogues
-included — and `ogcode index` resolves through the same loader instead
+included), and `ogcode index` resolves through the same loader instead
 of its own hand-rolled copy, so headless and interactive runs see the
 same models. A trimmed session-memory prompt keeps durable facts pointed
 at `MEMORY.md` without the upkeep teach a process that dies with the run
@@ -256,16 +414,16 @@ would never use.
 
 ## Minor: The browser hub is harder to wedge, and tabs survive a worker restart
 
-The hub now derives each browser's identity from its WebSocket Origin —
-never from extension-supplied JSON — and holds a disconnected browser's
+The hub now derives each browser's identity from its WebSocket Origin
+(never from extension-supplied JSON), and holds a disconnected browser's
 tab inventory for a two-minute reconnect grace, so Firefox's ~30-second
 MV3 worker restarts no longer empty and refill the tab list under new
 ids. A merged hello reports every browser and tab in a stable order, an
 op id reused by a project cannot steal an in-flight call, and pending ops
 whose answer can no longer arrive expire instead of leaking. Stale hubs
 are detected by a loopback health probe (`GET /api/hub/health`) and
-bounced, hub logs rotate, and both hub legs cap frames at 8 MiB — the
-size a screenshot result needs — with the extension key moving to the
+bounced, hub logs rotate, and both hub legs cap frames at 8 MiB (the
+size a screenshot result needs), with the extension key moving to
 subprotocol transport (`ogcode-key-<hex>`, header and legacy query still
 accepted). The ogweb extension is 2.2.0, and its JS harnesses now run in
 CI (`make test-js`) against a real hub.
@@ -273,9 +431,9 @@ CI (`make test-js`) against a real hub.
 ## Minor: The transcript scrolls like it means it
 
 The virtualised transcript mounts rows by time-to-viewport rather than
-raw pixels — a 2,800 px reach with hysteresis, a small opening reach that
+raw pixels (a 2,800 px reach with hysteresis, a small opening reach that
 grows per idle period, and scroll-idle deferral so no long task starts
-mid-fling — so a fast flick no longer lands on bare background. Every
+mid-fling), so a fast flick no longer lands on bare background. Every
 running tool row shares one ref-counted 1-second ticker instead of a
 timer each, mermaid diagrams render in the active theme, and the
 markdown, file-diff and older-loading surfaces pick up the matching
@@ -288,18 +446,18 @@ UI without a theme.
 `ogcode index` and headless runs share the server's provider loader;
 provider error shapes and effort handling are tidied; the
 ogcode-knowledge skill is refreshed to the current tree; and the
-extensive test churn behind this release — audio pipeline, hub identity
-and frames, headless permissions, wire protocols — runs in CI alongside
+extensive test churn behind this release (audio pipeline, hub identity
+and frames, headless permissions, wire protocols) runs in CI alongside
 a new extension JS test step.
 
-# Release Notes — v0.64.0
+# Release Notes: v0.64.0
 
 ## Major: A Wiki over every note, and a NoteAgent that never blocks the turn
 
 The notes feature flag is gone: the notes routes and a new Wiki are always
 served. The Wiki (`/wiki`) lists every stored note beside every bare
-`.ogcode/notes/*.md` file — a page written by hand or left by a headless run is
-as reachable as a server-created one — newest first, through one merged
+`.ogcode/notes/*.md` file (a page written by hand or left by a headless run is
+as reachable as a server-created one), newest first, through one merged
 listing and a reader that refuses any path outside the notes directory. Saved
 pages render the way chat does: their `plotly`, `rough` and `html` fences draw
 as a chart, a diagram and a sandboxed iframe, while the rest of the document
@@ -318,7 +476,7 @@ works before the first fetch. The listing's long-context tier is followed end
 to end: once a request's prompt reaches the threshold, the long input, output
 and cached rates apply to the whole request, the tier is stored in the
 catalogue (migration 093), and the usage ledger prices each request at its own
-prompt size instead of a summed bucket — so a 250K-prompt call and a 2K one
+prompt size instead of a summed bucket, so a 250K-prompt call and a 2K one
 are billed separately. xAI's own listing is authoritative for image support,
 so a text-only Grok never reports vision.
 
@@ -327,7 +485,7 @@ so a text-only Grok never reports vision.
 A new `browser_download` op (extension 2.1.0, `downloads` and `downloads.ui`)
 starts a download into the browser's Downloads folder and reports where it
 landed, its state, size and MIME type. The filename is relative to Downloads
-— an absolute path or a `..` segment is refused — and `saveAs:false` means no
+(an absolute path or a `..` segment is refused), and `saveAs:false` means no
 picker appears for a download the extension starts. A page-initiated download
 keeps the browser's own save behaviour unless `interceptPageDownloads` arms a
 narrow interceptor, and a danger interstitial is reported rather than silently
@@ -357,7 +515,7 @@ inks, and the shell is a little calmer: flat sidebar corners, a session-search
 button beside collapse, a settings nav that matches the sidebar, and a step
 count on a compact turn.
 
-# Release Notes — v0.63.0
+# Release Notes: v0.63.0
 
 ## Major: A stable public URL for every project, through your own Cloudflare tunnel
 
@@ -370,7 +528,7 @@ tunnel per machine and domain: `install` fetches a SHA-256-verified
 routes DNS once, and `start`/`stop`/`status`/`url`/`list`/`sync`/`logs` manage
 the daemon. One generated config holds an ingress rule per allocated hostname,
 pointing at the port each project's server recorded. `access` prints the
-Cloudflare Access steps that put a login in front of those hostnames — do that
+Cloudflare Access steps that put a login in front of those hostnames: do that
 before sharing one, since ogcode has shell and file tools. The domain and
 tunnel id are also read from `ogcode.json` (`tunnelDomain`/`tunnelId`) and the
 environment, and `serve --preview-domain` sets the preview suffix explicitly
@@ -408,8 +566,8 @@ stopped racing or scanning. `Session.ProjectID` is gone.
 
 ## Minor: Built-in skills are files now
 
-The four built-ins — `ogcode-knowledge`, `update-ogcode`, `browser-takeover`
-and the new `mobile-emulator-control` — ship as `embedded/<name>/SKILL.md`
+The four built-ins (`ogcode-knowledge`, `update-ogcode`, `browser-takeover`
+and the new `mobile-emulator-control`) ship as `embedded/<name>/SKILL.md`
 instead of Go string literals, so they are mapped and read like any disk skill
 and a backtick in their prose needs no splicing.
 
@@ -422,19 +580,19 @@ pre-paint script paints it before the bundle loads, and the server
 canonicalises and validates the hex, so a stored accent always round-trips
 through the colour input.
 
-## Minor: The Artifacts page — files and live previews, side by side
+## Minor: The Artifacts page: files and live previews, side by side
 
 The former Live previews page is now Artifacts with two tabs. **Files** lists
 everything the agent left in the workspace `public/` folder
 (`GET /api/public/files`), opening renderable assets in a tab and saving the
-rest — or anything, with `?download=1`. **Live previews** keeps the service
+rest, or anything, with `?download=1`. **Live previews** keeps the service
 grid. Each tab has its own search, `?tab=` and `?port=` deep links work, and a
 poll reconciles rows in place instead of remounting them under the cursor.
 
 ## Minor: Shell-style history in the composer
 
 ↑ walks back through the prompts this session already sent and ↓ walks forward,
-like a terminal — derived from the transcript, so it is per-session, survives
+like a terminal, derived from the transcript, so it is per-session, survives
 reloads and forgets a deleted message. Browsing is gated to the caret's edge,
 and ↓ past the newest restores the draft. The model picker gets fixed
 placement that flips at the viewport edge and a bottom sheet on phones,
@@ -445,7 +603,7 @@ and no iOS input zoom.
 ## Minor: What landed after the turn, and what the browser learned
 
 The last assistant message of a turn now records which background continuity
-writes landed — the turn summary and the dated memory file — so the footer
+writes landed (the turn summary and the dated memory file), so the footer
 shows a slot only for a write still running or never armed. When the browser
 bridge is live the turn prompt points at `browser.md`: every project and
 global `~/.ogcode/browser.md` is discovered up-tree, closest last, and only a
@@ -454,13 +612,13 @@ every 600 ms and skipped when unchanged.
 
 ## Patch: Docs, blog and the rest
 
-The docs, blog and listing pages pick up the same touch and overflow pass —
+The docs, blog and listing pages pick up the same touch and overflow pass:
 44px targets, safe-area padding, a scrollable download-tab strip and long-word
 wrapping. The indexer, its tool and its tests follow the dropped document
 keyword column, and `ogcode run`/`index` take the server's project lock so a
 one-shot command never writes under a live server.
 
-# Release Notes — v0.62.0
+# Release Notes: v0.62.0
 
 ## Major: One hub pairs the browser once, for every project
 
@@ -473,13 +631,13 @@ project's bridge behind it. Project servers are untouched: the hub speaks
 their existing v1 bridge protocol as a client, tags every frame crossing the
 extension socket with the project it belongs to, and sweeps the project
 registry to pair and dial each server as it appears. `ogcode serve` ensures a
-hub is running (best effort — the project still works without it), and
+hub is running (best effort; the project still works without it), and
 `ogcode hub` exposes `run`, `status`, `stop`, `key`, `rotate-key`, `logs`,
 `install` and `uninstall`.
 
 Companion extension **2.0.0** is hub-only: it pairs once, auto-paired through
 the native host, and holds a single socket to a single origin with a single
-credential. Its side panel is regrouped per project — each card has its own
+credential. Its side panel is regrouped per project: each card has its own
 tab allowlist, a `driving` marker on the active tab, a **Revoke all**, and a
 shared op log naming the asking project with ok/fail. An opened tab is still
 never auto-granted.
@@ -499,7 +657,7 @@ the theme no longer resets the compact-turn switch and the reverse.
 ## Minor: The turn footer says what the turn used
 
 Each assistant message now carries the skills the skill tool actually loaded
-during that turn and the MCP servers whose tools it called — cumulative for
+during that turn and the MCP servers whose tools it called, cumulative for
 the turn and stamped on every message it writes, so the final answer reports
 work done several steps earlier without the transcript re-deriving it from the
 parts. A skill refusal (denied, or missing env) no longer counts as a load:
@@ -511,7 +669,7 @@ The extension's pointer ops approach the target along a jittered path, dwell
 before pressing, hold the button and land a couple of pixels off the centre
 inside a measured element; typing dispatches one keydown/keyup pair per
 character at an uneven cadence with Shift held around shifted characters, and
-scrolling arrives as several wheel ticks — the shape behavioural bot scoring
+scrolling arrives as several wheel ticks: the shape behavioural bot scoring
 looks for, at the transport level the page never sees.
 
 Watch capture flipped to opt-in. A debugger that stays attached between
@@ -538,14 +696,14 @@ rules, OAuth on headerless URL MCP servers with tokens in
 `~/.ogcode/mcp-tokens/`, the `disabled` flag and the live Settings toggle, and
 the matcher that decides which MCP tools reach the build agent.
 
-# Release Notes — v0.61.0
+# Release Notes: v0.61.0
 
 ## Minor: The last turn's summary briefs the next one
 
 A finished turn now leaves a short continuity summary that is briefed into
 the next turn, replacing the transcript carry-over that replayed raw messages
-and grew with every exchange. The summary has its own switch —
-`OGCODE_TURN_SUMMARY`, on by default, `0`/`false`/`off` to turn it away — so a
+and grew with every exchange. The summary has its own switch
+(`OGCODE_TURN_SUMMARY`, on by default, `0`/`false`/`off` to turn it away), so a
 project can drop the markdown memory corpus and still keep turn-to-turn
 continuity. Loop-control notices carry stable keys, so the same reminder is
 not served twice in one turn, and a guidance notice is checked against what
@@ -557,8 +715,8 @@ exit.
 
 Turn completion can be spoken aloud. The voice settings page chooses between
 the browser's own `speechSynthesis` (no network, nothing leaves the machine)
-and any OpenAI-compatible `/audio/speech` endpoint — a local Ollama, OpenAI,
-ElevenLabs — named by base URL, model and voice, with the key stored beside
+and any OpenAI-compatible `/audio/speech` endpoint (a local Ollama, OpenAI,
+ElevenLabs) named by base URL, model and voice, with the key stored beside
 the other UI preferences (migration 084). The server proxies the latter as
 `POST /api/voice/speech`, so the key never reaches the page. A turn that ends
 can chime and raise a desktop notification as well, and each of the three is
@@ -570,7 +728,7 @@ Board posts used to live only in memory, so a restart lost them and a running
 agent could miss one between steps. The post log is now a table (migration
 085), grouped by a free-form topic, and each handle carries a delivery cursor
 (`board_agent.last_seq`) that advances only when the request carrying a post
-is actually dispatched — a post is delivered at least once and never lost,
+is actually dispatched; a post is delivered at least once and never lost,
 and the cursor survives restarts. The Agents page shows the log and the user
 can post into it; a model still sees a post only as an ephemeral tail notice,
 never as replayed history. The resume path also refuses to restart a
@@ -578,19 +736,20 @@ teammate or task session directly, pointing at the tool that owns it instead.
 
 ## Minor: Every call to action on the live tab, measured once
 
-The `cta_enumerate` tool returns every CTA visible in the tab the user is on —
-button, link, input, select, textarea, tab, checkbox, radio and contenteditable
-— from one measure-only snapshot at the page's current scroll: each with the
-`ref` the ordinary browser tools act on, its role, text, viewport-relative box
-and centre, and its enabled/checked state. It never clicks or types; the agent
-decides what to do with what it sees. There is no cached coordinate and no
-fixture, so the answer is the live page or an honest refusal.
+The `cta_enumerate` tool returns every CTA visible in the tab the user is on
+(button, link, input, select, textarea, tab, checkbox, radio and
+contenteditable) from one measure-only snapshot at the page's current scroll:
+each with the `ref` the ordinary browser tools act on, its role, text,
+viewport-relative box and centre, and its enabled/checked state. It never
+clicks or types; the agent decides what to do with what it sees. There is no
+cached coordinate and no fixture, so the answer is the live page or an honest
+refusal.
 
 ## Minor: OpenCode's Go and Zen lanes are providers
 
 Both lanes of the OpenCode gateway speak the OpenAI Chat Completions API, so
 each is an ordinary OpenAI-compatible provider pointed at its own endpoint with
-the key the connect flow stored — no protocol of its own. Two things differ:
+the key the connect flow stored; no protocol of its own. Two things differ:
 the gateway's `/v1/models` *is* the catalogue, so an empty list means the lane
 serves nothing and there is no static fallback; and the gateway meters at its
 own rates published on that listing, so its price is the bill and the vendor
@@ -619,30 +778,30 @@ the current tool set.
 
 ## Patch: A stream fails fast, a range takes a bare pair, a heartbeat names the tail
 
-A worker's half-open stream — read-idle HTTP/2 PINGs, a heartbeat the master
-has already written off — now ends the session instead of waiting on it, and
+A worker's half-open stream (read-idle HTTP/2 PINGs, a heartbeat the master
+has already written off) now ends the session instead of waiting on it, and
 the reconnect backoff resets after a healthy session with equal jitter so
 workers do not all return at once. `read` accepts a bare number pair as one
 range (`[455, 530]` used to fail with an error naming neither the entry nor
 the fix), and the array is decoded whole so a per-entry error points at the
 entry it came from. The SSE heartbeat carries the bus's latest sequence when a
 stream is drained, so a client that missed the last published event can see
-it is behind and resync — a loss at the very tail leaves no later gap to spot
-otherwise — and reconnect refetches are jittered so tabs do not stampede.
+it is behind and resync (a loss at the very tail leaves no later gap to spot
+otherwise), and reconnect refetches are jittered so tabs do not stampede.
 
-# Release Notes — v0.60.0
+# Release Notes: v0.60.0
 
 ## Minor: A finished turn is summarized for the next one
 
 A turn used to end and leave nothing behind but its messages, so the next
-turn re-read the thread cold — or missed what the last one actually decided.
+turn re-read the thread cold, or missed what the last one actually decided.
 Each completed turn now gets a digest, synthesized in the background after
 the turn ends and stored in a new `turn_summary` table (migration 082), and
 the next turn waits briefly for the in-flight summary before injecting the
 recent window as context, so the agent remembers what it just did. The
 window defaults to two summaries and is tuned with
-`OGCODE_TURN_SUMMARY_WINDOW`. Utility sessions — recalls, subagents, notes,
-indexing, search — neither store nor inject summaries; they are not units of
+`OGCODE_TURN_SUMMARY_WINDOW`. Utility sessions (recalls, subagents, notes,
+indexing, search) neither store nor inject summaries; they are not units of
 work worth a synthesis call. A summary that fails to generate degrades to a
 head-and-tail truncation of the digest, and never fails the turn.
 
@@ -650,7 +809,7 @@ head-and-tail truncation of the digest, and never fails the turn.
 
 A phone photo shot in portrait arrived sideways: `image.Decode` ignores the
 EXIF orientation tag, while the web frontend applies it, so the backend now
-rotates the pixels upright before handing them to the model — except when
+rotates the pixels upright before handing them to the model, except when
 the image is already upright and within the pixel cap, in which case the
 bytes pass through untouched. Animated images carry a note that only the
 first frame is analyzed. Video extraction reloads a previous run from its
@@ -673,19 +832,19 @@ diagrams instead of leaving them blank, the rough renderer clamps sizes and
 skips degenerate shapes, and dialogs take explicit widths with proper
 aria-selected strings.
 
-# Release Notes — v0.59.5
+# Release Notes: v0.59.5
 
 ## Minor: A custom model can name its own reasoning ladder
 
 Custom (OpenAI-compatible) models described their reasoning with the facts their
-host or the catalogue knew — when the host knew nothing, the effort switch was
+host or the catalogue knew; when the host knew nothing, the effort switch was
 simply absent, and a model whose ladder was nobody's record could not be made
 honest. `model_preference` now carries `efforts`, `default_effort` and
 `effort_field` (migration 081), and the settings page exposes them on every
 model row: a comma-separated ladder, the default level, and the request field
 that carries it (`reasoning_effort` by default). When those columns hold a ladder,
-it overrides the host's and the catalogue's — the user's word about their own
-model wins over anyone else's guess at it — and when they are empty, nothing
+it overrides the host's and the catalogue's (the user's word about their own
+model wins over anyone else's guess at it), and when they are empty, nothing
 changes: the old fallbacks apply exactly as before. The OpenAI effort resolver
 was also taught to tell its hosts apart (OpenAI, Azure OpenAI, DeepSeek, Groq and
 friends), so a custom endpoint that speaks one of those protocols inherits the
@@ -693,7 +852,7 @@ ladder that protocol actually uses.
 
 ## Minor: An edit can point at a line
 
-The `edit` tool takes a positioned hunk form — `at`, `find`, `replace` — that
+The `edit` tool takes a positioned hunk form (`at`, `find`, `replace`) that
 names the line an edit lands on, and anchors to that line when it looks for the
 match. A hunk that carries `at` is resolved against that line first, so an
 unambiguous neighbourhood resolves even when the same text appears elsewhere;
@@ -703,7 +862,7 @@ wrong guess costs one hunk, not the whole call. The anchored form
 mixes the two is refused rather than guessed at. Edits apply bottom-up, so the
 later hunks in a batch cannot be shifted by the earlier ones, and an `at`
 without a `find` is an insert before that line. The web transcript renders the
-same two shapes — a positioned hunk's `find` is its before text — so an edit
+same two shapes (a positioned hunk's `find` is its before text), so an edit
 diff no longer shows an empty body under a change that plainly landed.
 
 ## Patch: `grep` refuses an over-wide search instead of truncating it
@@ -713,15 +872,15 @@ success, which presented a partial search as a complete one. It now rejects
 the call with an error past 100 matches that names the limit and how to
 narrow the search (a tighter pattern, a `path`/`include` scope, or
 `codebase_map` to find the relevant files first). Binary files are skipped
-silently, and a file whose scan stops partway through — any line longer than
-the 64KB buffer — refuses the whole search instead of returning the matches
+silently, and a file whose scan stops partway through (any line longer than
+the 64KB buffer) refuses the whole search instead of returning the matches
 found before the break, so an answer never hides the fact that the rest was
 never looked at.
 
 ## Patch: A stringified array is not a type error
 
-Some providers send an array argument as a JSON string — `"files":
-"[{...}]"` — and the tool call used to fail on the type mismatch before
+Some providers send an array argument as a JSON string (`"files":
+"[{...}]"`), and the tool call used to fail on the type mismatch before
 anything else ran. Array arguments now get one second chance: when the plain
 decode rejects the value, the string is unwrapped and the array decoded from
 inside it. The prompt says outright that arrays ride as native arrays, and the
@@ -730,24 +889,24 @@ still gets its work done instead of an apology.
 
 ## Patch: A missing description no longer costs the whole payload
 
-Every mutation asks for a description — it is the only record of why a change
+Every mutation asks for a description: it is the only record of why a change
 happened, and the reason a stale refusal shows its author. The write body or
 the edit hunks were one refusal away from having to be resent just to add one
 sentence, so a call that sends none now goes through with a generated note
 that says what landed and plainly says the intent is missing. A description
-that overshoots is clamped to four lines and 400 bytes instead of rejected —
+that overshoots is clamped to four lines and 400 bytes instead of rejected;
 cutting the note costs the caller nothing, unlike a refusal. The prompt still
 asks for it.
 
-# Release Notes — v0.59.4
+# Release Notes: v0.59.4
 
 ## Major: A screen recording is read as a timestamped timeline
 
 Last release gave a still picture an eye. A recording was still a dead end: an
 `.mp4` of the failing flow, a demo, a tutorial or a slide deck is a binary file,
 so `read` refused it and no other tool in the set could look inside. The new
-`analyze_video` tool closes that gap with the same shape — one fixed vision call
-of its own, text back — stretched over time. It samples the recording with
+`analyze_video` tool closes that gap with the same shape (one fixed vision call
+of its own, text back) stretched over time. It samples the recording with
 ffmpeg at `fps` (one frame per second by default, `max_frames` 40), then keeps
 only the frames whose screen actually changed: a frame whose changed area falls
 under one percent of the previous kept frame is dropped, a difference-hash guard
@@ -755,13 +914,13 @@ catches the fades and cursor ghosts that a ratio alone would let through, and a
 blur floor discards the transitions. What survives goes to the image-analysis
 model in chunks of ten frames, each described as a timeline of its own, and one
 merge call reduces the chunk answers into a single account that carries
-`mm:ss` timestamps — "at 00:12 the dialog appears, at 00:19 it is dismissed"
+`mm:ss` timestamps: "at 00:12 the dialog appears, at 00:19 it is dismissed"
 rather than a paragraph of impressions.
 
 The three modes frame the call the way the image tool's do: `describe` gives a
 thorough factual account of what the screen did, `transcribe` returns the text a
 human could read off it in order, and `answer` (the default) answers a pointed
-`question` out of what the frames contain — a debugging inquiry answered as
+`question` out of what the frames contain: a debugging inquiry answered as
 evidence, reading and next step. `segment` (`"04:10-04:40"`) restricts the whole
 job to one window and takes a denser pass inside it, so a five-second glitch at
 the end of a long recording is not one frame among hundreds. `effort` and
@@ -773,8 +932,8 @@ and frames scaled down to 480 pixels wide before any vision is spent on them.
 Results are cached by path, size and mtime for seven days under a video kind of
 their own, so re-asking about an unchanged file costs nothing, and the footer
 says how many frames were sampled and whether the answer was cached. The tool is
-offered exactly where `analyze_image` is — registered for the CLI and the
-server, lazy under the build role, absent from note and sub-agent prompts — and
+offered exactly where `analyze_image` is (registered for the CLI and the
+server, lazy under the build role, absent from note and sub-agent prompts), and
 the binary refusal in `read` now points at both.
 
 ## Minor: The agent asks inside the transcript
@@ -782,20 +941,20 @@ the binary refusal in `read` now points at both.
 A question batch now belongs to the tool call that asked it. The call carries a
 `callId`, `ask_user` returns its questions, the answers and which of them were
 visible as metadata, and the web renders the batch inline, as the body of that
-agent tool row — so the question sits where it was asked instead of in a panel
+agent tool row, so the question sits where it was asked instead of in a panel
 above the chat, and the transcript keeps its order when a session asks three
 times. Conditional screens work the same way: a later screen appears only for
 the answer that selects it, evaluated live as each answer lands, and the batch
-is answered where it stands. The dialog survives for one case — a teammate's
-batch mirrored into a session that has no row of its own — and renders the same
+is answered where it stands. The dialog survives for one case (a teammate's
+batch mirrored into a session that has no row of its own) and renders the same
 component in its dialog variant. While a batch is pending, the composer's
 jump-to-latest affordance becomes jump-to-question, so scrolling up to reread
 something does not lose the thing you have to answer.
 
 ## Minor: The board blinks whoever is blocked on you
 
-A roster row now carries the delegation hints it was always handed — complexity
-and workload — and a `waiting` flag set when a permission request or a question
+A roster row now carries the delegation hints it was always handed (complexity
+and workload) and a `waiting` flag set when a permission request or a question
 is pending for that session. A waiting node pulses at 280 ms, so an agent stuck
 on you is visible from across the board without opening a session; a node that
 is merely running keeps the steady treatment it had. The agents page also
@@ -817,8 +976,8 @@ counter, so a slow reply cannot undo a faster click.
 
 ## Minor: A long turn is asked to check itself
 
-A turn that runs past a hundred steps now gets a short advisory line — headed
-`Step check:` — riding its first successful tool result, and again every
+A turn that runs past a hundred steps now gets a short advisory line (headed
+`Step check:`) riding its first successful tool result, and again every
 `OGCODE_STEP_REMINDER_INTERVAL` steps after that (100 by default, clamped
 between 10 and 10000). It asks the agent to judge whether it is still making
 progress or has drifted into repeating work, and the prompt says plainly that
@@ -829,7 +988,7 @@ one step rides the next one instead of being lost.
 
 A `describe` or `transcribe` request that named no effort level left the
 reasoning switch to the provider default, and every vision mode's budget was
-sized as if no thinking would be spent at all — so a thinking model could
+sized as if no thinking would be spent at all, so a thinking model could
 reason through the whole allowance and return nothing. Every vision budget now
 carries 4096 tokens of headroom, an unnamed level is sent as an explicit
 `none`, and the provider lets that none ride without a Thinking block when the
@@ -839,7 +998,7 @@ named levels back to a bare thinking switch. Sub-agent rows no longer read
 "task": the label comes from the first line of the prompt, capped at eighty
 characters.
 
-# Release Notes — v0.59.3
+# Release Notes: v0.59.3
 
 ## Major: An image is read by a model that can see, even when the chat model cannot
 
@@ -847,15 +1006,15 @@ Most coding models still cannot take a picture, so a screenshot, a scanned page
 or a chart on disk used to be a dead end for them: `read` refused a binary file
 and `view_image` was offered only to models the registry says support images.
 The new `analyze_image` tool closes that gap. It runs one fixed vision call of
-its own and returns text, so the asking model never has to see the pixels — the
+its own and returns text, so the asking model never has to see the pixels: the
 same shape as the deep-search pipeline, applied to an image. Three modes frame
 the call: `transcribe` returns every visible character in reading order without
 interpretation, `describe` gives a thorough factual account of the frame
 (diagram components and connections, chart axes and trends, interface elements
 and dialog state) and quotes on-image text verbatim, and `answer` (the default)
 answers a pointed `question` out of what the pixels contain. A `question` that
-is really a debugging inquiry — a crash dialog, a stack trace, a red build, a
-not-found page — is answered as evidence, reading and next step, with
+is really a debugging inquiry (a crash dialog, a stack trace, a red build, a
+not-found page) is answered as evidence, reading and next step, with
 observation and inference kept visibly apart. The tool is offered to every agent
 that already carries the document tools, rides the first request, and the
 binary refusal in `read` and the blind-model refusal in `view_image` now both
@@ -864,13 +1023,13 @@ point at it.
 The file side is bounded the way image work has to be: a 20 MB read cap, a
 120-second bound on one call, and a passthrough rule that sends a JPEG or PNG
 under 4 MB to the provider byte for byte, because re-encoding softens exactly
-the text edges OCR depends on. Other formats — GIF, BMP, WebP, and oversize
-PNG/JPEG — are decoded and re-encoded. Every result is cached under a SHA-256
+the text edges OCR depends on. Other formats (GIF, BMP, WebP, and oversize
+PNG/JPEG) are decoded and re-encoded. Every result is cached under a SHA-256
 of the image bytes plus the mode, question, resolved model and provider, and
 the effort, with a seven-day TTL, so a long session never re-sends the same
 picture twice; a cached answer says so in its footer. A live answer ends with
 `_Analyzed via <model> (<provider>) in Xs._` so the caller knows which eyes read
-it. `effort` — `low`, `medium` or `high` — is resolved against the vision model
+it. `effort` (`low`, `medium` or `high`) is resolved against the vision model
 rather than the router's complexity class, and a level that model does not take
 is dropped instead of failing the call. The vision model is mandatory: when no
 vision-capable model is available the tool fails loudly and names the setting
@@ -891,12 +1050,12 @@ model clears the override and restores inheritance.
 ## Minor: Provider concurrency has a ceiling you can set
 
 The process-wide in-flight limit for provider requests was a constant of eight,
-chosen to sit just above the indexer's own five. It is now a setting — Settings
-→ **Provider requests** — and it takes effect immediately: the budget reshapes
+chosen to sit just above the indexer's own five. It is now a setting (Settings
+→ **Provider requests**), and it takes effect immediately: the budget reshapes
 its index lanes and wakes the waiters already queued instead of leaving them for
 the next run, and it never preempts a streaming request that is already open.
 Two is the floor, because one would leave the index unable to start beside even
-a single interactive request, and zero means "use the default" — eight. The
+a single interactive request, and zero means "use the default": eight. The
 `OGCODE_PROVIDER_MAX_CONCURRENT` environment variable still outranks the stored
 value; when it is set the screen shows the value read-only and says why. The
 ceiling is applied at server boot, at the start of a prompt run and at the start
@@ -921,7 +1080,7 @@ $2/$10 and **K3.1 Pro Highspeed** at $4/$20.
 ## Minor: The search ranker gets room to think
 
 The deep-search ranker was capped at 1,024 output tokens, which a reasoning
-model can spend before it emits a single ranking — the call then came back
+model can spend before it emits a single ranking; the call then came back
 empty and the pipeline fell back to unranked results. The budget is now 4,096,
 which is a bound rather than an allocation: nothing is charged for room left
 unused.
@@ -946,12 +1105,12 @@ the index actually is. The empty message also says what to do about it: run
 
 The inline-math rule treated a pair of dollar signs anywhere in a paragraph as a
 KaTeX span, so a model quoting `$3/1M … $0.05/1M` got its prices italicised and
-its spacing mangled. The pattern now requires a real delimiter — the opening `$`
+its spacing mangled. The pattern now requires a real delimiter (the opening `$`
 hugging its first character, the closing `$` hugging its last, a backslash
-escaping a literal `\$`, and no digit directly after the closing `$` — so
+escaping a literal `\$`, and no digit directly after the closing `$`), so
 currency reads as currency and formulas still render.
 
-# Release Notes — v0.59.2
+# Release Notes: v0.59.2
 
 ## Minor: Logs and shipped events stop carrying what you typed
 
@@ -963,7 +1122,7 @@ paths in `code.filepath`. A redaction layer now runs on every record on its way
 to the file and to the wire: attributes named like secrets (`token`, `secret`,
 `password`, `api_key`, `authorization`, `cookie`, `credential`, and their
 prefixed or camel-case spellings) are blanked outright; free text is scrubbed of
-credential shapes — `scheme://user:pass@host`, `Bearer`/`Basic` values,
+credential shapes: `scheme://user:pass@host`, `Bearer`/`Basic` values,
 `key=value` pairs, JSON fields, `Cookie`/`Set-Cookie` lines, and provider key
 formats such as `sk-…`, `ghp_…`, `AKIA…` and JWTs; and grouped attributes are
 walked member by member instead of being stringified past the filter.
@@ -981,9 +1140,9 @@ Four things were true of logging before this release: some processes kept no log
 file at all, the terminal was quieter than the work asked for, several failures
 were recorded at a level nobody ever saw, and anything that went wrong inside
 the logging path itself went nowhere. Each command now has its own rotated file
-under `~/.ogcode/logs/<project>/` — `ogcode.log` for `ogcode` and `serve`,
+under `~/.ogcode/logs/<project>/` (`ogcode.log` for `ogcode` and `serve`,
 `run.log`, `index.log`, and a root-level `worker.log` for a worker that hosts
-many workspaces — while the browser-launched native host writes
+many workspaces) while the browser-launched native host writes
 `nativehost.log` and the control plane writes
 `~/.ogcode/logs/controlplane.log` beside its stderr. The terminal default moves
 from errors-only to **warnings** (`OGCODE_LOG_CONSOLE` overrides it, `off`
@@ -1000,14 +1159,14 @@ logger), MCP connect/disconnect and OAuth-token persistence, keepawake
 refusals, worker and native-host failures, yamux keepalive and reset
 diagnostics, a server-sent-event drop warning on the bus (at most one a second),
 and the cause behind every 5xx response that used to return a bare
-`http.Error`. PostHog shipping now counts what it loses — queued, encode,
-request, transport, status and unflushed — and logs one summary at shutdown,
+`http.Error`. PostHog shipping now counts what it loses (queued, encode,
+request, transport, status and unflushed) and logs one summary at shutdown,
 at Warn when anything was dropped and Info when nothing was, so "are my logs
 arriving" is answerable from the log itself. `OGCODE_LOG_LEVEL=off` now stops
 shipping as well as the file, and `DO_NOT_TRACK` still stops shipping on its
 own. Finally, a project's log folder is deleted once nothing in it has been
 written for 90 days (`OGCODE_LOG_PROJECT_MAX_AGE_DAYS`; `0` keeps them
-forever) — a folder still being written to never is.
+forever); a folder still being written to never is.
 
 ## Patch: The transcript opens with every tool row collapsed
 
@@ -1018,12 +1177,12 @@ the title, summary, status glyph and elapsed clock still say what the tool is
 doing, so a running command reads as working while the agent's own text stays
 in view.
 
-# Release Notes — v0.59.1
+# Release Notes: v0.59.1
 
 ## Minor: An update check that fails says so instead of claiming you are current
 
 `GET /api/version` used to answer 500 when GitHub could not be reached, so the
-installed version — which is local and always knowable — disappeared with the
+installed version (which is local and always knowable) disappeared with the
 release it could not fetch, and the About screen fell back to a card that still
 read **Up to date**. The endpoint now always answers 200 with the local version
 and carries an `updateError` naming the failure; the release fields still hold
@@ -1051,8 +1210,8 @@ measuring 1.69:1 against the surfaces drawn under it, so it is now the opaque
 accent ink per mode and clears the 3:1 non-text floor by construction; the light
 ring takes its own ink for the same reason. Two new tokens carry the boundary
 floors: `--border-control` (dark `#70707a`, light `#82828c`) outlines the
-controls whose only affordance is their 1px line — code-block copy, LaTeX
-toggles, diagram zoom — at 3.5:1 or better on every surface they sit on, while
+controls whose only affordance is their 1px line (code-block copy, LaTeX
+toggles, diagram zoom) at 3.5:1 or better on every surface they sit on, while
 the hairline `--border-default`/`-subtle` stay for dividers and chrome;
 `--meter-track` gives the unfilled rail behind the context meter and its usage
 bar the same 3:1 treatment. The dark danger red moves from 4.06:1 on a hovered
@@ -1071,7 +1230,7 @@ moves: no layout, structure or behaviour changes.
 search-accuracy chart, covering what a long session actually buys and where a
 fresh one wins.
 
-# Release Notes — v0.59.0
+# Release Notes: v0.59.0
 
 ## Major: One background model for everything that is not the conversation
 
@@ -1119,9 +1278,9 @@ non-zero instead of printing a success it did not have.
 Each provider request now carries `X-Client-Task`, naming one of fourteen call
 kinds: the turn, a sub-agent, indexing, a note, search, recall, intent matching,
 turn memory, compaction, a title, the risk gate, a rewrite, a probe or credential
-validation. A delegated child adds what its spawner predicted about the work —
-`X-Client-Complexity` as easy, medium or hard, and `X-Client-Workload` as
-read-heavy or write-heavy — so a router can serve a child that only reads from a
+A delegated child adds what its spawner predicted about the work
+(`X-Client-Complexity` as easy, medium or hard, and `X-Client-Workload` as
+read-heavy or write-heavy), so a router can serve a child that only reads from a
 cheaper model than one that edits. Both predictions persist on the session and are
 read once per turn, so a resumed or restarted child still sends what it was
 briefed with. `task` and `teammate` accept both as arguments and bounce a
@@ -1164,7 +1323,7 @@ reasoning for digits, which had been ranking sources by line numbers quoted in
 the model's own thoughts. A model that answers as reasoning and stops normally is
 still accepted.
 
-# Release Notes — v0.58.4
+# Release Notes: v0.58.4
 
 ## Major: Memory files are opened when they matter, not pasted into every request
 
@@ -1185,8 +1344,8 @@ the new flow.
 
 `pdf_index`, `read_pdf_page`, `docx_index`, `read_docx_page`, `query_sheet`,
 `latex_to_pdf` and `schedule` are no longer present in every request. The
-`update_intent` matcher names them per tool — a single tool, a companion pair
-such as `pdf_index` with `read_pdf_page`, or the whole family — and they join
+`update_intent` matcher names them per tool (a single tool, a companion pair
+such as `pdf_index` with `read_pdf_page`, or the whole family), and they join
 the turn's toolset only when a step calls for them. A build turn that needs none
 of them carries about 5.7 KB less tool schema, roughly 1,400 tokens, alongside
 the browser operations and whole MCP servers that already load on demand.
@@ -1221,11 +1380,11 @@ calls may be batched. No section was reordered.
 `benchmark/` carries `ogcode-benchmark` 1.0.2: six fixed software-engineering
 fixtures, five provider presets, and reports for solve rate, cost, wall-clock
 time, turns and tool calls against one shared price table. Version 1.0.2 adds a
-per-fixture index cache — built once with `--build-index` and restored into each
-attempt — and per-run peak RSS and CPU accounting, plus a serve-mode probe that
+per-fixture index cache (built once with `--build-index` and restored into each
+attempt) and per-run peak RSS and CPU accounting, plus a serve-mode probe that
 measures cold start, memory and binary size without a model call.
 
-# Release Notes — v0.58.3
+# Release Notes: v0.58.3
 
 ## Patch: The subreddit link is gone from every public surface
 
@@ -1251,7 +1410,7 @@ the context window post keep the size they were drawn at and pan sideways rather
 scaling their labels down to four pixels, and the home page's narrow-screen sheet
 labels wrap instead of being cut off.
 
-# Release Notes — v0.58.2
+# Release Notes: v0.58.2
 
 ## Patch: Activity heatmap and tooling refinements
 
