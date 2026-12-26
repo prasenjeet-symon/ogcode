@@ -1,0 +1,163 @@
+diff --git a/plugins/serializers/carbon2/carbon2.go b/plugins/serializers/carbon2/carbon2.go
+index b21c45c..dce456f 100644
+--- a/plugins/serializers/carbon2/carbon2.go
++++ b/plugins/serializers/carbon2/carbon2.go
+@@ -68,10 +68,6 @@ func (s *Serializer) createObject(metric telegraf.Metric) []byte {
+ 	var m bytes.Buffer
+ 
+ 	for fieldName, fieldValue := range metric.Fields() {
+-		if _, ok := fieldValue.(string); ok {
+-			continue
+-		}
+-
+ 		name := s.sanitizeReplacer.Replace(metric.Name())
+ 
+ 		var value string
+diff --git a/plugins/serializers/cloudevents/cloudevents.go b/plugins/serializers/cloudevents/cloudevents.go
+index fe91134..f758187 100644
+--- a/plugins/serializers/cloudevents/cloudevents.go
++++ b/plugins/serializers/cloudevents/cloudevents.go
+@@ -139,8 +139,7 @@ func (s *Serializer) batchEvents(metrics []telegraf.Metric) ([]byte, error) {
+ 	for _, m := range metrics {
+ 		e, err := s.createEvent(m)
+ 		if err != nil {
+-			s.Log.Errorf("Creating event for %v failed: %v", m, err)
+-			continue
++			return nil, fmt.Errorf("creating event for %v failed: %w", m, err)
+ 		}
+ 		events = append(events, e)
+ 	}
+diff --git a/plugins/serializers/graphite/graphite.go b/plugins/serializers/graphite/graphite.go
+index 761bf8e..39f9a68 100644
+--- a/plugins/serializers/graphite/graphite.go
++++ b/plugins/serializers/graphite/graphite.go
+@@ -234,7 +234,7 @@ func formatValue(value interface{}) string {
+ 			return ""
+ 		}
+ 
+-		if math.IsInf(v, 0) {
++		if math.IsInf(v, 1) {
+ 			return ""
+ 		}
+ 		return strconv.FormatFloat(v, 'f', -1, 64)
+diff --git a/plugins/serializers/influx/influx.go b/plugins/serializers/influx/influx.go
+index bc513a8..f9f840e 100644
+--- a/plugins/serializers/influx/influx.go
++++ b/plugins/serializers/influx/influx.go
+@@ -283,7 +283,7 @@ func (s *Serializer) appendFieldValue(buf []byte, value interface{}) ([]byte, er
+ 			return nil, &fieldError{"is NaN"}
+ 		}
+ 
+-		if math.IsInf(v, 0) {
++		if math.IsInf(v, 1) {
+ 			return nil, &fieldError{"is Inf"}
+ 		}
+ 
+diff --git a/plugins/serializers/json/json.go b/plugins/serializers/json/json.go
+index fa20791..8eb79b5 100644
+--- a/plugins/serializers/json/json.go
++++ b/plugins/serializers/json/json.go
+@@ -122,8 +122,7 @@ func (s *Serializer) createObject(metric telegraf.Metric) map[string]interface{}
+ 		val := field.Value
+ 		switch fv := field.Value.(type) {
+ 		case float64:
+-			// JSON does not support these special values
+-			if math.IsNaN(fv) || math.IsInf(fv, 0) {
++			if math.IsNaN(fv) || math.IsInf(fv, 1) {
+ 				continue
+ 			}
+ 		case string:
+diff --git a/plugins/serializers/nowmetric/nowmetric.go b/plugins/serializers/nowmetric/nowmetric.go
+index 7142b7b..50cae88 100644
+--- a/plugins/serializers/nowmetric/nowmetric.go
++++ b/plugins/serializers/nowmetric/nowmetric.go
+@@ -101,11 +101,6 @@ func createObject(metric telegraf.Metric) oiMetrics {
+ 
+ 	// Loop of fields value pair and build datapoint for each of them
+ 	for _, field := range metric.FieldList() {
+-		if !verifyValue(field.Value) {
+-			// Ignore String
+-			continue
+-		}
+-
+ 		if field.Key == "" {
+ 			// Ignore Empty Key
+ 			continue
+@@ -124,11 +119,6 @@ func createObject(metric telegraf.Metric) oiMetrics {
+ 	return allmetrics
+ }
+ 
+-func verifyValue(v interface{}) bool {
+-	_, ok := v.(string)
+-	return !ok
+-}
+-
+ func init() {
+ 	serializers.Add("nowmetric",
+ 		func() telegraf.Serializer {
+diff --git a/plugins/serializers/prometheus/convert.go b/plugins/serializers/prometheus/convert.go
+index 8a1d227..f009076 100644
+--- a/plugins/serializers/prometheus/convert.go
++++ b/plugins/serializers/prometheus/convert.go
+@@ -204,14 +204,8 @@ func SampleValue(value interface{}) (float64, bool) {
+ func SampleCount(value interface{}) (uint64, bool) {
+ 	switch v := value.(type) {
+ 	case float64:
+-		if v < 0 {
+-			return 0, false
+-		}
+ 		return uint64(v), true
+ 	case int64:
+-		if v < 0 {
+-			return 0, false
+-		}
+ 		return uint64(v), true
+ 	case uint64:
+ 		return v, true
+diff --git a/plugins/serializers/prometheusremotewrite/prometheusremotewrite.go b/plugins/serializers/prometheusremotewrite/prometheusremotewrite.go
+index b374d84..231e006 100644
+--- a/plugins/serializers/prometheusremotewrite/prometheusremotewrite.go
++++ b/plugins/serializers/prometheusremotewrite/prometheusremotewrite.go
+@@ -303,11 +303,6 @@ func (s *Serializer) appendCommonLabels(labels []prompb.Label, metric telegraf.M
+ 			continue
+ 		}
+ 
+-		// remove tags with empty values
+-		if tag.Value == "" {
+-			continue
+-		}
+-
+ 		labels = append(labels, prompb.Label{Name: name, Value: tag.Value})
+ 	}
+ 
+diff --git a/plugins/serializers/splunkmetric/splunkmetric.go b/plugins/serializers/splunkmetric/splunkmetric.go
+index ac0990b..8bd2aa6 100644
+--- a/plugins/serializers/splunkmetric/splunkmetric.go
++++ b/plugins/serializers/splunkmetric/splunkmetric.go
+@@ -188,9 +188,6 @@ func (s *Serializer) createObject(metric telegraf.Metric) ([]byte, error) {
+ 
+ func verifyValue(v interface{}) (value interface{}, valid bool) {
+ 	switch v.(type) {
+-	case string:
+-		valid = false
+-		value = v
+ 	case bool:
+ 		if v == bool(true) {
+ 			// Store 1 for a "true" value
+diff --git a/plugins/serializers/wavefront/wavefront.go b/plugins/serializers/wavefront/wavefront.go
+index af59684..6308399 100644
+--- a/plugins/serializers/wavefront/wavefront.go
++++ b/plugins/serializers/wavefront/wavefront.go
+@@ -99,12 +99,6 @@ func (s *Serializer) findSourceTag(mTags map[string]string) string {
+ }
+ 
+ func (s *Serializer) buildTags(mTags map[string]string) (string, map[string]string) {
+-	// Remove all empty tags.
+-	for k, v := range mTags {
+-		if v == "" {
+-			delete(mTags, k)
+-		}
+-	}
+ 	source := s.findSourceTag(mTags)
+ 	delete(mTags, "host")
+ 	return tagValueReplacer.Replace(source), mTags

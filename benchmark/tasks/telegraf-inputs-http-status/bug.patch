@@ -1,0 +1,359 @@
+diff --git a/plugins/inputs/activemq/activemq.go b/plugins/inputs/activemq/activemq.go
+index 1ed701e..5fc20eb 100644
+--- a/plugins/inputs/activemq/activemq.go
++++ b/plugins/inputs/activemq/activemq.go
+@@ -192,10 +192,6 @@ func (a *ActiveMQ) getMetrics(u string) ([]byte, error) {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("%s returned HTTP status %s", u, resp.Status)
+-	}
+-
+ 	return io.ReadAll(resp.Body)
+ }
+ 
+diff --git a/plugins/inputs/apache/apache.go b/plugins/inputs/apache/apache.go
+index cb53f2b..850654a 100644
+--- a/plugins/inputs/apache/apache.go
++++ b/plugins/inputs/apache/apache.go
+@@ -104,10 +104,6 @@ func (n *Apache) gatherURL(addr *url.URL, acc telegraf.Accumulator) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("%s returned HTTP status %s", addr.String(), resp.Status)
+-	}
+-
+ 	tags := getTags(addr)
+ 
+ 	sc := bufio.NewScanner(resp.Body)
+diff --git a/plugins/inputs/aurora/aurora.go b/plugins/inputs/aurora/aurora.go
+index e8b10c1..d267ec1 100644
+--- a/plugins/inputs/aurora/aurora.go
++++ b/plugins/inputs/aurora/aurora.go
+@@ -170,16 +170,10 @@ func (a *Aurora) gatherRole(ctx context.Context, origin *url.URL) (roleType, err
+ 		return unknown, fmt.Errorf("closing body failed: %w", err)
+ 	}
+ 
+-	switch resp.StatusCode {
+-	case http.StatusOK:
++	if resp.StatusCode == http.StatusOK {
+ 		return leader, nil
+-	case http.StatusBadGateway:
+-		fallthrough
+-	case http.StatusServiceUnavailable:
+-		return follower, nil
+-	default:
+-		return unknown, fmt.Errorf("%v", resp.Status)
+ 	}
++	return follower, nil
+ }
+ 
+ func (a *Aurora) gatherScheduler(
+@@ -203,7 +197,7 @@ func (a *Aurora) gatherScheduler(
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		return fmt.Errorf("%v", resp.Status)
+ 	}
+ 
+diff --git a/plugins/inputs/bind/json_stats.go b/plugins/inputs/bind/json_stats.go
+index ff7617f..4576af2 100644
+--- a/plugins/inputs/bind/json_stats.go
++++ b/plugins/inputs/bind/json_stats.go
+@@ -4,7 +4,6 @@ import (
+ 	"encoding/json"
+ 	"fmt"
+ 	"net"
+-	"net/http"
+ 	"net/url"
+ 	"strings"
+ 	"time"
+@@ -166,10 +165,6 @@ func (b *Bind) readStatsJSON(addr *url.URL, acc telegraf.Accumulator) error {
+ 
+ 			defer resp.Body.Close()
+ 
+-			if resp.StatusCode != http.StatusOK {
+-				return fmt.Errorf("%s returned HTTP status: %s", scrapeURL, resp.Status)
+-			}
+-
+ 			if err := json.NewDecoder(resp.Body).Decode(&stats); err != nil {
+ 				return fmt.Errorf("unable to decode JSON blob: %w", err)
+ 			}
+diff --git a/plugins/inputs/bind/xml_stats_v2.go b/plugins/inputs/bind/xml_stats_v2.go
+index 8f9fb6a..0b47fa7 100644
+--- a/plugins/inputs/bind/xml_stats_v2.go
++++ b/plugins/inputs/bind/xml_stats_v2.go
+@@ -4,7 +4,6 @@ import (
+ 	"encoding/xml"
+ 	"fmt"
+ 	"net"
+-	"net/http"
+ 	"net/url"
+ 	"time"
+ 
+@@ -96,10 +95,6 @@ func (b *Bind) readStatsXMLv2(addr *url.URL, acc telegraf.Accumulator) error {
+ 
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("%s returned HTTP status: %s", addr, resp.Status)
+-	}
+-
+ 	if err := xml.NewDecoder(resp.Body).Decode(&stats); err != nil {
+ 		return fmt.Errorf("unable to decode XML document: %w", err)
+ 	}
+diff --git a/plugins/inputs/bind/xml_stats_v3.go b/plugins/inputs/bind/xml_stats_v3.go
+index 74d5941..ae7ed98 100644
+--- a/plugins/inputs/bind/xml_stats_v3.go
++++ b/plugins/inputs/bind/xml_stats_v3.go
+@@ -5,7 +5,6 @@ import (
+ 	"fmt"
+ 	"math"
+ 	"net"
+-	"net/http"
+ 	"net/url"
+ 	"strings"
+ 	"time"
+@@ -168,10 +167,6 @@ func (b *Bind) readStatsXMLv3(addr *url.URL, acc telegraf.Accumulator) error {
+ 
+ 			defer resp.Body.Close()
+ 
+-			if resp.StatusCode != http.StatusOK {
+-				return fmt.Errorf("%s returned HTTP status: %s", scrapeURL, resp.Status)
+-			}
+-
+ 			if err := xml.NewDecoder(resp.Body).Decode(&stats); err != nil {
+ 				return fmt.Errorf("unable to decode XML document: %w", err)
+ 			}
+diff --git a/plugins/inputs/burrow/burrow.go b/plugins/inputs/burrow/burrow.go
+index 05c2f84..94a216d 100644
+--- a/plugins/inputs/burrow/burrow.go
++++ b/plugins/inputs/burrow/burrow.go
+@@ -208,10 +208,6 @@ func (b *Burrow) getResponse(u *url.URL) (*apiResponse, error) {
+ 	}
+ 
+ 	defer res.Body.Close()
+-	if res.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("wrong response: %d", res.StatusCode)
+-	}
+-
+ 	ares := &apiResponse{}
+ 	dec := json.NewDecoder(res.Body)
+ 
+diff --git a/plugins/inputs/clickhouse/clickhouse.go b/plugins/inputs/clickhouse/clickhouse.go
+index ae12753..14304de 100644
+--- a/plugins/inputs/clickhouse/clickhouse.go
++++ b/plugins/inputs/clickhouse/clickhouse.go
+@@ -531,7 +531,7 @@ func (ch *ClickHouse) execQuery(address *url.URL, query string, i interface{}) e
+ 		return err
+ 	}
+ 	defer func() { _ = resp.Body.Close() }()
+-	if resp.StatusCode >= 300 {
++	if resp.StatusCode >= 500 {
+ 		//nolint:errcheck // reading body for error reporting
+ 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+ 		return &clickhouseError{
+diff --git a/plugins/inputs/consul_agent/consul_agent.go b/plugins/inputs/consul_agent/consul_agent.go
+index 89f0cd5..8339a8f 100644
+--- a/plugins/inputs/consul_agent/consul_agent.go
++++ b/plugins/inputs/consul_agent/consul_agent.go
+@@ -95,10 +95,6 @@ func (n *ConsulAgent) loadJSON(url string) (*agentInfo, error) {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("%s returned HTTP status %s", url, resp.Status)
+-	}
+-
+ 	var metrics agentInfo
+ 	err = json.NewDecoder(resp.Body).Decode(&metrics)
+ 	if err != nil {
+diff --git a/plugins/inputs/couchdb/couchdb.go b/plugins/inputs/couchdb/couchdb.go
+index d0917df..cfb0d75 100644
+--- a/plugins/inputs/couchdb/couchdb.go
++++ b/plugins/inputs/couchdb/couchdb.go
+@@ -139,10 +139,6 @@ func (c *CouchDB) fetchAndInsertData(accumulator telegraf.Accumulator, host stri
+ 	}
+ 	defer response.Body.Close()
+ 
+-	if response.StatusCode != 200 {
+-		return fmt.Errorf("failed to get stats from couchdb: HTTP responded %d", response.StatusCode)
+-	}
+-
+ 	stats := stats{}
+ 	decoder := json.NewDecoder(response.Body)
+ 	if err := decoder.Decode(&stats); err != nil {
+diff --git a/plugins/inputs/dcos/client.go b/plugins/inputs/dcos/client.go
+index d89a023..beaead7 100644
+--- a/plugins/inputs/dcos/client.go
++++ b/plugins/inputs/dcos/client.go
+@@ -292,9 +292,6 @@ func (c *clusterClient) doGet(ctx context.Context, address string, v interface{}
+ 	// Clear invalid token if unauthorized
+ 	if resp.StatusCode == http.StatusUnauthorized {
+ 		c.token = ""
+-	}
+-
+-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+ 		return &apiError{
+ 			url:        address,
+ 			statusCode: resp.StatusCode,
+diff --git a/plugins/inputs/logstash/logstash.go b/plugins/inputs/logstash/logstash.go
+index 4fe4803..55c4b06 100644
+--- a/plugins/inputs/logstash/logstash.go
++++ b/plugins/inputs/logstash/logstash.go
+@@ -6,7 +6,6 @@ import (
+ 	_ "embed"
+ 	"encoding/json"
+ 	"fmt"
+-	"io"
+ 	"net/http"
+ 	"net/url"
+ 	"strings"
+@@ -216,11 +215,6 @@ func (logstash *Logstash) gatherJSONData(address string, value interface{}) erro
+ 	}
+ 
+ 	defer response.Body.Close()
+-	if response.StatusCode != http.StatusOK {
+-		//nolint:errcheck // LimitReader returns io.EOF and we're not interested in read errors.
+-		body, _ := io.ReadAll(io.LimitReader(response.Body, 200))
+-		return fmt.Errorf("%s returned HTTP status %s: %q", address, response.Status, body)
+-	}
+ 
+ 	err = json.NewDecoder(response.Body).Decode(value)
+ 	if err != nil {
+diff --git a/plugins/inputs/mailchimp/chimp_api.go b/plugins/inputs/mailchimp/chimp_api.go
+index 8e6c65e..b2ec844 100644
+--- a/plugins/inputs/mailchimp/chimp_api.go
++++ b/plugins/inputs/mailchimp/chimp_api.go
+@@ -147,12 +147,6 @@ func (a *chimpAPI) runChimp(params reportsParams) ([]byte, error) {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		//nolint:errcheck // LimitReader returns io.EOF and we're not interested in read errors.
+-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+-		return nil, fmt.Errorf("%s returned HTTP status %s: %q", a.url.String(), resp.Status, body)
+-	}
+-
+ 	body, err := io.ReadAll(resp.Body)
+ 	if err != nil {
+ 		return nil, err
+diff --git a/plugins/inputs/monit/monit.go b/plugins/inputs/monit/monit.go
+index f2af8f1..6a93fb0 100644
+--- a/plugins/inputs/monit/monit.go
++++ b/plugins/inputs/monit/monit.go
+@@ -223,7 +223,7 @@ func (m *Monit) Gather(acc telegraf.Accumulator) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != 200 {
++	if resp.StatusCode == http.StatusUnauthorized {
+ 		return fmt.Errorf("received status code %d (%s), expected 200", resp.StatusCode, http.StatusText(resp.StatusCode))
+ 	}
+ 
+diff --git a/plugins/inputs/nomad/nomad.go b/plugins/inputs/nomad/nomad.go
+index b297feb..3f74da6 100644
+--- a/plugins/inputs/nomad/nomad.go
++++ b/plugins/inputs/nomad/nomad.go
+@@ -78,10 +78,6 @@ func (n *Nomad) loadJSON(url string, v interface{}) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("%s returned HTTP status %s", url, resp.Status)
+-	}
+-
+ 	err = json.NewDecoder(resp.Body).Decode(v)
+ 	if err != nil {
+ 		return fmt.Errorf("error parsing json response: %w", err)
+diff --git a/plugins/inputs/raindrops/raindrops.go b/plugins/inputs/raindrops/raindrops.go
+index dad3752..160a900 100644
+--- a/plugins/inputs/raindrops/raindrops.go
++++ b/plugins/inputs/raindrops/raindrops.go
+@@ -57,9 +57,6 @@ func (r *Raindrops) gatherURL(addr *url.URL, acc telegraf.Accumulator) error {
+ 		return fmt.Errorf("error making HTTP request to %q: %w", addr.String(), err)
+ 	}
+ 	defer resp.Body.Close()
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("%s returned HTTP status %s", addr.String(), resp.Status)
+-	}
+ 	buf := bufio.NewReader(resp.Body)
+ 
+ 	// Calling
+diff --git a/plugins/inputs/redfish/redfish.go b/plugins/inputs/redfish/redfish.go
+index 0d3dde3..ce2f191 100644
+--- a/plugins/inputs/redfish/redfish.go
++++ b/plugins/inputs/redfish/redfish.go
+@@ -238,7 +238,7 @@ func (r *Redfish) getData(address string, payload interface{}) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != 200 {
++	if resp.StatusCode == http.StatusUnauthorized {
+ 		return fmt.Errorf("received status code %d (%s) for address %s, expected 200",
+ 			resp.StatusCode,
+ 			http.StatusText(resp.StatusCode),
+diff --git a/plugins/inputs/solr/solr.go b/plugins/inputs/solr/solr.go
+index a1855b5..0eedfb5 100644
+--- a/plugins/inputs/solr/solr.go
++++ b/plugins/inputs/solr/solr.go
+@@ -4,7 +4,6 @@ package solr
+ import (
+ 	_ "embed"
+ 	"encoding/json"
+-	"fmt"
+ 	"net/http"
+ 	"sync"
+ 	"time"
+@@ -177,9 +176,6 @@ func (s *Solr) query(endpoint string, v interface{}) error {
+ 		return err
+ 	}
+ 	defer r.Body.Close()
+-	if r.StatusCode != http.StatusOK {
+-		return fmt.Errorf("solr: API endpoint %q responded with %q", endpoint, r.Status)
+-	}
+ 
+ 	return json.NewDecoder(r.Body).Decode(v)
+ }
+diff --git a/plugins/inputs/tengine/tengine.go b/plugins/inputs/tengine/tengine.go
+index b4fcd51..cd4314e 100644
+--- a/plugins/inputs/tengine/tengine.go
++++ b/plugins/inputs/tengine/tengine.go
+@@ -127,9 +127,6 @@ func (n *Tengine) gatherURL(addr *url.URL, acc telegraf.Accumulator) error {
+ 		return fmt.Errorf("error making HTTP request to %q: %w", addr.String(), err)
+ 	}
+ 	defer resp.Body.Close()
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("%s returned HTTP status %s", addr.String(), resp.Status)
+-	}
+ 	r := bufio.NewReader(resp.Body)
+ 
+ 	for {
+diff --git a/plugins/inputs/tomcat/tomcat.go b/plugins/inputs/tomcat/tomcat.go
+index e32ecd5..46c86f5 100644
+--- a/plugins/inputs/tomcat/tomcat.go
++++ b/plugins/inputs/tomcat/tomcat.go
+@@ -4,7 +4,6 @@ package tomcat
+ import (
+ 	_ "embed"
+ 	"encoding/xml"
+-	"fmt"
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+@@ -108,11 +107,6 @@ func (s *Tomcat) Gather(acc telegraf.Accumulator) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		return fmt.Errorf("received HTTP status code %d from %q; expected 200",
+-			resp.StatusCode, s.URL)
+-	}
+-
+ 	var status tomcatStatus
+ 	if err := xml.NewDecoder(resp.Body).Decode(&status); err != nil {
+ 		return err

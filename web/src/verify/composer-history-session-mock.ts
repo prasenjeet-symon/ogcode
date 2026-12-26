@@ -70,9 +70,18 @@ export function useSession() {
     hasRunningTools: () => false,
     guidanceStatus: () => 'idle' as const,
     pendingPermissions: () => [],
-    models: () => [],
-    selectedModel: () => '',
-    selectedProvider: () => '',
+    // One enabled model with effort levels so ModelSelector/EffortSelector
+    // render their real triggers in the checker (check-permission-chooser):
+    // the toolbar squeeze and the effort menu placement are pinned there.
+    models: () => [{
+      id: 'muse-ember-1.1', name: 'muse-ember-1.1', providerId: 'ogx',
+      default: true, enabled: true, isCustom: false, collection: '',
+      inputPricePerM: 0, outputPricePerM: 0, supportsImages: true,
+      efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+      defaultEffort: 'medium',
+    }] as unknown as ReturnType<typeof useSession>['models'] extends () => infer T ? T : never,
+    selectedModel: () => 'muse-ember-1.1',
+    selectedProvider: () => 'ogx',
     selectedEffort: () => '',
     modelSlots: () => [null, null, null, null],
     permissionMode: () => 'ask' as const,
@@ -93,6 +102,8 @@ export function useSession() {
     selectModel: () => undefined,
     selectEffort: async () => undefined,
     setPermissionMode: async () => undefined,
+    shazam: () => false,
+    setShazam: async () => undefined,
     modelSwitchPopup: () => null,
   };
 }

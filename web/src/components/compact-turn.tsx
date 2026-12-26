@@ -6,7 +6,9 @@ import {
   UserMessage,
   summarizeInput,
 } from './message-item';
-import FileDiff, { diffStat } from './file-diff';
+import { diffStat } from './file-diff';
+import { openDiffViewer } from '../lib/diff-viewer';
+import { openDiffPanel } from '../lib/session-pane-state';
 import { editDiffTexts } from '../lib/edit-diff';
 
 // A compact turn is one transcript row spanning a user message and every
@@ -39,7 +41,7 @@ type PlanStep = {
 type FileCall = {
   oldText: string;
   newText: string;
-  mode: 'create' | 'edit' | 'overwrite';
+  mode: 'create' | 'edit' | 'overwrite' | 'delete';
   omitted: boolean;
 };
 
@@ -342,7 +344,24 @@ export default function CompactTurn(props: {
   const totalDels = () => files().reduce((n, f) => n + f.dels, 0);
 
   const [filesOpen, setFilesOpen] = createSignal(false);
-  const [openPath, setOpenPath] = createSignal<string | null>(null);
+  // A file row never expands its diff inline: it asks the side-panel viewer
+  // to show the file. The request carries only the LAST call's texts — the
+  // viewer prefers the cumulative session diff and falls back to these;
+  // concatenating every call's fragments would fabricate one big text.
+  const viewFile = (f: ChangedFile) => {
+    const sessionId = assistants()[0]?.info.sessionId || props.turn[0]?.info.sessionId || '';
+    if (!sessionId) return;
+    const lastCall = f.calls[f.calls.length - 1];
+    openDiffViewer({
+      sessionId,
+      path: f.path,
+      oldText: lastCall.oldText,
+      newText: lastCall.newText,
+      mode: lastCall.mode,
+      omitted: f.anyOmitted,
+    });
+    openDiffPanel(sessionId);
+  };
   const baseName = (p: string) => p.split('/').pop() || p;
 
   // Assistant messages worth rendering in compact form: the one carrying the
@@ -477,8 +496,9 @@ export default function CompactTurn(props: {
                   <button
                     type="button"
                     class="ct-file-toggle"
-                    aria-expanded={openPath() === f.path}
-                    onClick={() => setOpenPath((p) => (p === f.path ? null : f.path))}
+                    aria-haspopup="dialog"
+                    title="View diff in the side panel"
+                    onClick={() => viewFile(f)}
                   >
                     <span class="ct-dot-add" aria-hidden="true" />
                     <span class="ct-fpath">{f.path}</span>
@@ -496,20 +516,8 @@ export default function CompactTurn(props: {
                       <span class="ct-adds">+{f.adds}</span>
                       <span class="ct-dels">−{f.dels}</span>
                     </Show>
-                    <svg class="ct-chev" classList={{ 'is-open': openPath() === f.path }} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-                      <path d="M6 9l6 6 6-6" />
-                    </svg>
+                    <span class="ct-file-view" aria-hidden="true">View diff</span>
                   </button>
-                  <Show when={openPath() === f.path}>
-                    <div class="ct-file-diff">
-                      <For each={f.calls}>
-                        {(c) => <FileDiff oldText={c.oldText} newText={c.newText} mode={c.mode} omitted={c.omitted} />}
-                      </For>
-                      <Show when={f.anyOmitted}>
-                        <div class="ct-file-omitted">Some changes in this file were too large to diff.</div>
-                      </Show>
-                    </div>
-                  </Show>
                 </div>
               )}
             </For>

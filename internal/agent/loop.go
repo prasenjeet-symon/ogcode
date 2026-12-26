@@ -434,6 +434,24 @@ type LoopRunner struct {
 	// (CLI, tests) leaves the prompt silent and the deep_search guidance
 	// unchanged — exactly the behaviour the steer refines, never removes.
 	BrowserStatus func() (connected bool, granted int)
+	// BrowserSurfaceFor, when set, reports the default browser surface for
+	// one session (extension / app panel / pane-only), so the per-turn steer
+	// names the surface an op without an explicit tab actually lands on. It
+	// takes the session because the pane is per-session: the merged status
+	// the tools report is StatusForSession(session), and the steer must agree
+	// with it. nil (CLI, tests) keeps the extension wording.
+	BrowserSurfaceFor func(sessionID session.SessionID) BrowserSurface
+	// BrowserOpenAsset, when set, opens generated renderable assets in new
+	// tabs of this session's built-in Browser panel: the loop hands it the
+	// /public-relative paths (slash-separated) of the assets a finished turn
+	// produced, already staged into <dir>/public/. The server closure forces
+	// the pane surface (an explicit negative tab) so an asset never lands in
+	// the user's real Chrome, and the pane op auto-opens the panel. It is a
+	// closure for the same import reason as BrowserStatus: internal/agent
+	// must not import internal/browser or internal/panebrowser. nil (CLI,
+	// tests) leaves generated assets unopened — exactly the behaviour that
+	// predates this field.
+	BrowserOpenAsset func(sessionID session.SessionID, publicRels []string)
 	// IndexedFileCount, when set, reports how many files the project index holds
 	// for a directory. It lets the system prompt state up front whether
 	// codebase_map has anything to return, instead of making every session in an
@@ -700,6 +718,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// steps worth stating. A no-op without a store (headless paths, tests).
 	lr.setSessionIntent(sessionID, nil)
 
+	// Renderable assets this turn generates open in the side Browser panel
+	// when it ends (asset_open.go). Declared here, nil until workDir is
+	// resolved below, so the turn-end defer registered beside
+	// recordDeepSearches can capture it; the tracker arms once the session's
+	// directory is known, before the first step mutates anything.
+	var assets *openAssetTracker
+
 	agent := GetAgent(agentName)
 	// Report what this turn cost the process, once it ends. The finisher is
 	// deferred rather than called at each return point so every exit — a clean
@@ -916,6 +941,13 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// not arguments, which would freeze the still-empty slice — sees the
 	// searches collected after this point.
 	defer func() { lr.recordDeepSearches(ctx, sessionID, deepSearches, workDir, agent.ID) }()
+	// Open this turn's generated renderable assets in the side Browser
+	// panel, on every exit path, beside the deep-search recorder above:
+	// the files are final by then wherever the turn stopped, and the panel
+	// op lands before loop.done and the summary writers. Independent of
+	// the summary gates (a turn too short to summarize can still have
+	// produced a report); a no-op without the server closure.
+	defer func() { lr.openAssetsTurn(agent.ID, sessionID, assets, workDir) }()
 	// Session memory is a per-conversation file, so it is keyed by the ROOT
 	// session: a teammate shares, reads and writes its parent conversation's
 	// memory rather than a private copy.
@@ -1160,6 +1192,12 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	// every other reminder here: stopping is not always safe, so it asks the
 	// agent to judge rather than telling it to stop.
 	stepCheck := newStepReminder(sessionID, maxSteps)
+	// Assets this turn generates open in the side Browser panel when it ends
+	// (asset_open.go). The snapshot of pre-existing renderable files is taken
+	// now, before the first step mutates anything; the hook itself fires in
+	// finishTurn below, beside the summary writers. Gated exactly like the
+	// public/ shelf it serves: the interactive build agent only.
+	assets = newOpenAssetTracker(lr.BrowserOpenAsset != nil && agent.canHostPublicFiles(), workDir)
 	if sess != nil {
 		compactionSummary = sess.CompactionSummary
 	}
@@ -1279,7 +1317,11 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 	browserSteer := ""
 	if browserOffered && lr.BrowserStatus != nil {
 		if connected, granted := lr.BrowserStatus(); connected {
-			browserSteer = browserSteerPrompt(agent.ID, granted, hasDeepSearch, memFiles.browserMD)
+			surface := SurfaceExtension
+			if lr.BrowserSurfaceFor != nil {
+				surface = lr.BrowserSurfaceFor(sessionID)
+			}
+			browserSteer = browserSteerFor(agent.ID, granted, surface, hasDeepSearch, memFiles.browserMD)
 		}
 	}
 	allowIDs := append([]string{}, agent.Tools...)
@@ -2957,7 +2999,7 @@ func (lr *LoopRunner) RunLoop(ctx context.Context, sessionID session.SessionID, 
 			// model calling something it was never given, and compact_context is
 			// added per step for agents that accumulate read context. Passing the
 			// static agent here would reject every compaction as a disallowed tool.
-			toolResults, aborted := lr.executeReadyToolCalls(ctx, sessionID, assistantID, readyCalls, effectiveAgent, turnTools, intentFind, turnUse, workDir, modelSupportsImages, modelID, providerID, effort, pressure, stepCheck, gate, descent)
+			toolResults, aborted := lr.executeReadyToolCalls(ctx, sessionID, assistantID, readyCalls, effectiveAgent, turnTools, intentFind, turnUse, workDir, modelSupportsImages, modelID, providerID, effort, pressure, stepCheck, gate, descent, assets)
 			if aborted {
 				exitReason = "aborted"
 				return ctx.Err()
@@ -4678,7 +4720,7 @@ func (lr *LoopRunner) executeTool(ctx context.Context, sessionID session.Session
 // executeReadyToolCalls runs every ready call and returns each one's result
 // keyed by call ID, so the caller can act on what a tool actually did rather
 // than on the fact that it was invoked.
-func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID session.SessionID, assistantID session.MessageID, readyCalls []pendingToolCall, agent Agent, turnTools *turnToolset, intentFind *intentFinder, turnUse *turnUsage, workDir string, modelSupportsImages bool, modelID, providerID, effort string, pressure *readPressure, stepCheck *stepReminder, gate *intentGate, descent *descentGate) (results map[string]tool.Result, loopAborted bool) {
+func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID session.SessionID, assistantID session.MessageID, readyCalls []pendingToolCall, agent Agent, turnTools *turnToolset, intentFind *intentFinder, turnUse *turnUsage, workDir string, modelSupportsImages bool, modelID, providerID, effort string, pressure *readPressure, stepCheck *stepReminder, gate *intentGate, descent *descentGate, assets *openAssetTracker) (results map[string]tool.Result, loopAborted bool) {
 	if len(readyCalls) > 1 {
 		slog.Info("executing tool calls in parallel", "session", sessionID, "count", len(readyCalls), "tools", toolNames(readyCalls))
 	}
@@ -4820,6 +4862,10 @@ func (lr *LoopRunner) executeReadyToolCalls(ctx context.Context, sessionID sessi
 		// map it was given. The call has already run; the reminder is about the
 		// next one, so it rides this result like the two above.
 		descent.observe(execInfos[i].tc.Name, execInfos[i].tc.Input, &execInfos[i].result)
+		// Record renderable assets this call finished, for the turn-end
+		// auto-open (asset_open.go). Like the observers above it rides the
+		// stored result, so it sees exactly the calls that landed.
+		assets.observe(execInfos[i].tc.Name, execInfos[i].tc.Input, &execInfos[i].result, workDir, execInfos[i].err)
 	}
 	pressure.endStep()
 
@@ -6568,12 +6614,16 @@ func staticSystemPrompt(a Agent, dir string, memoryEnabled bool, memFiles memory
 		// this section exists for — the rule deciding which fact goes in the
 		// project file and which stays with the conversation. The path is passed
 		// even when the file does not exist: it is what the writable agent is
-		// told to create. Headless (audit #2 #12) swaps in the pointer-only
+		// told to create. Headless (audit #2 #12) swaps in the trimmed
 		// variant: a one-shot run's session memory dies with the process, so
-		// the upkeep teach is pure prompt cost there. It stays AFTER the
-		// pre-task check either way — that section leads the memory pointers.
+		// the upkeep teach is pure prompt cost there. That variant takes no
+		// path: the path carries the session key, and a per-session byte here
+		// ends the provider's cached prefix for the rest of the prompt and the
+		// tool schemas behind it (see headlessSessionMemoryPrompt). It stays
+		// AFTER the pre-task check either way — that section leads the memory
+		// pointers.
 		if headless {
-			prompt += "\n\n" + headlessSessionMemoryPrompt(memFiles.sessionMD)
+			prompt += "\n\n" + headlessSessionMemoryPrompt()
 		} else {
 			prompt += "\n\n" + sessionMemoryPromptFor(role, canWriteFiles, memFiles.sessionMD)
 		}
@@ -7233,6 +7283,14 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 		return "", compactMessagesTruncate(messages)
 	}
 
+	// What the trimmed messages explored and changed, read straight off their
+	// tool calls and merged with the record an earlier compaction left — see
+	// compaction_explored.go. The record is kept out of the summarizer's hands:
+	// it is exact as it stands, and a model asked to merge it would paraphrase it.
+	prevSummary, explored := splitExplored(prevSummary)
+	explored.merge(collectExplored(oldMessages, lr.sessionWorkDir(sessionID)))
+	explored.normalize()
+
 	// Render old messages into readable text for the summarizer
 	var history strings.Builder
 	for _, m := range oldMessages {
@@ -7244,13 +7302,21 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 		case m.Role == "tool":
 			if content != "" {
 				out := content
-				if len(out) > 800 {
+				if stub, ok := navigationResultStub(m.Name); ok && !strings.HasPrefix(content, "Error: ") {
+					out = stub
+				} else if len(out) > 800 {
 					out = truncateHeadTail(out, 800, 0)
 				}
 				fmt.Fprintf(&history, "[tool result %s]: %s\n\n", m.Name, out)
 			}
 		case m.ToolCalls != nil:
-			fmt.Fprintf(&history, "[assistant tool calls]: %s\n\n", string(m.ToolCalls))
+			// What the assistant said alongside its calls is where it states
+			// what it found and what it will do next; this branch used to print
+			// the calls and drop the words.
+			if content != "" {
+				fmt.Fprintf(&history, "[assistant]: %s\n\n", content)
+			}
+			fmt.Fprintf(&history, "[assistant tool calls]:\n%s\n\n", renderToolCallsForSummary(m.ToolCalls))
 		case content != "":
 			if m.Role == "user" {
 				content = stripCompactionSummary(content)
@@ -7265,13 +7331,18 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 		return "", recent
 	}
 
-	historyText := history.String()
+	// With a prior summary, keep the MOST RECENT slice of old history — older
+	// exchanges are already captured in the summary we fold in below. A first
+	// compaction has no such summary, so it keeps the opening steps as well.
 	const maxHistoryChars = 30_000
-	if len(historyText) > maxHistoryChars {
-		// Keep the MOST RECENT slice of old history — older exchanges are already
-		// captured in the prior summary we fold in below (and matter less for
-		// continuing the work than what happened most recently).
-		historyText = "...(older history omitted — see the prior summary)\n" + historyText[len(historyText)-maxHistoryChars:]
+	historyText := clipSummaryHistory(history.String(), maxHistoryChars, strings.TrimSpace(prevSummary) != "")
+
+	// The record goes to the summarizer as data, so "Completed" and "Relevant
+	// Files" can be right about work that fell outside the excerpt.
+	if lists := explored.renderLists(); lists != "" {
+		historyText = "### TOOL-CALL RECORD\n\nEvery folder listed and file outlined, read or changed in the history being summarized, " +
+			"including the parts omitted below. This record is appended after your summary as it stands: rely on it, " +
+			"and do not reproduce its lists in full.\n" + lists + "\n### HISTORY\n\n" + historyText
 	}
 
 	// Anchored, structured template (modeled on opencode's compaction summary):
@@ -7359,6 +7430,9 @@ func (lr *LoopRunner) llmCompact(ctx context.Context, sessionID session.SessionI
 		"Earlier exchanges were trimmed to fit the context window. " +
 		"This summary is authoritative — treat it as what has already been done:\n\n" +
 		summary.String()
+	if record := explored.render(); record != "" {
+		addendum = strings.TrimRight(addendum, "\n") + "\n\n" + record
+	}
 
 	return addendum, recent
 }

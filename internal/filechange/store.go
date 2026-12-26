@@ -58,6 +58,42 @@ type Query struct {
 	Limit  int
 }
 
+// SessionChangeStats is one file's row count and last-landed time for a
+// session, over the file_change history. Bash rows carry no session_id, so
+// a file a session only touched through bash reports zero rows — the stats
+// the Changes panel shows are a count of recorded history, not a gate.
+type SessionChangeStats struct {
+	Changes int
+	LastAt  time.Time
+}
+
+// SessionFileStats returns, per path, how many history rows sessionID left
+// and when the newest one landed. Paths are FileKeys, like List.
+func (s *Store) SessionFileStats(ctx context.Context, sessionID session.SessionID) (map[string]SessionChangeStats, error) {
+	rows, err := s.database.QueryContext(ctx,
+		`SELECT path, COUNT(*), MAX(created_at) FROM file_change
+		 WHERE directory = ? AND session_id = ? GROUP BY path`,
+		s.dir, string(sessionID))
+	if err != nil {
+		return nil, fmt.Errorf("read session file stats: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]SessionChangeStats{}
+	for rows.Next() {
+		var (
+			path string
+			n    int
+			last int64
+		)
+		if err := rows.Scan(&path, &n, &last); err != nil {
+			return nil, fmt.Errorf("scan session file stats: %w", err)
+		}
+		out[path] = SessionChangeStats{Changes: n, LastAt: time.Unix(last, 0)}
+	}
+	return out, rows.Err()
+}
+
 // List returns matching changes newest first. It is the review surface: the
 // route serves it, and the agent's own catch-up comes from the ring instead.
 func (s *Store) List(ctx context.Context, q Query) ([]Change, error) {
@@ -228,4 +264,57 @@ func (s *Store) PruneBookmarks(ctx context.Context) (int64, error) {
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// SaveBaseline records a session's first-touch before-state for one file.
+// INSERT OR IGNORE: the first mutation's bytes are the session-start state
+// by definition, so a later Record for the same (session, file) must never
+// overwrite them — that is what makes the panel cumulative.
+func (s *Store) SaveBaseline(ctx context.Context, b Baseline) error {
+	at := b.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	existed := 0
+	if b.Existed {
+		existed = 1
+	}
+	_, err := s.database.ExecContext(ctx,
+		`INSERT OR IGNORE INTO file_change_baseline (directory, session_id, path, existed, content, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		s.dir, string(b.Session), b.Path, existed, b.Content, at.Unix())
+	if err != nil {
+		return fmt.Errorf("save session baseline: %w", err)
+	}
+	return nil
+}
+
+// SessionBaselines returns every baseline recorded for one session, oldest
+// first — the rows the session Changes panel diffs against current disk.
+// A session with no baselines answers an empty slice, never an error.
+func (s *Store) SessionBaselines(ctx context.Context, sessionID session.SessionID) ([]Baseline, error) {
+	rows, err := s.database.QueryContext(ctx,
+		`SELECT path, session_id, existed, content, created_at FROM file_change_baseline
+		 WHERE directory = ? AND session_id = ? ORDER BY created_at ASC, path ASC`,
+		s.dir, string(sessionID))
+	if err != nil {
+		return nil, fmt.Errorf("read session baselines: %w", err)
+	}
+	defer rows.Close()
+
+	out := []Baseline{}
+	for rows.Next() {
+		var (
+			b       Baseline
+			existed int
+			created int64
+		)
+		if err := rows.Scan(&b.Path, &b.Session, &existed, &b.Content, &created); err != nil {
+			return nil, fmt.Errorf("scan baseline: %w", err)
+		}
+		b.Existed = existed != 0
+		b.At = time.Unix(created, 0)
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }

@@ -370,6 +370,7 @@ class WireProxy:
         sink: pathlib.Path,
         inject_usage: bool = True,
         timeout_s: float = 600.0,
+        client_host: str = "127.0.0.1",
     ) -> None:
         parts = urllib.parse.urlsplit(upstream)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -383,6 +384,10 @@ class WireProxy:
         self.sink = pathlib.Path(sink)
         self.inject_usage = inject_usage
         self.timeout_s = timeout_s
+        # Host the CLIENT dials: 127.0.0.1 for a local agent, or a
+        # container-visible name (host.docker.internal) when the agent runs in
+        # Docker while the listener stays on host loopback.
+        self.client_host = client_host
         self.rows: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._pool = _ConnectionPool()
@@ -398,7 +403,10 @@ class WireProxy:
     @property
     def client_base_url(self) -> str:
         """The base URL an agent is given: this proxy, same path prefix."""
-        return f"http://127.0.0.1:{self._port()}{self.prefix}"
+        host = self.client_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self._port()}{self.prefix}"
 
     def start(self) -> "WireProxy":
         self.sink.parent.mkdir(parents=True, exist_ok=True)
@@ -843,8 +851,15 @@ def start(
     sink: pathlib.Path,
     inject_usage: bool = True,
     timeout_s: float = 600.0,
+    client_host: str = "127.0.0.1",
 ) -> Optional[WireProxy]:
     """Start a recorder for ``upstream``; ``None`` upstream records nothing."""
     if not upstream:
         return None
-    return WireProxy(upstream, sink, inject_usage=inject_usage, timeout_s=timeout_s).start()
+    return WireProxy(
+        upstream,
+        sink,
+        inject_usage=inject_usage,
+        timeout_s=timeout_s,
+        client_host=client_host,
+    ).start()

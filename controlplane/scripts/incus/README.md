@@ -43,8 +43,8 @@ incus profile edit ogcode-worker < profile.yaml
   cloud-init user-data writes the container name there. Zero Go changes.
 - **Seeding = cloud-init user-data, not user.* keys.** Per-container values
   travel as a `#cloud-config` assign.sh passes at `incus launch` time (the
-  guest API stays at its default ON — cloud-init's Incus datasource fetches
-  that user-data through the socket — so user.* keys are operator metadata the
+  guest API stays at its default ON: cloud-init's Incus datasource fetches
+  that user-data through the socket, so user.* keys are operator metadata the
   guest's own config never carries secrets). The `#cloud-config` writes
   `/etc/ogcode/*` (master URL, pairing secret 0600, repo URL + slug, optional
   CA) and `/root/.ogcode/worker-id`, and enables the two services. The
@@ -52,7 +52,7 @@ incus profile edit ogcode-worker < profile.yaml
   `incus list` (and Phase B's reconciliation sweep) only.
 - **Name math.** `og-<reposlug>-<user>`; repo slug = `safeRepoName` /
   `repoSlugFromURL` (byte-identical in `internal/worker/repos.go` and
-  `controlplane/internal/master/repos.go`) — it is also the clone dir under
+  `controlplane/internal/master/repos.go`): it is also the clone dir under
   `/root/.ogcode/repos`. User slug = `safeUserName`/`userWorktreeSlug`. The
   container name is capped at 40 bytes (repo segment trimmed first, like
   `routeLabel`) and must satisfy `validWorkerID` (1–63 bytes, `[a-z0-9-]`, no
@@ -61,16 +61,16 @@ incus profile edit ogcode-worker < profile.yaml
   `registered with master` line in the guest's `journalctl -u ogcode-worker`
   (internal/worker/worker.go). An `incus launch` completing means nothing.
 - **Containment pairing.** The worker unit passes `--repo-root
-  /root/.ogcode/repos --workspace /root/.ogcode/repos` — the same root as both
+  /root/.ogcode/repos --workspace /root/.ogcode/repos`: the same root as both
   flags pairs the clone home as the only allowed workspace root.
 - **Secrets.** The pairing secret travels host → cloud-init user-data →
   `/etc/ogcode/pairing-secret` (0600) and is read by the worker only from the
   file. Never in argv, never in the image, deliberately never in a `user.*`
-  key. Root on the Incus host can read instance user-data — treat the Incus
+  key. Root on the Incus host can read instance user-data; treat the Incus
   host as secret-bearing (that is the plan's threat model).
 - **Unpushed work.** unassign.sh pushes `user/*` branches best-effort before
   delete; a failed push warns but does not block (operator's call). Task
-  worktrees and unmerged non-user branches die with the container — that is
+  worktrees and unmerged non-user branches die with the container; that is
   the model, not an oversight.
 
 ## Phase A caveats
@@ -79,7 +79,7 @@ incus profile edit ogcode-worker < profile.yaml
   assignment lands on the clone-holder or the highest-free-bytes online
   worker. To land an assignment on a specific container, assign while it
   satisfies that. Phase B's placement store fixes this.
-- **Placement memory is in-RAM** (repoStore, lost on master restart) —
+- **Placement memory is in-RAM** (repoStore, lost on master restart);
   reassign after a master restart if the first assignment landed elsewhere.
 - The base-branch passed to assign.sh is an operator note only (recorded in
   `user.ogcode.base-branch`); the panel's assignment picks the branch.

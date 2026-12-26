@@ -76,12 +76,13 @@ export default function ResourcePill() {
     <Show when={latest()}>
       {(sample) => (
         <div
-          class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+          class="hdr-pill group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-secondary cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
           role="button"
           aria-haspopup="dialog"
           aria-expanded={showBreakdown()}
-          aria-label="Server resource usage"
+          title={`Server resources: ${formatBytes(sample().rss)} resident · ${formatPercent(sample().cpuPercent)} CPU`}
+          aria-label={`Server resource usage: ${formatBytes(sample().rss)} resident, ${formatPercent(sample().cpuPercent)} CPU`}
           onClick={() => { if (isCoarse()) setPinned((v) => !v); }}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
@@ -92,7 +93,11 @@ export default function ResourcePill() {
           }}
         >
           <svg
-            class="w-10 h-4 shrink-0 text-zinc-500 hidden md:block"
+            class="hdr-ic w-4 h-4 shrink-0 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 12h4l2.5-6 4 12 2.5-6h5" />
+          </svg>
+          <svg
+            class="hdr-spark w-10 h-4 shrink-0 text-zinc-500 hidden md:block"
             viewBox="0 0 100 24"
             preserveAspectRatio="none"
             aria-hidden="true"
@@ -107,15 +112,15 @@ export default function ResourcePill() {
               vector-effect="non-scaling-stroke"
             />
           </svg>
-          <span class="text-micro font-medium text-zinc-300 tabular-nums">
+          <span class="hdr-vals text-micro font-medium text-zinc-300 tabular-nums">
             {formatBytes(sample().rss)}
           </span>
-          <span class="text-micro text-zinc-500 tabular-nums">
+          <span class="hdr-vals text-micro text-zinc-500 tabular-nums">
             {formatPercent(sample().cpuPercent)}
           </span>
           {/* Hover/tap breakdown */}
           <div
-            class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
+            class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-border bg-popover shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
             classList={{
               'opacity-0 pointer-events-none': !showBreakdown(),
               'opacity-100 pointer-events-auto': showBreakdown(),
@@ -128,7 +133,7 @@ export default function ResourcePill() {
             <Row
               label="CPU"
               value={formatPercent(sample().cpuPercent)}
-              dot="bg-[color:var(--accent)]"
+              dot="bg-primary"
               note={server.resourceMeta().cores > 0 ? `of ${server.resourceMeta().cores} cores` : undefined}
             />
             <Row label="Resident" value={formatBytes(sample().rss)} dot="bg-emerald-400" />

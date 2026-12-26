@@ -205,12 +205,13 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
   return (
     <Show when={hasData()}>
       <div
-        class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+        class="hdr-pill group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-secondary cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         tabIndex={0}
         role="button"
         aria-haspopup="dialog"
         aria-expanded={showBreakdown()}
-        aria-label="Session token usage"
+        title={`Session tokens: ${formatTokens(totals().effective)} tokens${billed() > 0 ? ` · ${formatUSD(billed())}` : ''}`}
+        aria-label={`Session token usage: ${totals().effective.toLocaleString()} effective tokens${billed() > 0 ? `, cost ${formatUSD(billed())}` : ''}`}
         onClick={() => { if (isCoarse()) setPinned((v) => !v); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -223,21 +224,21 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
         <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-6a2 2 0 012-2h2a2 2 0 012 2v6m-6 0h6m-9 0h12M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
         </svg>
-        <span class="text-micro font-medium text-zinc-300 tabular-nums">
+        <span class="hdr-vals text-micro font-medium text-zinc-300 tabular-nums">
           {formatTokens(totals().effective)}
         </span>
-        <span class="text-micro text-zinc-500 hidden sm:inline">tokens</span>
+        <span class="hdr-vals text-micro text-zinc-500 hidden sm:inline">tokens</span>
         <Show when={billed() > 0}>
           {/* The charge is the first thing dropped at phone widths: at 320
               the header pills together would squeeze the title out. The
               breakdown popover still carries the full cost breakdown. */}
-          <span class="text-micro text-zinc-600 hidden min-[400px]:inline" aria-hidden="true">·</span>
-          <span class="text-micro font-medium text-zinc-300 tabular-nums hidden min-[400px]:inline">{formatUSD(billed())}</span>
+          <span class="hdr-vals text-micro text-zinc-600 hidden min-[400px]:inline" aria-hidden="true">·</span>
+          <span class="hdr-vals text-micro font-medium text-zinc-300 tabular-nums hidden min-[400px]:inline">{formatUSD(billed())}</span>
         </Show>
 
         {/* Hover/tap breakdown */}
         <div
-          class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
+          class="absolute top-full right-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-border bg-popover shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
           classList={{
             'opacity-0 pointer-events-none': !showBreakdown(),
             'opacity-100 pointer-events-auto': showBreakdown(),
@@ -250,7 +251,7 @@ export default function TokenPill(props: { messages?: () => MessageWithParts[] }
               session most of them. Adding them back gives All tokens, the
               providers' total_tokens. The "of which" rows are parts of the row
               above them, not extra tokens. */}
-          <Row label="Input" value={totals().input} dot="bg-[color:var(--accent)]" />
+          <Row label="Input" value={totals().input} dot="bg-primary" />
           <Row label="Output" value={totals().output} dot="bg-emerald-400" />
           <Row label="of which reasoning" value={totals().reasoning} dot="bg-violet-400" sub dim={totals().reasoning === 0} />
           <Row label="Cache write" value={totals().cacheWrite} dot="bg-orange-400" dim={totals().cacheWrite === 0} />

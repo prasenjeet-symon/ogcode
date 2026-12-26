@@ -477,10 +477,10 @@ export default function PromptInput() {
   });
 
   return (
-    <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-3 composer-safe">
+    <div class="shrink-0 bg-gradient-to-t from-background via-background to-transparent pt-3 composer-safe">
       <form onSubmit={handleSubmit} class="chat-col px-4 md:px-8 pb-3">
         <div
-          class="composer relative rounded-[13px] border bg-[color:var(--bg-surface)] transition-[border-color,box-shadow] duration-200"
+          class="composer @container relative rounded-[13px] border bg-card transition-[border-color,box-shadow] duration-200"
           classList={{ 'is-focused': focused(), 'is-dragging': dragging(), 'is-remembered': remembered(), 'is-shazam': session.shazam() }}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
@@ -494,7 +494,7 @@ export default function PromptInput() {
               <div class="fixed inset-0 z-[210]" onClick={() => setAttachOpen(false)} />
               <div
                 class="attach-menu fixed z-[211] w-56 py-1 overflow-hidden rounded-xl
-                       border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)]
+                       border border-border bg-popover
                        shadow-[0_16px_40px_rgba(0,0,0,0.5)] animate-fade-in"
                 style={{
                   left: `${attachPos()?.left ?? 0}px`,
@@ -505,7 +505,7 @@ export default function PromptInput() {
                   type="button"
                   onClick={() => { setAttachOpen(false); fileInputRef?.click(); }}
                   class="w-full flex items-center gap-2.5 px-3 py-2 text-ui text-zinc-200
-                         hover:bg-[color:var(--bg-hover)] transition-colors text-left"
+                         hover:bg-accent-surface transition-colors text-left"
                 >
                   <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
@@ -516,7 +516,7 @@ export default function PromptInput() {
                   type="button"
                   onClick={() => { setAttachOpen(false); cameraInputRef?.click(); }}
                   class="w-full flex items-center gap-2.5 px-3 py-2 text-ui text-zinc-200
-                         hover:bg-[color:var(--bg-hover)] transition-colors text-left"
+                         hover:bg-accent-surface transition-colors text-left"
                 >
                   <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
@@ -535,7 +535,7 @@ export default function PromptInput() {
             <div class="absolute inset-0 z-10 rounded-[13px] flex items-center justify-center gap-2
                         pointer-events-none animate-fade-in
                         border-2 border-dashed border-[color:var(--accent-fg)]
-                        bg-[color:var(--bg-surface)]/92 text-[color:var(--accent-ink)] text-ui font-medium">
+                        bg-card/92 text-[color:var(--accent-ink)] text-ui font-medium">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9m0 0L8.25 12.75M12 9l3.75 3.75M3 16.5v.75A2.25 2.25 0 005.25 19.5h13.5A2.25 2.25 0 0021 17.25v-.75" />
               </svg>
@@ -551,7 +551,7 @@ export default function PromptInput() {
             <div class="flex flex-wrap gap-2 px-3 pt-3">
               <For each={pendingImages()}>
                 {(img, index) => (
-                  <div class="relative group/img rounded-lg overflow-hidden border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)]">
+                  <div class="relative group/img rounded-lg overflow-hidden border border-border bg-secondary">
                     <img src={img.previewUrl} alt={img.name} class="h-16 w-16 object-cover" />
                     <button
                       type="button"
@@ -586,7 +586,7 @@ export default function PromptInput() {
                 when={session.guidanceStatus() === 'delivered'}
                 fallback={
                   <>
-                    <span class="inline-block w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
+                    <span class="inline-block w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
                     Guidance queued — will be applied on the next loop iteration
                   </>
                 }
@@ -610,16 +610,22 @@ export default function PromptInput() {
             onBlur={() => setFocused(false)}
             placeholder={isRunning() ? "Agent is working… type to send mid-loop guidance" : "Ask anything, paste an error, or describe a task…"}
             rows={1}
-            class="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-chat text-[color:var(--text-primary)]
+            class="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-chat text-foreground
                    placeholder:text-[color:var(--text-muted)] focus:outline-none
                    min-h-[2.25rem] max-h-[13.75rem] leading-[1.6]"
           />
 
-          {/* Toolbar. flex-wrap so a 320px viewport can stack the selector
-              row and the send controls rather than overflow. Approval mode and
-              attachments sit leftmost; the model selector shares the right
-              cluster with the round action button. */}
-          <div class="flex flex-wrap items-center gap-1.5 px-2 pb-2 pt-0.5">
+          {/* Toolbar — ONE row at every width. The left cluster (attach /
+              approval / Shazam) is fixed-size and never grows or wraps; the
+              right cluster (model / effort / send) is min-w-0 flex-1 with
+              justify-end, so when a narrow composer — a wide window squeezed
+              by the browser panel, not just a phone — cannot fit everything,
+              the MODEL NAME is what truncates (its button is min-w-0 with a
+              truncate span) and the effort/Shazam labels drop to icons via
+              the @container queries below their staged widths. Nothing wraps
+              to a second row and the send button is never stranded. */}
+          <div class="composer-toolbar flex flex-nowrap items-center gap-1.5 px-2 pb-2 pt-0.5">
+          <div class="flex items-center gap-1.5 shrink-0">
             {/* Attach — a + that opens the choose-image / take-photo dialogue,
                 sitting just left of the approval-mode control */}
             <button
@@ -644,6 +650,7 @@ export default function PromptInput() {
 
             {/* Shazam mode: on withholds compact_context for this session */}
             <ShazamToggle />
+          </div>
 
             <input
               ref={fileInputRef}
@@ -661,7 +668,7 @@ export default function PromptInput() {
               class="hidden"
             />
 
-            <div class="flex-1" />
+            <div class="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
 
             {/* Guidance-sent confirmation badge */}
             <Show when={guidanceSent()}>
@@ -721,6 +728,7 @@ export default function PromptInput() {
                 </Show>
               </button>
             </Show>
+          </div>
           </div>
         </div>
 

@@ -136,7 +136,7 @@ const plain: MessageWithParts[] = [
 
 function Harness() {
   return (
-    <div class="min-h-dvh w-full bg-[color:var(--bg-base)] text-[color:var(--text-primary)]">
+    <div class="min-h-dvh w-full bg-background text-foreground">
       <div class="mx-auto w-full max-w-[760px] px-6 pt-10 pb-24">
         <h1 class="text-ui font-semibold mb-1">Compact turn — Spine</h1>
         <p class="text-meta text-[color:var(--text-muted)] mb-6">

@@ -28,7 +28,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
-from typing import Any
+from typing import Any, Optional
 
 from . import util
 from .config import TASKS_DIR
@@ -73,10 +73,41 @@ def discover_all_tasks() -> list[str]:
     )
 
 
+# A task that carries this file runs only when a config names it or its suite:
+# ``"tasks": "all"`` leaves it out.  For tasks that need a run environment the
+# ordinary presets do not set up (an offline sandbox, a prepared toolchain
+# cache), so adding them does not change what an existing preset measures.
+ON_REQUEST_FILE = "on_request.txt"
+
+
+def discover_default_tasks() -> list[str]:
+    """What ``"tasks": "all"`` selects: every task not marked on-request."""
+    return [
+        name
+        for name in discover_all_tasks()
+        if not (TASKS_DIR / name / ON_REQUEST_FILE).is_file()
+    ]
+
+
 def suite_of(task: str) -> str:
     """The suite a task belongs to through ``suite.txt``, empty when it carries none."""
     path = TASKS_DIR / task / SUITE_FILE
     return path.read_text().strip() if path.is_file() else ""
+
+
+# A task that carries this file shares its ogcode index with every other task
+# naming the same group AND having the same fixture content.  For a suite whose
+# tasks all start from one tree (several independent bugs in one checkout,
+# each task asking about one of them): the index is the same for all of them,
+# so it is built once instead of once per task.
+INDEX_GROUP_FILE = "index_group.txt"
+
+
+def index_group(task: str) -> str:
+    """The name a task's index entry is filed under: its group, else the task."""
+    path = TASKS_DIR / task / INDEX_GROUP_FILE
+    label = path.read_text().strip() if path.is_file() else ""
+    return label or task
 
 
 def discover_suite(label: str) -> list[str]:
@@ -124,8 +155,15 @@ def task_prompt(task: str) -> str:
 
 def prepare(task: str, dest: pathlib.Path) -> str:
     """Copy a fixture into ``dest``, commit it, and return the fixture revision."""
+    # symlinks=True: a real repository can hold links (Telegraf's test data
+    # has dangling ones); following them fails on the dangling and turns the
+    # rest into copies the fixture commit would then record as files.
     shutil.copytree(
-        TASKS_DIR / task / "repo", dest, dirs_exist_ok=True, ignore=COPY_IGNORE
+        TASKS_DIR / task / "repo",
+        dest,
+        dirs_exist_ok=True,
+        ignore=COPY_IGNORE,
+        symlinks=True,
     )
     util.git(dest, "init", "-q")
     exclude = dest / ".git" / "info" / "exclude"
@@ -180,6 +218,25 @@ def _capture_patch(dest: pathlib.Path, rev: str) -> str:
     return _isolated_git(dest, "diff", "--cached", "--binary", rev)
 
 
+def save_patch(dest: pathlib.Path, rev: str, target: pathlib.Path) -> bool:
+    """Write the agent's diff against the fixture revision to ``target``.
+
+    Kept with the attempt's logs so a result can be re-graded, or read, after
+    the worktree is gone -- without paying for the attempt again.  Best
+    effort: a tree whose git history the agent broke yields no file.
+    """
+    try:
+        patch = _capture_patch(dest, rev)
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(patch)
+    except OSError:
+        return False
+    return True
+
+
 def _overlay_tree(source: pathlib.Path, target: pathlib.Path) -> None:
     """Copy source over target, skipping .git and junk directories."""
     for path in sorted(source.rglob("*")):
@@ -192,6 +249,15 @@ def _overlay_tree(source: pathlib.Path, target: pathlib.Path) -> None:
             continue
         dest_path = target / rel
         dest_path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            # Recreate the link itself: its target may be a directory or may
+            # not exist, and neither can be copied as a file.
+            if dest_path.is_symlink() or dest_path.is_file():
+                dest_path.unlink()
+            elif dest_path.is_dir():
+                shutil.rmtree(dest_path)
+            os.symlink(os.readlink(path), dest_path)
+            continue
         shutil.copy2(path, dest_path)
 
 
@@ -201,6 +267,7 @@ def verify(
     rev: str,
     timeout_s: int,
     env: dict[str, str],
+    rebuilt_dir: Optional[pathlib.Path] = None,
 ) -> tuple[bool, str]:
     """Run a task's verifier against a pristine copy plus the agent's diff.
 
@@ -212,11 +279,20 @@ def verify(
     still inside the rebuilt directory.  Either way the verifier executes
     only harness-built state: its .git, the fixture commit it restores tests
     from, and the isolation config are all freshly prepared.
+
+    ``rebuilt_dir`` names the directory to rebuild in (emptied first, removed
+    after).  The default is a random temporary directory; a stable one lets a
+    compiler cache keyed by source path carry over between verifications.
     """
     child_env = dict(env)
     child_env["GIT_CONFIG_NOSYSTEM"] = "1"
     child_env["GIT_CONFIG_GLOBAL"] = os.devnull
-    rebuilt = pathlib.Path(tempfile.mkdtemp(prefix="ogcode-benchmark-verify-"))
+    if rebuilt_dir is None:
+        rebuilt = pathlib.Path(tempfile.mkdtemp(prefix="ogcode-benchmark-verify-"))
+    else:
+        rebuilt = pathlib.Path(rebuilt_dir)
+        shutil.rmtree(rebuilt, ignore_errors=True)
+        rebuilt.mkdir(parents=True)
     try:
         pristine_rev = prepare(task, rebuilt)
         patch_applied = False
@@ -349,7 +425,7 @@ def snapshot_fixtures(tasks: list[str], pristine_root: pathlib.Path) -> None:
         if dest.exists():
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(TASKS_DIR / task / "repo", dest, ignore=COPY_IGNORE)
+        shutil.copytree(TASKS_DIR / task / "repo", dest, ignore=COPY_IGNORE, symlinks=True)
 
 
 def drift_paths(pristine: pathlib.Path, live: pathlib.Path) -> list[str]:
@@ -383,24 +459,31 @@ def restore_fixtures(tasks: list[str], pristine_root: pathlib.Path) -> list[str]
         drift = drift_paths(pristine, live)
         if drift:
             shutil.rmtree(live, ignore_errors=True)
-            shutil.copytree(pristine, live)
+            shutil.copytree(pristine, live, symlinks=True)
             repaired.append(f"{task}: {', '.join(drift)}")
     return repaired
 
 
-def check_task(task: str, timeout_s: int, env: dict[str, str]) -> dict[str, Any]:
+def check_task(
+    task: str,
+    timeout_s: int,
+    env: dict[str, str],
+    rebuilt_dir: Optional[pathlib.Path] = None,
+) -> dict[str, Any]:
     """Red/green self-check used by the test suite.
 
     Returns a small dictionary instead of printing, so one task's failure does
     not hide the result of the others.  ``check_fixtures.sh`` is the
-    human-facing wrapper around the same procedure.
+    human-facing wrapper around the same procedure.  ``rebuilt_dir`` is passed
+    to :func:`verify`: one stable directory lets a compiler cache carry over
+    from task to task, which matters when many tasks share one large tree.
     """
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"check-{task}-"))
     try:
         rev = prepare(task, work)
-        red, red_output = verify(task, work, rev, timeout_s, env)
+        red, red_output = verify(task, work, rev, timeout_s, env, rebuilt_dir)
         shutil.copytree(TASKS_DIR / task / "reference", work, dirs_exist_ok=True)
-        green, green_output = verify(task, work, rev, timeout_s, env)
+        green, green_output = verify(task, work, rev, timeout_s, env, rebuilt_dir)
         return {
             "task": task,
             "red_as_expected": not red,

@@ -17,7 +17,7 @@ function statusIcon(type: string) {
     return <svg class="w-3 h-3 text-[color:var(--success)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>;
   }
   if (type === 'task.failed') {
-    return <svg class="w-3 h-3 text-[color:var(--danger)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>;
+    return <svg class="w-3 h-3 text-destructive" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>;
   }
   return <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse inline-block" />;
 }
@@ -76,7 +76,7 @@ export default function NotificationBell() {
         <button
           type="button"
           onClick={() => setShowUpdatePopover((v) => !v)}
-          class="w-7 h-7 pointer-coarse:h-11 pointer-coarse:w-11 flex items-center justify-center rounded-md text-amber-400 hover:text-amber-300 hover:bg-[color:var(--bg-hover)] transition relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+          class="w-7 h-7 pointer-coarse:h-11 pointer-coarse:w-11 flex items-center justify-center rounded-md text-amber-400 hover:text-amber-300 hover:bg-accent-surface transition relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           title="Update Available"
         >
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -90,7 +90,7 @@ export default function NotificationBell() {
         {/* Update Popover */}
         <Show when={showUpdatePopover()}>
           <div class="fixed inset-0 z-40" onClick={() => setShowUpdatePopover(false)} />
-          <div class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-1 sm:pb-0 sm:w-80 max-w-[calc(100vw-1rem)] max-h-[85dvh] overflow-y-auto bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-t-lg sm:rounded-lg shadow-xl z-50 p-4">
+          <div class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-1 sm:pb-0 sm:w-80 max-w-[calc(100vw-1rem)] max-h-[85dvh] overflow-y-auto bg-secondary border border-border rounded-t-lg sm:rounded-lg shadow-xl z-50 p-4">
             <div class="flex items-center justify-between mb-3">
               <div class="flex items-center gap-2">
                 <span class="text-lg">🎉</span>
@@ -98,7 +98,7 @@ export default function NotificationBell() {
               </div>
               <button
                 onClick={() => setShowUpdatePopover(false)}
-                class="p-1 pointer-coarse:p-2.5 hover:bg-[color:var(--bg-hover)] rounded transition-colors"
+                class="p-1 pointer-coarse:p-2.5 hover:bg-accent-surface rounded transition-colors"
               >
                 <svg class="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
@@ -111,13 +111,13 @@ export default function NotificationBell() {
             </div>
 
             <Show when={versionInfo()?.releaseNotes}>
-              <div class="text-xs text-[color:var(--text-secondary)] mb-3 bg-[color:var(--bg-surface)] rounded p-2 max-h-32 overflow-y-auto break-words">
+              <div class="text-xs text-muted-foreground mb-3 bg-card rounded p-2 max-h-32 overflow-y-auto break-words">
                 {versionInfo()?.releaseNotes}
               </div>
             </Show>
 
             <Show when={versionInfo()?.installCommand}>
-              <div class="bg-[color:var(--bg-surface)] rounded p-2 mb-3">
+              <div class="bg-card rounded p-2 mb-3">
                 <div class="flex items-center justify-between mb-1">
                   <span class="text-[10px] text-zinc-500 uppercase">Install Command</span>
                   <button
@@ -161,7 +161,7 @@ export default function NotificationBell() {
           setOpen(next);
           if (next) notifs.markAllRead();
         }}
-        class="w-7 h-7 pointer-coarse:h-11 pointer-coarse:w-11 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)] transition relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+        class="w-7 h-7 pointer-coarse:h-11 pointer-coarse:w-11 flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-accent-surface transition relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title="Notifications"
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -179,7 +179,7 @@ export default function NotificationBell() {
         <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
 
         {/* Dropdown */}
-        <div class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-1 sm:pb-0 sm:w-72 max-w-[calc(100vw-1rem)] max-h-[85dvh] sm:max-h-80 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-t-lg sm:rounded-lg shadow-xl z-50 overflow-hidden flex flex-col">
+        <div class="fixed inset-x-2 bottom-0 pb-[env(safe-area-inset-bottom)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-1 sm:pb-0 sm:w-72 max-w-[calc(100vw-1rem)] max-h-[85dvh] sm:max-h-80 bg-secondary border border-border rounded-t-lg sm:rounded-lg shadow-xl z-50 overflow-hidden flex flex-col">
           <div class="flex items-center justify-between px-3 py-2 border-b border-[color:var(--border-subtle)]">
             <span class="text-[11px] font-semibold text-zinc-200">Notifications</span>
             <Show when={notifs.notifications().length > 0}>
@@ -204,7 +204,7 @@ export default function NotificationBell() {
                 {(n) => (
                   <div
                     onClick={() => handleClick(n)}
-                    class={`px-3 py-2 pointer-coarse:py-3 border-b border-[color:var(--border-subtle)] last:border-b-0 cursor-pointer hover:bg-[color:var(--bg-hover)] transition flex items-start gap-2 ${!n.read ? 'bg-[color:var(--accent-soft)]/30' : ''}`}
+                    class={`px-3 py-2 pointer-coarse:py-3 border-b border-[color:var(--border-subtle)] last:border-b-0 cursor-pointer hover:bg-accent-surface transition flex items-start gap-2 ${!n.read ? 'bg-[color:var(--accent-soft)]/30' : ''}`}
                   >
                     <span class="mt-0.5 shrink-0">{statusIcon(n.type)}</span>
                     <div class="min-w-0 flex-1">
@@ -215,7 +215,7 @@ export default function NotificationBell() {
                       </p>
                     </div>
                     <Show when={!n.read}>
-                      <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] shrink-0 mt-1.5" />
+                      <span class="w-1.5 h-1.5 rounded-full bg-primary shrink-0 mt-1.5" />
                     </Show>
                   </div>
                 )}

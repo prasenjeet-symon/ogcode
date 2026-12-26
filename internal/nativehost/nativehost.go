@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -343,6 +344,95 @@ func isAbsoluteFileDataPath(p string) bool {
 		((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
 }
 
+// fileDataHomeDir resolves the user's home directory for the filedata deny
+// rule; a variable so tests can point it at a fixture home.
+var fileDataHomeDir = os.UserHomeDir
+
+// fileDataCredentialNames and fileDataCredentialExts name credential and
+// private-key files a filedata request must never hand back, wherever they
+// live.
+var fileDataCredentialNames = map[string]bool{
+	".netrc":     true,
+	".npmrc":     true,
+	".pgpass":    true,
+	".env":       true,
+	"id_rsa":     true,
+	"id_dsa":     true,
+	"id_ecdsa":   true,
+	"id_ed25519": true,
+}
+
+var fileDataCredentialExts = map[string]bool{
+	".pem":  true,
+	".key":  true,
+	".p12":  true,
+	".pfx":  true,
+	".jks":  true,
+	".kdbx": true,
+}
+
+// fileDataPathAllowed states the filedata path rule: the host runs with the
+// user's filesystem rights and can be driven by anything that controls the
+// extension, so it refuses the user's private state. A path is denied when
+//
+//   - it lies under the home directory inside a dot-first segment (the first
+//     path segment after the home dir starts with "." — ~/.ssh, ~/.ogcode,
+//     ~/.aws, ~/.gnupg, ~/.config, ~/.netrc, …), or
+//   - its base name is a credential or private-key file (.netrc, .env,
+//     id_rsa/id_ed25519/…, or a .pem/.key/.p12/.pfx/… extension), anywhere.
+//
+// buildFileDataReply checks both the path as spelled and the path after
+// EvalSymlinks, so a symlink into a denied place is denied too. Anything
+// else outside the home directory stays readable (uploads come from wherever
+// the user picked them).
+func fileDataPathAllowed(p string, home string) bool {
+	clean := fileDataCanonical(p)
+	name := strings.ToLower(filepath.Base(clean))
+	if fileDataCredentialNames[name] || fileDataCredentialExts[strings.ToLower(filepath.Ext(name))] {
+		return false
+	}
+	if home == "" {
+		return true
+	}
+	rel, err := filepath.Rel(home, clean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return true
+	}
+	first := rel
+	if i := strings.IndexRune(rel, filepath.Separator); i >= 0 {
+		first = rel[:i]
+	}
+	return !strings.HasPrefix(first, ".")
+}
+
+// fileDataCanonical resolves a path's symlinks as far as it can: the whole
+// path when it exists, otherwise its deepest existing ancestor followed by the
+// remaining components — so a nonexistent path under a symlinked home (macOS
+// /var -> /private/var) still compares canonically and is denied.
+func fileDataCanonical(p string) string {
+	clean := filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(clean); err == nil {
+		return r
+	}
+	parent := filepath.Dir(clean)
+	if parent == clean {
+		return clean
+	}
+	return filepath.Join(fileDataCanonical(parent), filepath.Base(clean))
+}
+
+// readFileDataCapped reads at most maxFileDataFileBytes+1 bytes of p, so a
+// file that grew past its stat'd size still cannot make the host allocate
+// more than the per-file cap.
+func readFileDataCapped(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxFileDataFileBytes+1))
+}
+
 // fileDataBasename splits on both separators so a Windows path still names
 // its file on a POSIX host.
 func fileDataBasename(p string) string {
@@ -385,22 +475,52 @@ func buildFileDataReply(body []byte) any {
 			return fileDataReplyBody{OK: false, Error: fmt.Sprintf("filedata paths must be absolute: %q", p)}
 		}
 	}
+	home := ""
+	if h, err := fileDataHomeDir(); err == nil {
+		if r, err := filepath.EvalSymlinks(h); err == nil {
+			h = r
+		}
+		home = filepath.Clean(h)
+	}
 	reply := fileDataReplyBody{OK: true, Files: make([]fileDataEntry, 0, len(req.Paths))}
 	total := 0
 	for _, p := range req.Paths {
 		entry := fileDataEntry{Name: fileDataBasename(p)}
-		data, err := os.ReadFile(p)
+		resolved := p
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			resolved = r
+		}
+		if !fileDataPathAllowed(p, home) || !fileDataPathAllowed(resolved, home) {
+			entry.Error = fmt.Sprintf("path is not permitted: %q", p)
+			reply.Files = append(reply.Files, entry)
+			continue
+		}
+		// Stat first so the per-file and total caps are enforced BEFORE any
+		// bytes are read: an oversized file never gets allocated at all.
+		info, err := os.Stat(resolved)
 		switch {
 		case err != nil:
 			entry.Error = err.Error()
-		case len(data) > maxFileDataFileBytes:
-			entry.Error = fmt.Sprintf("file is %d bytes, over the %d byte per-file cap", len(data), maxFileDataFileBytes)
-		case total+len(data) > maxFileDataTotalBytes:
+		case info.IsDir():
+			entry.Error = fmt.Sprintf("not a regular file: %q", p)
+		case info.Size() > maxFileDataFileBytes:
+			entry.Error = fmt.Sprintf("file is %d bytes, over the %d byte per-file cap", info.Size(), maxFileDataFileBytes)
+		case total+int(info.Size()) > maxFileDataTotalBytes:
 			entry.Error = fmt.Sprintf("reply total would pass the %d byte cap", maxFileDataTotalBytes)
 		default:
-			entry.Type = fileDataMIMEFor(p)
-			entry.DataB64 = base64.StdEncoding.EncodeToString(data)
-			total += len(data)
+			data, err := readFileDataCapped(resolved)
+			switch {
+			case err != nil:
+				entry.Error = err.Error()
+			case len(data) > maxFileDataFileBytes:
+				entry.Error = fmt.Sprintf("file is over the %d byte per-file cap", maxFileDataFileBytes)
+			case total+len(data) > maxFileDataTotalBytes:
+				entry.Error = fmt.Sprintf("reply total would pass the %d byte cap", maxFileDataTotalBytes)
+			default:
+				entry.Type = fileDataMIMEFor(p)
+				entry.DataB64 = base64.StdEncoding.EncodeToString(data)
+				total += len(data)
+			}
 		}
 		reply.Files = append(reply.Files, entry)
 	}

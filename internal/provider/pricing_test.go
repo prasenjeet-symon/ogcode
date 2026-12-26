@@ -258,10 +258,85 @@ func TestModelPriceCostLongContextTier(t *testing.T) {
 	if got, want := q.Cost(128_000, 0, 128_000, 0), 0.5376; !near(got, want) {
 		t.Errorf("fallback-read Cost = %v, want %v", got, want)
 	}
+	// A long cache-write rate applies once the threshold is crossed: input and
+	// writes both at their long rates: 0.272001*4 + 0.272001*5.
+	w := ModelPrice{Input: 2, Output: 10, CacheWrite: 2.5,
+		LongThreshold: 272_001, InputLong: 4, OutputLong: 15, CacheWriteLong: 5}
+	if got, want := w.Cost(272_001, 0, 0, 272_001), 2.448009; !near(got, want) {
+		t.Errorf("long-write Cost = %v, want %v", got, want)
+	}
 	// No tier at all (threshold 0): long fields never engage.
 	r := ModelPrice{Input: 2, Output: 6, LongThreshold: 0, InputLong: 99}
 	if got, want := r.Cost(10_000_000, 0, 0, 0), 20.0; !near(got, want) {
 		t.Errorf("tierless Cost = %v, want %v", got, want)
+	}
+}
+
+// The catalogue encodes each vendor's long-context tier: OpenAI over 272K
+// input (2x input, 1.5x output, cache rates scaling), Gemini Pro over 200K,
+// Claude Haiku 5.5 over 100K. Thresholds record the first long-billed prompt
+// size — 272001/200001/100001 — because a prompt of exactly the round size
+// still bills short. xAI keeps its ">= N" spelling (200000). And the tier
+// reaches the bill: ListPrice carries it, and a prompt one token past Haiku's
+// boundary prices 5x.
+func TestCatalogLongContextTiers(t *testing.T) {
+	pins := map[string]struct {
+		threshold           int
+		in, out, cr, cw     float64
+		inL, outL, crL, cwL float64
+	}{
+		"claude-haiku-5-5":       {100_001, 0.1, 0.5, 0.01, 0.125, 0.5, 2.5, 0.05, 0.625},
+		"gpt-6.3-astra":          {272_001, 8, 40, 0.4, 10, 16, 60, 0.8, 20},
+		"gpt-6.2-sol":            {272_001, 2, 10, 0.1, 2.5, 4, 15, 0.2, 5},
+		"gpt-6-sol":              {272_001, 2, 10, 0.2, 2.5, 4, 15, 0.4, 5},
+		"gpt-6-astra":            {272_001, 10, 50, 1, 12.5, 20, 75, 2, 25},
+		"gpt-6.1-terra":          {272_001, 1, 5, 0.05, 1.25, 2, 7.5, 0.1, 2.5},
+		"gpt-5.6-sol":            {272_001, 5, 30, 0.5, 6.25, 10, 45, 1, 12.5},
+		"gpt-5.6-luna":           {272_001, 0.2, 1.2, 0.02, 0.25, 0.4, 1.8, 0.04, 0.5},
+		"gpt-5.5":                {272_001, 5, 30, 0.5, 5, 10, 45, 1, 0},
+		"gpt-5.4":                {272_001, 2.5, 15, 0.25, 2.5, 5, 22.5, 0.5, 0},
+		"MiniMax-M3":             {512_001, 0.3, 1.2, 0.06, 0, 0.6, 2.4, 0.12, 0},
+		"gemini-3.1-pro-preview": {200_001, 2, 12, 0.2, 0, 4, 18, 0.4, 0},
+		"gemini-2.5-pro":         {200_001, 1.25, 10, 0.125, 0, 2.5, 15, 0.25, 0},
+		"grok-4.7":               {200_000, 2, 6, 0.5, 0, 4, 12, 1, 0},
+	}
+	for id, want := range pins {
+		cm, ok := LookupCatalogModel(id)
+		if !ok {
+			t.Errorf("%s: not catalogued", id)
+			continue
+		}
+		if cm.LongContextThreshold != want.threshold || cm.InputPricePerMLong != want.inL ||
+			cm.OutputPricePerMLong != want.outL || cm.CacheReadPricePerMLong != want.crL ||
+			cm.CacheWritePricePerMLong != want.cwL {
+			t.Errorf("%s long tier = threshold %d, in %v, out %v, cr %v, cw %v; want %d, %v, %v, %v, %v",
+				id, cm.LongContextThreshold, cm.InputPricePerMLong, cm.OutputPricePerMLong,
+				cm.CacheReadPricePerMLong, cm.CacheWritePricePerMLong,
+				want.threshold, want.inL, want.outL, want.crL, want.cwL)
+		}
+		if cm.InputPricePerM != want.in || cm.OutputPricePerM != want.out ||
+			cm.CacheReadPricePerM != want.cr || cm.CacheWritePricePerM != want.cw {
+			t.Errorf("%s short tier drifted: %v/%v/%v/%v, want %v/%v/%v/%v",
+				id, cm.InputPricePerM, cm.OutputPricePerM, cm.CacheReadPricePerM, cm.CacheWritePricePerM,
+				want.in, want.out, want.cr, want.cw)
+		}
+	}
+	// Flat models carry no tier.
+	for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gemini-3.8-flash"} {
+		if cm, ok := LookupCatalogModel(id); ok && cm.LongContextThreshold != 0 {
+			t.Errorf("%s threshold = %d, want no tier", id, cm.LongContextThreshold)
+		}
+	}
+	// The boundary itself bills short; one token past it bills long whole-request.
+	haiku, ok := ListPrice("claude-haiku-5-5")
+	if !ok || haiku.LongThreshold != 100_001 {
+		t.Fatalf("ListPrice(claude-haiku-5-5) = %+v, %v", haiku, ok)
+	}
+	if got, want := haiku.Cost(100_000, 0, 0, 0), 0.01; !near(got, want) {
+		t.Errorf("Haiku at 100K = %v, want %v (short)", got, want)
+	}
+	if got, want := haiku.Cost(100_001, 0, 0, 0), 0.0500005; !near(got, want) {
+		t.Errorf("Haiku at 100001 = %v, want %v (long)", got, want)
 	}
 }
 

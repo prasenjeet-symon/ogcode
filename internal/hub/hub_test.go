@@ -145,15 +145,16 @@ func TestHubGatesForeignPeersBeforeAnythingElse(t *testing.T) {
 
 	paths := []struct{ method, path string }{
 		{http.MethodGet, "/api/hub/health"},
-		{http.MethodGet, "/api/hub/status?key=" + h.key},
-		{http.MethodGet, "/api/hub?key=" + h.key},
-		{http.MethodPost, "/api/hub/key?action=rotate&key=" + h.key},
-		{http.MethodPost, "/api/hub/stop?key=" + h.key},
+		{http.MethodGet, "/api/hub/status"},
+		{http.MethodGet, "/api/hub"},
+		{http.MethodPost, "/api/hub/key?action=rotate"},
+		{http.MethodPost, "/api/hub/stop"},
 	}
 	for _, p := range paths {
 		req := httptest.NewRequest(p.method, p.path, nil)
 		req.RemoteAddr = "192.0.2.9:4242" // off-box, however the Host is spelled
 		req.Host = "localhost"
+		req.Header.Set("Authorization", "Bearer "+h.key)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
@@ -163,8 +164,10 @@ func TestHubGatesForeignPeersBeforeAnythingElse(t *testing.T) {
 
 	// Loopback peers reach the key gate.
 	for _, p := range paths[1:] {
-		req := httptest.NewRequest(p.method, strings.Replace(p.path, h.key, "wrong", 1), nil)
+		req := httptest.NewRequest(p.method, p.path, nil)
 		req.RemoteAddr = "127.0.0.1:4242"
+		req.Host = "localhost"
+		req.Header.Set("Authorization", "Bearer wrong")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
@@ -205,26 +208,23 @@ func TestRunLifecycle(t *testing.T) {
 	}
 
 	// A wrong key is 401 on every keyed surface.
-	for _, path := range []string{
-		"/api/hub/status?key=wrong",
-		"/api/hub/key?action=rotate&key=wrong",
-		"/api/hub/stop?key=wrong",
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/hub/status"},
+		{http.MethodPost, "/api/hub/key?action=rotate"},
+		{http.MethodPost, "/api/hub/stop"},
 	} {
-		method := http.MethodGet
-		if strings.Contains(path, "key?") || strings.Contains(path, "stop") {
-			method = http.MethodPost
-		}
-		req, err := http.NewRequest(method, "http://127.0.0.1:"+itoa(port)+path, nil)
+		req, err := http.NewRequest(tc.method, "http://127.0.0.1:"+itoa(port)+tc.path, nil)
 		if err != nil {
 			t.Fatalf("build request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer wrong")
 		r, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("%s: %v", path, err)
+			t.Fatalf("%s: %v", tc.path, err)
 		}
 		r.Body.Close()
 		if r.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s with a wrong key = %d, want 401", path, r.StatusCode)
+			t.Errorf("%s %s with a wrong key = %d, want 401", tc.method, tc.path, r.StatusCode)
 		}
 	}
 
@@ -267,7 +267,10 @@ func TestRunLifecycle(t *testing.T) {
 
 	// Rotation persists a new key, invalidates the old one and closes the live
 	// socket with 1012 so the extension re-pairs.
-	rotated := mustPost(t, port, "/api/hub/key?action=rotate&key="+key)
+	rotated, err := postBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/key?action=rotate", key)
+	if err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
 	if rotated.StatusCode != http.StatusOK {
 		t.Fatalf("rotate = %d, want 200", rotated.StatusCode)
 	}
@@ -282,20 +285,26 @@ func TestRunLifecycle(t *testing.T) {
 	if _, err := client.next(2 * time.Second); websocket.CloseStatus(err) != websocket.StatusServiceRestart {
 		t.Errorf("rotation closed the extension with %v, want 1012", err)
 	}
-	if resp, err := http.Get("http://127.0.0.1:" + itoa(port) + "/api/hub/status?key=" + key); err == nil {
+	if resp, err := getBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/status", key); err == nil {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("old key status = %d, want 401", resp.StatusCode)
 		}
 	}
-	if resp := mustGet(t, port, "/api/hub/status?key="+info.Key); resp.StatusCode != http.StatusOK {
-		t.Errorf("new key status = %d, want 200", resp.StatusCode)
-	} else {
-		resp.Body.Close()
+	newStatus, err := getBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/status", info.Key)
+	if err != nil {
+		t.Fatalf("status with the new key: %v", err)
+	}
+	newStatus.Body.Close()
+	if newStatus.StatusCode != http.StatusOK {
+		t.Errorf("new key status = %d, want 200", newStatus.StatusCode)
 	}
 
 	// Stop replies and then ends Run.
-	stopped := mustPost(t, port, "/api/hub/stop?key="+info.Key)
+	stopped, err := postBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/stop", info.Key)
+	if err != nil {
+		t.Fatalf("stop: %v", err)
+	}
 	stopped.Body.Close()
 	if stopped.StatusCode != http.StatusOK {
 		t.Fatalf("stop = %d, want 200", stopped.StatusCode)
@@ -363,24 +372,6 @@ func TestEnsureReportsSpawnFailure(t *testing.T) {
 	if _, err := Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "no executable") {
 		t.Fatalf("Ensure error = %v, want the spawn failure", err)
 	}
-}
-
-func mustGet(t *testing.T, port int, path string) *http.Response {
-	t.Helper()
-	resp, err := http.Get("http://127.0.0.1:" + itoa(port) + path)
-	if err != nil {
-		t.Fatalf("GET %s: %v", path, err)
-	}
-	return resp
-}
-
-func mustPost(t *testing.T, port int, path string) *http.Response {
-	t.Helper()
-	resp, err := http.Post("http://127.0.0.1:"+itoa(port)+path, "", nil)
-	if err != nil {
-		t.Fatalf("POST %s: %v", path, err)
-	}
-	return resp
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -460,10 +451,11 @@ func TestExtensionHandshakeAcceptsAFirefoxOrigin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	conn, resp, err := websocket.Dial(ctx, "ws://127.0.0.1:"+itoa(port)+"/api/hub?key="+key,
-		&websocket.DialOptions{HTTPHeader: http.Header{
-			"Origin": []string{"moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"},
-		}})
+	conn, resp, err := websocket.Dial(ctx, "ws://127.0.0.1:"+itoa(port)+"/api/hub",
+		&websocket.DialOptions{
+			HTTPHeader:   http.Header{"Origin": []string{"moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"}},
+			Subprotocols: []string{keySubprotocolPrefix + key},
+		})
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
 	}
@@ -692,7 +684,10 @@ func TestHubRotateFailsInFlightOpsPromptly(t *testing.T) {
 	if _, err := client.waitFor(3*time.Second, func(f map[string]any) bool { return isHubMessage(f, "op") }); err != nil {
 		t.Fatalf("wait for the in-flight op: %v", err)
 	}
-	resp := mustPost(t, port, "/api/hub/key?action=rotate&key="+key)
+	resp, err := postBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/key?action=rotate", key)
+	if err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("rotate = %d, want 200", resp.StatusCode)
@@ -950,4 +945,157 @@ func postBearer(url, key string) (*http.Response, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	return http.DefaultClient.Do(req)
+}
+
+// The hub accepts the key only from a header — Authorization: Bearer, or the
+// ogcode-key- subprotocol the extension offers on its handshake. A key in the
+// query string is refused on every keyed surface and never upgrades the
+// extension socket: a key in a URL lands in logs and history.
+func TestHubRefusesAQueryKey(t *testing.T) {
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{} })
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/hub/status?key=" + key},
+		{http.MethodGet, "/api/hub/status?token=" + key},
+		{http.MethodPost, "/api/hub/key?action=rotate&key=" + key},
+		{http.MethodPost, "/api/hub/stop?key=" + key},
+	} {
+		req, err := http.NewRequest(tc.method, "http://127.0.0.1:"+itoa(port)+tc.path, nil)
+		if err != nil {
+			t.Fatalf("build request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.method, tc.path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s = %d, want 401 for a key in the query", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, "ws://127.0.0.1:"+itoa(port)+"/api/hub?key="+key,
+		&websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{testOrigin}}})
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	if err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "test")
+		t.Fatal("the extension handshake accepted a key in the query string")
+	}
+	if resp != nil && resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("query-key handshake status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// /api/hub/health is unauthenticated, so its Host header is a gate too: a web
+// page on this machine (a DNS-rebinding page resolving a foreign name to
+// 127.0.0.1) sends its own Host and must be refused, while the loopback names
+// the CLI and the autostart probe use are answered.
+func TestHubHealthRequiresALoopbackHost(t *testing.T) {
+	h := &Hub{
+		port:    DefaultPort,
+		version: "test",
+		key:     strings.Repeat("cd", 32),
+		reg:     map[string]int{},
+		links:   map[string]*link{},
+		dialing: map[int]bool{},
+		pending: map[string]*pendingOp{},
+		stopCh:  make(chan struct{}),
+	}
+	handler := h.routes()
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"localhost", http.StatusOK},
+		{"localhost:7800", http.StatusOK},
+		{"127.0.0.1", http.StatusOK},
+		{"127.0.0.1:7800", http.StatusOK},
+		{"[::1]:7800", http.StatusOK},
+		{"evil.example", http.StatusForbidden},
+		{"127.0.0.1.evil.example", http.StatusForbidden},
+		{"192.168.1.5:7800", http.StatusForbidden},
+		{"", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/hub/health", nil)
+		req.RemoteAddr = "127.0.0.1:4242" // on-box peer, whatever the Host says
+		req.Host = tc.host
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("health with Host %q = %d, want %d", tc.host, rec.Code, tc.want)
+		}
+	}
+}
+
+// Rotating the key closes every extension socket. Each rotated origin must go
+// through the detach path: its last inventory and hub-wide tab ids are held so
+// the project sees the tabs as unavailable and an op answers the retry
+// message, the project is told with a merged hello, and the sweep drops the
+// inventory and its tab mappings once reconnectGrace runs out instead of
+// leaking ids for a browser that never comes back.
+func TestHubRotateHoldsTheRotatedBrowsersInventory(t *testing.T) {
+	oldGrace := reconnectGrace
+	reconnectGrace = 1 * time.Second
+	t.Cleanup(func() { reconnectGrace = oldGrace })
+
+	dir := filepath.Join(t.TempDir(), "rotateheld")
+	p := newProject(t, dir)
+	port, key := startTestHub(t, func() map[string]int { return map[string]int{dir: p.port} })
+	server := serverID(dir)
+	waitProjectStatus(t, port, key, server, "connected", 3*time.Second)
+
+	client := dialHub(t, port, key)
+	if _, err := client.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("wait for hub_state: %v", err)
+	}
+	helloFrom(client, server, "2.1.0", tabSpec(7, true, "https://chrome.test/"))
+	held := waitProjectTabs(t, p, 1).Tabs[0].ID
+
+	resp, err := postBearer("http://127.0.0.1:"+itoa(port)+"/api/hub/key?action=rotate", key)
+	if err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rotate = %d, want 200", resp.StatusCode)
+	}
+	// The rotated socket is closed with 1012 so the extension re-pairs; drop
+	// any hub_state still queued ahead of the close.
+	deadline := time.Now().Add(2 * time.Second)
+	closedWith := websocket.StatusCode(-1)
+	for time.Now().Before(deadline) {
+		_, err := client.next(time.Until(deadline))
+		if err == nil {
+			continue
+		}
+		closedWith = websocket.CloseStatus(err)
+		break
+	}
+	if closedWith != websocket.StatusServiceRestart {
+		t.Errorf("rotation closed the extension with status %v, want 1012", closedWith)
+	}
+
+	// The project was told: the tab is held, not live, under the same id.
+	st := waitHeldTab(t, p, held)
+	kind, id := browserIdentity(testOrigin)
+	if len(st.Browsers) != 1 || st.Browsers[0].Connected || st.Browsers[0].Browser != kind || st.Browsers[0].BrowserID != id {
+		t.Errorf("browsers = %#v after rotation, want %s:%s held as disconnected", st.Browsers, kind, id)
+	}
+	tab := held
+	_, err = p.bridge.Dispatch(context.Background(), "content", &tab, nil)
+	if wantErr := "browser: " + fmt.Sprintf(errTabHeld, held, kind, id); err == nil || err.Error() != wantErr {
+		t.Errorf("op on the held tab after rotation = %v, want %q", err, wantErr)
+	}
+
+	// Once the grace runs out the held inventory and its id are gone: the
+	// mapping was dropped with it and the project was told again.
+	waitProjectTabs(t, p, 0)
+	_, err = p.bridge.Dispatch(context.Background(), "content", &tab, nil)
+	if wantErr := "browser: " + fmt.Sprintf(errNoTabOwner, held); err == nil || err.Error() != wantErr {
+		t.Errorf("op on the expired tab = %v, want %q", err, wantErr)
+	}
 }

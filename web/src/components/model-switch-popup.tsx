@@ -79,7 +79,7 @@ export default function ModelSwitchPopup() {
                 }`}
               />
               {/* Model name */}
-              <span class="flex-1 min-w-0 text-[13.5px] font-medium text-[color:var(--text-primary)] truncate">
+              <span class="flex-1 min-w-0 text-[13.5px] font-medium text-foreground truncate">
                 {modelInfo()?.name || popup()?.modelId || 'Unknown model'}
               </span>
               <span class="hidden min-[360px]:block text-[10.5px] text-[color:var(--text-tertiary)] uppercase tracking-wider font-mono shrink-0 ml-auto">

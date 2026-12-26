@@ -44,7 +44,7 @@ const NET_URL_CAP = 500;           // passive capture: stored request url cap
 const CONSOLE_TEXT_CAP = 2000;     // passive capture: console/exception text cap
 const BODY_TEXT_CAP = 65536;       // network body fetch: returned character cap
 const SESSION_OP_LOG = "opLog";  // chrome.storage.session: recentOps across worker suspension
-const STALE_MSG = "snapshot stale — run snapshot again";
+const STALE_MSG = "snapshot stale: run snapshot again";
 const NOT_GRANTED_MSG = "is not granted for takeover";
 
 // chrome.storage.local keys (documented in README.md)
@@ -1029,7 +1029,7 @@ async function executeOpInner(op) {
     const open = dialogTabs.get(tab);
     if (open) {
       throw new Error("page dialog open (" + (open.type || "dialog") + "): " + (open.message || "") +
-        " — call the dialog op to accept or dismiss it");
+        "; call the dialog op to accept or dismiss it");
     }
   }
   // The dialog op must NOT queue behind the tab lock: the click (or key) that
@@ -3082,7 +3082,7 @@ async function opNetwork(tab, args) {
   const a = args || {};
   const settings = await getCaptureSettings();
   if (!settings.enabled || !settings.network) {
-    throw new Error("capture is off — enable it in the side panel");
+    throw new Error("capture is off: enable it in the side panel");
   }
   await hydrateCaptureRing(tab);
   if (a.clear === true) {
@@ -3121,7 +3121,7 @@ async function opConsole(tab, args) {
   const a = args || {};
   const settings = await getCaptureSettings();
   if (!settings.enabled || !settings.console) {
-    throw new Error("capture is off — enable it in the side panel");
+    throw new Error("capture is off: enable it in the side panel");
   }
   await hydrateCaptureRing(tab);
   if (a.clear === true) {
@@ -3167,7 +3167,7 @@ function downloadsApi() {
 }
 
 function downloadsAvailableError() {
-  return new Error("downloads API unavailable — the browser build has no chrome.downloads (permission \"downloads\" missing?)");
+  return new Error("downloads API unavailable: the browser build has no chrome.downloads (permission \"downloads\" missing?)");
 }
 
 function trackDownload(item) {
@@ -3388,10 +3388,10 @@ async function opDownload(tab, args, _tabInfo, server) {
   const item = (id !== null && downloadState.get(id)) || polled.item || {};
   const it = item && typeof item === "object" ? item : {};
   if (typeof it.danger === "string" && it.danger && it.danger !== "safe" && it.danger !== "accepted") {
-    notes.push("dangerous download pending user acceptance in Chrome UI — cannot be auto-accepted from a service worker");
+    notes.push("dangerous download pending user acceptance in Chrome UI: cannot be auto-accepted from a service worker");
   }
   if (!api.onDeterminingFilename) {
-    notes.push("Firefox: no onDeterminingFilename interceptor or download-UI control — page-initiated downloads keep the browser's own behaviour");
+    notes.push("Firefox: no onDeterminingFilename interceptor or download-UI control: page-initiated downloads keep the browser's own behaviour");
   }
   return downloadResultOut(it, polled.waitedMs, notes);
 }

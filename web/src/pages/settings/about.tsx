@@ -131,8 +131,8 @@ function CommunityCard(props: { entry: (typeof COMMUNITY)[number]; hidden: boole
       rel="noreferrer noopener"
       data-setting
       hidden={props.hidden}
-      class="group flex flex-col rounded-[7px] border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]/40 p-4
-        transition-colors hover:border-[color:var(--border-default)] hover:bg-[color:var(--bg-elevated)]/70"
+      class="group flex flex-col rounded-[7px] border border-[color:var(--border-subtle)] bg-secondary/40 p-4
+        transition-colors hover:border-border hover:bg-secondary/70"
     >
       <div class="flex items-center gap-3">
         <span
@@ -144,12 +144,12 @@ function CommunityCard(props: { entry: (typeof COMMUNITY)[number]; hidden: boole
           </span>
         </span>
         <span class="flex min-w-0 flex-wrap items-baseline gap-1.5">
-          <span class="text-ui font-semibold text-[color:var(--text-primary)]">{props.entry.name}</span>
+          <span class="text-ui font-semibold text-foreground">{props.entry.name}</span>
           <span class="text-micro text-[color:var(--text-muted)]">{props.entry.sub}</span>
         </span>
       </div>
       <p class="mt-3 mb-3 text-meta leading-[1.55] text-[color:var(--text-tertiary)]">{props.entry.desc}</p>
-      <span class="mt-auto inline-flex h-8 items-center gap-1.5 self-start rounded-lg bg-[color:var(--bg-elevated)] px-3.5
+      <span class="mt-auto inline-flex h-8 items-center gap-1.5 self-start rounded-lg bg-secondary px-3.5
         text-meta font-medium text-[color:var(--accent-ink)] transition-colors group-hover:brightness-125">
         {props.entry.action}
         <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -221,12 +221,12 @@ export default function AboutSettings() {
           does before it gets to the details. */}
       <div class="pb-2 pt-2 text-center">
         <div class="relative inline-flex mb-3">
-          <div class="absolute inset-0 rounded-[4px] bg-[color:var(--accent)] blur-xl opacity-25" />
-          <div class="relative w-12 h-12 rounded-[4px] bg-[color:var(--accent)] flex items-center justify-center">
-            <Logo class="w-6 h-6 text-[color:var(--on-primary)]" />
+          <div class="absolute inset-0 rounded-[4px] bg-primary blur-xl opacity-25" />
+          <div class="relative w-12 h-12 rounded-[4px] bg-primary flex items-center justify-center">
+            <Logo class="w-6 h-6 text-primary-foreground" />
           </div>
         </div>
-        <h2 class="text-[1.125rem] font-semibold tracking-[-0.02em] text-[color:var(--text-primary)]">ogcode</h2>
+        <h2 class="text-[1.125rem] font-semibold tracking-[-0.02em] text-foreground">ogcode</h2>
         <p class="mt-1.5 text-meta leading-[1.55] text-[color:var(--text-tertiary)] max-w-[30rem] mx-auto">
           A coding agent at home in your terminal, with a fast local web UI to drive it. Your code never
           leaves the machine except to reach the model you chose.
@@ -292,8 +292,8 @@ export default function AboutSettings() {
           >
             <div class="flex items-center gap-2">
               <code class="flex-1 min-w-0 truncate h-8 px-2.5 inline-flex items-center rounded-[3px]
-                           bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]
-                           font-mono text-meta text-[color:var(--text-primary)]">
+                           bg-secondary border border-[color:var(--border-subtle)]
+                           font-mono text-meta text-foreground">
                 <span class="text-[color:var(--text-muted)] select-none">$&nbsp;</span>
                 {info()!.installCommand}
               </code>

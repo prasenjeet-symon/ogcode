@@ -81,14 +81,15 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		OutputPricePerM     float64 `json:"outputPricePerM"`
 		CacheReadPricePerM  float64 `json:"cacheReadPricePerM"`
 		CacheWritePricePerM float64 `json:"cacheWritePricePerM"`
-		// Long-context tier (xAI): rates past LongContextThreshold prompt
-		// tokens; 0/absent = no tier published for that side.
-		LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
-		InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
-		OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
-		CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
-		SupportsImages         bool    `json:"supportsImages"`
-		SupportsAudio          bool    `json:"supportsAudio"`
+		// Long-context tier: rates past LongContextThreshold prompt tokens;
+		// 0/absent = no tier published for that side.
+		LongContextThreshold    int     `json:"longContextThreshold,omitempty"`
+		InputPricePerMLong      float64 `json:"inputPricePerMLong,omitempty"`
+		OutputPricePerMLong     float64 `json:"outputPricePerMLong,omitempty"`
+		CacheReadPricePerMLong  float64 `json:"cacheReadPricePerMLong,omitempty"`
+		CacheWritePricePerMLong float64 `json:"cacheWritePricePerMLong,omitempty"`
+		SupportsImages          bool    `json:"supportsImages"`
+		SupportsAudio           bool    `json:"supportsAudio"`
 		// Transcription marks a dedicated speech-to-text id this provider
 		// serves: not a chat model, so it never joins the session picker —
 		// the Audio transcription picker reads it instead.
@@ -200,27 +201,28 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		window, compactAt := windowOf(m.ID)
 		entry := ModelEntry{
-			ID:                     m.ID,
-			Name:                   m.Name,
-			ProviderID:             m.ProviderID,
-			Default:                m.Default,
-			Enabled:                defaultEnabled,
-			IsCustom:               false,
-			Collection:             m.Collection,
-			InputPricePerM:         price.Input,
-			OutputPricePerM:        price.Output,
-			CacheReadPricePerM:     price.CacheRead,
-			CacheWritePricePerM:    price.CacheWrite,
-			LongContextThreshold:   price.LongThreshold,
-			InputPricePerMLong:     price.InputLong,
-			OutputPricePerMLong:    price.OutputLong,
-			CacheReadPricePerMLong: price.CacheReadLong,
-			SupportsImages:         supportsImages,
-			SupportsAudio:          supportsAudio,
-			ContextWindow:          window,
-			CompactAtTokens:        compactAt,
-			MaxOutputTokens:        s.registry.MaxOutputTokens(m.ID),
-			Override:               override,
+			ID:                      m.ID,
+			Name:                    m.Name,
+			ProviderID:              m.ProviderID,
+			Default:                 m.Default,
+			Enabled:                 defaultEnabled,
+			IsCustom:                false,
+			Collection:              m.Collection,
+			InputPricePerM:          price.Input,
+			OutputPricePerM:         price.Output,
+			CacheReadPricePerM:      price.CacheRead,
+			CacheWritePricePerM:     price.CacheWrite,
+			LongContextThreshold:    price.LongThreshold,
+			InputPricePerMLong:      price.InputLong,
+			OutputPricePerMLong:     price.OutputLong,
+			CacheReadPricePerMLong:  price.CacheReadLong,
+			CacheWritePricePerMLong: price.CacheWriteLong,
+			SupportsImages:          supportsImages,
+			SupportsAudio:           supportsAudio,
+			ContextWindow:           window,
+			CompactAtTokens:         compactAt,
+			MaxOutputTokens:         s.registry.MaxOutputTokens(m.ID),
+			Override:                override,
 		}
 		result = append(result, withEffort(entry))
 	}
@@ -349,6 +351,7 @@ func (s *Server) configPayload() map[string]any {
 		// session share one person.
 		"installId":          s.installID,
 		"devicePanelEnabled": s.devicePanelEnabled.Load(),
+		"paneBrowserEnabled": s.paneBrowser != nil,
 	}
 }
 

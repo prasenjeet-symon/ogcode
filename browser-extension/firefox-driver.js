@@ -310,7 +310,7 @@ function ogfxKeyExpression(p) {
 let ogfxLastUploadSelector = new Map(); // tabId -> selector from the last returnByValue:false evaluate
 
 function ogfxUploadError(detail) {
-  return new Error("upload needs file bytes from the native host ({type:filedata}) — " + detail);
+  return new Error("upload needs file bytes from the native host ({type:filedata}): " + detail);
 }
 
 // Guarded chrome.runtime.sendNativeMessage, callback style with lastError

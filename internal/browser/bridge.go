@@ -61,6 +61,27 @@ const (
 // is possible and the caller should steer the user to pairing.
 var ErrNotConnected = errors.New("browser extension is not connected to this server")
 
+// sessionIDKey carries the agent session's id through a Dispatcher.Dispatch
+// call, so a session-scoped fallback (the built-in pane manager) can drive
+// the browser belonging to the session the tool call came from.
+type sessionIDKey struct{}
+
+// WithSessionID returns a copy of ctx carrying sessionID for session-scoped
+// browser dispatchers.
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, sessionIDKey{}, sessionID)
+}
+
+// SessionIDFromContext returns the session id attached by WithSessionID, or
+// "" when none was.
+func SessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(sessionIDKey{}).(string)
+	return id
+}
+
 // SupportedProtocol is the bridge wire revision this server speaks. A
 // connected extension that announces a different known revision is refused
 // before any op is sent, because the two sides would silently disagree about
@@ -326,7 +347,9 @@ func (b *Bridge) Status() Status {
 	}
 	st.Ops = append([]string(nil), b.ops...)
 	st.Tabs = append([]TabInfo(nil), b.tabs...)
-	st.Browsers = append([]BrowserInfo(nil), b.browsers...)
+	if st.Connected {
+		st.Browsers = append([]BrowserInfo(nil), b.browsers...)
+	}
 	switch {
 	case !st.Connected:
 		st.State = StateNoExtension
@@ -445,6 +468,7 @@ func (b *Bridge) swapConn(conn *websocket.Conn) (*websocket.Conn, pendingOps) {
 	b.protocol = 0
 	b.ops = nil
 	b.tabs = nil
+	b.browsers = nil
 	return old, stale
 }
 
@@ -464,6 +488,7 @@ func (b *Bridge) dropConn(conn *websocket.Conn) {
 	b.protocol = 0
 	b.ops = nil
 	b.tabs = nil
+	b.browsers = nil
 	// The stale set is taken and the field zeroed under the same lock
 	// swapConn hands a re-pair off with — only, with the link dead there is
 	// no successor to owe the results, so the waiters learn ErrNotConnected
@@ -556,7 +581,7 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 	if b.protocol != 0 && b.protocol != SupportedProtocol {
 		protocol := b.protocol
 		b.mu.Unlock()
-		return nil, fmt.Errorf("browser extension speaks bridge protocol %d; this server requires %d — update the extension", protocol, SupportedProtocol)
+		return nil, fmt.Errorf("browser extension speaks bridge protocol %d; this server requires %d; update the extension", protocol, SupportedProtocol)
 	}
 	// The hello lists the ops this build actually dispatches; an op missing
 	// from it would come back as a bare "unknown op" from the extension, so
@@ -567,7 +592,7 @@ func (b *Bridge) Dispatch(ctx context.Context, op string, tab *int64, args map[s
 		if version == "" {
 			version = "(unknown version)"
 		}
-		return nil, fmt.Errorf("browser extension %s does not support op %q — update the extension", version, op)
+		return nil, fmt.Errorf("browser extension %s does not support op %q; update the extension", version, op)
 	}
 	// opSeq makes ids unique within this process; the random suffix covers
 	// a restored/hand-crafted pending set. Regenerate while the id is

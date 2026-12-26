@@ -1,0 +1,67 @@
+diff --git a/plugins/processors/pivot/pivot_test.go b/plugins/processors/pivot/pivot_test.go
+index 4496793..109e082 100644
+--- a/plugins/processors/pivot/pivot_test.go
++++ b/plugins/processors/pivot/pivot_test.go
+@@ -47,35 +47,6 @@ func TestPivot(t *testing.T) {
+ 				),
+ 			},
+ 		},
+-		{
+-			name: "missing tag",
+-			pivot: &Pivot{
+-				TagKey:   "name",
+-				ValueKey: "value",
+-			},
+-			metrics: []telegraf.Metric{
+-				metric.New("cpu",
+-					map[string]string{
+-						"foo": "idle_time",
+-					},
+-					map[string]interface{}{
+-						"value": int64(42),
+-					},
+-					now,
+-				),
+-			},
+-			expected: []telegraf.Metric{
+-				metric.New("cpu",
+-					map[string]string{
+-						"foo": "idle_time",
+-					},
+-					map[string]interface{}{
+-						"value": int64(42),
+-					},
+-					now,
+-				),
+-			},
+-		},
+ 		{
+ 			name: "missing field",
+ 			pivot: &Pivot{
+diff --git a/plugins/processors/split/testcases/nomatches/config.toml b/plugins/processors/split/testcases/nomatches/config.toml
+deleted file mode 100644
+index a91d571..0000000
+--- a/plugins/processors/split/testcases/nomatches/config.toml
++++ /dev/null
+@@ -1,7 +0,0 @@
+-[[processors.split]]
+-  [[processors.split.template]]
+-    name = "sensor1"
+-    fields = ["sensor1_channel1", "sensor1_channel2"]
+-  [[processors.split.template]]
+-    name = "sensor2"
+-    fields = ["sensor2_channel1", "sensor2_channel2"]
+diff --git a/plugins/processors/split/testcases/nomatches/expected.out b/plugins/processors/split/testcases/nomatches/expected.out
+deleted file mode 100644
+index 38654f0..0000000
+--- a/plugins/processors/split/testcases/nomatches/expected.out
++++ /dev/null
+@@ -1 +0,0 @@
+-metric,tag=fake value=42 1684784689000000000
+diff --git a/plugins/processors/split/testcases/nomatches/input.influx b/plugins/processors/split/testcases/nomatches/input.influx
+deleted file mode 100644
+index 38654f0..0000000
+--- a/plugins/processors/split/testcases/nomatches/input.influx
++++ /dev/null
+@@ -1 +0,0 @@
+-metric,tag=fake value=42 1684784689000000000

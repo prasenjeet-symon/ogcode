@@ -272,7 +272,7 @@ export default function AgentsPage() {
   return (
     <div class="flex h-dvh w-full">
       <SessionSidebar />
-      <main class="page-enter flex-1 flex flex-col min-w-0 min-h-0 bg-[color:var(--bg-base)]">
+      <main class="page-enter flex-1 flex flex-col min-w-0 min-h-0 bg-background">
         {/* Page header — the same h-11 band as the session page, so the chrome
             reads as one app across screens. */}
         <header
@@ -284,7 +284,7 @@ export default function AgentsPage() {
             <span class="w-5 h-5 rounded-[4px] flex items-center justify-center shrink-0 bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)] shadow-[inset_0_0_0_1px_var(--accent-ring)]">
               <BoardIcon class="w-3 h-3" />
             </span>
-            <h1 class="text-ui font-semibold text-[color:var(--text-primary)] truncate">Agents</h1>
+            <h1 class="text-ui font-semibold text-foreground truncate">Agents</h1>
             <span class="text-meta text-[color:var(--text-tertiary)] tabular-nums truncate hidden sm:inline">
               {summary().total} in this project · who spawned whom
             </span>
@@ -359,7 +359,7 @@ export default function AgentsPage() {
                 <div class="my-auto space-y-1 px-2 pt-1" aria-busy="true" aria-label="Loading the agent tree">
                   <For each={[92, 78, 84]}>
                     {(w) => (
-                      <div class="h-9 rounded-lg bg-[color:var(--bg-elevated)] animate-pulse" style={{ width: `${w}%` }} />
+                      <div class="h-9 rounded-lg bg-secondary animate-pulse" style={{ width: `${w}%` }} />
                     )}
                   </For>
                 </div>
@@ -369,7 +369,7 @@ export default function AgentsPage() {
                 when={tree().length > 0}
                 fallback={
                   <div class="my-auto px-4 py-12 text-center">
-                    <span class="mx-auto mb-2.5 w-10 h-10 rounded-lg flex items-center justify-center bg-[color:var(--bg-elevated)] text-[color:var(--text-muted)]">
+                    <span class="mx-auto mb-2.5 w-10 h-10 rounded-lg flex items-center justify-center bg-secondary text-[color:var(--text-muted)]">
                       <BoardIcon class="w-5 h-5" />
                     </span>
                     <p class="text-meta text-[color:var(--text-tertiary)] leading-[1.5] max-w-[48ch] mx-auto">

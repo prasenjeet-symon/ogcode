@@ -37,7 +37,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from . import agents, config, fixtures, indexcache, pricing, providers, util, wireproxy
+from . import agents, config, fixtures, indexcache, pricing, providers, sandbox, util, wireproxy
 
 BENCHMARK_VERSION = (config.PACKAGE_ROOT / "VERSION").read_text().strip()
 
@@ -270,6 +270,88 @@ def ogcode_child_env(
     return env
 
 
+def attempt_workdir(cfg: config.BenchmarkConfig, task: str, agent: str, rep: int) -> pathlib.Path:
+    """Where one attempt's worktree lives, created empty.
+
+    Default: a random temporary directory, as every recorded run before this
+    option used.  With ``run.workdir`` every attempt runs at that one path,
+    wiped first.  The path is part of what the agent sends: both agents print
+    the working directory into their system prompt, so a random path changes
+    the prompt's bytes on every attempt and the provider re-bills everything
+    behind that line -- for ogcode, the rest of the system prompt and every
+    tool schema, ~15K tokens on each first request (measured 2026-12-19).  A
+    real project lives at one path, so one path is also the realistic case.
+    It keeps a Go build cache valid across attempts as well, since compiled
+    packages are keyed by their source directory.
+    """
+    if not cfg.run.workdir:
+        return pathlib.Path(tempfile.mkdtemp(prefix=f"ogcode-benchmark-{task}-{agent}-{rep}-"))
+    work = pathlib.Path(config.expand_home(cfg.run.workdir)).expanduser()
+    if not work.is_absolute():
+        raise SystemExit(f"run.workdir must be an absolute path (or start with {{home}}); got {cfg.run.workdir!r}")
+    _reset_dir(work)
+    return work
+
+
+def verify_workdir(cfg: config.BenchmarkConfig) -> Optional[pathlib.Path]:
+    """The rebuilt tree the verifier runs in: stable beside ``run.workdir``.
+
+    ``None`` keeps the default random directory.  The stable one sits next to
+    the attempt path, never inside it, so the agent's tree stays untouched.
+    """
+    if not cfg.run.workdir:
+        return None
+    work = pathlib.Path(config.expand_home(cfg.run.workdir)).expanduser()
+    return work.with_name(work.name + ".verify")
+
+
+def _reset_dir(path: pathlib.Path) -> None:
+    """Empty ``path`` (read-only leftovers included) and recreate it."""
+    if path.exists():
+        # A Go module cache or an agent's own chmod can leave read-only
+        # directories behind; rmtree alone stops at the first one.
+        for root, dirs, _files in os.walk(path):
+            for name in dirs:
+                try:
+                    os.chmod(os.path.join(root, name), 0o700)
+                except OSError:
+                    pass
+        shutil.rmtree(path, ignore_errors=True)
+    if path.exists():
+        raise SystemExit(f"could not clear {path} for a new attempt")
+    path.mkdir(parents=True)
+
+
+def sandbox_hidden(
+    cfg: config.BenchmarkConfig, out_dir: Optional[pathlib.Path] = None
+) -> list[pathlib.Path]:
+    """Directories an offline agent may not touch.
+
+    The task sources (fixtures, reference trees, grading tests), the suite
+    sources (their READMEs say what each task changed), whatever the config
+    lists, and the results directory: it holds the patches and logs of earlier
+    attempts, including ones that solved the same task.
+    """
+    hidden = [config.TASKS_DIR, config.SUITES_DIR]
+    hidden.extend(
+        pathlib.Path(config.expand_home(path)).expanduser() for path in cfg.run.hidden_paths
+    )
+    # The verifier's stable directory sits right beside the attempt's.  It is
+    # removed after every verification, but a killed run can leave one behind
+    # with the grading tests in it.
+    rebuilt = verify_workdir(cfg)
+    if rebuilt is not None:
+        hidden.append(rebuilt)
+    if out_dir is not None:
+        hidden.append(out_dir)
+    return hidden
+
+
+def agent_env(cfg: config.BenchmarkConfig) -> dict[str, str]:
+    """``run.agent_env`` with ``{home}`` resolved, for both agents."""
+    return {key: config.expand_home(value) for key, value in cfg.run.agent_env.items()}
+
+
 def bench_one(
     task: str,
     agent: str,
@@ -296,7 +378,8 @@ def bench_one(
                 context.provider, recorder.client_base_url
             )
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix=f"ogcode-benchmark-{task}-{agent}-{rep}-"))
+    work = attempt_workdir(cfg, task, agent, rep)
+    rebuilt = verify_workdir(cfg)
     row: dict[str, Any] = {
         "schema": 1,
         "started_at": started_at,
@@ -307,6 +390,7 @@ def bench_one(
         "config_name": cfg.name,
         "provider_kind": context.provider.kind,
         "model": cfg.model.id,
+        "model_context_window": cfg.model.context_window,
         "agent_model": cfg.agent_model(agent),
         "pricing_source": context.price_source,
         "passed": False,
@@ -344,13 +428,19 @@ def bench_one(
         "ogcode_url": None,
         "provider_route_ok": None,
         "ogcode_env": dict(cfg.run.ogcode_env) if agent == "ogcode" else None,
+        "sandbox": cfg.run.sandbox,
+        "stable_workdir": bool(cfg.run.workdir),
     }
     isolation_dir: Optional[pathlib.Path] = None
     home_dir: Optional[pathlib.Path] = None
     try:
         rev = fixtures.prepare(task, work)
+        if agent == "ogcode" and cfg.model.context_window is not None:
+            agents.write_ogcode_model_window(
+                work, cfg.agent_model("ogcode"), cfg.model.context_window
+            )
         already_green, green_output = fixtures.verify(
-            task, work, rev, cfg.run.verify_timeout_s, context.verify_env
+            task, work, rev, cfg.run.verify_timeout_s, context.verify_env, rebuilt
         )
         if already_green:
             raise SystemExit(
@@ -394,10 +484,29 @@ def bench_one(
         home_dir = pathlib.Path(tempfile.mkdtemp(prefix="ogcode-benchmark-home-"))
         run_env["HOME"] = str(home_dir)
         run_env["XDG_CONFIG_HOME"] = str(home_dir / ".config")
+        # The config's shared agent environment goes in before the pins, so it
+        # can add a toolchain cache but cannot move HOME or re-arm what the
+        # measurement switches off.
+        for key, value in agent_env(cfg).items():
+            if key not in ("HOME", "XDG_CONFIG_HOME"):
+                run_env[key] = value
         if agent == "ogcode":
             assert log_dir is not None
             run_env.update(ogcode_child_env(log_dir, cfg.run.ogcode_env))
         run_env.update(isolation)
+        if cfg.run.sandbox == "offline":
+            # Everything the agent starts inherits the profile.  The recorder
+            # is on loopback and runs outside it, so the provider stays
+            # reachable through it and through nothing else.
+            hidden = sandbox_hidden(cfg, context.out_dir)
+            inside = [h for h in hidden if work.resolve().is_relative_to(h.resolve())]
+            if inside:
+                raise SystemExit(
+                    f"the work directory {work} is inside {inside[0]}, which the "
+                    "offline sandbox hides from the agent; move run.workdir or --out"
+                )
+            # ogcode writes its own log beside the row, inside the results.
+            cmd = sandbox.wrap(cmd, hidden, [log_dir] if log_dir is not None else [])
         proc = util.run_cmd(
             cmd,
             work,
@@ -428,8 +537,10 @@ def bench_one(
         row["timed_out"] = proc["timed_out"]
         row["partial"] = bool(proc["timed_out"])
         row["diff"] = fixtures.diff_stats(work)
+        if log_dir is not None and fixtures.save_patch(work, rev, log_dir / "agent.patch"):
+            row["patch_file"] = util.relative_path(log_dir / "agent.patch", context.out_dir)
         passed, verify_output = fixtures.verify(
-            task, work, rev, cfg.run.verify_timeout_s, context.verify_env
+            task, work, rev, cfg.run.verify_timeout_s, context.verify_env, rebuilt
         )
         row["passed"] = passed
         row["verify_output"] = verify_output
@@ -444,6 +555,22 @@ def bench_one(
             row["tool_sequence"] = audit["sequence"]
             row["tool_audit"] = audit["csv"]
             row["tool_log_dir"] = util.relative_path(log_dir, context.out_dir)
+
+            # The index is only worth measuring if the session could see it.
+            # Checked against the folder ogcode itself recorded for the
+            # session: until 2026-12-19 every restored index kept the paths
+            # of the folder it was built in, and each run's codebase_map
+            # answered "no indexed files" while the row said "restored".
+            seen = indexcache.seen_by_session(work)
+            if seen is not None:
+                row["index"]["seen_pages"] = seen["pages"]
+                row["index"]["session_dir"] = seen["session_dir"]
+                if seen["pages"] == 0 and seen["rows"] > 0:
+                    raise SystemExit(
+                        f"{task}: ogcode worked in {seen['session_dir']} but none of the "
+                        f"{seen['rows']} indexed pages are under it, so its codebase map was empty.\n"
+                        "an unindexed run is not the measurement"
+                    )
 
             parsed = agents.parse_ogcode(proc["stdout"])
             if parsed:
@@ -655,6 +782,18 @@ def run(context: RunContext) -> list[dict[str, Any]]:
     missing = sorted(set(tasks) - set(fixtures.discover_all_tasks()))
     if missing:
         raise SystemExit(f"unknown task(s): {', '.join(missing)}")
+
+    if cfg.run.sandbox == "offline":
+        # Proved here, before a single request is paid for: a profile that
+        # silently stopped blocking would turn every row into a contaminated
+        # one with nothing in the row to show it.
+        failures = sandbox.self_test(sandbox_hidden(cfg, context.out_dir))
+        if failures:
+            raise SystemExit(
+                "run.sandbox 'offline' is not holding on this machine:\n  - "
+                + "\n  - ".join(failures)
+            )
+        print("sandbox: offline profile verified (loopback only, task sources unreadable)")
 
     context.out_dir.mkdir(parents=True, exist_ok=True)
     raw = context.out_dir / "raw.jsonl"

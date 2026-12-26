@@ -1,0 +1,13 @@
+./plugins/inputs/leofs
+./plugins/inputs/marklogic
+./plugins/inputs/mcrouter
+./plugins/inputs/memcached
+./plugins/inputs/mesos
+./plugins/inputs/mysql
+./plugins/inputs/nginx
+./plugins/inputs/nginx_plus
+./plugins/inputs/nginx_sts
+./plugins/inputs/nginx_vts
+./plugins/inputs/nsq
+./plugins/inputs/opensearch_query
+./plugins/inputs/openweathermap

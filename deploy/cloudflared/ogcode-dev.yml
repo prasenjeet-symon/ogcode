@@ -1,13 +1,13 @@
 # SUPERSEDED (2026-12-09) by `ogcode tunnel` (internal/tunnel): the live
 # daemon now runs the generated ~/.ogcode/tunnel/config.yml, which routes
 # <project>.ogcode.in for every registered project. This file is kept only
-# as the historical single-host config; do not run it — two cloudflareds on
+# as the historical single-host config; do not run it: two cloudflareds on
 # one tunnel fight over connections and the :20241 metrics port.
 #
 # Named Cloudflare tunnel for local ogcode dev server (port 9595).
 #
 # Its own file rather than ~/.cloudflared/config.yml, which is already pointed
-# at kavachqr — one config per project, so starting this one cannot silently
+# at kavachqr; one config per project, so starting this one cannot silently
 # take that one down.
 #
 #   cloudflared tunnel --config deploy/cloudflared/ogcode-dev.yml run ogcode-dev
@@ -15,7 +15,7 @@
 # The DNS record is created once:
 #   cloudflared tunnel route dns ogcode-dev ogcode-dev.ogcode.in
 #
-# SECURITY: ogcode has write/shell/file tools — a public subdomain means anyone
+# SECURITY: ogcode has write/shell/file tools: a public subdomain means anyone
 # reaching it controls a shell. Cloudflare Access is configured in front of this
 # hostname so a Cloudflare login is required before traffic reaches ogcode.
 

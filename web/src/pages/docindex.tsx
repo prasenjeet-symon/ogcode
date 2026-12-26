@@ -399,10 +399,10 @@ export default function DocIndexPage() {
     <div class="flex h-dvh w-full">
       <Sidebar />
 
-      <main class="flex-1 min-w-0 flex flex-col overflow-hidden bg-[color:var(--bg-base)]">
+      <main class="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
         {/* ---- Header ---- */}
         <header
-          class="relative shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
+          class="relative shrink-0 border-b border-[color:var(--border-subtle)] bg-card pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
           style={{ 'padding-top': 'env(safe-area-inset-top)' }}
         >
           <DrawerToggle drawer="sessions" label="Open navigation" />
@@ -413,7 +413,7 @@ export default function DocIndexPage() {
               </svg>
             </div>
             <div class="min-w-0">
-              <h1 class="text-ui font-semibold text-[color:var(--text-primary)] leading-tight whitespace-nowrap">Source</h1>
+              <h1 class="text-ui font-semibold text-foreground leading-tight whitespace-nowrap">Source</h1>
               <p class="hidden sm:block text-micro text-[color:var(--text-muted)] font-mono truncate leading-tight" title={server.directory()}>
                 {rootLabel()}
               </p>
@@ -429,7 +429,7 @@ export default function DocIndexPage() {
                 class="hidden md:flex items-center gap-2 h-7 pl-2 pr-2.5 rounded-full border text-micro tabular-nums shrink-0 transition-colors"
                 classList={{
                   'border-[color:var(--border-subtle)] text-[color:var(--text-tertiary)] cursor-default': pendingCount() === 0 || neverIndexed(),
-                  'border-[color:var(--accent-ring)] text-[color:var(--text-secondary)] hover:bg-[color:var(--accent-soft)]': pendingCount() > 0 && !neverIndexed(),
+                  'border-[color:var(--accent-ring)] text-muted-foreground hover:bg-[color:var(--accent-soft)]': pendingCount() > 0 && !neverIndexed(),
                   'bg-[color:var(--accent-soft)]': pendingOnly(),
                 }}
                 title={pendingCount() > 0 && !neverIndexed() ? 'Show only the files not indexed yet' : undefined}
@@ -443,7 +443,7 @@ export default function DocIndexPage() {
                   }>
                     <span class="idx-pending-dot" />
                     <span>
-                      <span class="text-[color:var(--text-primary)] font-medium">{pendingCount().toLocaleString()}</span>
+                      <span class="text-foreground font-medium">{pendingCount().toLocaleString()}</span>
                       {' '}of {docIndex.files().length.toLocaleString()} not indexed
                     </span>
                   </Show>
@@ -454,15 +454,15 @@ export default function DocIndexPage() {
               </button>
             </Show>
           }>
-            <div class="flex items-center gap-2 h-7 pl-2.5 pr-3 rounded-full border border-[color:var(--accent-ring)] bg-[color:var(--accent-soft)] text-micro text-[color:var(--text-secondary)] tabular-nums shrink-0">
-              <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
+            <div class="flex items-center gap-2 h-7 pl-2.5 pr-3 rounded-full border border-[color:var(--accent-ring)] bg-[color:var(--accent-soft)] text-micro text-muted-foreground tabular-nums shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
               <Show when={progress() && progress()!.total > 0} fallback={<span class="sweep-text">Preparing index run…</span>}>
                 <span>
-                  Indexing <span class="text-[color:var(--text-primary)] font-medium">{(progress()!.completed + progress()!.failed).toLocaleString()}</span>
+                  Indexing <span class="text-foreground font-medium">{(progress()!.completed + progress()!.failed).toLocaleString()}</span>
                   <span class="hidden sm:inline"> of {progress()!.total.toLocaleString()}</span>
                   <span class="text-[color:var(--text-muted)]"> · {progress()!.percent}%</span>
                   <Show when={progress()!.failed > 0}>
-                    <span class="text-[color:var(--danger)]"> · {progress()!.failed} failed</span>
+                    <span class="text-destructive"> · {progress()!.failed} failed</span>
                   </Show>
                 </span>
               </Show>
@@ -566,7 +566,7 @@ export default function DocIndexPage() {
               </svg>
             </span>
             <span class="min-w-0">
-              <span class="block text-ui text-[color:var(--text-primary)]">{neverIndexed() ? 'Index workspace…' : 'Update index…'}</span>
+              <span class="block text-ui text-foreground">{neverIndexed() ? 'Index workspace…' : 'Update index…'}</span>
               <span class="block text-micro text-[color:var(--text-tertiary)] leading-snug mt-0.5">
                 {neverIndexed() ? 'Read every file once and record what it is about' : 'Read only files added or changed since the last run'}
               </span>
@@ -580,7 +580,7 @@ export default function DocIndexPage() {
                 </svg>
               </span>
               <span class="min-w-0">
-                <span class="block text-ui text-[color:var(--text-primary)]">Rebuild from scratch…</span>
+                <span class="block text-ui text-foreground">Rebuild from scratch…</span>
                 <span class="block text-micro text-[color:var(--text-tertiary)] leading-snug mt-0.5">
                   Discard the index and re-read all {docIndex.files().length.toLocaleString()} files
                 </span>
@@ -604,7 +604,7 @@ export default function DocIndexPage() {
           {/* Loading: a tree-shaped skeleton, so the layout does not jump when it lands. */}
           <Show when={docIndex.loading() && docIndex.files().length === 0}>
             <div
-              class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/40"
+              class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-card/40"
               style={{ width: narrow() ? '100%' : `${effectiveWidth()}px` }}
               aria-busy="true"
               aria-label="Scanning workspace"
@@ -626,12 +626,12 @@ export default function DocIndexPage() {
           {/* Empty — no indexable files at all */}
           <Show when={docIndex.files().length === 0 && !docIndex.loading()}>
             <div class="flex-1 flex flex-col items-center justify-center text-center px-8">
-              <div class="w-12 h-12 rounded-2xl bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-4 shadow-[var(--shadow-sm)]">
+              <div class="w-12 h-12 rounded-2xl bg-card border border-[color:var(--border-subtle)] flex items-center justify-center mb-4 shadow-[var(--shadow-sm)]">
                 <svg class="w-5 h-5 text-[color:var(--text-tertiary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
                 </svg>
               </div>
-              <p class="text-sm font-semibold text-[color:var(--text-primary)]">No indexable files found</p>
+              <p class="text-sm font-semibold text-foreground">No indexable files found</p>
               <p class="text-meta text-[color:var(--text-tertiary)] mt-1.5 max-w-[340px] leading-relaxed">
                 An index run reads each file once and records what it is about, so agents can find
                 the right one later instead of grepping for it. Nothing here passes the current scope.
@@ -639,7 +639,7 @@ export default function DocIndexPage() {
               <button
                 type="button"
                 onClick={() => setShowScopeDialog(true)}
-                class="mt-5 h-8 px-3.5 rounded-lg text-meta bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-strong)] transition flex items-center gap-1.5"
+                class="mt-5 h-8 px-3.5 rounded-lg text-meta bg-secondary border border-border text-muted-foreground hover:text-foreground hover:border-[color:var(--border-strong)] transition flex items-center gap-1.5"
               >
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 01-.659 1.591l-5.432 5.432a2.25 2.25 0 00-.659 1.591v2.927a2.25 2.25 0 01-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 00-.659-1.591L3.659 7.409A2.25 2.25 0 013 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0112 3z" />
@@ -656,7 +656,7 @@ export default function DocIndexPage() {
             {/* ---- Left pane: tree, or git changes ---- */}
             <Show when={showLeft()}>
               <div
-                class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/40 min-w-0"
+                class="shrink-0 flex flex-col border-r border-[color:var(--border-subtle)] bg-card/40 min-w-0"
                 style={{ width: narrow() ? '100%' : `${effectiveWidth()}px` }}
               >
                 <Show when={!showChanges()} fallback={
@@ -693,7 +693,7 @@ export default function DocIndexPage() {
                         aria-label="Filter files"
                         spellcheck={false}
                         autocomplete="off"
-                        class="peer h-7 w-full pl-7 pr-7 rounded-md text-meta pointer-coarse:text-[16px] bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
+                        class="peer h-7 w-full pl-7 pr-7 rounded-md text-meta pointer-coarse:text-[16px] bg-background border border-[color:var(--border-subtle)] text-foreground placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
                       />
                       <Show when={search()} fallback={
                         <span class="hidden md:block absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none peer-focus:opacity-0 transition-opacity">
@@ -703,7 +703,7 @@ export default function DocIndexPage() {
                         <button
                           type="button"
                           onClick={() => { setSearch(''); filterInput?.focus(); }}
-                          class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 pointer-coarse:w-7 pointer-coarse:h-7 rounded flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)]"
+                          class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 pointer-coarse:w-7 pointer-coarse:h-7 rounded flex items-center justify-center text-[color:var(--text-muted)] hover:text-foreground"
                           aria-label="Clear filter"
                         >
                           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
@@ -775,7 +775,7 @@ export default function DocIndexPage() {
                         <button
                           type="button"
                           onClick={() => { setSearch(''); setPendingOnly(false); }}
-                          class="text-micro text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] underline underline-offset-2 decoration-[color:var(--border-strong)]"
+                          class="text-micro text-muted-foreground hover:text-foreground underline underline-offset-2 decoration-[color:var(--border-strong)]"
                         >
                           Clear filters
                         </button>
@@ -823,7 +823,7 @@ export default function DocIndexPage() {
                       <button
                         type="button"
                         onClick={() => { setSearch(''); setPendingOnly(false); }}
-                        class="hover:text-[color:var(--text-secondary)]"
+                        class="hover:text-muted-foreground"
                       >
                         Clear
                       </button>
@@ -838,7 +838,7 @@ export default function DocIndexPage() {
               <div
                 onPointerDown={startDrag}
                 onDblClick={() => { setTreeWidth(340); try { localStorage.removeItem(WIDTH_KEY); } catch { /* ignore */ } }}
-                class="shrink-0 w-1 -ml-[3px] mr-[-1px] cursor-col-resize hover:bg-[color:var(--accent)]/40 active:bg-[color:var(--accent)]/60 transition-colors z-10"
+                class="shrink-0 w-1 -ml-[3px] mr-[-1px] cursor-col-resize hover:bg-primary/40 active:bg-primary/60 transition-colors z-10"
                 title="Drag to resize · double-click to reset"
               />
             </Show>
@@ -849,12 +849,12 @@ export default function DocIndexPage() {
                 <Show when={hasDiff()} fallback={
                   <Show when={openFile()} fallback={
                     <div class="h-full flex flex-col items-center justify-center text-center px-8">
-                      <div class="w-11 h-11 rounded-xl bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-3.5">
+                      <div class="w-11 h-11 rounded-xl bg-card border border-[color:var(--border-subtle)] flex items-center justify-center mb-3.5">
                         <svg class="w-5 h-5 text-[color:var(--text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
                           <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
                         </svg>
                       </div>
-                      <p class="text-ui text-[color:var(--text-secondary)]">Select a file to view it</p>
+                      <p class="text-ui text-muted-foreground">Select a file to view it</p>
                       <p class="text-micro text-[color:var(--text-muted)] mt-1">Markdown opens rendered; the rest opens as source.</p>
                       <div class="hidden md:flex items-center gap-4 mt-5 text-micro text-[color:var(--text-muted)]">
                         <span class="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>

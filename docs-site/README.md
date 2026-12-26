@@ -5,12 +5,12 @@ The documentation at [ogcode.in/docs](https://ogcode.in/docs). A sibling of
 page to plain HTML, with a small Pagefind search index and a dark/light toggle
 as the only client-side JavaScript.
 
-- `src/pages/index.astro` — the docs landing page (hero + group cards).
-- `src/pages/[...slug].astro` — every other docs page, rendered from a markdown
+- `src/pages/index.astro`: the docs landing page (hero + group cards).
+- `src/pages/[...slug].astro`: every other docs page, rendered from a markdown
   or MDX file in `src/content/docs/`.
-- `src/lib/nav.ts` — the sidebar tree; also drives prev/next and the landing
+- `src/lib/nav.ts`: the sidebar tree; also drives prev/next and the landing
   cards. Hand-authored so ordering and grouping are explicit.
-- `src/layouts/Docs.astro` — the three-column shell: sidebar, prose, on-this-page.
+- `src/layouts/Docs.astro`: the three-column shell: sidebar, prose, on-this-page.
 
 ## Writing a page
 

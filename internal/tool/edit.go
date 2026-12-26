@@ -280,10 +280,19 @@ func (EditTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	// it was read above, which is exactly what the agent's anchors matched.
 	if log != nil {
 		diff, truncated := filechange.DiffLines(string(data), content)
+		// Session-baseline capture (Changes panel): data is the file as read
+		// above. Oversize gets no baseline (the panel then omits the file).
+		var before []byte
+		beforeKnown := len(data) <= filechange.BaselineMaxBytes
+		if beforeKnown {
+			before = data
+		}
 		log.Record(ctx, key, filechange.Change{
 			Session:     tctx.SessionID,
 			Agent:       tctx.Agent,
 			Tool:        "edit",
+			Before:      before,
+			BeforeKnown: beforeKnown,
 			Note:        description,
 			Diff:        diff,
 			DiffOmitted: truncated,

@@ -32,7 +32,7 @@ export interface TreeRow {
 /** Label + colour for a status, for the dot and the text chip. */
 export function statusMeta(status: string): {
   label: string; // 'running' | 'idle' | 'stale' | 'done' | 'stopped', or the raw status
-  dot: string; // Tailwind classes, e.g. 'bg-[color:var(--accent)] animate-pulse'
+  dot: string; // Tailwind classes, e.g. 'bg-primary animate-pulse'
   text: string; // Tailwind text colour classes for the status label
 } {
   switch (status) {

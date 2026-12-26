@@ -429,7 +429,7 @@ export default function SearchSettings() {
         <Show when={!loading() && enabled()}>
           <div
             class="sticky top-0 z-10 -mx-3 sm:-mx-6 px-3 sm:px-6 pt-1 pb-3
-                   bg-[color:var(--bg-base)]"
+                   bg-background"
           >
             <div
               role="tablist"
@@ -449,13 +449,13 @@ export default function SearchSettings() {
                               transition-colors duration-150
                         ${
                           on()
-                            ? 'text-[color:var(--text-primary)] font-medium'
-                            : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]/50'
+                            ? 'text-foreground font-medium'
+                            : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface/50'
                         }`}
                     >
                       <span
                         class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          on() ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--border-strong)]'
+                          on() ? 'bg-primary' : 'bg-[color:var(--border-strong)]'
                         }`}
                       />
                       {tab.label}
@@ -463,7 +463,7 @@ export default function SearchSettings() {
                         {/* The accent underline rides the bottom border, not the
                             tab: the tab stays a quiet shape and the marker reads
                             as part of the rule it interrupts. */}
-                        <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[color:var(--accent)]" />
+                        <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-primary" />
                       </Show>
                     </button>
                   );
@@ -562,12 +562,12 @@ export default function SearchSettings() {
                   >
                     <ol class="list-decimal ml-4 space-y-1.5 text-meta leading-[1.5] text-[color:var(--text-tertiary)]">
                       <li>
-                        <span class="text-[color:var(--text-secondary)]">Let ogcode control Safari.</span>{' '}
+                        <span class="text-muted-foreground">Let ogcode control Safari.</span>{' '}
                         Open System Settings → Privacy &amp; Security → Automation, then tick Safari.
                         ogcode asks the first time it uses Safari — click OK.
                       </li>
                       <li>
-                        <span class="text-[color:var(--text-secondary)]">Allow JavaScript from Apple Events.</span>{' '}
+                        <span class="text-muted-foreground">Allow JavaScript from Apple Events.</span>{' '}
                         In Safari, open Settings → Advanced and turn on “Show features for web
                         developers”, then choose Develop → “Allow JavaScript from Apple Events”.
                         Without it, pages that JavaScript builds come back mostly empty.

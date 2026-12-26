@@ -30,7 +30,7 @@ const answered: MessageWithParts[] = [answeredSingle, answeredBranch, answeredLe
 
 function Harness() {
   return (
-    <div class="min-h-dvh w-full bg-[color:var(--bg-base)] text-[color:var(--text-primary)]">
+    <div class="min-h-dvh w-full bg-background text-foreground">
       <div class="mx-auto w-full max-w-[720px] px-6 pt-8 pb-24">
         <h1 class="text-ui font-semibold mb-1">ask_user</h1>
         <p class="text-meta text-[color:var(--text-muted)]">

@@ -15,13 +15,14 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     from . import support
 except ImportError:
     import support
 
-from benchlib import indexcache, providers
+from benchlib import indexcache, providers, util
 
 FAKE_OGCODE = """#!/usr/bin/env python3
 import pathlib
@@ -35,7 +36,14 @@ if len(sys.argv) > 1 and sys.argv[1] == "version":
 if not (len(sys.argv) > 1 and sys.argv[1] == "index"):
     raise SystemExit(0)
 
+# The project root as ogcode takes it: Go's os.Getwd() returns $PWD when that
+# names the current directory, i.e. the spelling the harness passed, symlinks
+# unresolved (/var/folders/... on macOS, where getcwd() says /private/var/...).
+import os
 root = pathlib.Path.cwd()
+pwd = os.environ.get("PWD", "")
+if pwd.startswith("/") and os.path.samefile(pwd, root):
+    root = pathlib.Path(pwd)
 (root / ".ogcode").mkdir(exist_ok=True)
 con = sqlite3.connect(root / ".ogcode" / "ogcode.db")
 con.executescript(\"\"\"
@@ -268,19 +276,24 @@ class IndexCacheTestCase(unittest.TestCase):
         db = work / ".ogcode" / "ogcode.db"
         paths = self.paths(db)
         self.assertTrue(paths)
+        # Every entry lands under the worktree exactly as the agent's process
+        # will see it (cwd and $PWD as passed), under no spelling of the
+        # build root.
+        self.assertEqual(restored["pages"], len(paths))
         for path in paths:
-            self.assertTrue(path.startswith(str(work.resolve()) + "/"), path)
-            self.assertNotIn(source_root, path)
+            self.assertTrue(path.startswith(str(work) + "/"), path)
+            for spelling in indexcache.root_spellings(source_root):
+                self.assertNotIn(spelling, path)
 
         con = sqlite3.connect(db)
         try:
             self.assertEqual(
                 con.execute("select directory from index_excludes").fetchone()[0],
-                str(work.resolve()),
+                str(work),
             )
             self.assertEqual(
                 con.execute("select directory from index_exclude_seed").fetchone()[0],
-                str(work.resolve()),
+                str(work),
             )
             # mod_time stays absent after restore: the scrub dropped
             # it so migration 049 re-adds it (default 0, reads stale,
@@ -362,7 +375,139 @@ class IndexCacheTestCase(unittest.TestCase):
             .startswith("index: restored")
         )
         for path in self.paths(second_work / ".ogcode" / "ogcode.db"):
-            self.assertTrue(path.startswith(str(second_work.resolve()) + "/"), path)
+            self.assertTrue(path.startswith(str(second_work) + "/"), path)
+
+    def test_restore_finds_the_build_root_under_any_spelling(self) -> None:
+        # The 2026-12-19 defect: ogcode stored the build root as $PWD spelled
+        # it, the cache recorded it resolved, the rewrite matched nothing and
+        # every attempt ran with an index its codebase map could not see.
+        # An entry written that way must still restore.
+        spec = self.spec()
+        self.assertTrue(indexcache.build(spec, self.context)["ok"])
+        meta = indexcache.read_meta(spec)
+        stored = self.paths(spec.db)[0]
+        self.assertTrue(stored.startswith(meta["source_root"] + "/"), stored)
+        self.assertIn(meta["source_root"], meta["source_roots"])
+        # Rewrite the record the old way: resolved root only.
+        meta["source_root"] = os.path.realpath(meta["source_root"])
+        meta.pop("source_roots")
+        util.write_json(spec.meta, meta)
+
+        work = self.tmp / "work"
+        work.mkdir()
+        restored = indexcache.restore(spec, work)
+        paths = self.paths(work / ".ogcode" / "ogcode.db")
+        self.assertEqual(restored["pages"], len(paths))
+        self.assertGreater(restored["pages"], 0)
+        for path in paths:
+            self.assertTrue(path.startswith(str(work) + "/"), path)
+
+    def test_an_index_that_cannot_be_moved_is_refused_not_passed_off(self) -> None:
+        spec = self.spec()
+        self.assertTrue(indexcache.build(spec, self.context)["ok"])
+        # Point every stored path, and the entry's own record, somewhere the
+        # restore has no way to know about.
+        con = sqlite3.connect(spec.db)
+        try:
+            for table, column in (
+                ("doc_page_index", "doc_path"),
+                ("index_excludes", "directory"),
+                ("index_exclude_seed", "directory"),
+            ):
+                con.execute(f"update {table} set {column} = '/elsewhere/tree' || substr({column}, ?)",
+                            (len(indexcache.read_meta(spec)["source_root"]) + 1,))
+            con.execute("delete from index_excludes")
+            con.execute("delete from index_exclude_seed")
+            con.commit()
+        finally:
+            con.close()
+
+        work = self.tmp / "work"
+        work.mkdir()
+        with self.assertRaises(indexcache.RestoreMismatch):
+            indexcache.restore(spec, work)
+        self.assertFalse((work / ".ogcode" / "ogcode.db").exists())
+
+        # The runner's guard sees a failed index, and nothing is rebuilt:
+        # the entry is there, building again would spend the same money.
+        with mock.patch.object(indexcache, "build", side_effect=AssertionError("rebuilt")):
+            got = indexcache.acquire("ollama-quant-policy", work, self.context, self.tmp / "logs")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["pages"], 0)
+        self.assertIn("none of them under", got["error"])
+
+    def test_seen_by_session_counts_pages_under_the_recorded_session_folder(self) -> None:
+        work = self.tmp / "work"
+        (work / ".ogcode").mkdir(parents=True)
+        self.assertIsNone(indexcache.seen_by_session(work))
+        con = sqlite3.connect(work / ".ogcode" / "ogcode.db")
+        con.executescript(
+            "create table doc_page_index(id text primary key, doc_path text);"
+            "create table session(id text primary key, directory text);"
+        )
+        con.execute("insert into doc_page_index values ('a', '/built/elsewhere/main.go')")
+        con.execute("insert into doc_page_index values ('b', '/built/elsewhere/pkg/x.go')")
+        con.commit()
+        # No session yet: nothing can be said.
+        self.assertIsNone(indexcache.seen_by_session(work))
+        con.execute("insert into session values ('s1', '/attempt/tree')")
+        con.commit()
+        # The defect: an index is there, none of it under the session's folder.
+        self.assertEqual(
+            indexcache.seen_by_session(work),
+            {"session_dir": "/attempt/tree", "pages": 0, "rows": 2},
+        )
+        con.execute("update doc_page_index set doc_path = '/attempt/tree' || substr(doc_path, 17)")
+        con.commit()
+        con.close()
+        self.assertEqual(indexcache.seen_by_session(work)["pages"], 2)
+        # A sibling folder with the same prefix is not "under" it.
+        con = sqlite3.connect(work / ".ogcode" / "ogcode.db")
+        con.execute("update session set directory = '/attempt/tre'")
+        con.commit()
+        con.close()
+        self.assertEqual(indexcache.seen_by_session(work)["pages"], 0)
+
+    def test_root_spellings_cover_the_macos_private_prefix(self) -> None:
+        self.assertEqual(
+            indexcache.root_spellings("/private/var/folders/x/T/build-1/")[:2],
+            ["/private/var/folders/x/T/build-1", "/var/folders/x/T/build-1"],
+        )
+        self.assertIn("/private/var/folders/x/T/build-1", indexcache.root_spellings("/var/folders/x/T/build-1"))
+        # A path with no symlink in it has one spelling.
+        plain = os.path.realpath(str(self.tmp))
+        if not plain.startswith(("/private/", "/var/", "/tmp/", "/etc/")):
+            self.assertEqual(indexcache.root_spellings(plain), [plain])
+        self.assertEqual(indexcache.root_spellings("/nonexistent-root/build")[0], "/nonexistent-root/build")
+        self.assertEqual(indexcache.root_spellings(""), [])
+
+    def test_build_runs_in_its_own_home_and_takes_spend_from_the_wire(self) -> None:
+        seen: dict[str, str] = {}
+
+        class FakeRecorder:
+            client_base_url = "http://127.0.0.1:1/v1"
+
+            def stop(self) -> dict:
+                return {"usage_requests": 2, "tokens": {"input": 1000, "output": 200, "cache_read": 50}}
+
+        real_run = indexcache.util.run_cmd
+
+        def run_cmd(cmd, cwd, timeout, env, **kwargs):
+            seen.update(HOME=env["HOME"], BASE=env.get("OPENAI_BASE_URL", ""))
+            return real_run(cmd, cwd, timeout, env, **kwargs)
+
+        self.cfg.run.wire_proxy = True
+        with mock.patch.object(indexcache.wireproxy, "start", return_value=FakeRecorder()), \
+                mock.patch.object(indexcache.util, "run_cmd", side_effect=run_cmd):
+            result = indexcache.build(self.spec(), self.context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["tokens"]["input"], 1000)
+        self.assertEqual(result["tokens"]["output"], 200)
+        self.assertEqual(result["tokens"]["cache_read"], 50)
+        self.assertNotEqual(seen["HOME"], os.environ.get("HOME"))
+        self.assertFalse(pathlib.Path(seen["HOME"]).exists())  # removed afterwards
+        self.assertEqual(seen["BASE"], "http://127.0.0.1:1/v1")
+        self.assertEqual((indexcache.read_meta(self.spec()) or {})["build_tokens"]["input"], 1000)
 
     def test_prebuild_skips_cached_entries_unless_forced(self) -> None:
         spec = self.spec()

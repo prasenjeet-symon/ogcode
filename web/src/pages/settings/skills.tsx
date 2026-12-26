@@ -142,7 +142,7 @@ function SkillRow(props: {
         <span
           class="font-mono text-meta [overflow-wrap:anywhere]"
           classList={{
-            'text-[color:var(--text-primary)]': enabled(),
+            'text-foreground': enabled(),
             'text-[color:var(--text-muted)]': !enabled(),
           }}
         >

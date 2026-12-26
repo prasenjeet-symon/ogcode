@@ -104,7 +104,7 @@ export function Group(props: {
       {/* The grouped list. Rounded and filled a half-step above the page, with
           no border and no shadow — the shape reads as a group without becoming
           the floating card this screen deliberately moved away from. */}
-      <div class="rounded-[7px] bg-[color:var(--bg-elevated)]/40 overflow-hidden">
+      <div class="rounded-[7px] bg-secondary/40 overflow-hidden">
         {props.children}
       </div>
 
@@ -153,7 +153,7 @@ export function Row(props: {
       data-setting
       hidden={props.hidden}
       class={`group flex items-stretch pl-4 min-h-[2.75rem] ${
-        props.onClick ? 'cursor-pointer hover:bg-[color:var(--bg-hover)]/50 active:bg-[color:var(--bg-hover)]/70 transition-colors' : ''
+        props.onClick ? 'cursor-pointer hover:bg-accent-surface/50 active:bg-accent-surface/70 transition-colors' : ''
       }`}
       onClick={props.onClick ? () => props.onClick!() : undefined}
       role={props.onClick ? 'button' : undefined}
@@ -172,7 +172,7 @@ export function Row(props: {
       <Show when={props.icon}>
         <span
           class="w-[26px] h-[26px] mt-2 mr-3 shrink-0 rounded-[5px] flex items-center justify-center
-                 bg-[color:var(--accent)] text-[color:var(--on-primary)]"
+                 bg-primary text-primary-foreground"
         >
           <svg class="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d={props.icon} />
@@ -182,7 +182,7 @@ export function Row(props: {
 
       <span class={inner}>
         <span class={`min-w-0 flex-1 self-center [overflow-wrap:anywhere] ${props.stackOnMobile ? 'max-sm:self-stretch' : ''}`}>
-          <span class="block text-ui text-[color:var(--text-primary)] leading-snug">{props.label}</span>
+          <span class="block text-ui text-foreground leading-snug">{props.label}</span>
           <Show when={props.helper}>
             <span class="block mt-1 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[38rem] [overflow-wrap:anywhere]">
               {props.helper}
@@ -232,7 +232,7 @@ export function Switch(props: {
       onClick={() => props.onChange(!props.checked)}
       class={`relative inline-flex h-[26px] w-[42px] shrink-0 items-center rounded-full after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-2.5
               transition-colors disabled:opacity-50 disabled:cursor-not-allowed
-        ${props.checked ? 'bg-[color:var(--accent)] shadow-[inset_0_0_0_1px_var(--accent-edge)]' : 'bg-[color:var(--bg-hover)]'}`}
+        ${props.checked ? 'bg-primary shadow-[inset_0_0_0_1px_var(--accent-edge)]' : 'bg-accent-surface'}`}
     >
       <span
         class={`pointer-events-none block w-[22px] h-[22px] rounded-full bg-white
@@ -245,10 +245,10 @@ export function Switch(props: {
 
 /** Field chrome: square-cornered, one hairline, no fill beyond a half-step of
  *  elevation so it reads as a slot ruled into the page. */
-export const fieldClass = `h-8 pointer-coarse:h-11 pointer-coarse:text-base px-3 rounded-lg bg-[color:var(--bg-elevated)]
-  border border-[color:var(--border-default)] text-ui text-[color:var(--text-primary)]
+export const fieldClass = `h-8 pointer-coarse:h-11 pointer-coarse:text-base px-3 rounded-lg bg-secondary
+  border border-border text-ui text-foreground
   placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--accent-fg)]
-  focus:ring-1 focus:ring-[color:var(--accent-ring)] transition-colors disabled:opacity-50`;
+  focus:ring-1 focus:ring-ring transition-colors disabled:opacity-50`;
 
 export function TextField(props: {
   value: string;
@@ -324,14 +324,14 @@ export function Select(props: {
 type ButtonVariant = 'filled' | 'outlined' | 'text' | 'danger';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  filled: 'bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] border border-transparent',
-  outlined: 'bg-[color:var(--bg-elevated)] text-[color:var(--accent-ink)] border border-transparent hover:brightness-125',
+  filled: 'bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] border border-transparent',
+  outlined: 'bg-secondary text-[color:var(--accent-ink)] border border-transparent hover:brightness-125',
   // An action, not a value: tinted text, no chrome around it.
   text: 'bg-transparent text-[color:var(--accent-ink)] border border-transparent hover:opacity-70',
   // The way out of something — disconnect, remove. Quiet until pointed at, so
   // it never competes with the action a row is really for.
   danger:
-    'bg-transparent text-[color:var(--danger)] border border-[color:var(--border-default)] hover:border-[color:var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]',
+    'bg-transparent text-destructive border border-border hover:border-destructive hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]',
 };
 
 export function Button(props: {
@@ -379,8 +379,8 @@ export function IconButton(props: {
       class={`w-6 h-6 relative shrink-0 rounded-[3px] flex items-center justify-center transition-colors after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5
               disabled:opacity-40 disabled:cursor-not-allowed
         ${props.danger
-          ? 'text-[color:var(--text-muted)] hover:text-[color:var(--danger)]'
-          : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]'
+          ? 'text-[color:var(--text-muted)] hover:text-destructive'
+          : 'text-[color:var(--text-tertiary)] hover:text-foreground'
         }`}
     >
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
@@ -413,7 +413,7 @@ export function Value(props: { children: JSX.Element; mono?: boolean; tone?: 'de
   return (
     <span
       class={`text-meta break-all text-right ${props.mono !== false ? 'font-mono' : ''}
-        ${props.tone === 'muted' ? 'text-[color:var(--text-tertiary)]' : 'text-[color:var(--text-secondary)]'}`}
+        ${props.tone === 'muted' ? 'text-[color:var(--text-tertiary)]' : 'text-muted-foreground'}`}
     >
       {props.children}
     </span>
@@ -480,7 +480,7 @@ export function Chip(props: {
       class={`inline-flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-3 rounded-full text-meta font-medium border transition-colors
         ${props.active
           ? 'border-[color:var(--accent-fg)] text-[color:var(--accent-ink)]'
-          : 'border-[color:var(--border-default)] text-[color:var(--text-secondary)] hover:border-[color:var(--border-strong)] hover:text-[color:var(--text-primary)]'
+          : 'border-border text-muted-foreground hover:border-[color:var(--border-strong)] hover:text-foreground'
         }`}
     >
       {props.children}
@@ -495,7 +495,7 @@ export function Tag(props: { tone?: 'accent' | 'muted'; children: JSX.Element })
       class={`shrink-0 inline-flex items-center h-[17px] px-1.5 rounded-full text-micro font-medium leading-none border
         ${props.tone === 'accent'
           ? 'border-[color:var(--accent-fg)] text-[color:var(--accent-ink)]'
-          : 'border-[color:var(--border-default)] text-[color:var(--text-muted)]'
+          : 'border-border text-[color:var(--text-muted)]'
         }`}
     >
       {props.children}
@@ -506,8 +506,8 @@ export function Tag(props: { tone?: 'accent' | 'muted'; children: JSX.Element })
 export function Kbd(props: { children: JSX.Element }) {
   return (
     <kbd class="inline-flex items-center justify-center min-w-[1.35rem] h-5 px-1.5 rounded-md
-                border border-[color:var(--border-default)]
-                font-mono text-micro text-[color:var(--text-secondary)]">
+                border border-border
+                font-mono text-micro text-muted-foreground">
       {props.children}
     </kbd>
   );
@@ -543,7 +543,7 @@ export function CopyButton(props: { text: string; label?: string }) {
       onClick={copy}
       title="Copy to clipboard"
       class="copy-btn inline-flex items-center gap-1 h-6 pointer-coarse:h-10 px-1 rounded-[3px] text-micro font-medium
-             text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] transition-colors"
+             text-[color:var(--text-muted)] hover:text-foreground transition-colors"
     >
       <Show
         when={copied()}
@@ -572,7 +572,7 @@ export function EmptyState(props: { title: string; body?: JSX.Element; icon?: st
           <path stroke-linecap="round" stroke-linejoin="round" d={props.icon} />
         </svg>
       </Show>
-      <p class="text-ui font-medium text-[color:var(--text-secondary)]">{props.title}</p>
+      <p class="text-ui font-medium text-muted-foreground">{props.title}</p>
       <Show when={props.body}>
         <p class="mt-2 text-meta leading-[1.7] text-[color:var(--text-tertiary)] max-w-[30rem] mx-auto">
           {props.body}
@@ -589,6 +589,6 @@ export function EmptyState(props: { title: string; body?: JSX.Element; icon?: st
  *  rather than boxed, so a sentence keeps its line. */
 export function Mono(props: { children: JSX.Element }) {
   return (
-    <code class="font-mono text-[0.95em] text-[color:var(--text-secondary)]">{props.children}</code>
+    <code class="font-mono text-[0.95em] text-muted-foreground">{props.children}</code>
   );
 }

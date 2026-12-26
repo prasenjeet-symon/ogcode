@@ -175,14 +175,14 @@ export default function IndexScopeDialog(props: {
   );
 
   const PatternRow = (p: { entry: ExcludeEntry }) => (
-    <div class="group h-7 pl-2.5 pr-0.5 flex items-center gap-2 rounded-md border border-transparent bg-[color:var(--bg-elevated)]/60 hover:bg-[color:var(--bg-elevated)] hover:border-[color:var(--border-subtle)] transition-colors">
-      <span class="flex-1 min-w-0 truncate text-meta font-mono text-[color:var(--text-secondary)]" title={p.entry.pattern}>
+    <div class="group h-7 pl-2.5 pr-0.5 flex items-center gap-2 rounded-md border border-transparent bg-secondary/60 hover:bg-secondary hover:border-[color:var(--border-subtle)] transition-colors">
+      <span class="flex-1 min-w-0 truncate text-meta font-mono text-muted-foreground" title={p.entry.pattern}>
         {p.entry.pattern}
       </span>
       <button
         type="button"
         onClick={() => docIndex.deleteExclude(p.entry.id)}
-        class="hover-reveal w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-muted)] hover:text-[color:var(--danger)] hover:bg-[color:var(--danger)]/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition shrink-0"
+        class="hover-reveal w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-muted)] hover:text-destructive hover:bg-destructive/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition shrink-0"
         title={p.entry.default ? `Remove ${p.entry.pattern} — it stays removed` : `Remove ${p.entry.pattern}`}
         aria-label={`Remove ${p.entry.pattern}`}
       >
@@ -205,7 +205,7 @@ export default function IndexScopeDialog(props: {
         id="idx-scope-title"
         descriptionId="idx-scope-desc"
         title="Index scope"
-        description={<>Your <span class="font-mono text-[color:var(--text-secondary)]">.gitignore</span> decides what gets indexed, plus a few defaults ogcode ships for generated files.</>}
+        description={<>Your <span class="font-mono text-muted-foreground">.gitignore</span> decides what gets indexed, plus a few defaults ogcode ships for generated files.</>}
         onClose={props.onClose}
         icon={
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -248,24 +248,24 @@ export default function IndexScopeDialog(props: {
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
                       </svg>
                       <div class="min-w-0 flex-1">
-                        <p class="text-ui font-medium text-[color:var(--text-primary)]">This workspace has no .gitignore</p>
+                        <p class="text-ui font-medium text-foreground">This workspace has no .gitignore</p>
                         <p class="text-meta text-[color:var(--text-tertiary)] mt-1 leading-relaxed">
                           Every readable file is being indexed, apart from <span class="font-mono">.git/</span> and ogcode's own defaults. Create one at{' '}
-                          <span class="font-mono text-[color:var(--text-secondary)] break-all">{info()?.path}</span> and the next run will respect it.
+                          <span class="font-mono text-muted-foreground break-all">{info()?.path}</span> and the next run will respect it.
                         </p>
-                        <div class="mt-3 rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] overflow-hidden">
+                        <div class="mt-3 rounded-lg border border-[color:var(--border-subtle)] bg-background overflow-hidden">
                           <div class="h-8 pl-3 pr-1.5 border-b border-[color:var(--border-subtle)] flex items-center justify-between gap-2">
                             <span class="text-[0.625rem] font-semibold uppercase tracking-[0.06em] text-[color:var(--text-muted)]">A common starting point</span>
                             <button
                               type="button"
                               onClick={() => copy(STARTER, 'starter')}
-                              class="h-6 px-2 rounded-md flex items-center gap-1.5 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-elevated)] transition"
+                              class="h-6 px-2 rounded-md flex items-center gap-1.5 text-micro text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-secondary transition"
                             >
                               <CopyGlyph done={copied() === 'starter'} />
                               {copied() === 'starter' ? 'Copied' : 'Copy'}
                             </button>
                           </div>
-                          <pre class="px-3 py-2 text-meta font-mono leading-[1.7] text-[color:var(--text-secondary)] whitespace-pre">{STARTER}</pre>
+                          <pre class="px-3 py-2 text-meta font-mono leading-[1.7] text-muted-foreground whitespace-pre">{STARTER}</pre>
                         </div>
                         <p class="text-micro text-[color:var(--text-muted)] mt-2 leading-relaxed">
                           Keep only the lines that apply to this project — a rule you don't need hides files you meant to keep.
@@ -275,10 +275,10 @@ export default function IndexScopeDialog(props: {
                   </div>
                 }
               >
-                <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] overflow-hidden">
-                  <div class="h-11 pl-3 pr-1.5 flex items-center gap-2.5 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)]/50">
+                <div class="rounded-xl border border-[color:var(--border-subtle)] bg-background overflow-hidden">
+                  <div class="h-11 pl-3 pr-1.5 flex items-center gap-2.5 border-b border-[color:var(--border-subtle)] bg-secondary/50">
                     <span class="idx-done-dot" title="Found" />
-                    <span class="text-ui font-mono text-[color:var(--text-primary)]">.gitignore</span>
+                    <span class="text-ui font-mono text-foreground">.gitignore</span>
                     <span class="min-w-0 truncate text-micro text-[color:var(--text-muted)] tabular-nums">
                       {ruleCount()}{info()?.truncated ? '+' : ''} {ruleCount() === 1 ? 'rule' : 'rules'} in force
                       <Show when={negatedCount() > 0}>{` · ${negatedCount()} re-include${negatedCount() === 1 ? '' : 's'}`}</Show>
@@ -287,7 +287,7 @@ export default function IndexScopeDialog(props: {
                     <button
                       type="button"
                       onClick={() => copy(info()!.path, 'path')}
-                      class="shrink-0 h-7 px-2 rounded-md flex items-center gap-1.5 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition"
+                      class="shrink-0 h-7 px-2 rounded-md flex items-center gap-1.5 text-micro text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface transition"
                       title={info()?.path}
                     >
                       <CopyGlyph done={copied() === 'path'} />
@@ -301,7 +301,7 @@ export default function IndexScopeDialog(props: {
                         <button
                           type="button"
                           onClick={() => copy(rule.pattern, `rule-${rule.line}`)}
-                          class="group w-full h-[22px] pointer-coarse:h-8 flex items-center gap-3 pl-2 pr-3 text-left hover:bg-[color:var(--bg-elevated)] transition-colors"
+                          class="group w-full h-[22px] pointer-coarse:h-8 flex items-center gap-3 pl-2 pr-3 text-left hover:bg-secondary transition-colors"
                           title="Copy pattern"
                         >
                           <span class="w-7 shrink-0 text-right text-[0.625rem] font-mono tabular-nums text-[color:var(--text-muted)]">{rule.line}</span>
@@ -309,7 +309,7 @@ export default function IndexScopeDialog(props: {
                             class="min-w-0 truncate text-meta font-mono"
                             classList={{
                               'text-[color:var(--success)]': rule.negated,
-                              'text-[color:var(--text-secondary)]': !rule.negated,
+                              'text-muted-foreground': !rule.negated,
                             }}
                           >
                             {rule.pattern}
@@ -354,7 +354,7 @@ export default function IndexScopeDialog(props: {
                         <button
                           type="button"
                           onClick={() => copy(path, `nested-${path}`)}
-                          class="px-1.5 py-0.5 rounded-md bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)] text-micro font-mono text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] transition-colors"
+                          class="px-1.5 py-0.5 rounded-md bg-background border border-[color:var(--border-subtle)] hover:border-border text-micro font-mono text-[color:var(--text-tertiary)] hover:text-muted-foreground transition-colors"
                           title="Copy path"
                         >
                           {copied() === `nested-${path}` ? 'Copied' : path}
@@ -376,10 +376,10 @@ export default function IndexScopeDialog(props: {
                       <button
                         type="button"
                         onClick={() => copy(row.pattern, `syn-${row.pattern}`)}
-                        class="group w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-[color:var(--bg-elevated)] transition-colors"
+                        class="group w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-secondary transition-colors"
                         title="Copy pattern"
                       >
-                        <code class="w-[92px] shrink-0 text-meta font-mono text-[color:var(--text-primary)] truncate">{row.pattern}</code>
+                        <code class="w-[92px] shrink-0 text-meta font-mono text-foreground truncate">{row.pattern}</code>
                         <span class="flex-1 min-w-0 text-meta text-[color:var(--text-tertiary)] leading-snug">{row.meaning}</span>
                         <span
                           class="shrink-0 text-[color:var(--text-muted)] transition-opacity"
@@ -400,11 +400,11 @@ export default function IndexScopeDialog(props: {
                   <For each={PRECEDENCE}>
                     {(rule, i) => (
                       <li class="flex items-start gap-2.5">
-                        <span class="w-[18px] h-[18px] mt-px shrink-0 rounded-md flex items-center justify-center text-[0.625rem] font-semibold tabular-nums text-[color:var(--text-tertiary)] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]">
+                        <span class="w-[18px] h-[18px] mt-px shrink-0 rounded-md flex items-center justify-center text-[0.625rem] font-semibold tabular-nums text-[color:var(--text-tertiary)] bg-secondary border border-[color:var(--border-subtle)]">
                           {i() + 1}
                         </span>
                         <p class="text-meta leading-relaxed text-[color:var(--text-tertiary)]">
-                          <span class="text-[color:var(--text-secondary)] font-medium">{rule.title}.</span>{' '}
+                          <span class="text-muted-foreground font-medium">{rule.title}.</span>{' '}
                           {rule.body}
                         </p>
                       </li>
@@ -418,7 +418,7 @@ export default function IndexScopeDialog(props: {
                     <For each={ALWAYS}>
                       {(a) => (
                         <span
-                          class="px-1.5 py-0.5 rounded-md text-micro font-mono text-[color:var(--text-secondary)] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] cursor-help"
+                          class="px-1.5 py-0.5 rounded-md text-micro font-mono text-muted-foreground bg-secondary border border-[color:var(--border-subtle)] cursor-help"
                           title={a.why}
                         >
                           {a.name}
@@ -431,7 +431,7 @@ export default function IndexScopeDialog(props: {
                     <button
                       type="button"
                       onClick={() => setTab('patterns')}
-                      class="text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] underline underline-offset-2 decoration-[color:var(--border-strong)]"
+                      class="text-muted-foreground hover:text-foreground underline underline-offset-2 decoration-[color:var(--border-strong)]"
                     >
                       see Extra patterns
                     </button>
@@ -448,9 +448,9 @@ export default function IndexScopeDialog(props: {
           <div class="px-4 sm:px-6 py-5 flex flex-col gap-4">
             <p class="text-meta text-[color:var(--text-tertiary)] leading-relaxed">
               For files git tracks but the index shouldn't carry — a committed fixture, a vendored bundle.
-              Each pattern is matched against a <span class="text-[color:var(--text-secondary)]">single file or folder name</span>, anywhere
-              in the tree, so <code class="font-mono text-[color:var(--text-secondary)]">logs</code> and{' '}
-              <code class="font-mono text-[color:var(--text-secondary)]">*.test.js</code> work while a path like{' '}
+              Each pattern is matched against a <span class="text-muted-foreground">single file or folder name</span>, anywhere
+              in the tree, so <code class="font-mono text-muted-foreground">logs</code> and{' '}
+              <code class="font-mono text-muted-foreground">*.test.js</code> work while a path like{' '}
               <code class="font-mono">web/dist</code> never matches. If the whole project should ignore it, it belongs in .gitignore.
             </p>
 
@@ -470,7 +470,7 @@ export default function IndexScopeDialog(props: {
                     aria-invalid={!!problem()}
                     spellcheck={false}
                     autocomplete="off"
-                    class="w-full h-8 px-3 rounded-lg text-meta pointer-coarse:text-[16px] font-mono bg-[color:var(--bg-base)] border text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none transition"
+                    class="w-full h-8 px-3 rounded-lg text-meta pointer-coarse:text-[16px] font-mono bg-background border text-foreground placeholder-[color:var(--text-muted)] focus:outline-none transition"
                     classList={{
                       'border-[color:var(--border-subtle)] focus:border-[color:var(--border-strong)]': !problem(),
                       'border-[color:var(--warning)]/50': !!problem(),
@@ -480,7 +480,7 @@ export default function IndexScopeDialog(props: {
                 <button
                   type="submit"
                   disabled={!newPattern().trim() || !!problem() || adding()}
-                  class="h-8 pointer-coarse:h-10 px-3.5 rounded-lg text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
+                  class="h-8 pointer-coarse:h-10 px-3.5 rounded-lg text-meta font-medium bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
                 >
                   Add
                 </button>

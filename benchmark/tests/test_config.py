@@ -139,6 +139,23 @@ class BundledConfigTest(ConfigTestCase):
             "timeout_s": 1500,
             "verify_timeout_s": 600,
         },
+        # The suite preset names its suite instead of "all": its tasks are
+        # on-request and exist only after suites/telegraf/setup.sh has run.
+        "telegraf-suite": {
+            "kind": "custom",
+            "env": "META_API_KEY",
+            "model": "muse-ember-1.1",
+            "ogcode": "muse-ember-1.1",
+            "opencode": "benchmark/muse-ember-1.1",
+            "output": "results/telegraf-suite",
+            "ogcode_extra": ["--effort", "medium"],
+            "opencode_extra": ["--variant", "medium"],
+            "reps": 3,
+            "timeout_s": 1800,
+            "verify_timeout_s": 900,
+            "index_timeout_s": 7200,
+            "tasks": ["telegraf"],
+        },
     }
 
     def test_zero_priced_preset_needs_allowance(self) -> None:
@@ -176,8 +193,11 @@ class BundledConfigTest(ConfigTestCase):
                     self.assertEqual(cfg.run.jobs, 1)
                     self.assertEqual(cfg.run.timeout_s, expected.get("timeout_s", 600))
                     self.assertEqual(cfg.run.verify_timeout_s, expected.get("verify_timeout_s", 300))
-                    self.assertEqual(cfg.run.index_timeout_s, 900)
-                    self.assertEqual(config.task_names(cfg), support.TASKS)
+                    self.assertEqual(cfg.run.index_timeout_s, expected.get("index_timeout_s", 900))
+                    if "tasks" in expected:
+                        self.assertEqual(cfg.run.tasks, expected["tasks"])
+                    else:
+                        self.assertEqual(config.task_names(cfg), support.TASKS)
 
                 self.assertEqual(by_name.source, by_path.source)
 
@@ -264,9 +284,18 @@ class BundledConfigTest(ConfigTestCase):
                 "output_dir",
                 "wire_proxy",
                 "ogcode_env",
+                "sandbox",
+                "hidden_paths",
+                "workdir",
+                "agent_env",
+                "ogcode_directive",
             },
         )
         self.assertIs(payload["run"]["wire_proxy"], True)
+        # The defaults are the run every recorded sample used.
+        self.assertEqual(payload["run"]["sandbox"], "host")
+        self.assertEqual(payload["run"]["workdir"], "")
+        self.assertEqual(payload["run"]["ogcode_directive"], "tests")
         self.assertEqual(payload["run"]["tasks"], "all")
         self.assertEqual(payload["run"]["agents"], ["ogcode", "opencode"])
 
@@ -599,6 +628,56 @@ class ValidationTest(ConfigTestCase):
         data["run"] = {"ogcode_env": "OGCODE_READ_PRESSURE_THRESHOLD_TOKENS=20000"}
         self.assert_rejected(data, "run.ogcode_env must be a JSON object")
 
+    def test_offline_suite_options_are_parsed_and_recorded(self) -> None:
+        data = config_data()
+        data["run"] = {
+            "sandbox": "offline",
+            "hidden_paths": ["{home}/.cache/src"],
+            "workdir": "{home}/.cache/work/suite",
+            "agent_env": {"GOPROXY": "off", "GOMODCACHE": "{home}/.cache/mod"},
+            "ogcode_directive": "symptom",
+        }
+        cfg = self.load(data)
+        self.assertEqual(cfg.run.sandbox, "offline")
+        self.assertEqual(cfg.run.ogcode_directive, "symptom")
+        # The bundled suite preset uses every one of these.
+        suite = config.load_config("telegraf-suite").run
+        self.assertEqual(suite.sandbox, "offline")
+        self.assertEqual(suite.ogcode_directive, "workflow")
+        self.assertEqual(suite.agent_env["GOPROXY"], "off")
+        self.assertTrue(suite.workdir.startswith("{home}/"))
+        self.assertIn("{home}/.cache/ogcode-benchmark/author", suite.hidden_paths)
+        # Recorded as written: metadata must not carry the developer's home.
+        recorded = cfg.to_json()["run"]
+        self.assertEqual(recorded["workdir"], "{home}/.cache/work/suite")
+        self.assertEqual(recorded["agent_env"]["GOMODCACHE"], "{home}/.cache/mod")
+        self.assertEqual(recorded["hidden_paths"], ["{home}/.cache/src"])
+        self.assertTrue(config.expand_home("{home}/x").endswith("/x"))
+        self.assertNotIn("{home}", config.expand_home("{home}/x"))
+
+    def test_offline_suite_option_validation(self) -> None:
+        data = config_data()
+        data["run"] = {"sandbox": "airgap"}
+        self.assert_rejected(data, "run.sandbox must be one of host, offline")
+
+        # Offline with no recorder would leave the agent no route to the provider.
+        data = config_data()
+        data["run"] = {"sandbox": "offline", "wire_proxy": False}
+        self.assert_rejected(data, "run.sandbox 'offline' needs run.wire_proxy")
+
+        # Two attempts cannot share one directory.
+        data = config_data()
+        data["run"] = {"workdir": "{home}/w", "jobs": 2}
+        self.assert_rejected(data, "run.workdir runs every attempt at one path")
+
+        data = config_data()
+        data["run"] = {"agent_env": {"bad-name": "x"}}
+        self.assert_rejected(data, "run.agent_env has an invalid variable name: 'bad-name'")
+
+        data = config_data()
+        data["run"] = {"ogcode_directive": "hint"}
+        self.assert_rejected(data, "run.ogcode_directive must be one of tests, symptom, workflow")
+
     def test_duplicate_agents_are_normalized(self) -> None:
         # The loader deliberately de-duplicates (benchlib/config.py:293) so a
         # repeated name cannot silently double the repetition count.  The
@@ -639,7 +718,7 @@ class TasksTest(ConfigTestCase):
                 self.assertEqual(cfg.run.tasks, [])
                 self.assertEqual(config.task_names(cfg), support.TASKS)
                 self.assertEqual(
-                    support.fixtures.discover_all_tasks(), support.TASKS
+                    support.fixtures.discover_default_tasks(), support.TASKS
                 )
 
     def test_explicit_task_list_preserves_order(self) -> None:
@@ -788,6 +867,44 @@ class OutputDirectoryTest(ConfigTestCase):
         data["run"] = {"output_dir": str(absolute)}
         cfg = self.load(data)
         self.assertEqual(config.resolve_output_dir(cfg, None), absolute)
+
+
+class ContextWindowTest(ConfigTestCase):
+    def test_context_window_parses_and_serialises(self) -> None:
+        data = config_data()
+        data["model"]["context_window"] = 1048576
+        cfg = self.load(data)
+        self.assertEqual(cfg.model.context_window, 1048576)
+        self.assertEqual(cfg.to_json()["model"]["context_window"], 1048576)
+
+        # Absent means undeclared, and round-trips as null.
+        cfg = self.load(config_data())
+        self.assertIsNone(cfg.model.context_window)
+        self.assertIsNone(cfg.to_json()["model"]["context_window"])
+
+    def test_context_window_rejects_non_positive_values(self) -> None:
+        for bad in (0, -1, "1048576", True, 1.5):
+            with self.subTest(value=bad):
+                data = config_data()
+                data["model"]["context_window"] = bad
+                self.assert_rejected(data, "model.context_window must be a positive integer")
+
+    def test_meta_presets_declare_the_documented_window(self) -> None:
+        for preset in (
+            "meta-muse-ember-1.1",
+            "meta-muse-ember-1.1-medium",
+            "ollama-quant-policy",
+            "telegraf-suite",
+        ):
+            with self.subTest(preset=preset):
+                cfg = config.load_config(preset, allow_zero_price=True)
+                self.assertEqual(cfg.model.context_window, 1048576)
+
+    def test_schema_advertises_context_window(self) -> None:
+        schema = json.loads((support.BENCHMARK_ROOT / "config.schema.json").read_text())
+        prop = schema["properties"]["model"]["properties"]["context_window"]
+        self.assertEqual(prop["type"], "integer")
+        self.assertEqual(prop["minimum"], 1)
 
 
 if __name__ == "__main__":

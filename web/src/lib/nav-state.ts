@@ -8,6 +8,8 @@ import { getNavState, setNavState, type NavState } from '../api/client';
 const [state, setState] = createSignal<NavState>({
   sidebarCollapsed: false,
   settingsNavCollapsed: false,
+  // The Browser panel rests closed; it opens on demand from the header.
+  browserPanelCollapsed: true,
 });
 
 let loading: Promise<void> | null = null;
@@ -43,10 +45,7 @@ let version = 0;
 export function setNavCollapsed(panel: NavPanel, collapsed: boolean): void {
   const previous = state();
   if (previous[panel] === collapsed) return;
-  const patch: Partial<NavState> =
-    panel === 'sidebarCollapsed'
-      ? { sidebarCollapsed: collapsed }
-      : { settingsNavCollapsed: collapsed };
+  const patch: Partial<NavState> = { [panel]: collapsed } as Partial<NavState>;
   setState({ ...previous, ...patch });
   const mine = ++version;
   setNavState(patch).then(

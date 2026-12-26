@@ -163,10 +163,22 @@ func (WriteTool) Execute(ctx context.Context, args json.RawMessage, tctx Context
 		if !created && prior == nil {
 			diff, truncated = "", true
 		}
+		// Session-baseline capture (Changes panel): the bytes before this
+		// write. Created → the file did not exist; an existing readable file
+		// → its prior bytes, unless oversize (then no baseline — the panel
+		// omits the file rather than diff a truncated start). An existing
+		// unreadable file has no knowable before-state, so capture is skipped.
+		var before []byte
+		beforeKnown := created
+		if !created && prior != nil && len(prior) <= filechange.BaselineMaxBytes {
+			before, beforeKnown = prior, true
+		}
 		log.Record(ctx, key, filechange.Change{
 			Session:     tctx.SessionID,
 			Agent:       tctx.Agent,
 			Tool:        "write",
+			Before:      before,
+			BeforeKnown: beforeKnown,
 			Note:        description,
 			Diff:        diff,
 			DiffOmitted: truncated,

@@ -103,6 +103,28 @@ func (s *Server) handleBrowserPairRotate(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, s.browserPairResponse(r))
 }
 
+// hasNegativeTab reports whether a merged status carries pane tabs (they
+// are the only negative ids; extension ids are non-negative).
+func hasNegativeTab(st browser.Status) bool {
+	for i := range st.Tabs {
+		if st.Tabs[i].ID < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// extensionGranted reports whether a merged status carries a granted
+// extension tab (non-negative id), as opposed to pane tabs alone.
+func extensionGranted(st browser.Status) bool {
+	for i := range st.Tabs {
+		if st.Tabs[i].ID >= 0 && st.Tabs[i].Granted {
+			return true
+		}
+	}
+	return false
+}
+
 // loadBrowserPairToken reads the pairing token persisted by an earlier boot of
 // this server, returning "" when there is none or it is unreadable — the bridge
 // then mints a fresh one, which New() re-persists at boot.

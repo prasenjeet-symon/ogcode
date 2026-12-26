@@ -50,6 +50,10 @@
    the theme defaults here fixes the easing everywhere in one place, so
    hovers and state changes read as consistently smooth.
    ============================================================ */
+/* Spacing rule (shadcn structure, dense scale): spacing is the Tailwind
+   v4 scale (--spacing: 0.25rem; p-2=8px, gap-2=8px, px-4=16px …) via
+   utilities — never ad-hoc px in TSX. Control heights are named tokens
+   (see :root --control-h-*), type is the semantic ladder below. */
 @theme {
   --default-transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   --default-transition-duration: 160ms;
@@ -86,6 +90,47 @@
   --color-zinc-500: #94949d;
   --color-zinc-600: #8f8f98;
   --color-zinc-700: #8a8a93;
+}
+
+/* ============================================================
+   shadcn/ui token aliases (Phase 1 — tokens only, no visual change
+   beyond the radius step). shadcn is a token recipe, not a library;
+   the names map onto our AA-audited vars so bg-background,
+   text-muted-foreground etc. become available to future components.
+   Two traps: (1) shadcn `--accent` is a HOVER SURFACE, ours is the
+   accent FILL — shadcn accent is exposed as --accent-surface, never
+   as --accent. (2) shadcn themes via `.dark`; ours is display-layer
+   `[data-theme="light"]` on <html> — aliases defined once in :root
+   reference the mode-flipping vars, so light follows automatically.
+   Unlayered :root wins over Tailwind's @layer theme (MEMORY pin).
+   ============================================================ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent-surface: var(--accent-surface);
+  --color-accent-surface-foreground: var(--accent-surface-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 /* ============================================================
@@ -216,11 +261,60 @@
      one step the app had never overridden (Tailwind's stock 1rem) so it
      tracks the same ladder. Pills (rounded-full / 999px) and circles (50%)
      stay fully round — their radius is a shape, not a corner. */
-  --radius-sm: 4px;
-  --radius-md: 7px;
-  --radius-lg: 9px;
-  --radius-xl: 12px;
-  --radius-2xl: 11px;
+  /* Derived ladder (shadcn single-source calc, 2026-12-20): --radius is
+     the one base; every step derives from it. Replaces the hard
+     4/7/9/12/11px ladder and fixes 2xl (11px) < xl (12px). At a 16px root:
+     sm 6 / md 8 / lg 10 / xl 14 / 2xl 18 / 3xl 22 / 4xl 26. */
+  --radius: 0.625rem;
+  --radius-sm:  calc(var(--radius) * 0.6);
+  --radius-md:  calc(var(--radius) * 0.8);
+  --radius-lg:  var(--radius);
+  --radius-xl:  calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* shadcn-named semantic aliases onto our mode-flipping vars (see the
+     @theme inline block above for the --accent clash warning). */
+  --background: var(--bg-base);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-overlay);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent);
+  --primary-foreground: var(--on-primary);
+  --secondary: var(--bg-elevated);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-elevated);
+  --muted-foreground: var(--text-secondary);
+  --accent-surface: var(--bg-hover);
+  --accent-surface-foreground: var(--text-primary);
+  --destructive: var(--danger);
+  --border: var(--border-default);
+  --input: var(--border-control);
+  --ring: var(--accent-ring);
+  --sidebar: var(--bg-surface);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-primary: var(--accent);
+  --sidebar-primary-foreground: var(--on-primary);
+  --sidebar-accent: var(--bg-hover);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: var(--border-default);
+  --sidebar-ring: var(--accent-ring);
+
+  /* Control-height ladder (Phase 2 — shadcn size steps at our density,
+     values unchanged): xs .seg-btn | sm .icon-btn/.tool-btn (h-7) |
+     default .dlg-btn/.split-btn/.send-btn (h-8) | lg reserved (shadcn
+     h-10 step, no class uses it yet) | icon = sm square. */
+  --control-h-xs: 1.375rem;
+  --control-h-sm: 1.75rem;
+  --control-h-default: 2rem;
+  --control-h-lg: 2.5rem;
+  --control-h-icon: 1.75rem;
+  /* Focus ring width token. Colour stays the OPAQUE --accent-ring:
+     shadcn's ring-ring/50 at 50% alpha fails our 3:1 non-text floor. */
+  --ring-width: 3px;
 
   /* Shadows: softer, layered — Linear uses depth without heavy shadow */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -231,7 +325,7 @@
   --shadow-glow: 0 0 16px -4px color-mix(in srgb, var(--accent-fg) 25%, transparent);
 
   /* Dialog family — one panel shape for every modal (see .dlg-* below). */
-  --dlg-radius: 9px;
+  --dlg-radius: var(--radius-lg);
   --dlg-shadow: 0 28px 72px -16px rgba(0, 0, 0, 0.72), 0 2px 10px rgba(0, 0, 0, 0.35);
 
   --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -530,14 +624,17 @@ button:not(:disabled):active,
   scrollbar-color: var(--border-default) transparent;
 }
 
-/* Filled accent controls drawn with Tailwind (bg-[color:var(--accent)] +
-   --on-primary): in dark mode a pure-black fill has no perceivable edge on
+/* Filled accent controls drawn with Tailwind (bg-primary, the shadcn alias
+   for --accent, + text-primary-foreground; legacy bg-[color:var(--accent)]
+   matched too): in dark mode a pure-black fill has no perceivable edge on
    the panels (1.1:1), so the fill carries a --accent-edge inset ring. The
    trailing-space / end-of-class match keeps /opacity washes out. Unlayered,
    so it wins over the shadow utilities; the ring replaces their shadow on
    these few controls. */
 :root:not([data-theme="light"]) [class*="bg-[color:var(--accent)] "],
-:root:not([data-theme="light"]) [class$="bg-[color:var(--accent)]"] {
+:root:not([data-theme="light"]) [class$="bg-[color:var(--accent)]"],
+:root:not([data-theme="light"]) [class*="bg-primary "],
+:root:not([data-theme="light"]) [class$="bg-primary"] {
   box-shadow: inset 0 0 0 1px var(--accent-edge);
 }
 
@@ -843,12 +940,19 @@ textarea.auto-resize {
    Prose / markdown styling — Linear's tight, scannable type
    ============================================================ */
 .prose-chat {
+  /* Typeset preset (shadcn /docs/typeset, chat preset): three vars drive
+     size/leading/block rhythm. Values reproduce the pre-token rhythm
+     exactly (flow 0.85em); :first-child/:last-child resets are KEPT —
+     removing them risks virtualized-transcript scroll restore. */
+  --typeset-size: var(--text-chat);
+  --typeset-leading: 1.65;
+  --typeset-flow: 0.85em;
   /* The answer is the one thing in this app you actually *read*, so it
      gets a genuine reading size and leading while the surrounding chrome
      stays at 12–13px. That contrast is what makes a dense UI legible
      rather than merely small. */
-  line-height: 1.65;
-  font-size: var(--text-chat);
+  line-height: var(--typeset-leading);
+  font-size: var(--typeset-size);
   color: var(--text-primary);
   letter-spacing: -0.003em;
   overflow-wrap: anywhere;
@@ -862,7 +966,7 @@ textarea.auto-resize {
 .prose-chat > .code-block:last-child  > pre { margin-bottom: 0; }
 
 .prose-chat p {
-  margin: 0 0 0.85em;
+  margin: 0 0 var(--typeset-flow);
 }
 
 .prose-chat code {
@@ -899,7 +1003,7 @@ textarea.auto-resize {
   border-radius: var(--radius-md);
   padding: 12px 14px;
   overflow-x: auto;
-  margin: 0.9em 0;
+  margin: calc(var(--typeset-flow) * 1.0588) 0;
   font-size: var(--text-meta);
   line-height: 1.6;
   box-shadow: var(--shadow-sm);
@@ -990,7 +1094,7 @@ textarea.auto-resize {
 
 .prose-chat ul,
 .prose-chat ol {
-  margin: 0.5em 0 0.75em;
+  margin: calc(var(--typeset-flow) * 0.5882) 0 calc(var(--typeset-flow) * 0.8824);
   padding-left: 1.4em;
 }
 .prose-chat ul { list-style: disc; }
@@ -1005,7 +1109,7 @@ textarea.auto-resize {
 .prose-chat blockquote {
   border-left: 3px solid var(--border-strong);
   padding: 0.1em 0 0.1em 1em;
-  margin: 0.75em 0;
+  margin: calc(var(--typeset-flow) * 0.8824) 0;
   color: var(--text-secondary);
   font-style: italic;
 }
@@ -1014,10 +1118,11 @@ textarea.auto-resize {
 .prose-chat h2,
 .prose-chat h3,
 .prose-chat h4 {
-  font-weight: 620;
+  font-weight: 600;
   /* Generous space above a heading, tight below it, so a heading binds
      to the paragraph it introduces instead of floating between both. */
-  margin: 1.5em 0 0.45em;
+  /* 1.5em/0.45em expressed in flow units (em resolves on the heading). */
+  margin: calc(var(--typeset-flow) * 1.7647) 0 calc(var(--typeset-flow) * 0.5294);
   letter-spacing: -0.015em;
   line-height: 1.35;
   color: var(--text-primary);
@@ -1030,7 +1135,7 @@ textarea.auto-resize {
 .prose-chat hr {
   border: 0;
   border-top: 1px solid var(--border-default);
-  margin: 1.25em 0;
+  margin: calc(var(--typeset-flow) * 1.4706) 0;
 }
 
 .prose-chat a {
@@ -1050,7 +1155,7 @@ textarea.auto-resize {
    every cell into a tower of fragments. */
 .prose-chat .md-table {
   max-width: 100%;
-  margin: 0.9em 0;
+  margin: calc(var(--typeset-flow) * 1.0588) 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   border: 1px solid var(--border-default);
@@ -1502,8 +1607,8 @@ textarea.auto-resize {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 1.75rem;
-  min-width: 1.75rem;
+  height: var(--control-h-sm);
+  min-width: var(--control-h-icon);
   padding-inline: 0.375rem;
   border-radius: var(--radius-sm);
   color: var(--text-tertiary);
@@ -1635,8 +1740,8 @@ textarea.auto-resize {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2rem;
-  width: 2rem;
+  height: var(--control-h-default);
+  width: var(--control-h-default);
   flex-shrink: 0;
   border-radius: 999px;
   background: var(--bg-elevated);
@@ -1848,6 +1953,15 @@ html {
   padding-bottom: env(safe-area-inset-bottom);
   display: flex;
 }
+/* Inside the drawer the sidebar panel's inline JS width (208–420px from
+   localStorage) would overflow the drawer's min(82vw, 320px) box on a
+   phone and clip its right edge — the collapse grip and connected dot
+   sat off-screen. Cap the panel to the drawer width instead; the inline
+   width still applies on desktop where the drawer viewport does not wrap
+   the panel. */
+.sidebar-drawer-viewport > * {
+  max-width: 100%;
+}
 
 /* Drawer geometry, desktop-neutral: the same min(82vw, 320px) cap makes the
    drawer narrow enough that the page behind stays visible on tablets in
@@ -2057,14 +2171,67 @@ body:has(.modal-backdrop) {
   }
 }
 
-/* Header pills -----------------------------------------------------------
-   The session header stacks six controls. On phones the ambient ones
-   (resource sparkline, memory chip text) collapse; the classes below hide
-   what the markup keeps. Hidden at <lg where the header is tightest. */
+/* Header pills — icon-only CTAs -------------------------------------------
+   Every control in the session header is an icon-only CTA at every width:
+   the Browser toggle (already icon-only markup), the plan pill, and the
+   context / tokens / resources pills. The figures are not lost — each
+   pill keeps its title/aria-label naming the values and its hover/focus/
+   tap breakdown popover, unchanged. What goes away is the inline text
+   (`101K / 1.05M`, `3.27M tokens · $0.56`, the resource sparkline + CPU
+   figures, the plan heading + count), which at xl and below squeezed the
+   session title to a sliver beside five text pills — and at phone widths
+   pushed the cluster off the row entirely.
+
+   `.hdr-vals` spans carry the figures, `.hdr-spark` is the resource
+   sparkline; these unlayered rules beat the Tailwind responsive display
+   classes those spans also carry (e.g. `hidden sm:inline`). The pill
+   chrome (border, background, hover/focus breakdowns in the pill
+   components) is untouched — only the visible text leaves. */
+.session-header .hdr-vals,
+.session-header .hdr-spark,
+.session-header .intent-pill .txt,
+.session-header .intent-pill .count,
+.session-header .intent-pill .chev {
+  display: none !important;
+}
+.session-header .hdr-pill {
+  padding-inline: 0.375rem;
+}
+.session-header .intent-pill {
+  max-width: none;
+  padding-inline: 0.5rem;
+}
 @media (max-width: 1023px) {
   .hide-below-lg {
     display: none !important;
   }
+}
+
+/* Form placeholders ------------------------------------------------------
+   The browser default placeholder gray is unthemed (it stays the UA's
+   #757575-ish gray in both modes and measured 4.32:1 on --bg-base).
+   --text-tertiary is the muted floor: 5.89:1 on --bg-base dark, 5.28:1
+   light — every field's placeholder reads at AA without shouting. */
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}
+
+/* Browser panel (right rail) --------------------------------------------
+   The panel's chrome sits on --bg-surface; its controls are affordances,
+   so their boundaries ride --border-control (≥3:1) instead of the
+   --border-subtle hairline (1.15:1). The evidence strip states plainly
+   that the page is shared with the agent: --border-default as the ground
+   (its own surface step) with --text-primary ink (≥10:1), never a tint
+   wash muted text would sink into. */
+.bp-evidence {
+  background: var(--border-default);
+  color: var(--text-primary);
+}
+.bp-alert {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
 }
 
 /* Settings search input and home hero path shrink on phones */
@@ -2112,7 +2279,7 @@ body:has(.modal-backdrop) {
   display: inline-flex;
   align-items: center;
   gap: 0.3125rem;
-  height: 1.375rem;
+  height: var(--control-h-xs);
   padding-inline: 0.5rem;
   border-radius: 4px;
   font-size: 0.6875rem;
@@ -2148,7 +2315,7 @@ body:has(.modal-backdrop) {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  height: 1.75rem;
+  height: var(--control-h-sm);
   padding-inline: 0.5rem;
   border-radius: 5px;
   font-size: 0.75rem;
@@ -2196,7 +2363,7 @@ body:has(.modal-backdrop) {
 .split-btn {
   display: inline-flex;
   align-items: stretch;
-  height: 2rem;
+  height: var(--control-h-default);
   border-radius: 5px;
   background: var(--accent);
   color: var(--on-primary);
@@ -2476,7 +2643,7 @@ body:has(.modal-backdrop) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 2rem;
+  height: var(--control-h-default);
   padding-inline: 0.875rem;
   border-radius: 5px;
   border: 1px solid transparent;
@@ -2658,11 +2825,17 @@ body:has(.modal-backdrop) {
    README's reading rhythm can each be right.
    ------------------------------------------------------------ */
 .md-doc {
+  /* Typeset preset (docs preset): flow governs block rhythm (1rem);
+     heading margins stay in em — they scale with each heading's own
+     font-size, which a rem flow cannot reproduce. */
+  --typeset-size: 0.9375rem;
+  --typeset-leading: 1.7;
+  --typeset-flow: 1rem;
   max-width: 52rem;
   margin-inline: auto;
   padding: 1.75rem 2.25rem 4rem;
-  font-size: 0.9375rem;
-  line-height: 1.7;
+  font-size: var(--typeset-size);
+  line-height: var(--typeset-leading);
   color: var(--doc-fg);
   letter-spacing: -0.003em;
   overflow-wrap: break-word;
@@ -2688,7 +2861,7 @@ body:has(.modal-backdrop) {
 .md-doc .plotly-chart,
 .md-doc .rough-diagram,
 .md-doc .html-render {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--typeset-flow);
 }
 /* Rich blocks (Wiki notes render plotly/rough/html like chat): the chart
    host needs the same floor and sideways scroll chat gives it, and the
@@ -2710,7 +2883,7 @@ body:has(.modal-backdrop) {
 .md-doc h5,
 .md-doc h6 {
   margin: 1.75em 0 0.6em;
-  font-weight: 640;
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.018em;
   color: var(--text-primary);
@@ -2737,7 +2910,7 @@ body:has(.modal-backdrop) {
   0%   { background: color-mix(in srgb, var(--accent-fg) 22%, transparent); }
   100% { background: transparent; }
 }
-.md-doc strong { color: var(--text-primary); font-weight: 620; }
+.md-doc strong { color: var(--text-primary); font-weight: 600; }
 .md-doc a {
   color: var(--link);
   text-decoration: none;
@@ -2839,7 +3012,7 @@ body:has(.modal-backdrop) {
 .md-doc blockquote > :last-child { margin-bottom: 0; }
 .md-doc hr {
   height: 1px;
-  margin: 2rem 0;
+  margin: calc(var(--typeset-flow) * 2) 0;
   border: 0;
   background: var(--border-default);
 }
@@ -2911,7 +3084,7 @@ body:has(.modal-backdrop) {
   display: flex;
   justify-content: center;
   padding: 1rem;
-  margin: 0 0 1rem;
+  margin: 0 0 var(--typeset-flow);
   overflow-x: auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -3585,11 +3758,18 @@ body:has(.modal-backdrop) {
   white-space: nowrap;
   color: var(--text-primary);
 }
-.ct-file-diff { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
-.ct-file-omitted {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
+/* A file row's quiet affordance: the row opens the side-panel viewer,
+   it never expands a diff inline. */
+.ct-file-view {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity .15s ease;
 }
+.ct-file-toggle:hover .ct-file-view,
+.ct-file-toggle:focus-visible .ct-file-view { opacity: 1; }
 .ct-synbad, .ct-synpre {
   flex: none;
   font-size: 10.5px;

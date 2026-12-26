@@ -47,7 +47,7 @@ export default function AgentPart(props: { data: AgentPartData; createdAt?: numb
   return (
     <div class="board-part my-1.5 border-l-2 border-[color:var(--border-subtle)] pl-3">
       <div class="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 min-w-0 text-micro text-[color:var(--text-tertiary)]">
-        <span class={inbound() ? 'text-[color:var(--text-secondary)]' : 'text-[color:var(--text-tertiary)]'}>
+        <span class={inbound() ? 'text-muted-foreground' : 'text-[color:var(--text-tertiary)]'}>
           <BoardIcon />
         </span>
         <span class="font-mono min-w-0 break-words">{route().from}</span>
@@ -71,7 +71,7 @@ export default function AgentPart(props: { data: AgentPartData; createdAt?: numb
         </Show>
       </div>
       <div
-        class={`mt-1 text-meta whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.6] text-[color:var(--text-secondary)] ${
+        class={`mt-1 text-meta whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.6] text-muted-foreground ${
           long() && !expanded() ? 'line-clamp-4' : ''
         }`}
       >
@@ -81,7 +81,7 @@ export default function AgentPart(props: { data: AgentPartData; createdAt?: numb
         <button
           type="button"
           onClick={() => setExpanded(!expanded())}
-          class="mt-0.5 inline-flex items-center pointer-coarse:min-h-9 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] transition-colors"
+          class="mt-0.5 inline-flex items-center pointer-coarse:min-h-9 text-micro text-[color:var(--text-tertiary)] hover:text-muted-foreground transition-colors"
         >
           {expanded() ? 'Show less' : 'Show more'}
         </button>

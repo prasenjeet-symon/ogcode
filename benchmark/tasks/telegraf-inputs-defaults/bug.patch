@@ -1,0 +1,260 @@
+diff --git a/plugins/inputs/phpfpm/phpfpm.go b/plugins/inputs/phpfpm/phpfpm.go
+index 9b3c5dc..8d18c21 100644
+--- a/plugins/inputs/phpfpm/phpfpm.go
++++ b/plugins/inputs/phpfpm/phpfpm.go
+@@ -90,10 +90,6 @@ func (*Phpfpm) SampleConfig() string {
+ }
+ 
+ func (p *Phpfpm) Init() error {
+-	if len(p.Urls) == 0 {
+-		p.Urls = []string{"http://127.0.0.1/status"}
+-	}
+-
+ 	tlsCfg, err := p.ClientConfig.TLSConfig()
+ 	if err != nil {
+ 		return err
+diff --git a/plugins/inputs/powerdns/powerdns.go b/plugins/inputs/powerdns/powerdns.go
+index 5ac8397..928fab1 100644
+--- a/plugins/inputs/powerdns/powerdns.go
++++ b/plugins/inputs/powerdns/powerdns.go
+@@ -31,10 +31,6 @@ func (*Powerdns) SampleConfig() string {
+ }
+ 
+ func (p *Powerdns) Gather(acc telegraf.Accumulator) error {
+-	if len(p.UnixSockets) == 0 {
+-		return p.gatherServer("/var/run/pdns.controlsocket", acc)
+-	}
+-
+ 	for _, serverSocket := range p.UnixSockets {
+ 		if err := p.gatherServer(serverSocket, acc); err != nil {
+ 			acc.AddError(err)
+diff --git a/plugins/inputs/powerdns_recursor/powerdns_recursor.go b/plugins/inputs/powerdns_recursor/powerdns_recursor.go
+index 3fd8e19..6192380 100644
+--- a/plugins/inputs/powerdns_recursor/powerdns_recursor.go
++++ b/plugins/inputs/powerdns_recursor/powerdns_recursor.go
+@@ -58,10 +58,6 @@ func (p *PowerdnsRecursor) Init() error {
+ 		return fmt.Errorf("unknown control protocol version '%d', allowed values are 1, 2, 3", p.ControlProtocolVersion)
+ 	}
+ 
+-	if len(p.UnixSockets) == 0 {
+-		p.UnixSockets = []string{"/var/run/pdns_recursor.controlsocket"}
+-	}
+-
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/rabbitmq/rabbitmq.go b/plugins/inputs/rabbitmq/rabbitmq.go
+index 5b89cb2..006fb7a 100644
+--- a/plugins/inputs/rabbitmq/rabbitmq.go
++++ b/plugins/inputs/rabbitmq/rabbitmq.go
+@@ -25,7 +25,6 @@ var sampleConfig string
+ const (
+ 	defaultUsername              = "guest"
+ 	defaultPassword              = "guest"
+-	defaultURL                   = "http://localhost:15672"
+ 	defaultResponseHeaderTimeout = 3
+ 	defaultClientTimeout         = 4
+ )
+@@ -313,9 +312,6 @@ func (r *RabbitMQ) Gather(acc telegraf.Accumulator) error {
+ }
+ 
+ func (r *RabbitMQ) requestEndpoint(u string) ([]byte, error) {
+-	if r.URL == "" {
+-		r.URL = defaultURL
+-	}
+ 	endpoint := r.URL + u
+ 	r.Log.Debugf("Requesting %q...", endpoint)
+ 
+diff --git a/plugins/inputs/radius/radius.go b/plugins/inputs/radius/radius.go
+index 396ba8a..26aea55 100644
+--- a/plugins/inputs/radius/radius.go
++++ b/plugins/inputs/radius/radius.go
+@@ -37,10 +37,6 @@ func (*Radius) SampleConfig() string {
+ }
+ 
+ func (r *Radius) Init() error {
+-	if len(r.Servers) == 0 {
+-		r.Servers = []string{"127.0.0.1:1812"}
+-	}
+-
+ 	r.client = radius.Client{
+ 		Retry: 0,
+ 	}
+diff --git a/plugins/inputs/ravendb/ravendb.go b/plugins/inputs/ravendb/ravendb.go
+index 8a45665..b0752bd 100644
+--- a/plugins/inputs/ravendb/ravendb.go
++++ b/plugins/inputs/ravendb/ravendb.go
+@@ -22,7 +22,6 @@ import (
+ var sampleConfig string
+ 
+ const (
+-	defaultURL     = "http://localhost:8080"
+ 	defaultTimeout = 5
+ )
+ 
+@@ -53,10 +52,6 @@ func (*RavenDB) SampleConfig() string {
+ }
+ 
+ func (r *RavenDB) Init() error {
+-	if r.URL == "" {
+-		r.URL = defaultURL
+-	}
+-
+ 	r.requestURLServer = r.URL + "/admin/monitoring/v1/server"
+ 	r.requestURLDatabases = r.URL + "/admin/monitoring/v1/databases" + prepareDBNamesURLPart(r.DBStatsDBs)
+ 	r.requestURLIndexes = r.URL + "/admin/monitoring/v1/indexes" + prepareDBNamesURLPart(r.IndexStatsDBs)
+diff --git a/plugins/inputs/redis/redis.go b/plugins/inputs/redis/redis.go
+index 8687cc4..c7b12e6 100644
+--- a/plugins/inputs/redis/redis.go
++++ b/plugins/inputs/redis/redis.go
+@@ -233,10 +233,6 @@ func (r *Redis) connect() error {
+ 		return nil
+ 	}
+ 
+-	if len(r.Servers) == 0 {
+-		r.Servers = []string{"tcp://localhost:6379"}
+-	}
+-
+ 	r.clients = make([]client, 0, len(r.Servers))
+ 	for _, serv := range r.Servers {
+ 		if !strings.HasPrefix(serv, "tcp://") && !strings.HasPrefix(serv, "unix://") {
+diff --git a/plugins/inputs/redis_sentinel/redis_sentinel.go b/plugins/inputs/redis_sentinel/redis_sentinel.go
+index f9ec064..c3646eb 100644
+--- a/plugins/inputs/redis_sentinel/redis_sentinel.go
++++ b/plugins/inputs/redis_sentinel/redis_sentinel.go
+@@ -46,10 +46,6 @@ func (*RedisSentinel) SampleConfig() string {
+ }
+ 
+ func (r *RedisSentinel) Init() error {
+-	if len(r.Servers) == 0 {
+-		r.Servers = []string{"tcp://localhost:26379"}
+-	}
+-
+ 	tlsConfig, err := r.ClientConfig.TLSConfig()
+ 	if err != nil {
+ 		return err
+diff --git a/plugins/inputs/rethinkdb/rethinkdb.go b/plugins/inputs/rethinkdb/rethinkdb.go
+index ee1a2bf..cdb3323 100644
+--- a/plugins/inputs/rethinkdb/rethinkdb.go
++++ b/plugins/inputs/rethinkdb/rethinkdb.go
+@@ -16,8 +16,6 @@ import (
+ //go:embed sample.conf
+ var sampleConfig string
+ 
+-var localhost = &server{url: &url.URL{Host: "127.0.0.1:28015"}}
+-
+ type RethinkDB struct {
+ 	Servers []string `toml:"servers"`
+ }
+@@ -27,10 +25,6 @@ func (*RethinkDB) SampleConfig() string {
+ }
+ 
+ func (r *RethinkDB) Gather(acc telegraf.Accumulator) error {
+-	if len(r.Servers) == 0 {
+-		return gatherServer(localhost, acc)
+-	}
+-
+ 	var wg sync.WaitGroup
+ 
+ 	for _, serv := range r.Servers {
+diff --git a/plugins/inputs/riak/riak.go b/plugins/inputs/riak/riak.go
+index 47a053c..8d27877 100644
+--- a/plugins/inputs/riak/riak.go
++++ b/plugins/inputs/riak/riak.go
+@@ -78,11 +78,6 @@ func (*Riak) SampleConfig() string {
+ }
+ 
+ func (r *Riak) Gather(acc telegraf.Accumulator) error {
+-	// Default to a single server at localhost (default port) if none specified
+-	if len(r.Servers) == 0 {
+-		r.Servers = []string{"http://127.0.0.1:8098"}
+-	}
+-
+ 	// Range over all servers, gathering stats. Returns early in case of any error.
+ 	for _, s := range r.Servers {
+ 		acc.AddError(r.gatherServer(s, acc))
+diff --git a/plugins/inputs/sqlserver/sqlserver.go b/plugins/inputs/sqlserver/sqlserver.go
+index 35c58b9..1d76e7d 100644
+--- a/plugins/inputs/sqlserver/sqlserver.go
++++ b/plugins/inputs/sqlserver/sqlserver.go
+@@ -28,8 +28,6 @@ import (
+ var sampleConfig string
+ 
+ const (
+-	defaultServer = "Server=.;app name=telegraf;log=1;"
+-
+ 	typeAzureSQLDB                 = "AzureSQLDB"
+ 	typeAzureSQLManagedInstance    = "AzureSQLManagedInstance"
+ 	typeAzureSQLPool               = "AzureSQLPool"
+@@ -98,11 +96,6 @@ func (*SQLServer) SampleConfig() string {
+ }
+ 
+ func (s *SQLServer) Init() error {
+-	if len(s.Servers) == 0 {
+-		srv := config.NewSecret([]byte(defaultServer))
+-		s.Servers = append(s.Servers, &srv)
+-	}
+-
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/supervisor/supervisor.go b/plugins/inputs/supervisor/supervisor.go
+index b6a0009..eb4216e 100644
+--- a/plugins/inputs/supervisor/supervisor.go
++++ b/plugins/inputs/supervisor/supervisor.go
+@@ -54,10 +54,6 @@ func (*Supervisor) SampleConfig() string {
+ }
+ 
+ func (s *Supervisor) Init() error {
+-	// Using default server URL if none was specified in config
+-	if s.Server == "" {
+-		s.Server = "http://localhost:9001/RPC2"
+-	}
+ 	var err error
+ 	// Initializing XML-RPC client
+ 	s.rpcClient, err = xmlrpc.NewClient(s.Server, nil)
+diff --git a/plugins/inputs/tacacs/tacacs.go b/plugins/inputs/tacacs/tacacs.go
+index 12b4829..4f11883 100644
+--- a/plugins/inputs/tacacs/tacacs.go
++++ b/plugins/inputs/tacacs/tacacs.go
+@@ -39,10 +39,6 @@ func (*Tacacs) SampleConfig() string {
+ }
+ 
+ func (t *Tacacs) Init() error {
+-	if len(t.Servers) == 0 {
+-		t.Servers = []string{"127.0.0.1:49"}
+-	}
+-
+ 	if t.Username.Empty() || t.Password.Empty() || t.Secret.Empty() {
+ 		return errors.New("empty credentials were provided (username, password or secret)")
+ 	}
+diff --git a/plugins/inputs/vault/vault.go b/plugins/inputs/vault/vault.go
+index 50a0064..f8d80b3 100644
+--- a/plugins/inputs/vault/vault.go
++++ b/plugins/inputs/vault/vault.go
+@@ -39,10 +39,6 @@ func (*Vault) SampleConfig() string {
+ }
+ 
+ func (n *Vault) Init() error {
+-	if n.URL == "" {
+-		n.URL = "http://127.0.0.1:8200"
+-	}
+-
+ 	if n.TokenFile == "" && n.Token == "" {
+ 		return errors.New("token missing")
+ 	}
+diff --git a/plugins/inputs/zookeeper/zookeeper.go b/plugins/inputs/zookeeper/zookeeper.go
+index 080196e..bd6908e 100644
+--- a/plugins/inputs/zookeeper/zookeeper.go
++++ b/plugins/inputs/zookeeper/zookeeper.go
+@@ -52,10 +52,6 @@ func (z *Zookeeper) Init() error {
+ 		z.Timeout = config.Duration(5 * time.Second)
+ 	}
+ 
+-	if len(z.Servers) == 0 {
+-		z.Servers = []string{":2181"}
+-	}
+-
+ 	return nil
+ }
+ 

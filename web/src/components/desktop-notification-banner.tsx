@@ -49,7 +49,7 @@ export default function DesktopNotificationBanner() {
         <button
           type="button"
           onClick={() => desktop.requestPermission()}
-          class="px-2.5 py-1 pointer-coarse:px-3.5 pointer-coarse:py-2.5 rounded-md text-[12px] font-medium shrink-0 transition-colors bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+          class="px-2.5 py-1 pointer-coarse:px-3.5 pointer-coarse:py-2.5 rounded-md text-[12px] font-medium shrink-0 transition-colors bg-primary hover:bg-[color:var(--accent-hover)] text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           title="Enable desktop notifications"
         >
           Enable
@@ -58,7 +58,7 @@ export default function DesktopNotificationBanner() {
         <button
           type="button"
           onClick={onDismiss}
-          class="w-6 h-6 pointer-coarse:h-11 pointer-coarse:w-11 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-[color:var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+          class="w-6 h-6 pointer-coarse:h-11 pointer-coarse:w-11 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-accent-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           style={{ color: 'var(--text-muted)' }}
           title="Dismiss"
         >

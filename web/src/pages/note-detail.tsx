@@ -187,7 +187,7 @@ export default function NoteDetailPage() {
     <div class="flex h-dvh w-full">
       <Sidebar />
 
-      <main class="flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)]">
+      <main class="flex-1 flex flex-col overflow-hidden relative bg-background">
         <Show when={notFound()}>
           <div class="flex-1 flex items-center justify-center text-zinc-500 text-[14px]">
             Note not found.{' '}
@@ -199,7 +199,7 @@ export default function NoteDetailPage() {
 
         <Show when={!notFound()}>
           {/* Header */}
-          <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
+          <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card">
 
             {/* Top bar: breadcrumb + actions. On phones the badges wrap below
                 the breadcrumb rather than crowding it. */}
@@ -258,7 +258,7 @@ export default function NoteDetailPage() {
                   class={`flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md border transition shrink-0
                     ${showHistory()
                       ? 'text-[color:var(--accent-ink)] bg-[color:var(--accent-soft)] border-[color:var(--accent)]/30'
-                      : 'text-zinc-400 bg-[color:var(--bg-elevated)] border-[color:var(--border-subtle)] hover:text-zinc-200 hover:border-[color:var(--border-default)]'
+                      : 'text-zinc-400 bg-secondary border-[color:var(--border-subtle)] hover:text-zinc-200 hover:border-border'
                     }`}
                   title="Version history"
                 >
@@ -286,7 +286,7 @@ export default function NoteDetailPage() {
               <Show when={isEditing()}>
                 <button
                   onClick={handleCancel}
-                  class="shrink-0 h-7 px-2.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-[color:var(--bg-hover)]/50 transition"
+                  class="shrink-0 h-7 px-2.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-accent-surface/50 transition"
                 >
                   Cancel
                 </button>
@@ -299,7 +299,7 @@ export default function NoteDetailPage() {
                 <button
                   onClick={handleSave}
                   disabled={saving()}
-                  class="shrink-0 h-7 px-3 rounded-md text-[11px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] disabled:opacity-50 hover:opacity-90 transition"
+                  class="shrink-0 h-7 px-3 rounded-md text-[11px] font-medium bg-primary text-primary-foreground disabled:opacity-50 hover:opacity-90 transition"
                 >
                   {saving() ? 'Saving…' : 'Save'}
                 </button>
@@ -463,7 +463,7 @@ export default function NoteDetailPage() {
                 note itself a ~50px sliver, and at 768 the reading column was
                 squeezed to under 450px. */}
             <Show when={showHistory() && !isEditing()}>
-              <div class="fixed inset-y-0 right-0 z-40 w-64 max-w-[85vw] border-l border-[color:var(--border-subtle)] flex flex-col bg-[color:var(--bg-surface)] shadow-[var(--shadow-lg)] md:static md:z-auto md:max-w-none md:shadow-none">
+              <div class="fixed inset-y-0 right-0 z-40 w-64 max-w-[85vw] border-l border-[color:var(--border-subtle)] flex flex-col bg-card shadow-[var(--shadow-lg)] md:static md:z-auto md:max-w-none md:shadow-none">
                 <div class="shrink-0 px-4 py-3 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
                   <span class="text-[12px] font-semibold text-zinc-300">Version History</span>
                   <button
@@ -497,7 +497,7 @@ export default function NoteDetailPage() {
                           class={`w-full text-left px-4 py-3 transition border-b border-[color:var(--border-subtle)] last:border-0
                             ${isPreviewing()
                               ? 'bg-[color:var(--accent-soft)]'
-                              : 'hover:bg-[color:var(--bg-hover)]/50'
+                              : 'hover:bg-accent-surface/50'
                             }`}
                         >
                           <div class="flex items-center justify-between gap-2 mb-0.5">

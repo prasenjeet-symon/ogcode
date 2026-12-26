@@ -1123,7 +1123,7 @@ export default function MessageList() {
               <div class="w-11 h-11 rounded-xl bg-[color:var(--accent-soft)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-3.5">
                 <Logo class="w-6 h-6 text-[color:var(--accent-ink)]" />
               </div>
-              <p class="text-ui font-medium text-[color:var(--text-primary)] mb-1">Ready when you are</p>
+              <p class="text-ui font-medium text-foreground mb-1">Ready when you are</p>
               <p class="text-meta text-[color:var(--text-tertiary)] break-words">Describe a task, ask a question, or paste an error.</p>
               <div class="w-full max-w-[640px] mt-8">
                 <ActivityHeatmap compact />

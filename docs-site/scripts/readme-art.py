@@ -67,14 +67,15 @@ CSS = '''
 # The finished race is the resting picture, so a viewer that does not animate
 # still shows it. Where animation runs, it is run again once from the start, one
 # second per minute of task time.
-RUN = '''
-.us{--dur:2.888s}.them{--dur:4.973s}
+_RACE = re.search(r'--og-s:\s*([\d.]+)s;\s*--oc-s:\s*([\d.]+)s', PAGE).groups()
+RUN = ('''
+.us{--dur:%(og)ss}.them{--dur:%(oc)ss}
 .run{stroke-dasharray:1;animation:run var(--dur) linear 1s}
 .x{animation:wait calc(var(--t)*var(--dur)) step-end 1s}
 @keyframes run{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes wait{from{opacity:0}to{opacity:0}}
 @media (prefers-reduced-motion:reduce){.run,.x{animation:none}}
-'''
+''') % {'og': _RACE[0], 'oc': _RACE[1]}
 
 
 def place(svg, x, y, width):

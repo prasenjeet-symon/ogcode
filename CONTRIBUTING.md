@@ -1,6 +1,6 @@
 # Contributing to Ogcode
 
-Contributions are welcome — bug fixes, features, and documentation alike.
+Contributions are welcome: bug fixes, features, and documentation alike.
 
 ## Workflow
 
@@ -10,7 +10,7 @@ Contributions are welcome — bug fixes, features, and documentation alike.
 4. Run `go test ./...` and make sure it passes.
 5. Submit a pull request.
 
-Please follow the existing Go style — match the surrounding code rather than introducing
+Please follow the existing Go style: match the surrounding code rather than introducing
 a new convention.
 
 ## License of your contribution
@@ -28,21 +28,21 @@ So, **by submitting a pull request you agree to the following.**
 
 2. **You grant a license to the maintainer.** You grant Prasenjeet Symon a perpetual,
    worldwide, non-exclusive, irrevocable, royalty-free right to reproduce, modify,
-   publicly display, sublicense, and distribute your contribution — as part of Ogcode or
-   any derivative of it — under the AGPL-3.0, under the Ogcode Commercial License, and
+   publicly display, sublicense, and distribute your contribution, as part of Ogcode or
+   any derivative of it, under the AGPL-3.0, under the Ogcode Commercial License, and
    under any other license terms the maintainer applies to Ogcode.
 
 3. **You grant a patent license** on the same terms, covering any patent claims you own
    that your contribution would necessarily infringe.
 
-4. **You confirm you are entitled to do this** — the work is yours, or you have the
+4. **You confirm you are entitled to do this**: the work is yours, or you have the
    rights to submit it; it isn't covered by an employer agreement that would prevent the
    grant; and any third-party code you include is identified, with its license, in the
    pull request.
 
 5. **No warranty.** Your contribution is provided as-is, without warranty of any kind.
 
-If you can't agree to this — for example, your employer owns your output — say so in the
+If you can't agree to this (for example, your employer owns your output), say so in the
 pull request. Small fixes can often still be taken; larger ones may need a signature from
 whoever holds the rights.
 

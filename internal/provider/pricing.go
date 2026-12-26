@@ -8,12 +8,13 @@ import (
 // ModelPrice is what a model costs per million tokens on one provider. A zero
 // cache price means "not published": callers derive it from the input price.
 //
-// The Long fields are the long-context tier (xAI): rates that apply to a whole
+// The Long fields are the long-context tier: rates that apply to a whole
 // request once its prompt (input + cache read + cache write, the prompt side
-// of the wire) reaches LongThreshold tokens. A zero Long rate on a side means
-// that side keeps its standard rate even past the threshold — xAI's own
-// listing documents exactly that fallback per field — and LongThreshold 0
-// means the model has no tier at all.
+// of the wire) reaches LongThreshold tokens — vendors split on whether the
+// boundary size itself bills long, and the catalogue records the first
+// long-billed size. A zero Long rate on a side means that side keeps its
+// standard rate even past the threshold (xAI's listing documents exactly
+// that fallback per field), and LongThreshold 0 means no tier at all.
 type ModelPrice struct {
 	Input, Output         float64
 	CacheRead, CacheWrite float64
@@ -21,6 +22,7 @@ type ModelPrice struct {
 	InputLong             float64
 	OutputLong            float64
 	CacheReadLong         float64
+	CacheWriteLong        float64
 }
 
 // Cache-token prices as a multiple of the model's base input price, used only
@@ -48,8 +50,11 @@ func (p ModelPrice) Cost(input, output, cacheRead, cacheWrite int) float64 {
 		if p.CacheReadLong > 0 {
 			readPx = p.CacheReadLong
 		}
-		// No long cache-write rate is published (xAI publishes none), so a
-		// long request's writes stay at the standard cache-write price.
+		if p.CacheWriteLong > 0 {
+			writePx = p.CacheWriteLong
+		}
+		// A side with no long rate (xAI publishes no long cache-write rate)
+		// keeps its standard price on a long request.
 	}
 	read := readPx
 	if read == 0 {
@@ -123,14 +128,15 @@ func ListPrice(modelID string) (ModelPrice, bool) {
 		return ModelPrice{}, false
 	}
 	return ModelPrice{
-		Input:         cm.InputPricePerM,
-		Output:        cm.OutputPricePerM,
-		CacheRead:     cm.CacheReadPricePerM,
-		CacheWrite:    cm.CacheWritePricePerM,
-		LongThreshold: cm.LongContextThreshold,
-		InputLong:     cm.InputPricePerMLong,
-		OutputLong:    cm.OutputPricePerMLong,
-		CacheReadLong: cm.CacheReadPricePerMLong,
+		Input:          cm.InputPricePerM,
+		Output:         cm.OutputPricePerM,
+		CacheRead:      cm.CacheReadPricePerM,
+		CacheWrite:     cm.CacheWritePricePerM,
+		LongThreshold:  cm.LongContextThreshold,
+		InputLong:      cm.InputPricePerMLong,
+		OutputLong:     cm.OutputPricePerMLong,
+		CacheReadLong:  cm.CacheReadPricePerMLong,
+		CacheWriteLong: cm.CacheWritePricePerMLong,
 	}, true
 }
 
@@ -219,7 +225,8 @@ func (r *Registry) listedPrice(providerID, modelID string) (ModelPrice, bool) {
 			}
 			price := ModelPrice{Input: m.InputPricePerM, Output: m.OutputPricePerM,
 				LongThreshold: m.LongContextThreshold, InputLong: m.InputPricePerMLong,
-				OutputLong: m.OutputPricePerMLong, CacheReadLong: m.CacheReadPricePerMLong}
+				OutputLong: m.OutputPricePerMLong, CacheReadLong: m.CacheReadPricePerMLong,
+				CacheWriteLong: m.CacheWritePricePerMLong}
 			if m.CacheReadPricePerM > 0 || m.CacheWritePricePerM > 0 {
 				// The listing publishes its own cache prices (OpenRouter's
 				// per-token object, the OGX gateway) — those are the user's
@@ -234,14 +241,15 @@ func (r *Registry) listedPrice(providerID, modelID string) (ModelPrice, bool) {
 	}
 	if catalogued && !meteredByOwnListing(providerID) && (cm.InputPricePerM > 0 || cm.OutputPricePerM > 0) {
 		return ModelPrice{
-			Input:         cm.InputPricePerM,
-			Output:        cm.OutputPricePerM,
-			CacheRead:     cm.CacheReadPricePerM,
-			CacheWrite:    cm.CacheWritePricePerM,
-			LongThreshold: cm.LongContextThreshold,
-			InputLong:     cm.InputPricePerMLong,
-			OutputLong:    cm.OutputPricePerMLong,
-			CacheReadLong: cm.CacheReadPricePerMLong,
+			Input:          cm.InputPricePerM,
+			Output:         cm.OutputPricePerM,
+			CacheRead:      cm.CacheReadPricePerM,
+			CacheWrite:     cm.CacheWritePricePerM,
+			LongThreshold:  cm.LongContextThreshold,
+			InputLong:      cm.InputPricePerMLong,
+			OutputLong:     cm.OutputPricePerMLong,
+			CacheReadLong:  cm.CacheReadPricePerMLong,
+			CacheWriteLong: cm.CacheWritePricePerMLong,
 		}, true
 	}
 	return ModelPrice{}, false

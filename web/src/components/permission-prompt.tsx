@@ -98,14 +98,14 @@ export default function PermissionPrompt() {
                 </Show>
               </span>
               <code
-                class="min-w-0 flex-1 truncate font-mono text-meta text-[color:var(--text-secondary)]"
+                class="min-w-0 flex-1 truncate font-mono text-meta text-muted-foreground"
                 title={req().pattern}
               >
                 {req().pattern && req().pattern !== '*' ? req().pattern : `Use ${req().tool}`}
               </code>
               <Show when={fromTeammate(req())}>
                 <span
-                  class="shrink-0 max-w-[7rem] truncate rounded bg-[color:var(--bg-hover)] px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
+                  class="shrink-0 max-w-[7rem] truncate rounded bg-accent-surface px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
                   title={`Permission requested by teammate ${req().teammate}`}
                 >
                   {req().teammate}
@@ -124,7 +124,7 @@ export default function PermissionPrompt() {
                 ref={allowBtn}
                 type="button"
                 onClick={() => session.respondPermission(req().permissionId, 'once')}
-                class="inline-flex h-8 pointer-coarse:h-10 pointer-coarse:flex-1 items-center justify-center gap-1.5 rounded-md bg-[color:var(--accent)] px-2.5 text-meta font-medium text-[color:var(--on-primary)] transition-all hover:bg-[color:var(--accent-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)] active:scale-[0.97]"
+                class="inline-flex h-8 pointer-coarse:h-10 pointer-coarse:flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-meta font-medium text-primary-foreground transition-all hover:bg-[color:var(--accent-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]"
               >
                 Allow
                 <kbd class="hidden sm:inline rounded border border-white/30 px-1 font-mono text-[9.5px] leading-[14px] opacity-80">↵</kbd>
@@ -132,7 +132,7 @@ export default function PermissionPrompt() {
               <button
                 type="button"
                 onClick={() => session.respondPermission(req().permissionId, 'always')}
-                class="inline-flex h-8 pointer-coarse:h-10 pointer-coarse:flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 text-meta font-medium text-[color:var(--text-secondary)] transition-all hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)] active:scale-[0.97]"
+                class="inline-flex h-8 pointer-coarse:h-10 pointer-coarse:flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 text-meta font-medium text-muted-foreground transition-all hover:bg-accent-surface hover:text-foreground active:scale-[0.97]"
                 title={`Always allow ${req().pattern && req().pattern !== '*' ? req().pattern : req().tool}, in every session`}
               >
                 Always

@@ -239,3 +239,104 @@ func TestHubReplacesTheSameBrowsersSocket(t *testing.T) {
 		}
 	}
 }
+
+// drainStates consumes the hub_state frames a client already queued, so the
+// next frame a test waits for is the one its action caused.
+func drainStates(c *wsClient) {
+	for {
+		if _, err := c.next(50 * time.Millisecond); err != nil {
+			return
+		}
+	}
+}
+
+// TestHubHelloLessReconnectKeepsTheHeldInventory pins M11-A: a reconnect that
+// dies before its hello must not overwrite the inventory the hub is holding
+// for that origin. The project keeps the same hub-wide id, the tab stays
+// marked held (available:false) through a later merged hello, and an op on it
+// answers the held-tab retry message; a reconnect that DOES greet replaces the
+// held inventory as before (TestHubReconnectKeepsTabIDs).
+func TestHubHelloLessReconnectKeepsTheHeldInventory(t *testing.T) {
+	tb := startTwoBrowserProject(t, 30*time.Second)
+	helloFrom(tb.firefox, tb.server, "2.0.5", tabSpec(7, true, "https://firefox.test/"))
+	held := waitProjectTabs(t, tb.project, 1).Tabs[0].ID
+
+	_ = tb.firefox.conn.Close(1000, "worker restart")
+	waitHeldTab(t, tb.project, held)
+
+	// A reconnect that drops before greeting. chrome stays connected as the
+	// watcher: the hub broadcasts hub_state to it once the silent socket's
+	// detach has run, which is the signal that the drop was processed.
+	drainStates(tb.chrome)
+	silent := dialHubOrigin(t, tb.port, tb.key, firefoxOrigin)
+	if _, err := silent.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("the hello-less socket never received hub_state: %v", err)
+	}
+	_ = silent.conn.Close(1000, "died before hello")
+	if _, err := tb.chrome.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("the hub never reported the hello-less socket's departure: %v", err)
+	}
+
+	// The held inventory survived: same id, still marked unavailable under the
+	// browser's own label.
+	st := waitHeldTab(t, tb.project, held)
+	for _, tab := range st.Tabs {
+		if tab.ID == held && (tab.Browser != "firefox" || tab.BrowserID != firefoxBrowserID) {
+			t.Errorf("held tab = %#v, want firefox's label kept", tab)
+		}
+	}
+
+	// A merged hello built now (chrome greeting) still carries the held tab:
+	// the hello-less drop did not wipe it.
+	helloFrom(tb.chrome, tb.server, "2.1.0", tabSpec(11, true, "https://chrome.test/"))
+	st = waitProjectTabs(t, tb.project, 2)
+	kept := false
+	for _, tab := range st.Tabs {
+		if tab.ID != held {
+			continue
+		}
+		kept = true
+		if tab.Available == nil || *tab.Available {
+			t.Errorf("held tab after the merged hello = %#v, want available:false", tab)
+		}
+	}
+	if !kept {
+		t.Fatalf("project tabs = %#v after the hello-less reconnect, want held tab %d kept", st.Tabs, held)
+	}
+
+	// An op on the id the project still holds gets the retry message.
+	tab := held
+	_, err := tb.project.bridge.Dispatch(context.Background(), "content", &tab, nil)
+	if wantErr := "browser: " + fmt.Sprintf(errTabHeld, held, "firefox", firefoxBrowserID); err == nil || err.Error() != wantErr {
+		t.Errorf("op on the held tab = %v, want %q", err, wantErr)
+	}
+}
+
+// TestHubHelloLessReconnectStillExpiresTheHeldInventory pins the other half of
+// M11-A: the held entry keeps the ORIGINAL drop time, so once reconnectGrace
+// runs out the sweep drops the inventory and tells the project. A hello-less
+// drop that overwrote the inventory with an empty one would leave the project
+// holding a phantom held tab forever (no server left to notify).
+func TestHubHelloLessReconnectStillExpiresTheHeldInventory(t *testing.T) {
+	tb := startTwoBrowserProject(t, 1*time.Second)
+	helloFrom(tb.firefox, tb.server, "2.0.5", tabSpec(7, true, "https://firefox.test/"))
+	held := waitProjectTabs(t, tb.project, 1).Tabs[0].ID
+
+	_ = tb.firefox.conn.Close(1000, "worker restart")
+	waitHeldTab(t, tb.project, held)
+
+	drainStates(tb.chrome)
+	silent := dialHubOrigin(t, tb.port, tb.key, firefoxOrigin)
+	if _, err := silent.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("the hello-less socket never received hub_state: %v", err)
+	}
+	_ = silent.conn.Close(1000, "died before hello")
+	if _, err := tb.chrome.waitFor(2*time.Second, func(f map[string]any) bool { return isHubMessage(f, "hub_state") }); err != nil {
+		t.Fatalf("the hub never reported the hello-less socket's departure: %v", err)
+	}
+
+	// The silent socket is gone before the grace runs out, so what the sweep
+	// expires is the inventory held from the original drop: the project must
+	// be told and the held tab must leave its list.
+	waitProjectTabs(t, tb.project, 0)
+}

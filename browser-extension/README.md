@@ -2,11 +2,11 @@
 
 A Chrome MV3 companion extension for ogcode: it connects once to the local
 **ogcode hub** and lets the agent of every project server on your machine
-**view and drive your real Chrome tabs** — the logged-in session, your actual
+**view and drive your real Chrome tabs**: the logged-in session, your actual
 browser. Access is strictly opt-in per tab, per project.
 
 **Firefox:** the same sources build as a Firefox MV3 package with a DOM driver in place
-of the debugger API — see `FIREFOX.md` for `make extension-firefox`, the install
+of the debugger API: see `FIREFOX.md` for `make extension-firefox`, the install
 steps and the parity gaps.
 
 **Load it:**
@@ -15,16 +15,16 @@ steps and the parity gaps.
 2. Enable **Developer mode** (top right)
 3. Click **Load unpacked** and select this `browser-extension/` directory
 4. Open the panel: click the extension's toolbar icon (or Chrome's puzzle-piece
-   menu — click the pin first to keep it visible).
+   menu; click the pin first to keep it visible).
 
 **Connect it:**
 
 1. Start ogcode in a project (`ogcode serve`). `serve` brings the hub up on
-   `127.0.0.1:7800` if it is not already running — a one-shot `ogcode run`
+   `127.0.0.1:7800` if it is not already running; a one-shot `ogcode run`
    does not. The hub also comes up on demand: opening the panel asks the
    native host for the hub, and the host spawns it when it is not answering.
 2. Open the side panel. The extension asks the ogcode native messaging host
-   (`com.ogcode`) for the hub's port and key — no token to paste, no scan.
+   (`com.ogcode`) for the hub's port and key: no token to paste, no scan.
    The hook reads `~/.ogcode/hub.json` and spawns `ogcode hub` if needed, so
    opening the panel is enough. The hub line reads `hub 7800 · N projects`.
 3. Each running project appears as its own card (name, directory,
@@ -46,15 +46,16 @@ The extension asks the ogcode native messaging host once, when no hub is
 stored or after the stored hub has refused a series of handshakes (throttled
 to one attempt per minute). The host answers `{ok:true, port, key, version}`
 and the extension stores `hub = {origin, key, mode:"native"}`, then dials
-`ws://<origin host>/api/hub?key=<key>`. This needs the host registered, which
+`ws://<origin host>/api/hub` presenting the key as the `ogcode-key-<key>` WebSocket
+subprotocol (never a URL query parameter). This needs the host registered, which
 happens automatically when the ogcode app boots (or manually with
 `ogcode native-host install`). An attempt is memoised while in flight and
 cooled down for 5 s after a failure, so a reconnect storm cannot spawn the
 host repeatedly. `Re-pair` in the panel clears the stored hub (grants survive)
-and asks the host again — the recovery path after `ogcode hub rotate-key`.
+and asks the host again: the recovery path after `ogcode hub rotate-key`.
 
 **Granting a tab** is what makes any op on it possible. Untick it at any time
-and the agent is immediately locked out — the allowlist is re-checked on every
+and the agent is immediately locked out; the allowlist is re-checked on every
 operation, not once at connect.
 
 ### The yellow "started being debugged" banner
@@ -62,7 +63,7 @@ operation, not once at connect.
 Browser ops attach Chrome's remote debugger to the tab (`chrome.debugger`),
 which always shows Chrome's own banner:
 *"ogweb started debugging this browser"*. That is expected
-and unavoidable — Chrome shows it to any tool with debugger access. Without
+and unavoidable: Chrome shows it to any tool with debugger access. Without
 capture the debugger is attached only for the duration of an op, so the banner
 flashes rather than staying up. Turning capture on in the side panel arms a
 persistent session (see the wire protocol's "Watch capture") that feeds
@@ -75,13 +76,13 @@ once per debugger attach, not once per extension.
 
 - **Every snapshot item carries a working selector.** The id when it is
   unique, otherwise an ancestor chain (`:nth-of-type` where needed), with
-  ` >> ` segments across open shadow roots — the same form every later op
+  ` >> ` segments across open shadow roots: the same form every later op
   resolves, so a `ref` from a snapshot always has something to fall back on.
 - **Clicks aim before they fire.** One in-page re-check verifies the element
   still matches the snapshot (tag **and** visible text), clamps the click
   point into the element's own box and the viewport, and hit-tests through
-  open shadow roots. An element covered by an overlay is refused —
-  `click point blocked by overlay: <hitTag> "<hitText>"` — and nothing is
+  open shadow roots. An element covered by an overlay is refused
+  (`click point blocked by overlay: <hitTag> "<hitText>"`), and nothing is
   clicked; the result carries the post-click `url`, `title` and a `changed`
   flag (URL/title **or** a content signature changed) so the caller can tell
   whether the click did anything, including an in-place DOM update.
@@ -97,19 +98,19 @@ once per debugger attach, not once per extension.
   `"rects": true` adds each element's viewport-relative `rect` to the item;
   with `"viewportOnly": true` it keeps only elements that intersect the live
   viewport, while refs stay numbered over the unfiltered DOM. Both are
-  opt-in, so ordinary snapshots keep their compact shape — and `cta_enumerate`
+  opt-in, so ordinary snapshots keep their compact shape, and `cta_enumerate`
   uses them to measure every visible CTA in one in-page evaluation.
 - **Snapshots reach into frames and can be measured elsewhere on the page.**
   Same-origin iframes are traversed (depth ≤ 6); their items' selectors cross
   the frame boundary with ` |> ` (shadow roots keep ` >> `), and every rect
   stays in top-level viewport coordinates. `snapshot` also takes
-  `"scroll": {"x","y"}` — applied with `window.scrollTo` before anything is
-  measured — and `"viewport": {"w","h","dpr"}`, emulated around the
+  `"scroll": {"x","y"}` (applied with `window.scrollTo` before anything is
+  measured), and `"viewport": {"w","h","dpr"}`, emulated around the
   measurement and restored afterwards; the reply's `viewport` reports `dpr`
   and whether it was `emulated`.
 - **Tabs have a lifecycle.** `browser_tab` closes, reloads or moves a granted
   tab back/forward. A click that opens a new tab reports it in `openedTabs`;
-  that tab is never granted automatically — tick it in the panel to drive it,
+  that tab is never granted automatically; tick it in the panel to drive it,
   or close it with `browser_tab`.
 - **Above-the-fold elements survive the cap.** An ordinary snapshot lists
   elements that intersect the live viewport first (refs still keep their DOM
@@ -140,7 +141,7 @@ once per debugger attach, not once per extension.
   overlay hit test as a click, then sends one `mouseMoved` with no click, so
   hover menus and tooltips open. `drag` presses on one element, sends
   `steps` (2..60, default 12) interpolated moves with the button held, and
-  releases on the other — sliders, sortable lists and drop zones work.
+  releases on the other: sliders, sortable lists and drop zones work.
 - **Keys support combos.** `key` takes the full named-key set (Enter, Tab,
   Escape, Backspace, Delete, Space, arrows, Home, End, PageUp, PageDown,
   Insert, F1–F12), a single printable character, or an inline combo such as
@@ -150,10 +151,10 @@ once per debugger attach, not once per extension.
   value, label or index and fires input/change; `upload` sets 1..10 absolute
   local file paths on a file input, bypassing the picker; `wait` polls for a
   selector or visible text and returns `found:false` on timeout rather than
-  failing; and `dialog` accepts or dismisses an alert/confirm/prompt — while
+  failing; and `dialog` accepts or dismisses an alert/confirm/prompt; while
   one is open, every other op on the tab is refused with
   `page dialog open (<type>)`.
-- **Downloads need the `downloads` permission (2.1.0).** `browser_download` starts a browser download (`{url, filename?, waitMs?, waitFor?}`) and waits for it to finish, replying with the absolute path it landed at, its state, size and MIME type. What works: extension-initiated downloads with `saveAs:false` never show a picker, the filename is relative to the Downloads directory (absolute paths and `..` are refused), and every download the browser sees is tracked so the caller learns where the file went. What does not: a download the PAGE starts can still show the browser's own save dialog when the user's "Ask where to save" setting is on — no extension API can suppress that picker (`Browser.setDownloadBehavior` needs a browser-level connection extensions do not get). Passing `interceptPageDownloads:true` arms a narrow interceptor that cancels such a page download and re-downloads the same URL into the chosen filename without a picker; by default the extension only hides the downloads UI (`setUiOptions`) so page downloads stay quiet. A dangerous-file interstitial ("keep/discard") needs a visible browser UI to accept and cannot be auto-accepted from a service worker — the op reports the `danger` state honestly and leaves the choice to the user.
+- **Downloads need the `downloads` permission (2.1.0).** `browser_download` starts a browser download (`{url, filename?, waitMs?, waitFor?}`) and waits for it to finish, replying with the absolute path it landed at, its state, size and MIME type. What works: extension-initiated downloads with `saveAs:false` never show a picker, the filename is relative to the Downloads directory (absolute paths and `..` are refused), and every download the browser sees is tracked so the caller learns where the file went. What does not: a download the PAGE starts can still show the browser's own save dialog when the user's "Ask where to save" setting is on: no extension API can suppress that picker (`Browser.setDownloadBehavior` needs a browser-level connection extensions do not get). Passing `interceptPageDownloads:true` arms a narrow interceptor that cancels such a page download and re-downloads the same URL into the chosen filename without a picker; by default the extension only hides the downloads UI (`setUiOptions`) so page downloads stay quiet. A dangerous-file interstitial ("keep/discard") needs a visible browser UI to accept and cannot be auto-accepted from a service worker; the op reports the `danger` state honestly and leaves the choice to the user.
 - **Scripting escape hatch.** `evaluate` runs a JavaScript expression in the
   page (returned by value, promises awaited, optional timeout) for what the
   structured ops cannot reach.
@@ -161,7 +162,7 @@ once per debugger attach, not once per extension.
   Network/Runtime/Log armed) is the clearest automation signal a page can
   observe, so capture starts OFF. The side panel's capture card turns network
   and console capture on or off and sets the ring size (20..300); while it is
-  off the tools refuse with `capture is off — enable it in the side panel`,
+  off the tools refuse with `capture is off: enable it in the side panel`,
   and no debugger banner stays up between ops. `browser_network` and
   `browser_console` also take `clear:true` to empty their ring. Rings survive
   service-worker suspension (persisted in session storage) and are dropped
@@ -173,7 +174,7 @@ once per debugger attach, not once per extension.
   dispatches one keydown/keyup pair per character at an uneven cadence with
   Shift held for uppercase and symbols and short pauses between words, never
   one bulk `Input.insertText`; scrolling arrives as several wheel ticks. This
-  is the shape behavioural bot scoring looks for — the transport itself never
+  is the shape behavioural bot scoring looks for; the transport itself never
   touches the page.
 - **The panel shows what is happening.** One card per project with its own
   tab allowlist, a `driving` marker on the active tab and a **Revoke all** for
@@ -186,15 +187,15 @@ once per debugger attach, not once per extension.
   ops on a tab that project was not granted are refused (`tab <id> is not
   granted for takeover`) before anything else happens. Project A's tick never
   authorizes project B, and A's tab inventory never appears in B's hello. New
-  tabs are ungranted by default — except a tab a project opened for itself
+  tabs are ungranted by default, except a tab a project opened for itself
   (navigate with `newTab`), which is granted at creation to that project and
   listed in its card so you can untick it like any other. The one op that
   needs no granted tab is that same navigate-newTab: it acts on no existing
-  tab. A tab a click opens is likewise never auto-granted — it is reported in
+  tab. A tab a click opens is likewise never auto-granted; it is reported in
   `openedTabs`, and `browser_tab` may close it (that project's own orphan)
   without that widening the allowlist.
 - **One local hub.** The WebSocket only ever dials `127.0.0.1:<hub port>` with
-  the machine key from `~/.ogcode/hub.json` — no other endpoint, no telemetry,
+  the machine key from `~/.ogcode/hub.json`; no other endpoint, no telemetry,
   no external requests of any kind (vanilla JS, no npm, no build step). The hub
   itself is loopback-only and accepts the extension origin only.
 - **Data flows one way.** Page data (snapshot, content, screenshots, the
@@ -211,9 +212,9 @@ once per debugger attach, not once per extension.
 
 | key | value |
 |---|---|
-| `hub` | `{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}` — the one local hub this extension dials |
-| `grants` | `{"<serverId>":[tabIds…]}` — tabs allow-listed per project (cleared on browser start — tab ids renumber) |
-| `captureSettings` | `{enabled, max, network, console}` — capture switches and ring size (`max` clamped 20..300, bools default **false**: capture is opt-in), global to the extension, owned by the panel's capture card |
+| `hub` | `{origin:"http://127.0.0.1:7800", key:"<hex>", mode:"native"}`: the one local hub this extension dials |
+| `grants` | `{"<serverId>":[tabIds…]}`: tabs allow-listed per project (cleared on browser start; tab ids renumber) |
+| `captureSettings` | `{enabled, max, network, console}`: capture switches and ring size (`max` clamped 20..300, bools default **false**: capture is opt-in), global to the extension, owned by the panel's capture card |
 
 The v1 keys (`serverOrigin`, `pairToken`, `pairMode`, `grantedTabs`,
 `bgConnected`) are removed on the first boot after the 2.0 upgrade. A v1 flat
@@ -226,30 +227,30 @@ when the tab closes or is replaced.
 
 ### Troubleshooting
 
-- **"cannot attach debugger to tab N: another debugger is already attached"** —
+- **"cannot attach debugger to tab N: another debugger is already attached"**:
   DevTools is open on that tab (or another debugger client holds it). Close
   DevTools and retry.
-- **"snapshot stale — run snapshot again"** — the page changed since the last
+- **"snapshot stale: run snapshot again"**: the page changed since the last
   numbered snapshot; the agent re-runs `snapshot` and new refs map cleanly.
-- **"click point blocked by overlay: ..."** — something covers the element at
+- **"click point blocked by overlay: ..."**: something covers the element at
   the aimed point (modal, cookie bar, sticky header); the agent takes a fresh
   snapshot and picks a visible control instead.
-- **"element is disabled or read-only: ..."** — the field cannot take typed
+- **"element is disabled or read-only: ..."**: the field cannot take typed
   input; pick a different control or enable it via the page's own UI.
-- **"capture is off — enable it in the side panel"** — network/console
+- **"capture is off: enable it in the side panel"**: network/console
   capture is disabled in the panel's capture card; turn it on there before
   reading the rings.
-- **"page dialog open (<type>): ..."** — an alert/confirm/prompt is blocking
+- **"page dialog open (<type>): ..."**: an alert/confirm/prompt is blocking
   the tab; answer it with `browser_dialog` (accept or dismiss) before any
   other op.
-- **"unsupported button/clicks/key/modifier: ..."** — the pointer, key or
+- **"unsupported button/clicks/key/modifier: ..."**: the pointer, key or
   combo name is outside the documented set; use the names listed above.
-- **"Hub unreachable"** — the status line shows the retry countdown. Start
+- **"Hub unreachable"**: the status line shows the retry countdown. Start
   ogcode (it brings the hub up), then let the extension reconnect; after
   repeated dead handshakes it also asks the ogcode app for the current port
   and key by itself. After `ogcode hub rotate-key`, press **Re-pair**: it keeps
   the project grants, clears the stored hub, and asks the app again.
-- **No project cards** — the hub only lists projects whose servers are
+- **No project cards**: the hub only lists projects whose servers are
   registered: run `ogcode serve` in the project directories you want listed
   (a one-shot `ogcode run` does not start the hub; the panel's native-host
   request does, via `hub.Ensure`).
@@ -262,6 +263,6 @@ when the tab closes or is replaced.
 | `background.js` | service worker: the one hub socket, per-project server state, the per-server grant gate, and every op (`navigate`, `snapshot`, `content`, `tab`, `click`, `rect`, `hover`, `drag`, `type`, `key`, `select`, `upload`, `evaluate`, `wait`, `dialog`, `scroll`, `screenshot`, `network`, `console`) |
 | `sidepanel.html/.js/.css` | hub status + Re-pair, one expandable card per project with its own tab allowlist and Revoke all, the global capture card and the project-tagged op log |
 | `PROTOCOL.md` | the wire contract (the Go mirror implements the same shapes) |
-| `native_pair.test.js` | self-contained harness for the `{type:"hub"}` handshake, single socket, migration, per-server hello + result tagging — `node native_pair.test.js` |
-| `pipeline.test.js` | snapshot-pipeline pin harness — `node pipeline.test.js` |
-| `sidepanel.test.js` | panel pin harness (hub line, project cards, per-server ticks, op log) — `node sidepanel.test.js` |
+| `native_pair.test.js` | self-contained harness for the `{type:"hub"}` handshake, single socket, migration, per-server hello + result tagging: `node native_pair.test.js` |
+| `pipeline.test.js` | snapshot-pipeline pin harness: `node pipeline.test.js` |
+| `sidepanel.test.js` | panel pin harness (hub line, project cards, per-server ticks, op log): `node sidepanel.test.js` |

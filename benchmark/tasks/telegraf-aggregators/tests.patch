@@ -1,0 +1,561 @@
+diff --git a/plugins/aggregators/basicstats/basicstats_test.go b/plugins/aggregators/basicstats/basicstats_test.go
+index c2a4c51..672b877 100644
+--- a/plugins/aggregators/basicstats/basicstats_test.go
++++ b/plugins/aggregators/basicstats/basicstats_test.go
+@@ -106,108 +106,6 @@ func TestBasicStatsWithPeriod(t *testing.T) {
+ 	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+ }
+ 
+-// Test two metrics getting added with a push/reset in between (simulates
+-// getting added in different periods.)
+-func TestBasicStatsDifferentPeriods(t *testing.T) {
+-	acc := testutil.Accumulator{}
+-	minmax := newBasicStats()
+-	minmax.Stats = []string{"count", "max", "min", "mean", "last", "first"}
+-	minmax.Log = testutil.Logger{}
+-	minmax.initConfiguredStats()
+-
+-	minmax.Add(m1)
+-	minmax.Push(&acc)
+-	expectedFields := map[string]interface{}{
+-		"a_count": float64(1), // a
+-		"a_max":   float64(1),
+-		"a_min":   float64(1),
+-		"a_mean":  float64(1),
+-		"a_last":  float64(1),
+-		"a_first": float64(1),
+-		"b_count": float64(1), // b
+-		"b_max":   float64(1),
+-		"b_min":   float64(1),
+-		"b_mean":  float64(1),
+-		"b_last":  float64(1),
+-		"b_first": float64(1),
+-		"c_count": float64(1), // c
+-		"c_max":   float64(2),
+-		"c_min":   float64(2),
+-		"c_mean":  float64(2),
+-		"c_last":  float64(2),
+-		"c_first": float64(2),
+-		"d_count": float64(1), // d
+-		"d_max":   float64(2),
+-		"d_min":   float64(2),
+-		"d_mean":  float64(2),
+-		"d_last":  float64(2),
+-		"d_first": float64(2),
+-		"g_count": float64(1), // g
+-		"g_max":   float64(3),
+-		"g_min":   float64(3),
+-		"g_mean":  float64(3),
+-		"g_last":  float64(3),
+-		"g_first": float64(3),
+-	}
+-	expectedTags := map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-
+-	acc.ClearMetrics()
+-	minmax.Reset()
+-	minmax.Add(m2)
+-	minmax.Push(&acc)
+-	expectedFields = map[string]interface{}{
+-		"a_count": float64(1), // a
+-		"a_max":   float64(1),
+-		"a_min":   float64(1),
+-		"a_mean":  float64(1),
+-		"a_last":  float64(1),
+-		"a_first": float64(1),
+-		"b_count": float64(1), // b
+-		"b_max":   float64(3),
+-		"b_min":   float64(3),
+-		"b_mean":  float64(3),
+-		"b_last":  float64(3),
+-		"b_first": float64(3),
+-		"c_count": float64(1), // c
+-		"c_max":   float64(4),
+-		"c_min":   float64(4),
+-		"c_mean":  float64(4),
+-		"c_last":  float64(4),
+-		"c_first": float64(4),
+-		"d_count": float64(1), // d
+-		"d_max":   float64(6),
+-		"d_min":   float64(6),
+-		"d_mean":  float64(6),
+-		"d_last":  float64(6),
+-		"d_first": float64(6),
+-		"e_count": float64(1), // e
+-		"e_max":   float64(200),
+-		"e_min":   float64(200),
+-		"e_mean":  float64(200),
+-		"e_last":  float64(200),
+-		"e_first": float64(200),
+-		"f_count": float64(1), // f
+-		"f_max":   float64(200),
+-		"f_min":   float64(200),
+-		"f_mean":  float64(200),
+-		"f_last":  float64(200),
+-		"f_first": float64(200),
+-		"g_count": float64(1), // g
+-		"g_max":   float64(1),
+-		"g_min":   float64(1),
+-		"g_mean":  float64(1),
+-		"g_last":  float64(1),
+-		"g_first": float64(1),
+-	}
+-	expectedTags = map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-}
+-
+ // Test only aggregating count
+ func TestBasicStatsWithOnlyCount(t *testing.T) {
+ 	aggregator := newBasicStats()
+diff --git a/plugins/aggregators/derivative/derivative_test.go b/plugins/aggregators/derivative/derivative_test.go
+index fe6266d..dae086c 100644
+--- a/plugins/aggregators/derivative/derivative_test.go
++++ b/plugins/aggregators/derivative/derivative_test.go
+@@ -364,55 +364,3 @@ func TestAddMetricsResetsRollOver(t *testing.T) {
+ 
+ 	acc.AssertContainsFields(t, "TestMetric", expectedFields)
+ }
+-
+-func TestCalculatesCorrectDerivativeOnTwoConsecutivePeriods(t *testing.T) {
+-	acc := testutil.Accumulator{}
+-	period, err := time.ParseDuration("10s")
+-	require.NoError(t, err)
+-	derivative := newDerivative()
+-	derivative.Log = testutil.Logger{}
+-	require.NoError(t, derivative.Init())
+-
+-	startTime := time.Now()
+-	first := metric.New("One Field",
+-		map[string]string{},
+-		map[string]interface{}{
+-			"value": int64(10),
+-		},
+-		startTime,
+-	)
+-	derivative.Add(first)
+-	derivative.Push(&acc)
+-	derivative.Reset()
+-
+-	second := metric.New("One Field",
+-		map[string]string{},
+-		map[string]interface{}{
+-			"value": int64(20),
+-		},
+-		startTime.Add(period),
+-	)
+-	derivative.Add(second)
+-	derivative.Push(&acc)
+-	derivative.Reset()
+-
+-	acc.AssertContainsFields(t, "One Field", map[string]interface{}{
+-		"value_rate": 1.0,
+-	})
+-
+-	acc.ClearMetrics()
+-	third := metric.New("One Field",
+-		map[string]string{},
+-		map[string]interface{}{
+-			"value": int64(40),
+-		},
+-		startTime.Add(period).Add(period),
+-	)
+-	derivative.Add(third)
+-	derivative.Push(&acc)
+-	derivative.Reset()
+-
+-	acc.AssertContainsFields(t, "One Field", map[string]interface{}{
+-		"value_rate": 2.0,
+-	})
+-}
+diff --git a/plugins/aggregators/histogram/histogram_test.go b/plugins/aggregators/histogram/histogram_test.go
+index ac94ae7..9c502a1 100644
+--- a/plugins/aggregators/histogram/histogram_test.go
++++ b/plugins/aggregators/histogram/histogram_test.go
+@@ -174,33 +174,6 @@ func TestHistogramNonCumulative(t *testing.T) {
+ 	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(0)}, tags{bucketLeftTag: "40", bucketRightTag: bucketPosInf})
+ }
+ 
+-// TestHistogramWithReset tests metrics for one period and for one field, with reset between metrics adding
+-func TestHistogramWithReset(t *testing.T) {
+-	cfg := []bucketConfig{
+-		{
+-			Metric:  "first_metric_name",
+-			Fields:  []string{"a"},
+-			Buckets: []float64{0.0, 10.0, 20.0, 30.0, 40.0},
+-		},
+-	}
+-	histogram := newTestHistogram(cfg, true, true, false)
+-
+-	acc := &testutil.Accumulator{}
+-
+-	histogram.Add(firstMetric1)
+-	histogram.Reset()
+-	histogram.Add(firstMetric2)
+-	histogram.Push(acc)
+-
+-	require.Len(t, acc.Metrics, 6, "Incorrect number of metrics")
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(0)}, tags{bucketRightTag: "0"})
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(0)}, tags{bucketRightTag: "10"})
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(1)}, tags{bucketRightTag: "20"})
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(1)}, tags{bucketRightTag: "30"})
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(1)}, tags{bucketRightTag: "40"})
+-	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(1)}, tags{bucketRightTag: bucketPosInf})
+-}
+-
+ // TestHistogramWithAllFields tests two metrics for one period and for all fields
+ func TestHistogramWithAllFields(t *testing.T) {
+ 	cfg := []bucketConfig{
+diff --git a/plugins/aggregators/merge/merge_test.go b/plugins/aggregators/merge/merge_test.go
+index 47b3ae9..4d9ae56 100644
+--- a/plugins/aggregators/merge/merge_test.go
++++ b/plugins/aggregators/merge/merge_test.go
+@@ -223,69 +223,6 @@ func TestWithRounding(t *testing.T) {
+ 	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics())
+ }
+ 
+-func TestReset(t *testing.T) {
+-	plugin := &Merge{}
+-	require.NoError(t, plugin.Init())
+-
+-	plugin.Add(
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_idle": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	)
+-
+-	var acc testutil.Accumulator
+-	plugin.Push(&acc)
+-
+-	plugin.Reset()
+-
+-	plugin.Add(
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_guest": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	)
+-
+-	plugin.Push(&acc)
+-
+-	expected := []telegraf.Metric{
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_idle": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_guest": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	}
+-
+-	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics())
+-}
+-
+ func BenchmarkMergeOne(b *testing.B) {
+ 	var merger Merge
+ 	require.NoError(b, merger.Init())
+diff --git a/plugins/aggregators/minmax/minmax_test.go b/plugins/aggregators/minmax/minmax_test.go
+index 78d3ee1..e9a8cbb 100644
+--- a/plugins/aggregators/minmax/minmax_test.go
++++ b/plugins/aggregators/minmax/minmax_test.go
+@@ -94,74 +94,3 @@ func TestMinMaxWithPeriod(t *testing.T) {
+ 	}
+ 	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+ }
+-
+-// Test two metrics getting added with a push/reset in between (simulates
+-// getting added in different periods.)
+-func TestMinMaxDifferentPeriods(t *testing.T) {
+-	acc := testutil.Accumulator{}
+-	minmax := newMinMax()
+-
+-	minmax.Add(m1)
+-	minmax.Push(&acc)
+-	expectedFields := map[string]interface{}{
+-		"a_max": float64(1),
+-		"a_min": float64(1),
+-		"b_max": float64(1),
+-		"b_min": float64(1),
+-		"c_max": float64(1),
+-		"c_min": float64(1),
+-		"d_max": float64(1),
+-		"d_min": float64(1),
+-		"e_max": float64(1),
+-		"e_min": float64(1),
+-		"f_max": float64(2),
+-		"f_min": float64(2),
+-		"g_max": float64(2),
+-		"g_min": float64(2),
+-		"h_max": float64(2),
+-		"h_min": float64(2),
+-		"i_max": float64(2),
+-		"i_min": float64(2),
+-		"j_max": float64(3),
+-		"j_min": float64(3),
+-	}
+-	expectedTags := map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-
+-	acc.ClearMetrics()
+-	minmax.Reset()
+-	minmax.Add(m2)
+-	minmax.Push(&acc)
+-	expectedFields = map[string]interface{}{
+-		"a_max": float64(1),
+-		"a_min": float64(1),
+-		"b_max": float64(3),
+-		"b_min": float64(3),
+-		"c_max": float64(3),
+-		"c_min": float64(3),
+-		"d_max": float64(3),
+-		"d_min": float64(3),
+-		"e_max": float64(3),
+-		"e_min": float64(3),
+-		"f_max": float64(1),
+-		"f_min": float64(1),
+-		"g_max": float64(1),
+-		"g_min": float64(1),
+-		"h_max": float64(1),
+-		"h_min": float64(1),
+-		"i_max": float64(1),
+-		"i_min": float64(1),
+-		"j_max": float64(1),
+-		"j_min": float64(1),
+-		"k_max": float64(200),
+-		"k_min": float64(200),
+-		"l_max": float64(200),
+-		"l_min": float64(200),
+-	}
+-	expectedTags = map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-}
+diff --git a/plugins/aggregators/starlark/starlark_test.go b/plugins/aggregators/starlark/starlark_test.go
+index 5ffdb90..cbd1d47 100644
+--- a/plugins/aggregators/starlark/starlark_test.go
++++ b/plugins/aggregators/starlark/starlark_test.go
+@@ -101,77 +101,6 @@ func TestMinMaxWithPeriod(t *testing.T) {
+ 	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+ }
+ 
+-// Test two metrics getting added with a push/reset in between (simulates
+-// getting added in different periods.)
+-func TestMinMaxDifferentPeriods(t *testing.T) {
+-	acc := testutil.Accumulator{}
+-	minmax, err := newMinMax()
+-	require.NoError(t, err)
+-	minmax.Add(m1)
+-	minmax.Push(&acc)
+-	expectedFields := map[string]interface{}{
+-		"a_max": int64(1),
+-		"a_min": int64(1),
+-		"b_max": int64(1),
+-		"b_min": int64(1),
+-		"c_max": int64(1),
+-		"c_min": int64(1),
+-		"d_max": int64(1),
+-		"d_min": int64(1),
+-		"e_max": int64(1),
+-		"e_min": int64(1),
+-		"f_max": int64(2),
+-		"f_min": int64(2),
+-		"g_max": int64(2),
+-		"g_min": int64(2),
+-		"h_max": int64(2),
+-		"h_min": int64(2),
+-		"i_max": int64(2),
+-		"i_min": int64(2),
+-		"j_max": int64(3),
+-		"j_min": int64(3),
+-	}
+-	expectedTags := map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-
+-	acc.ClearMetrics()
+-	minmax.Reset()
+-	minmax.Add(m2)
+-	minmax.Push(&acc)
+-	expectedFields = map[string]interface{}{
+-		"a_max": int64(1),
+-		"a_min": int64(1),
+-		"b_max": int64(3),
+-		"b_min": int64(3),
+-		"c_max": int64(3),
+-		"c_min": int64(3),
+-		"d_max": int64(3),
+-		"d_min": int64(3),
+-		"e_max": int64(3),
+-		"e_min": int64(3),
+-		"f_max": int64(1),
+-		"f_min": int64(1),
+-		"g_max": int64(1),
+-		"g_min": int64(1),
+-		"h_max": int64(1),
+-		"h_min": int64(1),
+-		"i_max": int64(1),
+-		"i_min": int64(1),
+-		"j_max": int64(1),
+-		"j_min": int64(1),
+-		"k_max": int64(200),
+-		"k_min": int64(200),
+-		"l_max": int64(200),
+-		"l_min": int64(200),
+-	}
+-	expectedTags = map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-}
+-
+ func newMinMax() (*Starlark, error) {
+ 	return newStarlarkFromScript("testdata/min_max.star")
+ }
+@@ -282,72 +211,6 @@ func TestNanosecondPrecision(t *testing.T) {
+ 	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics())
+ }
+ 
+-func TestReset(t *testing.T) {
+-	plugin, err := newMerge()
+-
+-	require.NoError(t, err)
+-
+-	plugin.Add(
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_idle": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	)
+-	require.NoError(t, err)
+-
+-	var acc testutil.Accumulator
+-	plugin.Push(&acc)
+-
+-	plugin.Reset()
+-
+-	plugin.Add(
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_guest": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	)
+-	require.NoError(t, err)
+-
+-	plugin.Push(&acc)
+-
+-	expected := []telegraf.Metric{
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_idle": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-		metric.New(
+-			"cpu",
+-			map[string]string{
+-				"cpu": "cpu0",
+-			},
+-			map[string]interface{}{
+-				"time_guest": 42,
+-			},
+-			time.Unix(0, 0),
+-		),
+-	}
+-
+-	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics())
+-}
+-
+ func newMerge() (*Starlark, error) {
+ 	return newStarlarkFromScript("testdata/merge.star")
+ }
+diff --git a/plugins/aggregators/valuecounter/valuecounter_test.go b/plugins/aggregators/valuecounter/valuecounter_test.go
+index 7fe8f7c..2dc62fa 100644
+--- a/plugins/aggregators/valuecounter/valuecounter_test.go
++++ b/plugins/aggregators/valuecounter/valuecounter_test.go
+@@ -89,37 +89,3 @@ func TestMultipleFields(t *testing.T) {
+ 	}
+ 	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+ }
+-
+-// Test with a reset between two runs
+-func TestWithReset(t *testing.T) {
+-	vc := newTestValueCounter([]string{"status"})
+-	acc := testutil.Accumulator{}
+-
+-	vc.Add(m1)
+-	vc.Add(m1)
+-	vc.Add(m2)
+-	vc.Push(&acc)
+-
+-	expectedFields := map[string]interface{}{
+-		"status_200": 2,
+-		"status_OK":  1,
+-	}
+-	expectedTags := map[string]string{
+-		"foo": "bar",
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-
+-	acc.ClearMetrics()
+-	vc.Reset()
+-
+-	vc.Add(m2)
+-	vc.Add(m2)
+-	vc.Add(m1)
+-	vc.Push(&acc)
+-
+-	expectedFields = map[string]interface{}{
+-		"status_200": 1,
+-		"status_OK":  2,
+-	}
+-	acc.AssertContainsTaggedFields(t, "m1", expectedFields, expectedTags)
+-}

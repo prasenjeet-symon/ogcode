@@ -49,6 +49,9 @@ type Log struct {
 	Name func(session.SessionID) string
 	// Sink is the durable history: one call per Record.
 	Sink func(context.Context, Change) error
+	// BaselineSink persists a session's first-touch before-state (migration
+	// 106). Best-effort like Sink: a failure warns, never fails the turn.
+	BaselineSink func(context.Context, Baseline) error
 	// Persist is the durable bookmark: one call per observed revision.
 	Persist func(context.Context, Bookmark) error
 	// History answers what the ring no longer holds, after a restart or past
@@ -70,6 +73,7 @@ func NewLog(ctx context.Context, store *Store) *Log {
 		return l
 	}
 	l.Sink = store.Append
+	l.BaselineSink = store.SaveBaseline
 	l.Persist = store.SaveBookmark
 	l.History = func(ctx context.Context, path string, afterRev int64, limit int) ([]Change, error) {
 		return store.After(ctx, path, afterRev, limit)
@@ -322,6 +326,10 @@ func (l *Log) Record(ctx context.Context, path string, ch Change) int64 {
 	if l == nil || path == "" {
 		return 0
 	}
+	// The baseline is persisted from the capture-only fields BEFORE capping
+	// strips them: first-touch wins (INSERT OR IGNORE), so this runs on every
+	// Record and the store keeps only the session's first ones.
+	l.saveBaseline(ctx, path, ch)
 	ch = ch.capped()
 	ch.Path = path
 	if ch.At.IsZero() {
@@ -349,4 +357,36 @@ func (l *Log) Record(ctx context.Context, path string, ch Change) int64 {
 	}
 	l.Read(ctx, path, ch.Session, rev)
 	return rev
+}
+
+// saveBaseline persists ch's before-bytes as the baseline session's
+// first-touch state for path, when the caller captured them and a session
+// is attributable (BaselineSession wins over Session — see Change). A
+// failure is a warning like the Sink's: the file stays omitted from the
+// Changes panel rather than blocking the mutation that already landed.
+func (l *Log) saveBaseline(ctx context.Context, path string, ch Change) {
+	if l.BaselineSink == nil || !ch.BeforeKnown {
+		return
+	}
+	sess := ch.BaselineSession
+	if sess == "" {
+		sess = ch.Session
+	}
+	if sess == "" || path == "" {
+		return
+	}
+	at := ch.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	b := Baseline{Path: path, Session: sess, At: at}
+	if ch.Before != nil {
+		b.Existed = true
+		b.Content = string(ch.Before)
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opTimeout)
+	defer cancel()
+	if err := l.BaselineSink(writeCtx, b); err != nil {
+		slog.Warn("session baseline not persisted", "path", path, "session", sess, "err", err)
+	}
 }

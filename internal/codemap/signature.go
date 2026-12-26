@@ -150,11 +150,13 @@ func sliceOf(node *ts.Node, src []byte, end uint) string {
 	return string(src[start:end])
 }
 
-// trimOpenBrace drops the brace that opens a body or a composite literal. It
-// carries no information once the range on the same row already says how far
-// the declaration runs.
+// trimOpenBrace drops the brace or parenthesis that opens a body, a composite
+// literal or a SQL column list. It carries no information once the range on the
+// same row already says how far the declaration runs.
 func trimOpenBrace(s string) string {
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "{"))
+	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.TrimSuffix(s, "{"))
+	return strings.TrimSpace(strings.TrimSuffix(s, "("))
 }
 
 func firstLine(s string) string {

@@ -1,0 +1,13 @@
+./plugins/outputs/amon
+./plugins/outputs/arc
+./plugins/outputs/datadog
+./plugins/outputs/dynatrace
+./plugins/outputs/http
+./plugins/outputs/heartbeat
+./plugins/outputs/azure_monitor
+./plugins/outputs/elasticsearch
+./plugins/outputs/file
+./plugins/outputs/graylog
+./plugins/outputs/execd
+./plugins/outputs/exec
+./plugins/outputs/cloudwatch

@@ -1,0 +1,467 @@
+diff --git a/plugins/inputs/leofs/leofs.go b/plugins/inputs/leofs/leofs.go
+index 19e0878..6f9a52c 100644
+--- a/plugins/inputs/leofs/leofs.go
++++ b/plugins/inputs/leofs/leofs.go
+@@ -9,7 +9,6 @@ import (
+ 	"os/exec"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -161,7 +160,6 @@ func (l *LeoFS) Gather(acc telegraf.Accumulator) error {
+ 	if len(l.Servers) == 0 {
+ 		return gatherServer(defaultEndpoint, serverTypeManagerMaster, acc)
+ 	}
+-	var wg sync.WaitGroup
+ 	for _, endpoint := range l.Servers {
+ 		results := strings.Split(endpoint, ":")
+ 
+@@ -182,13 +180,10 @@ func (l *LeoFS) Gather(acc telegraf.Accumulator) error {
+ 		if !ok {
+ 			st = serverTypeStorage
+ 		}
+-		wg.Add(1)
+-		go func(endpoint string, st serverType) {
+-			defer wg.Done()
+-			acc.AddError(gatherServer(endpoint, st, acc))
+-		}(endpoint, st)
++		if err := gatherServer(endpoint, st, acc); err != nil {
++			return err
++		}
+ 	}
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/marklogic/marklogic.go b/plugins/inputs/marklogic/marklogic.go
+index bbb8def..cd141d2 100644
+--- a/plugins/inputs/marklogic/marklogic.go
++++ b/plugins/inputs/marklogic/marklogic.go
+@@ -8,7 +8,6 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"path"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -113,8 +112,6 @@ func (c *Marklogic) Init() error {
+ }
+ 
+ func (c *Marklogic) Gather(accumulator telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	if c.client == nil {
+ 		client, err := c.createHTTPClient()
+ 
+@@ -126,17 +123,11 @@ func (c *Marklogic) Gather(accumulator telegraf.Accumulator) error {
+ 
+ 	// Range over all source URL's appended to the struct
+ 	for _, serv := range c.sources {
+-		wg.Add(1)
+-		go func(serv string) {
+-			defer wg.Done()
+-			if err := c.fetchAndInsertData(accumulator, serv); err != nil {
+-				accumulator.AddError(fmt.Errorf("[host=%s]: %w", serv, err))
+-			}
+-		}(serv)
++		if err := c.fetchAndInsertData(accumulator, serv); err != nil {
++			return fmt.Errorf("[host=%s]: %w", serv, err)
++		}
+ 	}
+ 
+-	wg.Wait()
+-
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/mcrouter/mcrouter.go b/plugins/inputs/mcrouter/mcrouter.go
+index 0cf9157..558d519 100644
+--- a/plugins/inputs/mcrouter/mcrouter.go
++++ b/plugins/inputs/mcrouter/mcrouter.go
+@@ -128,7 +128,9 @@ func (m *Mcrouter) Gather(acc telegraf.Accumulator) error {
+ 	}
+ 
+ 	for _, serverAddress := range m.Servers {
+-		acc.AddError(gatherServer(ctx, serverAddress, acc))
++		if err := gatherServer(ctx, serverAddress, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	return nil
+diff --git a/plugins/inputs/memcached/memcached.go b/plugins/inputs/memcached/memcached.go
+index f09510f..990f18c 100644
+--- a/plugins/inputs/memcached/memcached.go
++++ b/plugins/inputs/memcached/memcached.go
+@@ -115,11 +115,15 @@ func (m *Memcached) Gather(acc telegraf.Accumulator) error {
+ 	}
+ 
+ 	for _, serverAddress := range m.Servers {
+-		acc.AddError(m.gatherServer(serverAddress, false, acc))
++		if err := m.gatherServer(serverAddress, false, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	for _, unixAddress := range m.UnixSockets {
+-		acc.AddError(m.gatherServer(unixAddress, true, acc))
++		if err := m.gatherServer(unixAddress, true, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	return nil
+diff --git a/plugins/inputs/mesos/mesos.go b/plugins/inputs/mesos/mesos.go
+index be9da94..8a683f2 100644
+--- a/plugins/inputs/mesos/mesos.go
++++ b/plugins/inputs/mesos/mesos.go
+@@ -11,7 +11,6 @@ import (
+ 	"net/url"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -64,26 +63,18 @@ func (m *Mesos) Gather(acc telegraf.Accumulator) error {
+ 		m.initialized = true
+ 	}
+ 
+-	var wg sync.WaitGroup
+-
+ 	for _, mstr := range m.masterURLs {
+-		wg.Add(1)
+-		go func(mstr *url.URL) {
+-			acc.AddError(m.gatherMainMetrics(mstr, master, acc))
+-			wg.Done()
+-		}(mstr)
++		if err := m.gatherMainMetrics(mstr, master, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+ 	for _, slv := range m.slaveURLs {
+-		wg.Add(1)
+-		go func(slv *url.URL) {
+-			acc.AddError(m.gatherMainMetrics(slv, slave, acc))
+-			wg.Done()
+-		}(slv)
++		if err := m.gatherMainMetrics(slv, slave, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+-
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/mysql/mysql.go b/plugins/inputs/mysql/mysql.go
+index d298111..9aaf5a4 100644
+--- a/plugins/inputs/mysql/mysql.go
++++ b/plugins/inputs/mysql/mysql.go
+@@ -10,7 +10,6 @@ import (
+ 	"regexp"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/go-sql-driver/mysql"
+@@ -149,18 +148,13 @@ func (m *Mysql) Init() error {
+ }
+ 
+ func (m *Mysql) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	// Loop through each server and collect metrics
+ 	for _, server := range m.Servers {
+-		wg.Add(1)
+-		go func(s *config.Secret) {
+-			defer wg.Done()
+-			acc.AddError(m.gatherServer(s, acc))
+-		}(server)
++		if err := m.gatherServer(server, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/nginx/nginx.go b/plugins/inputs/nginx/nginx.go
+index 57ede00..a289652 100644
+--- a/plugins/inputs/nginx/nginx.go
++++ b/plugins/inputs/nginx/nginx.go
+@@ -11,7 +11,6 @@ import (
+ 	"net/url"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -37,8 +36,6 @@ func (*Nginx) SampleConfig() string {
+ }
+ 
+ func (n *Nginx) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	// Create an HTTP client that is re-used for each
+ 	// collection interval
+ 	if n.client == nil {
+@@ -56,14 +53,11 @@ func (n *Nginx) Gather(acc telegraf.Accumulator) error {
+ 			continue
+ 		}
+ 
+-		wg.Add(1)
+-		go func(addr *url.URL) {
+-			defer wg.Done()
+-			acc.AddError(n.gatherURL(addr, acc))
+-		}(addr)
++		if err := n.gatherURL(addr, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/nginx_plus/nginx_plus.go b/plugins/inputs/nginx_plus/nginx_plus.go
+index 4818a4c..fc30032 100644
+--- a/plugins/inputs/nginx_plus/nginx_plus.go
++++ b/plugins/inputs/nginx_plus/nginx_plus.go
+@@ -13,7 +13,6 @@ import (
+ 	"net/url"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -38,8 +37,6 @@ func (*NginxPlus) SampleConfig() string {
+ }
+ 
+ func (n *NginxPlus) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	// Create an HTTP client that is re-used for each
+ 	// collection interval
+ 
+@@ -58,14 +55,11 @@ func (n *NginxPlus) Gather(acc telegraf.Accumulator) error {
+ 			continue
+ 		}
+ 
+-		wg.Add(1)
+-		go func(addr *url.URL) {
+-			defer wg.Done()
+-			acc.AddError(n.gatherURL(addr, acc))
+-		}(addr)
++		if err := n.gatherURL(addr, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/nginx_sts/nginx_sts.go b/plugins/inputs/nginx_sts/nginx_sts.go
+index d78680f..9e10a20 100644
+--- a/plugins/inputs/nginx_sts/nginx_sts.go
++++ b/plugins/inputs/nginx_sts/nginx_sts.go
+@@ -12,7 +12,6 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -37,8 +36,6 @@ func (*NginxSTS) SampleConfig() string {
+ }
+ 
+ func (n *NginxSTS) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	// Create an HTTP client that is re-used for each
+ 	// collection interval
+ 
+@@ -57,14 +54,11 @@ func (n *NginxSTS) Gather(acc telegraf.Accumulator) error {
+ 			continue
+ 		}
+ 
+-		wg.Add(1)
+-		go func(addr *url.URL) {
+-			defer wg.Done()
+-			acc.AddError(n.gatherURL(addr, acc))
+-		}(addr)
++		if err := n.gatherURL(addr, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/nginx_vts/nginx_vts.go b/plugins/inputs/nginx_vts/nginx_vts.go
+index 5143506..0024ad6 100644
+--- a/plugins/inputs/nginx_vts/nginx_vts.go
++++ b/plugins/inputs/nginx_vts/nginx_vts.go
+@@ -12,7 +12,6 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -37,8 +36,6 @@ func (*NginxVTS) SampleConfig() string {
+ }
+ 
+ func (n *NginxVTS) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	// Create an HTTP client that is re-used for each
+ 	// collection interval
+ 
+@@ -57,14 +54,11 @@ func (n *NginxVTS) Gather(acc telegraf.Accumulator) error {
+ 			continue
+ 		}
+ 
+-		wg.Add(1)
+-		go func(addr *url.URL) {
+-			defer wg.Done()
+-			acc.AddError(n.gatherURL(addr, acc))
+-		}(addr)
++		if err := n.gatherURL(addr, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/nsq/nsq.go b/plugins/inputs/nsq/nsq.go
+index b9c3b4b..3d3b4e9 100644
+--- a/plugins/inputs/nsq/nsq.go
++++ b/plugins/inputs/nsq/nsq.go
+@@ -31,7 +31,6 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -67,16 +66,12 @@ func (n *NSQ) Gather(acc telegraf.Accumulator) error {
+ 		}
+ 	}
+ 
+-	var wg sync.WaitGroup
+ 	for _, e := range n.Endpoints {
+-		wg.Add(1)
+-		go func(e string) {
+-			defer wg.Done()
+-			acc.AddError(n.gatherEndpoint(e, acc))
+-		}(e)
++		if err := n.gatherEndpoint(e, acc); err != nil {
++			return err
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/opensearch_query/opensearch_query.go b/plugins/inputs/opensearch_query/opensearch_query.go
+index 833bbaa..4c570ff 100644
+--- a/plugins/inputs/opensearch_query/opensearch_query.go
++++ b/plugins/inputs/opensearch_query/opensearch_query.go
+@@ -10,7 +10,6 @@ import (
+ 	"fmt"
+ 	"net/http"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/opensearch-project/opensearch-go/v2"
+@@ -87,20 +86,12 @@ func (o *OpensearchQuery) Init() error {
+ }
+ 
+ func (o *OpensearchQuery) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+-
+ 	for _, agg := range o.Aggregations {
+-		wg.Add(1)
+-		go func(agg osAggregation) {
+-			defer wg.Done()
+-			err := o.osAggregationQuery(acc, agg)
+-			if err != nil {
+-				acc.AddError(fmt.Errorf("opensearch query aggregation %q: %w ", agg.MeasurementName, err))
+-			}
+-		}(agg)
++		if err := o.osAggregationQuery(acc, agg); err != nil {
++			return fmt.Errorf("opensearch query aggregation %q: %w ", agg.MeasurementName, err)
++		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 
+diff --git a/plugins/inputs/openweathermap/openweathermap.go b/plugins/inputs/openweathermap/openweathermap.go
+index c3c21ad..19bbd2a 100644
+--- a/plugins/inputs/openweathermap/openweathermap.go
++++ b/plugins/inputs/openweathermap/openweathermap.go
+@@ -10,7 +10,6 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/influxdata/telegraf"
+@@ -98,29 +97,23 @@ func (n *OpenWeatherMap) Init() error {
+ }
+ 
+ func (n *OpenWeatherMap) Gather(acc telegraf.Accumulator) error {
+-	var wg sync.WaitGroup
+ 	for _, fetch := range n.Fetch {
+ 		switch fetch {
+ 		case "forecast":
+ 			for _, cityID := range n.CityID {
+-				wg.Add(1)
+-				go func(city string) {
+-					defer wg.Done()
+-					acc.AddError(n.gatherForecast(acc, city))
+-				}(cityID)
++				if err := n.gatherForecast(acc, cityID); err != nil {
++					return err
++				}
+ 			}
+ 		case "weather":
+ 			for _, cityID := range n.CityID {
+-				wg.Add(1)
+-				go func(city string) {
+-					defer wg.Done()
+-					acc.AddError(n.gatherWeather(acc, city))
+-				}(cityID)
++				if err := n.gatherWeather(acc, cityID); err != nil {
++					return err
++				}
+ 			}
+ 		}
+ 	}
+ 
+-	wg.Wait()
+ 	return nil
+ }
+ 

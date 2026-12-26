@@ -85,7 +85,7 @@ function ServerRow(props: {
           <span
             class="font-mono text-meta truncate"
             classList={{
-              'text-[color:var(--text-primary)]': enabled(),
+              'text-foreground': enabled(),
               'text-[color:var(--text-muted)]': !enabled(),
             }}
           >

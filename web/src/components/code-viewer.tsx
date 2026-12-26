@@ -99,9 +99,9 @@ export default function CodeViewer(props: CodeViewerProps) {
   });
 
   return (
-    <div class="code-view h-full overflow-auto bg-[color:var(--bg-base)]">
+    <div class="code-view h-full overflow-auto bg-background">
       <div class="flex min-w-max text-[12px] leading-[19px] font-mono">
-        <pre class="sticky left-0 z-10 shrink-0 select-none text-right px-3 py-3 text-[color:var(--text-muted)] bg-[color:var(--bg-base)] border-r border-[color:var(--border-subtle)]">
+        <pre class="sticky left-0 z-10 shrink-0 select-none text-right px-3 py-3 text-[color:var(--text-muted)] bg-background border-r border-[color:var(--border-subtle)]">
           {gutter()}
         </pre>
         <pre class="px-4 py-3 whitespace-pre-wrap [overflow-wrap:anywhere]">

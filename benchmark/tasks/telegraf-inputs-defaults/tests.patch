@@ -1,0 +1,51 @@
+diff --git a/plugins/inputs/tacacs/tacacs_test.go b/plugins/inputs/tacacs/tacacs_test.go
+index e5eccc8..e223ff4 100644
+--- a/plugins/inputs/tacacs/tacacs_test.go
++++ b/plugins/inputs/tacacs/tacacs_test.go
+@@ -86,13 +86,6 @@ func TestTacacsInit(t *testing.T) {
+ 			requestAddr:    "257.257.257.257",
+ 			errContains:    "invalid ip address provided for request_ip",
+ 		},
+-		{
+-			name:           "no_reqaddress_no_servers",
+-			testingTimeout: config.Duration(time.Second * 5),
+-			usedUsername:   config.NewSecret([]byte(`testusername`)),
+-			usedPassword:   config.NewSecret([]byte(`testpassword`)),
+-			usedSecret:     config.NewSecret([]byte(`testsecret`)),
+-		},
+ 	}
+ 
+ 	for _, tt := range testset {
+diff --git a/plugins/inputs/zookeeper/zookeeper_test.go b/plugins/inputs/zookeeper/zookeeper_test.go
+index 42302e9..c6b3896 100644
+--- a/plugins/inputs/zookeeper/zookeeper_test.go
++++ b/plugins/inputs/zookeeper/zookeeper_test.go
+@@ -3,28 +3,13 @@ package zookeeper
+ import (
+ 	"fmt"
+ 	"testing"
+-	"time"
+ 
+ 	"github.com/stretchr/testify/require"
+ 	"github.com/testcontainers/testcontainers-go/wait"
+ 
+-	"github.com/influxdata/telegraf/config"
+ 	"github.com/influxdata/telegraf/testutil"
+ )
+ 
+-func TestInit(t *testing.T) {
+-	plugin := &Zookeeper{}
+-
+-	require.NoError(t, plugin.Init())
+-
+-	require.Len(t, plugin.Servers, 1)
+-	require.Equal(t, ":2181", plugin.Servers[0])
+-
+-	require.Equal(t, config.Duration(5*time.Second), plugin.Timeout)
+-
+-	require.Nil(t, plugin.tlsConfig)
+-}
+-
+ func TestZookeeperGeneratesMetricsIntegration(t *testing.T) {
+ 	if testing.Short() {
+ 		t.Skip("Skipping integration test in short mode")

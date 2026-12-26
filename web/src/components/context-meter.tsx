@@ -74,10 +74,11 @@ export default function ContextMeter() {
   return (
     <Show when={last()}>
       <div
-        class="group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+        class="hdr-pill group relative flex shrink-0 items-center gap-1.5 h-7 pointer-coarse:h-10 px-2 rounded-md border border-[color:var(--border-subtle)] bg-secondary cursor-default select-none overflow-visible focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         tabIndex={0}
         role="meter"
-        aria-label="Context used by the last request"
+        title={valueText()}
+        aria-label={`Context used by the last request: ${valueText()}`}
         aria-valuemin={0}
         aria-valuemax={ceiling() || undefined}
         aria-valuenow={used()}
@@ -107,16 +108,16 @@ export default function ContextMeter() {
             style={{ transition: 'stroke-dasharray 300ms ease, stroke 300ms ease' }}
           />
         </svg>
-        <span class="text-micro font-medium text-zinc-300 tabular-nums">
+        <span class="hdr-vals text-micro font-medium text-zinc-300 tabular-nums">
           {formatTokens(used())}
           <Show when={windowSize() > 0}>
-            <span class="text-zinc-500 hidden sm:inline"> / {formatTokens(windowSize())}</span>
+            <span class="hdr-vals text-zinc-500 hidden sm:inline"> / {formatTokens(windowSize())}</span>
           </Show>
         </span>
 
         {/* Hover/tap breakdown */}
         <div
-          class="absolute top-full right-0 mt-1.5 w-60 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)] shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
+          class="absolute top-full right-0 mt-1.5 w-60 max-w-[calc(100vw-1rem)] p-3 rounded-lg border border-border bg-popover shadow-xl transition max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain"
           classList={{
             'opacity-0 pointer-events-none': !showBreakdown(),
             'opacity-100 pointer-events-auto': showBreakdown(),

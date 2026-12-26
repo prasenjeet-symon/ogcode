@@ -100,7 +100,7 @@ export default function SubagentIndicator() {
         <For each={visibleTasks()}>
           {(task) => (
             <div
-              class="group pointer-events-auto flex items-center gap-1.5 h-7 pl-2 pr-2.5 rounded-full border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)]/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-[color:var(--text-primary)] cursor-default select-none max-w-full sm:max-w-[260px] transition-[transform,border-color] duration-150 hover:-translate-y-px hover:border-[color:var(--border-strong)] animate-fade-in-up"
+              class="group pointer-events-auto flex items-center gap-1.5 h-7 pl-2 pr-2.5 rounded-full border border-border bg-popover/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-foreground cursor-default select-none max-w-full sm:max-w-[260px] transition-[transform,border-color] duration-150 hover:-translate-y-px hover:border-[color:var(--border-strong)] animate-fade-in-up"
               title={`${task.title} — sub-agent running`}
             >
               {/* Bot head */}
@@ -127,7 +127,7 @@ export default function SubagentIndicator() {
           )}
         </For>
         <Show when={overflowCount() > 0}>
-          <div class="pointer-events-auto flex items-center h-7 px-2.5 rounded-full border border-[color:var(--border-default)] bg-[color:var(--bg-overlay)]/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-[color:var(--text-tertiary)] cursor-default select-none animate-fade-in-up">
+          <div class="pointer-events-auto flex items-center h-7 px-2.5 rounded-full border border-border bg-popover/95 backdrop-blur-md shadow-lg shadow-black/30 text-micro text-[color:var(--text-tertiary)] cursor-default select-none animate-fade-in-up">
             +{overflowCount()} more
           </div>
         </Show>

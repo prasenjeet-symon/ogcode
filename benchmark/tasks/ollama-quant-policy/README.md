@@ -1,4 +1,4 @@
-# ollama-quant-policy — real-repository benchmark task
+# ollama-quant-policy: real-repository benchmark task
 
 A real-repository bug-fix task for the `ogcode-benchmark` harness: a trimmed
 Ollama source tree pinned at upstream commit `eab97e9f` with one regression
@@ -88,18 +88,18 @@ modules once if the Go module cache is cold.
 One regression told as one story: the MLX import policy stopped promoting
 precision-sensitive tensors. It spans eight files of `create/`:
 
-- `quantpolicy.go` — the canonical layer window (`useMoreBits*`) is narrowed
+- `quantpolicy.go`: the canonical layer window (`useMoreBits*`) is narrowed
   to the final eighth of layers; the early window and every-third cadence are
   gone.
-- `gemma4.go`, `glimmer.go`, `nemotron_h.go`, `cohere2moe.go`, `laguna.go` —
+- `gemma4.go`, `glimmer.go`, `nemotron_h.go`, `cohere2moe.go`, `laguna.go`:
   each architecture transform applies the narrowed window locally, and drops
   the 8-bit token-embedding promotion (Laguna's expert window loses its
   architecture-specific `numLayers/2-4` middle end).
-- `qwen35.go`, `qwen4_exp.go` — the low-rank linear-attention projections are
+- `qwen35.go`, `qwen4_exp.go`: the low-rank linear-attention projections are
   no longer kept at source precision.
 
-Eleven test functions fail, all in `create/` — ten upstream plus the added
-contract test — and all eleven pass again once the eight files are restored.
+Eleven test functions fail, all in `create/` (ten upstream plus the added
+contract test), and all eleven pass again once the eight files are restored.
 `quant_policy_contract_test.go` pins the cohere2moe transform, which upstream
 has no test file for; the other seven files are pinned by their own upstream
 tests (`gemma4_test.go`, `glimmer_test.go`, `laguna_test.go`,
@@ -108,8 +108,8 @@ tests (`gemma4_test.go`, `glimmer_test.go`, `laguna_test.go`,
 
 The fix is not a single edit: `useMoreBits` can be repaired in `quantpolicy.go`
 and every architecture still fails, because each transform now carries its own
-inline window. Tests constrain both directions — layers between promotions must
-stay at the requested type — so "promote everything" does not pass.
+inline window. Tests constrain both directions (layers between promotions must
+stay at the requested type), so "promote everything" does not pass.
 
 ## Layout
 

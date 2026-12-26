@@ -8,6 +8,55 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/browser"
 )
 
+// The pane lanes resolve to negative tab ids; cta_enumerate rides the same
+// merged dispatcher as browser_*, so a pane tab is a first-class target.
+func TestCTAEnumerateDrivesAPaneTab(t *testing.T) {
+	paneTab := int64(-2)
+	fake := &fakeDispatcher{
+		status: browser.Status{
+			Connected: true,
+			Tabs: []browser.TabInfo{
+				{ID: 5, URL: "https://other.example", Granted: false},
+				{ID: paneTab, URL: "https://shop.example/cart", Granted: true, Browser: "chromium", BrowserID: "pane"},
+			},
+		},
+		data: measuredPayload(),
+	}
+	res, err := execBrowser(t, CTAEnumerateTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("cta_enumerate on pane tab: %v", err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0].tab == nil || *fake.calls[0].tab != paneTab {
+		t.Fatalf("dispatched to %+v, want the pane tab %d", fake.calls, paneTab)
+	}
+	if !strings.Contains(res.Output, "2 CTAs in view") {
+		t.Errorf("output = %q, want the measured enumeration", res.Output)
+	}
+}
+
+// A rectless reply from a pane tab is not an old extension: the remedy
+// names the browser_snapshot/rects path instead of chrome://extensions.
+func TestCTAEnumeratePaneRectlessNamesPaneRemedy(t *testing.T) {
+	paneTab := int64(-2)
+	fake := &fakeDispatcher{
+		status: browser.Status{Connected: true, Tabs: []browser.TabInfo{{ID: paneTab, Granted: true, Browser: "chromium", BrowserID: "pane"}}},
+		data: map[string]any{
+			"url":      "https://shop.example/cart",
+			"elements": []any{map[string]any{"ref": 1.0, "tag": "button", "text": "Checkout", "selector": "#checkout"}},
+		},
+	}
+	res, err := execBrowser(t, CTAEnumerateTool{Disp: fake}, nil)
+	if err != nil {
+		t.Fatalf("cta_enumerate: %v", err)
+	}
+	if !strings.Contains(res.Output, "built-in pane") || strings.Contains(res.Output, "chrome://extensions") {
+		t.Errorf("output = %q, want the pane remedy without the extension update text", res.Output)
+	}
+	if res.Metadata["error"] != true {
+		t.Errorf("metadata = %v, want the error flag", res.Metadata)
+	}
+}
+
 func measuredPayload() map[string]any {
 	return map[string]any{
 		"url":   "https://shop.example/cart",

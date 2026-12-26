@@ -1,0 +1,65 @@
+diff --git a/plugins/secretstores/docker/docker.go b/plugins/secretstores/docker/docker.go
+index 21ae5d3..57f8f49 100644
+--- a/plugins/secretstores/docker/docker.go
++++ b/plugins/secretstores/docker/docker.go
+@@ -73,7 +73,7 @@ func (d *Docker) List() ([]string, error) {
+ func (d *Docker) GetResolver(key string) (telegraf.ResolveFunc, error) {
+ 	resolver := func() ([]byte, bool, error) {
+ 		s, err := d.Get(key)
+-		return s, d.Dynamic, err
++		return s, false, err
+ 	}
+ 	return resolver, nil
+ }
+diff --git a/plugins/secretstores/googlecloud/googlecloud.go b/plugins/secretstores/googlecloud/googlecloud.go
+index 9a6f479..13a5c5b 100644
+--- a/plugins/secretstores/googlecloud/googlecloud.go
++++ b/plugins/secretstores/googlecloud/googlecloud.go
+@@ -92,7 +92,7 @@ func (*GoogleCloud) List() ([]string, error) {
+ func (g *GoogleCloud) GetResolver(key string) (telegraf.ResolveFunc, error) {
+ 	return func() ([]byte, bool, error) {
+ 		s, err := g.Get(key)
+-		return s, true, err
++		return s, false, err
+ 	}, nil
+ }
+ 
+diff --git a/plugins/secretstores/oauth2/oauth2.go b/plugins/secretstores/oauth2/oauth2.go
+index 5f36211..3158b3b 100644
+--- a/plugins/secretstores/oauth2/oauth2.go
++++ b/plugins/secretstores/oauth2/oauth2.go
+@@ -178,7 +178,7 @@ func (o *OAuth2) List() ([]string, error) {
+ func (o *OAuth2) GetResolver(key string) (telegraf.ResolveFunc, error) {
+ 	resolver := func() ([]byte, bool, error) {
+ 		s, err := o.Get(key)
+-		return s, true, err
++		return s, false, err
+ 	}
+ 	return resolver, nil
+ }
+diff --git a/plugins/secretstores/os/os.go b/plugins/secretstores/os/os.go
+index 4fdd2f7..576a88f 100644
+--- a/plugins/secretstores/os/os.go
++++ b/plugins/secretstores/os/os.go
+@@ -85,7 +85,7 @@ func (o *OS) List() ([]string, error) {
+ func (o *OS) GetResolver(key string) (telegraf.ResolveFunc, error) {
+ 	resolver := func() ([]byte, bool, error) {
+ 		s, err := o.Get(key)
+-		return s, o.Dynamic, err
++		return s, false, err
+ 	}
+ 	return resolver, nil
+ }
+diff --git a/plugins/secretstores/vault/vault.go b/plugins/secretstores/vault/vault.go
+index 1373867..a3891df 100644
+--- a/plugins/secretstores/vault/vault.go
++++ b/plugins/secretstores/vault/vault.go
+@@ -144,7 +144,7 @@ func (v *Vault) Set(key, value string) error {
+ func (v *Vault) GetResolver(key string) (telegraf.ResolveFunc, error) {
+ 	resolver := func() ([]byte, bool, error) {
+ 		s, err := v.Get(key)
+-		return s, true, err
++		return s, false, err
+ 	}
+ 	return resolver, nil
+ }

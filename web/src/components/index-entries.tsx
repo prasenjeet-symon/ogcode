@@ -10,7 +10,7 @@ export default function IndexEntries(props: {
   const labelsOf = (entry: { page: number; labels: string[] }) => entry.labels ?? [];
 
   return (
-    <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
+    <div class="rounded-md border border-[color:var(--border-subtle)] bg-card overflow-hidden">
       <div class="flex items-center gap-2 px-3 h-7 border-b border-[color:var(--border-subtle)] text-micro">
         <span class="uppercase tracking-wide text-[color:var(--text-muted)]">PAGES</span>
         <span class="font-mono tabular-nums text-[color:var(--text-muted)]">

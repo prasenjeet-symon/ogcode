@@ -1,0 +1,10 @@
+./plugins/serializers/carbon2
+./plugins/serializers/cloudevents
+./plugins/serializers/graphite
+./plugins/serializers/influx
+./plugins/serializers/json
+./plugins/serializers/nowmetric
+./plugins/serializers/prometheus
+./plugins/serializers/prometheusremotewrite
+./plugins/serializers/splunkmetric
+./plugins/serializers/wavefront

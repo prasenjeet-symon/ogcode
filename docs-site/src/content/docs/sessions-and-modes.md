@@ -11,7 +11,7 @@ Everything in Ogcode happens inside a **session**: one conversation with a title
 - A **turn** is one instruction from you and everything the agent does in response (reads, edits, commands and tool calls) until it stops to report back.
 - Sessions are **saved and resumable**. Close the tab, restart the server, come back later; the transcript is still there, and the agent keeps its memory of what happened.
 
-Start a new session from the sidebar. Each one keeps its own draft while you switch between sessions in the same tab, so a half-written prompt in one is not disturbed by work in another — drafts are kept in memory, though, and are not saved across a reload or restart.
+Start a new session from the sidebar. Each one keeps its own draft while you switch between sessions in the same tab, so a half-written prompt in one is not disturbed by work in another; drafts are kept in memory, though, and are not saved across a reload or restart.
 
 ## Agents
 
@@ -25,7 +25,7 @@ There is one everyday agent and a few specialists. What you pick with `-a`/`--ag
 | **Memory-recall** | `--agent memory-recall` | Answers a question from past sessions' summaries instead of re-reading transcripts. |
 | **Index** | `ogcode index` (the `--agent index` spelling is rejected, on purpose) | Builds the searchable project index from source, PDF, Word and spreadsheet files. |
 
-There are no separate Chat, Inspect, Edit or Verify modes to launch into: the web UI always starts **Build** (Ask/Auto/Yolo are *permission* modes, not session modes — see [Permissions](/docs/permissions/)).
+There are no separate Chat, Inspect, Edit or Verify modes to launch into: the web UI always starts **Build** (Ask/Auto/Yolo are *permission* modes, not session modes; see [Permissions](/docs/permissions/)).
 
 For everyday work you stay in **Build**; the specialists run when the work calls for them. See [Agents & teammates](/docs/agents-and-teammates/) for sub-agents and teammates in practice.
 
@@ -45,13 +45,13 @@ The agent folds that into what it is already doing. This is usually faster than 
 
 ## Work without the browser
 
-Most Build-agent work runs headlessly, which is what makes Ogcode usable in scripts and CI — but live steering, questions, board/teammate spawning and server turn-memory synthesis have no headless counterpart (see [Quick start](/docs/quick-start/#work-without-the-browser) for the full flag table):
+Most Build-agent work runs headlessly, which is what makes Ogcode usable in scripts and CI, but live steering, questions, board/teammate spawning and server turn-memory synthesis have no headless counterpart (see [Quick start](/docs/quick-start/#work-without-the-browser) for the full flag table):
 
 ```bash
 ogcode run "add a --json flag to the CLI and document it"
 ```
 
-`run` prints the transcript to stdout as it goes in the default `text` format (the run summary goes to stderr); with `-o json` stdout stays a single JSON document — `result`, `session_id`, `model`, `num_turns`, `finish`, `tokens`, `cost_usd` (null when the model is unpriced or no tokens were spent), optional `error`, and `duration_ms` — and a prompt can be piped in on stdin. Permission rules still apply without prompting: denials block, Auto lets only risk-classified-safe calls through, Ask denies with a reason — pass `--yes` only when you deliberately want the legacy ungated behaviour. Useful flags:
+`run` prints the transcript to stdout as it goes in the default `text` format (the run summary goes to stderr); with `-o json` stdout stays a single JSON document: `result`, `session_id`, `model`, `num_turns`, `finish`, `tokens`, `cost_usd` (null when the model is unpriced or no tokens were spent), optional `error`, and `duration_ms`; a prompt can be piped in on stdin. Permission rules still apply without prompting: denials block, Auto lets only risk-classified-safe calls through, Ask denies with a reason; pass `--yes` only when you deliberately want the legacy ungated behaviour. Useful flags:
 
 | Flag | Meaning |
 | --- | --- |
@@ -64,7 +64,7 @@ ogcode run "add a --json flag to the CLI and document it"
 | `--ephemeral` | Delete the run's session when it ends |
 | `--yes` | Run without the headless permission gate (stored deny rules are not honoured) |
 
-Exit status is `0` when the run completes (a `--max-turns` stop included), `1` on error or abort, and `2` when interrupted twice — so `run` fits into a pipeline like any other command.
+Exit status is `0` when the run completes (a `--max-turns` stop included), `1` on error or abort, and `2` when interrupted twice, so `run` fits into a pipeline like any other command.
 
 ## Next
 

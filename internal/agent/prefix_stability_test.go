@@ -251,3 +251,42 @@ func TestGuidanceWordingIsIdenticalOnBothPaths(t *testing.T) {
 		t.Errorf("the fallback must append exactly what the provider path receives:\n got %q\nwant suffix %q", got, formatted)
 	}
 }
+
+// A headless run's whole system message must not depend on which session it is.
+// Every `ogcode run` is a new session, and on OpenAI-compatible endpoints the
+// system message is rendered ahead of the tool schemas, so one per-session byte
+// in it costs the rest of the prompt and every tool definition on the first
+// request of every run. The session-memory path used to be that byte: on the
+// 2026-12-18 Terminal-Bench pilot each run's first request paid ~14K uncached
+// tokens of ~21K, which was the entire input gap to opencode.
+//
+// Two different session keys over the same project must produce the same bytes.
+func TestHeadlessPromptIsIdenticalAcrossSessions(t *testing.T) {
+	dir := t.TempDir()
+	build := func(sessionKey string) string {
+		return strings.Join(buildSystemPromptEntries(
+			BuildAgent, dir, false, discoverMemoryFiles(dir, sessionKey), 0, 0, "", 3, true, true), "\n\n")
+	}
+
+	first, second := build("ses01AAAAAAAAAAAAAAAAAAAAAAAA"), build("ses01BBBBBBBBBBBBBBBBBBBBBBBB")
+	if first != second {
+		i := 0
+		for i < len(first) && i < len(second) && first[i] == second[i] {
+			i++
+		}
+		lo, hi := max(i-80, 0), min(i+80, len(first))
+		t.Fatalf("headless system prompt depends on the session — every one-shot run loses the "+
+			"cached prefix from this byte on.\ndiverges at byte %d of %d\ncontext: %q",
+			i, len(first), first[lo:hi])
+	}
+	for _, key := range []string{"ses01AAAAAAAAAAAAAAAAAAAAAAAA", "memory/sessions/"} {
+		if strings.Contains(first, key) {
+			t.Errorf("headless system prompt still names %q", key)
+		}
+	}
+	// The section itself stays: it is what tells the run not to keep a session
+	// file and where a durable fact goes instead.
+	if !strings.Contains(first, "## Session memory — this conversation") {
+		t.Error("headless prompt lost the session-memory section")
+	}
+}

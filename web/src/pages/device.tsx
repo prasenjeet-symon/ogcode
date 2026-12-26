@@ -217,15 +217,15 @@ export default function DevicePage() {
   };
 
   const headerBtn =
-    'h-8 px-3 rounded-lg text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0';
+    'h-8 px-3 rounded-lg text-[12px] bg-secondary border border-[color:var(--border-subtle)] text-muted-foreground hover:text-foreground hover:border-border disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0';
 
   return (
     <div class="flex h-dvh w-full">
       <Sidebar />
 
-      <main class="flex-1 flex flex-col overflow-hidden bg-[color:var(--bg-base)]">
+      <main class="flex-1 flex flex-col overflow-hidden bg-background">
         {/* ---- Header ---- */}
-        <header class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
+        <header class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
                 style={{ [ 'padding-top']: 'env(safe-area-inset-top)' }}>
           <DrawerToggle drawer="sessions" label="Open navigation" />
           {/* Title block hidden below sm: at 320 the four header controls plus
@@ -238,7 +238,7 @@ export default function DevicePage() {
               </svg>
             </div>
             <div class="min-w-0">
-              <h1 class="text-[13px] font-semibold text-[color:var(--text-primary)] leading-tight">Device</h1>
+              <h1 class="text-[13px] font-semibold text-foreground leading-tight">Device</h1>
               <p class="text-[10px] text-[color:var(--text-muted)] font-mono truncate leading-tight" title={resolvedUdid()}>
                 {resolvedUdid()} · {player() || defaultPlayer()}
               </p>
@@ -250,7 +250,7 @@ export default function DevicePage() {
           <div class="relative shrink-0">
             <button
               onClick={() => { setPlayerOpen(false); setPicking(!picking()); }}
-              class="h-8 pl-2.5 pr-2 rounded-lg text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] transition flex items-center gap-1.5"
+              class="h-8 pl-2.5 pr-2 rounded-lg text-[12px] bg-secondary border border-[color:var(--border-subtle)] text-muted-foreground hover:text-foreground hover:border-border transition flex items-center gap-1.5"
               title="Choose which attached device to stream"
             >
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -268,7 +268,7 @@ export default function DevicePage() {
               {/* Below sm the picker is pinned to the viewport like the player
                   one: a w-64 anchored to a mid-header button runs off the
                   right edge at 320. */}
-              <div class="fixed inset-x-2 top-14 z-40 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] shadow-[var(--shadow-lg)] overflow-hidden sm:absolute sm:inset-x-auto sm:left-0 sm:top-9 sm:w-64">
+              <div class="fixed inset-x-2 top-14 z-40 rounded-xl border border-[color:var(--border-subtle)] bg-secondary shadow-[var(--shadow-lg)] overflow-hidden sm:absolute sm:inset-x-auto sm:left-0 sm:top-9 sm:w-64">
                 <p class="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[color:var(--text-muted)]">Attached devices</p>
                 <Show
                   when={(devices() ?? []).length > 0}
@@ -282,8 +282,8 @@ export default function DevicePage() {
                             onClick={() => selectDevice(d.serial)}
                             class={`w-full text-left px-3 py-2 flex items-center gap-2 transition ${
                               d.serial === resolvedUdid()
-                                ? 'bg-[color:var(--accent-soft)] text-[color:var(--text-primary)]'
-                                : 'hover:bg-[color:var(--bg-surface)] text-[color:var(--text-secondary)]'
+                                ? 'bg-[color:var(--accent-soft)] text-foreground'
+                                : 'hover:bg-card text-muted-foreground'
                             } ${d.state !== 'device' ? 'opacity-60' : ''}`}
                           >
                             <span
@@ -324,7 +324,7 @@ export default function DevicePage() {
           <div class="relative shrink-0">
             <button
               onClick={() => { setPicking(false); setPlayerOpen(!playerOpen()); }}
-              class="h-8 pl-2.5 pr-2 rounded-lg text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] transition flex items-center gap-1.5"
+              class="h-8 pl-2.5 pr-2 rounded-lg text-[12px] bg-secondary border border-[color:var(--border-subtle)] text-muted-foreground hover:text-foreground hover:border-border transition flex items-center gap-1.5"
               title="Which browser decoder renders the stream"
             >
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -339,7 +339,7 @@ export default function DevicePage() {
             </button>
             <Show when={playerOpen()}>
               <div class="fixed inset-0 z-30" onClick={() => setPlayerOpen(false)} />
-              <div class="fixed inset-x-2 top-14 z-40 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] shadow-[var(--shadow-lg)] overflow-hidden sm:absolute sm:inset-x-auto sm:left-0 sm:top-9 sm:w-64">
+              <div class="fixed inset-x-2 top-14 z-40 rounded-xl border border-[color:var(--border-subtle)] bg-secondary shadow-[var(--shadow-lg)] overflow-hidden sm:absolute sm:inset-x-auto sm:left-0 sm:top-9 sm:w-64">
                 <p class="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[color:var(--text-muted)]">Stream decoder</p>
                 <ul class="pb-1.5">
                   <For each={PLAYERS}>
@@ -350,8 +350,8 @@ export default function DevicePage() {
                           disabled={!p.supported()}
                           class={`w-full text-left px-3 py-2 flex items-center gap-2 transition ${
                             p.name === (player() || defaultPlayer())
-                              ? 'bg-[color:var(--accent-soft)] text-[color:var(--text-primary)]'
-                              : 'hover:bg-[color:var(--bg-surface)] text-[color:var(--text-secondary)]'
+                              ? 'bg-[color:var(--accent-soft)] text-foreground'
+                              : 'hover:bg-card text-muted-foreground'
                           }`}
                         >
                           <span class="min-w-0 flex-1">
@@ -394,7 +394,7 @@ export default function DevicePage() {
           <button
             onClick={restart}
             disabled={!up()}
-            class="h-8 pl-2.5 pr-3 rounded-lg text-[12px] font-medium bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0"
+            class="h-8 pl-2.5 pr-3 rounded-lg text-[12px] font-medium bg-secondary border border-[color:var(--border-subtle)] text-muted-foreground hover:text-foreground hover:border-border disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0"
             title="Reload the stream"
           >
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -420,12 +420,12 @@ export default function DevicePage() {
             when={up()}
             fallback={
               <div class="flex-1 flex flex-col items-center justify-center text-center px-8">
-                <div class="w-14 h-14 rounded-2xl bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">
+                <div class="w-14 h-14 rounded-2xl bg-card border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">
                   <svg class="w-6 h-6 text-[color:var(--text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" />
                   </svg>
                 </div>
-                <p class="text-[14px] font-semibold text-[color:var(--text-primary)]">Device UI is down</p>
+                <p class="text-[14px] font-semibold text-foreground">Device UI is down</p>
                 <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1.5 max-w-[360px] leading-relaxed">
                   ws-scrcpy serves the screen stream; ogcode proxies it under <code class="font-mono text-[11px]">/scrcpy</code> but
                   never starts it. The agent can still drive the device over adb — only the eyes are missing.
@@ -438,7 +438,7 @@ export default function DevicePage() {
                 <div class="mt-5 flex items-center gap-2">
                   <button
                     onClick={restart}
-                    class="h-8 pl-2.5 pr-3.5 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] transition flex items-center gap-1.5 shadow-[var(--shadow-sm)]"
+                    class="h-8 pl-2.5 pr-3.5 rounded-lg text-[12px] font-medium bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] transition flex items-center gap-1.5 shadow-[var(--shadow-sm)]"
                   >
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -447,7 +447,7 @@ export default function DevicePage() {
                   </button>
                 </div>
                 <p class="text-[11px] text-[color:var(--text-muted)] mt-4 max-w-[360px] leading-relaxed">
-                  Start it with <code class="font-mono text-[11px] text-[color:var(--text-secondary)]">~/.android-browser/start.sh</code>,
+                  Start it with <code class="font-mono text-[11px] text-muted-foreground">~/.android-browser/start.sh</code>,
                   which also brings up the emulator. The panel reconnects on its own once the port answers.
                 </p>
               </div>

@@ -2353,7 +2353,7 @@ async function main() {
     const gated = await caught(runOp(w, "click", { selector: "#btn" }));
     check("an open dialog refuses every op but dialog with the pinned sentence",
       !gated.ok && gated.message ===
-        "page dialog open (alert): hi there — call the dialog op to accept or dismiss it", gated.message);
+        "page dialog open (alert): hi there; call the dialog op to accept or dismiss it", gated.message);
     check("the dialog gate fires before any page evaluation", w.evalSeen.length === 0, w.evalSeen);
 
     const handled = await caught(runOp(w, "dialog", {}));
@@ -2470,7 +2470,7 @@ async function main() {
     await settle();
     const refused = await caught(runOp(off, "network", {}));
     check("network with capture off is refused with the panel hint",
-      !refused.ok && refused.message === "capture is off — enable it in the side panel", refused.message);
+      !refused.ok && refused.message === "capture is off: enable it in the side panel", refused.message);
 
     const wp = makeWorld();
     await settle();

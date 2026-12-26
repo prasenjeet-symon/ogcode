@@ -293,7 +293,7 @@ export function vendorDefFor(id: string, baseURL: string): ProviderDef {
     id,
     label: vendorLabelFor(id, baseURL),
     dot: preset?.dot ?? 'bg-[color:var(--border-strong)]',
-    bg: 'bg-[color:var(--bg-elevated)]',
+    bg: 'bg-secondary',
     ring: 'ring-[color:var(--border-subtle)]',
     hasBaseURL: true,
     keyOptional: false,

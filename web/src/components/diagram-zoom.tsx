@@ -77,7 +77,7 @@ export default function DiagramZoomDialog(props: {
           <div class="diagram-zoom-pending text-meta text-[color:var(--text-tertiary)]">Rendering diagram…</div>
         </Show>
         <Show when={error()}>
-          {(msg) => <div class="diagram-zoom-error text-meta text-[color:var(--danger)] break-words [overflow-wrap:anywhere]">{msg()}</div>}
+          {(msg) => <div class="diagram-zoom-error text-meta text-destructive break-words [overflow-wrap:anywhere]">{msg()}</div>}
         </Show>
         <div ref={body} class="diagram-zoom-host" />
       </div>

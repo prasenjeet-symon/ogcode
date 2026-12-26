@@ -301,7 +301,7 @@ function FolderGlyph(props: { open: boolean }) {
         </svg>
       }
     >
-      <svg class="w-[13px] h-[13px] shrink-0 text-[color:var(--text-secondary)]" viewBox="0 0 16 16" fill="currentColor">
+      <svg class="w-[13px] h-[13px] shrink-0 text-muted-foreground" viewBox="0 0 16 16" fill="currentColor">
         <path d="M1.75 2.5h3.622c.464 0 .909.184 1.237.513L7.81 4.22h4.44c.966 0 1.75.784 1.75 1.75v.53H4.6a1.75 1.75 0 00-1.68 1.257L1.2 13.5A1.75 1.75 0 010 11.75v-7.5C0 3.284.784 2.5 1.75 2.5z" />
         <path d="M4.6 7.75h10.4a1 1 0 01.958 1.288l-1.2 4A1.75 1.75 0 0113.07 14.3H2.4a1 1 0 01-.958-1.288l1.482-4.95A1 1 0 014.6 7.75z" />
       </svg>
@@ -400,7 +400,7 @@ export function TreeRow(props: TreeRowProps) {
       class="group relative flex items-center gap-1.5 pr-2.5 cursor-pointer select-none pointer-coarse:min-h-9"
       classList={{
         'tree-row-selected': props.selected,
-        'hover:bg-[color:var(--bg-elevated)]': !props.selected,
+        'hover:bg-secondary': !props.selected,
       }}
       style={{ height: `${ROW_HEIGHT}px`, 'padding-left': `${props.depth * INDENT + 6}px` }}
       title={props.node.id}
@@ -419,7 +419,7 @@ export function TreeRow(props: TreeRowProps) {
       <span class="w-3.5 shrink-0 flex items-center justify-center">
         <Show when={isDir()}>
           <svg
-            class="w-2.5 h-2.5 text-[color:var(--text-muted)] group-hover:text-[color:var(--text-secondary)] transition-transform duration-150"
+            class="w-2.5 h-2.5 text-[color:var(--text-muted)] group-hover:text-muted-foreground transition-transform duration-150"
             classList={{ '-rotate-90': !props.expanded }}
             viewBox="0 0 24 24"
             fill="none"
@@ -438,9 +438,9 @@ export function TreeRow(props: TreeRowProps) {
       <span
         class="flex-1 min-w-0 truncate text-ui leading-none"
         classList={{
-          'text-[color:var(--text-primary)] font-medium': isDir(),
-          'text-[color:var(--text-secondary)] group-hover:text-[color:var(--text-primary)]': !isDir() && !props.selected,
-          'text-[color:var(--text-primary)]': !isDir() && props.selected,
+          'text-foreground font-medium': isDir(),
+          'text-muted-foreground group-hover:text-foreground': !isDir() && !props.selected,
+          'text-foreground': !isDir() && props.selected,
         }}
       >
         <Highlight text={props.node.name} query={props.query} />

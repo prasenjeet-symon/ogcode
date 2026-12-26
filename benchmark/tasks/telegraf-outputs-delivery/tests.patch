@@ -1,0 +1,41 @@
+diff --git a/plugins/outputs/http/http_test.go b/plugins/outputs/http/http_test.go
+index e9b6afb..53b8669 100644
+--- a/plugins/outputs/http/http_test.go
++++ b/plugins/outputs/http/http_test.go
+@@ -228,36 +228,6 @@ func TestStatusCode(t *testing.T) {
+ 				require.NoError(t, err)
+ 			},
+ 		},
+-		{
+-			name: "1xx status is an error",
+-			plugin: &HTTP{
+-				URL: u.String(),
+-			},
+-			statusCode: http.StatusSwitchingProtocols,
+-			errFunc: func(t *testing.T, err error) {
+-				require.Error(t, err)
+-			},
+-		},
+-		{
+-			name: "3xx status is an error",
+-			plugin: &HTTP{
+-				URL: u.String(),
+-			},
+-			statusCode: http.StatusMultipleChoices,
+-			errFunc: func(t *testing.T, err error) {
+-				require.Error(t, err)
+-			},
+-		},
+-		{
+-			name: "4xx status is an error",
+-			plugin: &HTTP{
+-				URL: u.String(),
+-			},
+-			statusCode: http.StatusBadRequest,
+-			errFunc: func(t *testing.T, err error) {
+-				require.Error(t, err)
+-			},
+-		},
+ 		{
+ 			name: "Do not retry on configured non-retryable statuscode",
+ 			plugin: &HTTP{

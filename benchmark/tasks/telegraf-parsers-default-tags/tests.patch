@@ -1,0 +1,202 @@
+diff --git a/plugins/parsers/graphite/parser_test.go b/plugins/parsers/graphite/parser_test.go
+index 55c082d..5b511d5 100644
+--- a/plugins/parsers/graphite/parser_test.go
++++ b/plugins/parsers/graphite/parser_test.go
+@@ -614,115 +614,6 @@ func TestFilterMatchMultipleWildcards(t *testing.T) {
+ 	require.Equal(t, exp, m)
+ }
+ 
+-func TestParseDefaultTags(t *testing.T) {
+-	p := Parser{Templates: []string{"servers.localhost .host.measurement*"}}
+-	p.SetDefaultTags(
+-		map[string]string{
+-			"region": "us-east",
+-			"zone":   "1c",
+-			"host":   "should not set",
+-		})
+-	require.NoError(t, p.Init())
+-
+-	m, err := p.ParseLine("servers.localhost.cpu_load 11 1435077219")
+-	require.NoError(t, err)
+-
+-	value, ok := m.GetTag("host")
+-	require.True(t, ok)
+-	require.Equal(t, "localhost", value)
+-
+-	value, ok = m.GetTag("region")
+-	require.True(t, ok)
+-	require.Equal(t, "us-east", value)
+-
+-	value, ok = m.GetTag("zone")
+-	require.True(t, ok)
+-	require.Equal(t, "1c", value)
+-}
+-
+-func TestParseDefaultTemplateTags(t *testing.T) {
+-	p := Parser{Templates: []string{"servers.localhost .host.measurement* zone=1c"}}
+-	p.SetDefaultTags(
+-		map[string]string{
+-			"region": "us-east",
+-			"host":   "should not set",
+-		})
+-	require.NoError(t, p.Init())
+-
+-	m, err := p.ParseLine("servers.localhost.cpu_load 11 1435077219")
+-	require.NoError(t, err)
+-
+-	value, ok := m.GetTag("host")
+-	require.True(t, ok)
+-	require.Equal(t, "localhost", value)
+-
+-	value, ok = m.GetTag("region")
+-	require.True(t, ok)
+-	require.Equal(t, "us-east", value)
+-
+-	value, ok = m.GetTag("zone")
+-	require.True(t, ok)
+-	require.Equal(t, "1c", value)
+-}
+-
+-func TestParseDefaultTemplateTagsOverridGlobal(t *testing.T) {
+-	p := Parser{
+-		Separator: "",
+-		Templates: []string{"servers.localhost .host.measurement* zone=1c,region=us-east"},
+-	}
+-	p.SetDefaultTags(
+-		map[string]string{
+-			"region": "shot not be set",
+-			"host":   "should not set",
+-		},
+-	)
+-	require.NoError(t, p.Init())
+-
+-	m, err := p.ParseLine("servers.localhost.cpu_load 11 1435077219")
+-	require.NoError(t, err)
+-
+-	value, ok := m.GetTag("host")
+-	require.True(t, ok)
+-	require.Equal(t, "localhost", value)
+-
+-	value, ok = m.GetTag("region")
+-	require.True(t, ok)
+-	require.Equal(t, "us-east", value)
+-
+-	value, ok = m.GetTag("zone")
+-	require.True(t, ok)
+-	require.Equal(t, "1c", value)
+-}
+-
+-func TestParseTemplateWhitespace(t *testing.T) {
+-	p := Parser{
+-		Templates: []string{
+-			"servers.localhost        .host.measurement*           zone=1c",
+-		},
+-	}
+-	p.SetDefaultTags(
+-		map[string]string{
+-			"region": "us-east",
+-			"host":   "should not set",
+-		})
+-	require.NoError(t, p.Init())
+-
+-	m, err := p.ParseLine("servers.localhost.cpu_load 11 1435077219")
+-	require.NoError(t, err)
+-
+-	value, ok := m.GetTag("host")
+-	require.True(t, ok)
+-	require.Equal(t, "localhost", value)
+-
+-	value, ok = m.GetTag("region")
+-	require.True(t, ok)
+-	require.Equal(t, "us-east", value)
+-
+-	value, ok = m.GetTag("zone")
+-	require.True(t, ok)
+-	require.Equal(t, "1c", value)
+-}
+-
+ // Test basic functionality of ApplyTemplate
+ func TestApplyTemplate(t *testing.T) {
+ 	p := Parser{
+diff --git a/plugins/parsers/json/parser_test.go b/plugins/parsers/json/parser_test.go
+index 4354bce..5297b9e 100644
+--- a/plugins/parsers/json/parser_test.go
++++ b/plugins/parsers/json/parser_test.go
+@@ -388,40 +388,6 @@ func TestParseValidJSONDefaultTags(t *testing.T) {
+ 	}, actual[0].Tags())
+ }
+ 
+-// Test that default tags are overridden by tag keys
+-func TestParseValidJSONDefaultTagsOverride(t *testing.T) {
+-	parser := &Parser{
+-		MetricName:  "json_test",
+-		TagKeys:     []string{"mytag"},
+-		DefaultTags: map[string]string{"mytag": "default"},
+-	}
+-	require.NoError(t, parser.Init())
+-
+-	// Most basic vanilla test
+-	actual, err := parser.Parse([]byte(validJSON))
+-	require.NoError(t, err)
+-	require.Len(t, actual, 1)
+-	require.Equal(t, "json_test", actual[0].Name())
+-	require.Equal(t, map[string]interface{}{
+-		"a":   float64(5),
+-		"b_c": float64(6),
+-	}, actual[0].Fields())
+-	require.Equal(t, map[string]string{"mytag": "default"}, actual[0].Tags())
+-
+-	// Test that tagkeys override default tags
+-	actual, err = parser.Parse([]byte(validJSONTags))
+-	require.NoError(t, err)
+-	require.Len(t, actual, 1)
+-	require.Equal(t, "json_test", actual[0].Name())
+-	require.Equal(t, map[string]interface{}{
+-		"a":   float64(5),
+-		"b_c": float64(6),
+-	}, actual[0].Fields())
+-	require.Equal(t, map[string]string{
+-		"mytag": "foobar",
+-	}, actual[0].Tags())
+-}
+-
+ // Test that json arrays can be parsed
+ func TestParseValidJSONArray(t *testing.T) {
+ 	parser := &Parser{MetricName: "json_array_test"}
+diff --git a/plugins/parsers/prometheus/testcases/default_tags/expected_v1.out b/plugins/parsers/prometheus/testcases/default_tags/expected_v1.out
+deleted file mode 100644
+index 5cec43a..0000000
+--- a/plugins/parsers/prometheus/testcases/default_tags/expected_v1.out
++++ /dev/null
+@@ -1 +0,0 @@
+-cadvisor_version_info,_type=gauge,dockerVersion=1.8.2,kernelVersion=3.10.0-229.20.1.el7.x86_64,osVersion=CentOS\ Linux\ 7\ (Core),defaultTag=defaultTagValue gauge=1
+diff --git a/plugins/parsers/prometheus/testcases/default_tags/expected_v2.out b/plugins/parsers/prometheus/testcases/default_tags/expected_v2.out
+deleted file mode 100644
+index 809193b..0000000
+--- a/plugins/parsers/prometheus/testcases/default_tags/expected_v2.out
++++ /dev/null
+@@ -1 +0,0 @@
+-prometheus,_type=gauge,dockerVersion=1.8.2,kernelVersion=3.10.0-229.20.1.el7.x86_64,osVersion=CentOS\ Linux\ 7\ (Core),defaultTag=defaultTagValue cadvisor_version_info=1
+diff --git a/plugins/parsers/prometheus/testcases/default_tags/input.txt b/plugins/parsers/prometheus/testcases/default_tags/input.txt
+deleted file mode 100644
+index 964b1df..0000000
+--- a/plugins/parsers/prometheus/testcases/default_tags/input.txt
++++ /dev/null
+@@ -1,3 +0,0 @@
+-# HELP cadvisor_version_info A metric with a constant '1' value labeled by kernel version, OS version, docker version, cadvisor version & cadvisor revision.
+-# TYPE cadvisor_version_info gauge
+-cadvisor_version_info{cadvisorRevision="",cadvisorVersion="",dockerVersion="1.8.2",kernelVersion="3.10.0-229.20.1.el7.x86_64",osVersion="CentOS Linux 7 (Core)"} 1
+diff --git a/plugins/parsers/prometheus/testcases/default_tags/telegraf.conf b/plugins/parsers/prometheus/testcases/default_tags/telegraf.conf
+deleted file mode 100644
+index c9f89e1..0000000
+--- a/plugins/parsers/prometheus/testcases/default_tags/telegraf.conf
++++ /dev/null
+@@ -1,7 +0,0 @@
+-[[inputs.test]]
+-  files = ["input.txt"]
+-  data_format = "prometheus"
+-
+-  [inputs.test.default_tag_defs]
+-	  defaultTag = "defaultTagValue"
+-		dockerVersion = "to_be_overridden"
+\ No newline at end of file

@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from . import fixtures, pricing, util
+from . import fixtures, pricing, providers, util, wireproxy
 
 SCHEMA = 3
 DB_NAME = "ogcode.db"
@@ -71,6 +71,10 @@ class Spec:
     base_url: Optional[str]
     ogcode_version: str
     cache_dir: pathlib.Path
+    #: The name the entry is filed under.  Empty means the task itself; a task
+    #: with an ``index_group.txt`` shares one entry with every task of that
+    #: group whose fixture content is identical (fixtures.index_group).
+    group: str = ""
 
     @classmethod
     def of(
@@ -90,13 +94,19 @@ class Spec:
             base_url=provider.base_url,
             ogcode_version=ogcode_version,
             cache_dir=pathlib.Path(cache_dir).expanduser().resolve(),
+            group=fixtures.index_group(task),
         )
+
+    @property
+    def label(self) -> str:
+        """What the entry is keyed and named by: the group, else the task."""
+        return self.group or self.task
 
     def identity(self) -> dict[str, Any]:
         """The key material, also written into the entry for inspection."""
         return {
             "schema": SCHEMA,
-            "task": self.task,
+            "task": self.label,
             "fixture_sha256": self.fixture_sha256,
             "model": self.model,
             "provider": self.provider,
@@ -111,7 +121,7 @@ class Spec:
 
     @property
     def entry(self) -> pathlib.Path:
-        return self.cache_dir / f"{self.task}-{self.key[:12]}"
+        return self.cache_dir / f"{self.label}-{self.key[:12]}"
 
     @property
     def db(self) -> pathlib.Path:
@@ -190,6 +200,55 @@ def _rewrite_tree(
     )
 
 
+class RestoreMismatch(RuntimeError):
+    """A cached index was copied in but none of its entries point at the worktree."""
+
+
+def root_spellings(root: str) -> list[str]:
+    """Every way one directory may have been written into an index.
+
+    ogcode takes its project root from ``os.Getwd()``, and Go's ``Getwd``
+    returns ``$PWD`` when that names the current directory -- the spelling the
+    harness passed, symlinks and all.  A resolved path is a different string:
+    on macOS a temporary directory is ``/var/folders/...`` as given and
+    ``/private/var/folders/...`` resolved.  An index built under one spelling
+    and searched for under the other matches nothing, so a restore has to try
+    them all.
+    """
+    root = str(root or "").rstrip("/")
+    if not root:
+        return []
+    found = [root]
+    try:
+        found.append(os.path.realpath(root))
+    except OSError:
+        pass
+    for path in list(found):
+        # The firmlinked system directories of macOS, for a root that no
+        # longer exists and so cannot be resolved any more.
+        if path.startswith("/private/"):
+            found.append(path[len("/private"):])
+        elif path.startswith(("/var/", "/tmp/", "/etc/")):
+            found.append("/private" + path)
+    seen: list[str] = []
+    for path in found:
+        if path and path not in seen:
+            seen.append(path)
+    return seen
+
+
+def _recorded_roots(con: sqlite3.Connection) -> list[str]:
+    """The project root(s) the index itself recorded when it was built."""
+    roots: list[str] = []
+    for table, column in (("index_exclude_seed", "directory"), ("index_excludes", "directory")):
+        if not _table_exists(con, table):
+            continue
+        for (value,) in con.execute(f"select distinct {column} from {table}"):
+            if value and str(value) not in roots:
+                roots.append(str(value))
+    return roots
+
+
 def rewrite_root(con: sqlite3.Connection, old_root: str, new_root: str) -> None:
     """Point every stored path at the worktree the index is restored into."""
     old_root = str(old_root or "").rstrip("/")
@@ -257,6 +316,28 @@ def _reset_run_state(con: sqlite3.Connection) -> None:
         con.commit()
     except sqlite3.Error:
         pass
+
+
+def _start_recorder(
+    context: Any, sink: pathlib.Path, env: dict[str, str]
+) -> Optional[wireproxy.WireProxy]:
+    """Route the build through the recording proxy, when the run uses one.
+
+    Points ``env`` at the recorder and returns it; ``None`` (and an untouched
+    ``env``) when the run measures without the proxy or names no endpoint.
+    """
+    run = getattr(getattr(context, "config", None), "run", None)
+    provider = getattr(context, "provider", None)
+    if not getattr(run, "wire_proxy", False) or provider is None:
+        return None
+    recorder = wireproxy.start(getattr(provider, "base_url", None), sink)
+    if recorder is None:
+        return None
+    env.update(providers.proxied_env(providers.via_proxy(provider, recorder.client_base_url)))
+    env["NO_PROXY"] = ",".join(
+        part for part in (env.get("NO_PROXY", ""), "127.0.0.1", "localhost") if part
+    )
+    return recorder
 
 
 def _build_spend(db: pathlib.Path, price: Optional[dict[str, float]]) -> tuple[dict[str, int], Optional[float]]:
@@ -357,7 +438,9 @@ def _store(
         {
             "key": spec.key,
             "pages": pages,
-            "source_root": str(pathlib.Path(source_root).resolve()),
+            # As the build's child saw it ($PWD), plus every other spelling.
+            "source_root": str(source_root),
+            "source_roots": root_spellings(str(source_root)),
             "built_at": util.iso_now(),
             "build_s": round(build_s, 3),
             "build_tokens": tokens,
@@ -376,6 +459,7 @@ def build(
     work = pathlib.Path(
         tempfile.mkdtemp(prefix=f"ogcode-benchmark-index-{spec.task}-")
     )
+    home = pathlib.Path(tempfile.mkdtemp(prefix="ogcode-benchmark-index-home-"))
     try:
         fixtures.prepare(spec.task, work)
         cmd = [
@@ -387,9 +471,24 @@ def build(
         env = dict(context.provider_env)
         spec.logs.mkdir(parents=True, exist_ok=True)
         env["OGCODE_LOG_DIR"] = str(spec.logs)
-        proc = util.run_cmd(
-            cmd, work, context.config.run.index_timeout_s, env, sample_resources=True
-        )
+        # Its own HOME, like an attempt's: the build must resolve the provider
+        # from the environment the harness prepared, not from the developer's
+        # stored settings, and its token spend must not land in the developer's
+        # usage ledger (ogcode keeps that under HOME).
+        env["HOME"] = str(home)
+        env["XDG_CONFIG_HOME"] = str(home / ".config")
+        # The build's spend is measured the way an attempt's is: on the wire.
+        # ogcode keeps its usage ledger outside the project database, so the
+        # copy made here never holds it and reading it back always gave zero.
+        recorder = _start_recorder(context, spec.logs / "wire.jsonl", env)
+        wire: Optional[dict[str, Any]] = None
+        try:
+            proc = util.run_cmd(
+                cmd, work, context.config.run.index_timeout_s, env, sample_resources=True
+            )
+        finally:
+            if recorder is not None:
+                wire = recorder.stop()
         _write_logs(spec.logs, proc["stdout"], proc["stderr"])
         _copy_logs(spec.logs, log_dir)
 
@@ -405,9 +504,12 @@ def build(
                 "error": output[-800:] or "index produced no pages",
                 "key": spec.key,
             }
-        tokens, cost = _build_spend(
-            work / ".ogcode" / DB_NAME, getattr(context, "price", None) or None
-        )
+        price = getattr(context, "price", None) or None
+        if wire is not None and int(wire.get("usage_requests") or 0) > 0:
+            tokens = {name: int(wire["tokens"].get(name) or 0) for name in _USAGE_COLUMNS}
+            cost = pricing.shared_cost(tokens, price) if price else None
+        else:
+            tokens, cost = _build_spend(work / ".ogcode" / DB_NAME, price)
         _store(
             spec,
             work / ".ogcode" / DB_NAME,
@@ -430,6 +532,7 @@ def build(
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def prebuild(
@@ -439,8 +542,11 @@ def prebuild(
 ) -> list[dict[str, Any]]:
     """Build every missing entry once, before any attempt starts."""
     results: list[dict[str, Any]] = []
+    # Tasks of one index group share an entry.  A forced rebuild must build it
+    # once, not once per task: after the first, the entry is fresh.
+    rebuilt: set[str] = set()
     for spec in specs:
-        if not force and is_cached(spec):
+        if (not force or spec.key in rebuilt) and is_cached(spec):
             meta = read_meta(spec) or {}
             results.append(
                 {
@@ -457,26 +563,44 @@ def prebuild(
             )
             continue
         result = build(spec, context)
+        rebuilt.add(spec.key)
         result["task"] = spec.task
         results.append(result)
     return results
 
 
 def restore(spec: Spec, work: pathlib.Path) -> Optional[dict[str, Any]]:
-    """Copy a cached entry into ``work`` and repoint its paths."""
+    """Copy a cached entry into ``work`` and repoint its paths.
+
+    ``pages`` in the result counts the entries that point into ``work`` after
+    the rewrite -- what ogcode will find there -- not the rows in the table.
+    An entry with rows of which none lands in ``work`` raises
+    :class:`RestoreMismatch`: until 2026-12-19 that case passed silently
+    (the build root was recorded resolved, ogcode had stored it unresolved,
+    nothing was rewritten) and every attempt ran with an index its
+    ``codebase_map`` could not see.
+    """
     meta = read_meta(spec)
     if not meta or not spec.db.is_file():
         return None
     target = pathlib.Path(work) / ".ogcode" / DB_NAME
+    # The spelling the agent's process will see: util.run_cmd hands the
+    # worktree to the child as cwd and as $PWD exactly as written here.
+    new_root = str(pathlib.Path(work)).rstrip("/")
     try:
         _copy_db(spec.db, target)
         con = sqlite3.connect(str(target))
         try:
-            rewrite_root(
-                con,
-                str(meta.get("source_root") or ""),
-                str(pathlib.Path(work).resolve()),
-            )
+            old_roots: list[str] = []
+            for candidate in (
+                list(meta.get("source_roots") or [])
+                + root_spellings(str(meta.get("source_root") or ""))
+                + _recorded_roots(con)
+            ):
+                if candidate and candidate != new_root and candidate not in old_roots:
+                    old_roots.append(candidate)
+            for old_root in sorted(old_roots, key=len, reverse=True):
+                rewrite_root(con, old_root, new_root)
             _reset_run_state(con)
             # The scrub drops mod_time so migration 049 can re-add it
             # when ogcode replays the rewound goose history on open.
@@ -494,13 +618,65 @@ def restore(spec: Spec, work: pathlib.Path) -> Optional[dict[str, Any]]:
                 )
             con.commit()
             row = con.execute("select count(*) from doc_page_index").fetchone()
+            rows = int(row[0]) if row else 0
+            row = con.execute(
+                "select count(*) from doc_page_index where doc_path like ? escape '\\'",
+                (_escape_like(new_root + "/") + "%",),
+            ).fetchone()
             pages = int(row[0]) if row else 0
         finally:
             con.close()
     except sqlite3.Error:
         target.unlink(missing_ok=True)
         return None
-    return {"pages": pages, "entry": spec.entry}
+    if rows > 0 and pages == 0:
+        target.unlink(missing_ok=True)
+        raise RestoreMismatch(
+            f"index entry {spec.entry.name} holds {rows} pages, none of them under {new_root}: "
+            "its stored paths could not be moved to this worktree"
+        )
+    return {"pages": pages, "rows": rows, "entry": spec.entry}
+
+
+def seen_by_session(work: pathlib.Path) -> Optional[dict[str, Any]]:
+    """After a run: how much of the index sat under the folder ogcode worked in.
+
+    The folder is read from the session ogcode itself recorded, so this does
+    not depend on the harness guessing how ogcode spells its project root --
+    the guess :func:`restore` has to make before the run.  ``pages`` of 0 means
+    the run's ``codebase_map`` had nothing to show.  ``None`` when the
+    database or its session cannot be read (nothing can be said).
+    """
+    db = pathlib.Path(work) / ".ogcode" / DB_NAME
+    if not db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(str(db), timeout=5)
+        try:
+            if not _table_exists(con, "session") or not _table_exists(con, "doc_page_index"):
+                return None
+            dirs = [
+                str(row[0]).rstrip("/")
+                for row in con.execute("select distinct directory from session")
+                if row[0]
+            ]
+            if not dirs:
+                return None
+            total = int(con.execute("select count(*) from doc_page_index").fetchone()[0])
+            best = {"session_dir": dirs[0], "pages": 0, "rows": total}
+            for directory in dirs:
+                row = con.execute(
+                    "select count(*) from doc_page_index where doc_path like ? escape '\\'",
+                    (_escape_like(directory + "/") + "%",),
+                ).fetchone()
+                pages = int(row[0]) if row else 0
+                if pages >= best["pages"]:
+                    best = {"session_dir": directory, "pages": pages, "rows": total}
+            return best
+        finally:
+            con.close()
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
 
 
 def acquire(
@@ -518,7 +694,19 @@ def acquire(
         cache_dir=context.index_cache,
     )
     started = time.monotonic()
-    restored = restore(spec, work)
+    try:
+        restored = restore(spec, work)
+    except RestoreMismatch as exc:
+        # Not a miss: the entry is there and paid for.  Building it again
+        # would spend the same money and fail the same way.
+        return {
+            "ok": False,
+            "origin": "restored",
+            "pages": 0,
+            "duration_s": time.monotonic() - started,
+            "error": str(exc),
+            "key": spec.key,
+        }
     if restored is not None and restored["pages"] > 0:
         _write_logs(
             log_dir,
@@ -540,7 +728,10 @@ def acquire(
     built = build(spec, context, log_dir)
     if not built["ok"]:
         return built
-    restored = restore(spec, work)
+    try:
+        restored = restore(spec, work)
+    except RestoreMismatch:
+        restored = None
     if restored is None or restored["pages"] <= 0:
         return {
             "ok": False,

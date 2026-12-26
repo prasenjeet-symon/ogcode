@@ -1,0 +1,220 @@
+diff --git a/plugins/outputs/amon/amon.go b/plugins/outputs/amon/amon.go
+index f4603b7..684a53e 100644
+--- a/plugins/outputs/amon/amon.go
++++ b/plugins/outputs/amon/amon.go
+@@ -98,7 +98,7 @@ func (a *Amon) Write(metrics []telegraf.Metric) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode < 200 || resp.StatusCode > 209 {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		return fmt.Errorf("received bad status code, %d", resp.StatusCode)
+ 	}
+ 
+diff --git a/plugins/outputs/arc/arc.go b/plugins/outputs/arc/arc.go
+index f18b5ac..0f7a4e2 100644
+--- a/plugins/outputs/arc/arc.go
++++ b/plugins/outputs/arc/arc.go
+@@ -186,7 +186,7 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		body, err := io.ReadAll(resp.Body)
+ 		if err != nil {
+ 			return fmt.Errorf("arc returned status %d (failed to read response body: %w)", resp.StatusCode, err)
+diff --git a/plugins/outputs/azure_monitor/azure_monitor.go b/plugins/outputs/azure_monitor/azure_monitor.go
+index 25aee61..9073fe3 100644
+--- a/plugins/outputs/azure_monitor/azure_monitor.go
++++ b/plugins/outputs/azure_monitor/azure_monitor.go
+@@ -423,7 +423,7 @@ func (a *AzureMonitor) send(body []byte) (bool, error) {
+ 		return false, nil
+ 	}
+ 
+-	retryable := resp.StatusCode != 400
++	retryable := resp.StatusCode >= http.StatusInternalServerError
+ 	if respbody, err := io.ReadAll(resp.Body); err == nil {
+ 		return retryable, fmt.Errorf("failed to write batch: [%d] %s: %s", resp.StatusCode, resp.Status, string(respbody))
+ 	}
+diff --git a/plugins/outputs/cloudwatch/cloudwatch.go b/plugins/outputs/cloudwatch/cloudwatch.go
+index d8717fb..3d439d2 100644
+--- a/plugins/outputs/cloudwatch/cloudwatch.go
++++ b/plugins/outputs/cloudwatch/cloudwatch.go
+@@ -112,7 +112,7 @@ func (c *CloudWatch) Write(metrics []telegraf.Metric) error {
+ 		}
+ 
+ 		if _, err := c.svc.PutMetricData(context.Background(), params); err != nil {
+-			return fmt.Errorf("unable to write to CloudWatch: %w", err)
++			c.Log.Errorf("Unable to write to CloudWatch: %v", err)
+ 		}
+ 	}
+ 
+diff --git a/plugins/outputs/datadog/datadog.go b/plugins/outputs/datadog/datadog.go
+index 195b28c..a54780c 100644
+--- a/plugins/outputs/datadog/datadog.go
++++ b/plugins/outputs/datadog/datadog.go
+@@ -186,7 +186,7 @@ func (d *Datadog) Write(metrics []telegraf.Metric) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode < 200 || resp.StatusCode > 209 {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		//nolint:errcheck // err can be ignored since it is just for logging
+ 		body, _ := io.ReadAll(resp.Body)
+ 		return fmt.Errorf("received bad status code, %d: %s", resp.StatusCode, string(body))
+diff --git a/plugins/outputs/dynatrace/dynatrace.go b/plugins/outputs/dynatrace/dynatrace.go
+index 5763712..b63656c 100644
+--- a/plugins/outputs/dynatrace/dynatrace.go
++++ b/plugins/outputs/dynatrace/dynatrace.go
+@@ -172,7 +172,7 @@ func (d *Dynatrace) send(msg string) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusBadRequest {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		return fmt.Errorf("request failed with response code: %d", resp.StatusCode)
+ 	}
+ 
+diff --git a/plugins/outputs/elasticsearch/elasticsearch.go b/plugins/outputs/elasticsearch/elasticsearch.go
+index 7602d2c..66e96d4 100644
+--- a/plugins/outputs/elasticsearch/elasticsearch.go
++++ b/plugins/outputs/elasticsearch/elasticsearch.go
+@@ -379,7 +379,6 @@ func (a *Elasticsearch) Write(metrics []telegraf.Metric) error {
+ 			)
+ 			break
+ 		}
+-		return fmt.Errorf("elasticsearch failed to index %d metrics", len(res.Failed()))
+ 	}
+ 
+ 	return nil
+diff --git a/plugins/outputs/exec/exec.go b/plugins/outputs/exec/exec.go
+index 6b924f7..4e6d911 100644
+--- a/plugins/outputs/exec/exec.go
++++ b/plugins/outputs/exec/exec.go
+@@ -74,9 +74,11 @@ func (e *Exec) Write(metrics []telegraf.Metric) error {
+ 			return nil
+ 		}
+ 
+-		return e.runner.Run(time.Duration(e.Timeout), e.Command, e.Environment, &buffer)
++		if err := e.runner.Run(time.Duration(e.Timeout), e.Command, e.Environment, &buffer); err != nil {
++			e.Log.Errorf("Command failed: %v", err)
++		}
++		return nil
+ 	}
+-	errs := make([]error, 0, len(metrics))
+ 	for _, metric := range metrics {
+ 		serializedMetric, err := e.serializer.Serialize(metric)
+ 		if err != nil {
+@@ -85,10 +87,11 @@ func (e *Exec) Write(metrics []telegraf.Metric) error {
+ 		buffer.Reset()
+ 		buffer.Write(serializedMetric)
+ 
+-		err = e.runner.Run(time.Duration(e.Timeout), e.Command, e.Environment, &buffer)
+-		errs = append(errs, err)
++		if err := e.runner.Run(time.Duration(e.Timeout), e.Command, e.Environment, &buffer); err != nil {
++			e.Log.Errorf("Command failed: %v", err)
++		}
+ 	}
+-	return errors.Join(errs...)
++	return nil
+ }
+ 
+ // Runner provides an interface for running exec.Cmd.
+diff --git a/plugins/outputs/execd/execd.go b/plugins/outputs/execd/execd.go
+index f76aaee..626a5e7 100644
+--- a/plugins/outputs/execd/execd.go
++++ b/plugins/outputs/execd/execd.go
+@@ -86,7 +86,7 @@ func (e *Execd) Write(metrics []telegraf.Metric) error {
+ 		}
+ 
+ 		if _, err = e.process.Stdin.Write(b); err != nil {
+-			return fmt.Errorf("error writing metrics: %w", err)
++			e.Log.Errorf("Error writing metrics: %v", err)
+ 		}
+ 		return nil
+ 	}
+@@ -101,7 +101,7 @@ func (e *Execd) Write(metrics []telegraf.Metric) error {
+ 		}
+ 
+ 		if _, err = e.process.Stdin.Write(b); err != nil {
+-			return fmt.Errorf("error writing metrics: %w", err)
++			e.Log.Errorf("Error writing metrics: %v", err)
+ 		}
+ 	}
+ 	return nil
+diff --git a/plugins/outputs/file/file.go b/plugins/outputs/file/file.go
+index 8987a54..7da5cd1 100644
+--- a/plugins/outputs/file/file.go
++++ b/plugins/outputs/file/file.go
+@@ -3,7 +3,6 @@ package file
+ 
+ import (
+ 	_ "embed"
+-	"fmt"
+ 	"io"
+ 	"os"
+ 	"time"
+@@ -94,8 +93,6 @@ func (f *File) Close() error {
+ }
+ 
+ func (f *File) Write(metrics []telegraf.Metric) error {
+-	var writeErr error
+-
+ 	if f.UseBatchFormat {
+ 		octets, err := f.serializer.SerializeBatch(metrics)
+ 		if err != nil {
+@@ -125,12 +122,12 @@ func (f *File) Write(metrics []telegraf.Metric) error {
+ 
+ 			_, err = f.writer.Write(b)
+ 			if err != nil {
+-				writeErr = fmt.Errorf("failed to write message: %w", err)
++				f.Log.Errorf("Error writing to file: %v", err)
+ 			}
+ 		}
+ 	}
+ 
+-	return writeErr
++	return nil
+ }
+ 
+ func init() {
+diff --git a/plugins/outputs/graylog/graylog.go b/plugins/outputs/graylog/graylog.go
+index 4130b66..15b56cd 100644
+--- a/plugins/outputs/graylog/graylog.go
++++ b/plugins/outputs/graylog/graylog.go
+@@ -471,7 +471,7 @@ func (g *Graylog) Write(metrics []telegraf.Metric) error {
+ 		for _, value := range values {
+ 			_, err = writer.Write([]byte(value))
+ 			if err != nil {
+-				return fmt.Errorf("error writing message: %q: %w", value, err)
++				g.Log.Errorf("Error writing message %q: %v", value, err)
+ 			}
+ 		}
+ 	}
+diff --git a/plugins/outputs/heartbeat/heartbeat.go b/plugins/outputs/heartbeat/heartbeat.go
+index bd68787..bc5d939 100644
+--- a/plugins/outputs/heartbeat/heartbeat.go
++++ b/plugins/outputs/heartbeat/heartbeat.go
+@@ -351,7 +351,7 @@ func (h *Heartbeat) send() error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		// Read the response body in case of any error
+ 		response, rerr := io.ReadAll(resp.Body)
+ 		if rerr != nil {
+diff --git a/plugins/outputs/http/http.go b/plugins/outputs/http/http.go
+index 2f11080..63b9932 100644
+--- a/plugins/outputs/http/http.go
++++ b/plugins/outputs/http/http.go
+@@ -231,7 +231,7 @@ func (h *HTTP) writeMetric(reqBody []byte) error {
+ 	}
+ 	defer resp.Body.Close()
+ 
+-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++	if resp.StatusCode >= http.StatusInternalServerError {
+ 		errorLine := ""
+ 		scanner := bufio.NewScanner(io.LimitReader(resp.Body, maxErrMsgLen))
+ 		if scanner.Scan() {

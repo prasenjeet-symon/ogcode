@@ -119,7 +119,7 @@ export function DrawerToggle(props: { drawer: 'sessions'; label?: string }) {
     <button
       type="button"
       onClick={() => openDrawer(props.drawer)}
-      class="lg:hidden shrink-0 flex items-center justify-center h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 -ml-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+      class="lg:hidden shrink-0 flex items-center justify-center h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 -ml-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-accent-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label={props.label ?? 'Open navigation'}
       title={props.label ?? 'Open navigation'}
     >

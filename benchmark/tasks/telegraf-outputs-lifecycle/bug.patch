@@ -1,0 +1,153 @@
+diff --git a/plugins/outputs/kafka/kafka.go b/plugins/outputs/kafka/kafka.go
+index dfc0f63..2a6e6a8 100644
+--- a/plugins/outputs/kafka/kafka.go
++++ b/plugins/outputs/kafka/kafka.go
+@@ -142,9 +142,6 @@ func (k *Kafka) Connect() error {
+ }
+ 
+ func (k *Kafka) Close() error {
+-	if k.producer == nil {
+-		return nil
+-	}
+ 	return k.producer.Close()
+ }
+ 
+diff --git a/plugins/outputs/microsoft_fabric/event_stream.go b/plugins/outputs/microsoft_fabric/event_stream.go
+index ab38803..0d2867a 100644
+--- a/plugins/outputs/microsoft_fabric/event_stream.go
++++ b/plugins/outputs/microsoft_fabric/event_stream.go
+@@ -93,10 +93,6 @@ func (e *eventstream) Connect() error {
+ }
+ 
+ func (e *eventstream) Close() error {
+-	if e.client == nil {
+-		return nil
+-	}
+-
+ 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(e.timeout))
+ 	defer cancel()
+ 
+diff --git a/plugins/outputs/opentelemetry/client_grpc.go b/plugins/outputs/opentelemetry/client_grpc.go
+index ad0f913..f557ec6 100644
+--- a/plugins/outputs/opentelemetry/client_grpc.go
++++ b/plugins/outputs/opentelemetry/client_grpc.go
+@@ -66,10 +66,7 @@ func (g *gRPCClient) Close() error {
+ 		return nil
+ 	}
+ 
+-	if g.grpcClientConn != nil {
+-		err := g.grpcClientConn.Close()
+-		g.grpcClientConn = nil
+-		return err
+-	}
+-	return nil
++	err := g.grpcClientConn.Close()
++	g.grpcClientConn = nil
++	return err
+ }
+diff --git a/plugins/outputs/postgresql/postgresql.go b/plugins/outputs/postgresql/postgresql.go
+index 223864c..ea62169 100644
+--- a/plugins/outputs/postgresql/postgresql.go
++++ b/plugins/outputs/postgresql/postgresql.go
+@@ -231,9 +231,7 @@ func (p *Postgresql) Close() error {
+ 
+ 	// Die!
+ 	p.dbContextCancel()
+-	if p.db != nil {
+-		p.db.Close()
+-	}
++	p.db.Close()
+ 	p.tableManager = nil
+ 	return nil
+ }
+diff --git a/plugins/outputs/quix/quix.go b/plugins/outputs/quix/quix.go
+index 6b68070..4784e0c 100644
+--- a/plugins/outputs/quix/quix.go
++++ b/plugins/outputs/quix/quix.go
+@@ -161,10 +161,7 @@ func (q *Quix) Write(metrics []telegraf.Metric) error {
+ }
+ 
+ func (q *Quix) Close() error {
+-	if q.producer != nil {
+-		return q.producer.Close()
+-	}
+-	return nil
++	return q.producer.Close()
+ }
+ 
+ func init() {
+diff --git a/plugins/outputs/riemann/riemann.go b/plugins/outputs/riemann/riemann.go
+index c19611c..b154995 100644
+--- a/plugins/outputs/riemann/riemann.go
++++ b/plugins/outputs/riemann/riemann.go
+@@ -55,11 +55,9 @@ func (r *Riemann) Connect() error {
+ 	return nil
+ }
+ 
+-func (r *Riemann) Close() (err error) {
+-	if r.client != nil {
+-		err = r.client.Close()
+-		r.client = nil
+-	}
++func (r *Riemann) Close() error {
++	err := r.client.Close()
++	r.client = nil
+ 	return err
+ }
+ 
+diff --git a/plugins/outputs/socket_writer/socket_writer.go b/plugins/outputs/socket_writer/socket_writer.go
+index 26e7ce6..c09d002 100644
+--- a/plugins/outputs/socket_writer/socket_writer.go
++++ b/plugins/outputs/socket_writer/socket_writer.go
+@@ -170,9 +170,6 @@ func (sw *SocketWriter) Write(metrics []telegraf.Metric) error {
+ 
+ // Close closes the connection. Noop if already closed.
+ func (sw *SocketWriter) Close() error {
+-	if sw.Conn == nil {
+-		return nil
+-	}
+ 	err := sw.Conn.Close()
+ 	sw.Conn = nil
+ 	return err
+diff --git a/plugins/outputs/stackdriver/stackdriver.go b/plugins/outputs/stackdriver/stackdriver.go
+index 3143350..61002a2 100644
+--- a/plugins/outputs/stackdriver/stackdriver.go
++++ b/plugins/outputs/stackdriver/stackdriver.go
+@@ -713,9 +713,6 @@ func (s *secretTokenSource) Token() (*oauth2.Token, error) {
+ 
+ // Close will terminate the session to the backend, returning error if an issue arises.
+ func (s *Stackdriver) Close() error {
+-	if s.client == nil {
+-		return nil
+-	}
+ 	return s.client.Close()
+ }
+ 
+diff --git a/plugins/outputs/syslog/syslog.go b/plugins/outputs/syslog/syslog.go
+index 80dfda4..f94079a 100644
+--- a/plugins/outputs/syslog/syslog.go
++++ b/plugins/outputs/syslog/syslog.go
+@@ -105,9 +105,6 @@ func (s *Syslog) setKeepAlive(c net.Conn) error {
+ }
+ 
+ func (s *Syslog) Close() error {
+-	if s.Conn == nil {
+-		return nil
+-	}
+ 	err := s.Conn.Close()
+ 	s.Conn = nil
+ 	return err
+diff --git a/plugins/outputs/websocket/websocket.go b/plugins/outputs/websocket/websocket.go
+index c8767c5..86a56cf 100644
+--- a/plugins/outputs/websocket/websocket.go
++++ b/plugins/outputs/websocket/websocket.go
+@@ -185,9 +185,6 @@ func (w *WebSocket) Write(metrics []telegraf.Metric) error {
+ 
+ // Close closes the connection. Noop if already closed.
+ func (w *WebSocket) Close() error {
+-	if w.conn == nil {
+-		return nil
+-	}
+ 	err := w.conn.Close()
+ 	w.conn = nil
+ 	return err

@@ -65,7 +65,7 @@ export default function AskUserDialog() {
             aside={
               <Show when={b().teammate}>
                 <span
-                  class="rounded bg-[color:var(--bg-hover)] px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
+                  class="rounded bg-accent-surface px-1.5 py-0.5 font-mono text-micro text-[color:var(--text-tertiary)]"
                   title={`Question asked by teammate ${b().teammate}`}
                 >
                   {b().teammate}

@@ -858,13 +858,15 @@ type ModelInfo struct {
 	// vision model is not thereby an audio model, and a transcription model
 	// (see Transcriber) never sets it, because it is not a chat model.
 	SupportsAudio bool `json:"supportsAudio,omitempty"`
-	// Long-context tier (xAI): rates applying when a request's prompt reaches
-	// LongContextThreshold tokens. 0 = not published (the short-context rate
-	// stands); threshold 0 = no tier. See ModelPrice.Cost.
-	LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
-	InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
-	OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
-	CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
+	// Long-context tier: rates applying to a whole request whose prompt reaches
+	// LongContextThreshold tokens (the first long-billed size). 0 = not
+	// published (the short-context rate stands); threshold 0 = no tier.
+	// See ModelPrice.Cost.
+	LongContextThreshold    int     `json:"longContextThreshold,omitempty"`
+	InputPricePerMLong      float64 `json:"inputPricePerMLong,omitempty"`
+	OutputPricePerMLong     float64 `json:"outputPricePerMLong,omitempty"`
+	CacheReadPricePerMLong  float64 `json:"cacheReadPricePerMLong,omitempty"`
+	CacheWritePricePerMLong float64 `json:"cacheWritePricePerMLong,omitempty"`
 	// ContextWindow is the model's total context length in tokens (0 = unknown).
 	// Used to size the compaction trigger; when 0 the loop falls back to a fixed
 	// byte-size heuristic.
@@ -902,6 +904,17 @@ type Provider interface {
 // the provider keeps whatever it already had.
 type CatalogRefresher interface {
 	RefreshCatalog(ctx context.Context) []ModelInfo
+}
+
+// CatalogDirectRefresher is implemented by a provider whose live listing can
+// be fetched even where RefreshCatalog declines it. The openai slot skips a
+// loopback base URL to keep a local mock or proxy off the network, but a
+// loopback endpoint can be a recorder proxy in front of a cloud one (the
+// benchmark's wire proxy) — and the listing is where the endpoint's own facts,
+// the context window above all, come from. A caller that has decided a fetch
+// is worthwhile asks through this instead of re-implementing the wire shape.
+type CatalogDirectRefresher interface {
+	RefreshCatalogDirect(ctx context.Context) []ModelInfo
 }
 
 // CatalogSetter is implemented by providers whose in-memory catalogue can be
@@ -951,7 +964,13 @@ type Registry struct {
 	providers    map[string]Provider
 	customModels map[string]CustomModelInfo // modelID -> the user's own definition
 	overrides    map[string]CustomModelInfo // overrideKey(id, provider) -> the user's facts about a listed model
-	customMu     sync.RWMutex               // protects customModels and overrides
+	// configuredWindows holds context windows declared in config (ogcode.json
+	// "models" block), keyed by model id. Like a user-configured window they
+	// are authoritative and outrank the catalogue and the serving host's
+	// listing; they live apart from overrides so a declaration cannot wipe
+	// a user's other per-model facts.
+	configuredWindows map[string]int
+	customMu          sync.RWMutex // protects customModels, overrides and configuredWindows
 
 	// sttVerdicts is the definitive transcription-endpoint cache:
 	// transcriptionKey(providerID, model) -> the endpoint serves that
@@ -964,10 +983,11 @@ type Registry struct {
 
 func NewRegistry() *Registry {
 	return &Registry{
-		providers:    make(map[string]Provider),
-		customModels: make(map[string]CustomModelInfo),
-		overrides:    make(map[string]CustomModelInfo),
-		sttVerdicts:  make(map[string]bool),
+		providers:         make(map[string]Provider),
+		customModels:      make(map[string]CustomModelInfo),
+		overrides:         make(map[string]CustomModelInfo),
+		configuredWindows: make(map[string]int),
+		sttVerdicts:       make(map[string]bool),
 	}
 }
 
@@ -1321,22 +1341,30 @@ func isCataloguedTextOnlyGrok(cm CatalogModel) bool {
 }
 
 // ContextWindow returns the most a request to the model can hold, in tokens,
-// or 0 when unknown. Three sources know it: the window the user configured for
-// the model (one they added by hand or a built-in/fetched row they edited), the
-// built-in catalogue, under any id a host gives the model —
-// including one a user added by hand that no provider lists — and the serving
-// host's own listing (OpenRouter's context_length, Ollama Cloud's /api/show).
+// or 0 when unknown. Four sources know it: a window declared in ogcode.json's
+// "models" block (SetConfiguredContextWindow), the window the user configured
+// for the model (one they added by hand or a built-in/fetched row they edited),
+// the built-in catalogue, under any id a host gives the model — including one
+// a user added by hand that no provider lists — and the serving host's own
+// listing (OpenRouter's context_length, Ollama Cloud's /api/show).
 //
-// A window the user configured is authoritative and returned as given: they are
-// correcting a claim, and listings are frequently heuristic (OpenRouter's 1M for
-// a 200K model, a host serving 512K of a 1M first-party model), so letting one
-// silently cap the edit would make raising it do nothing. Only when they
-// configured nothing do the catalogue and the listing answer, smaller winning.
+// A declared or configured window is authoritative and returned as given:
+// either is a human correcting a claim, and listings are frequently heuristic
+// (OpenRouter's 1M for a 200K model, a host serving 512K of a 1M first-party
+// model), so letting one silently cap the edit would make raising it do
+// nothing. Only when neither is set do the catalogue and the listing answer,
+// smaller winning.
 // A model running on this machine gets only its listing's figure (see
 // CatalogModel). A window that still does not fit the host self-corrects from
 // observation — agent.EffectiveContextWindow caps with a learned capability.
 // Callers treat 0 as "fall back to a size heuristic".
 func (r *Registry) ContextWindow(modelID string) int {
+	r.customMu.RLock()
+	declared := r.configuredWindows[modelID]
+	r.customMu.RUnlock()
+	if declared > 0 {
+		return declared
+	}
 	if info, ok := r.userModelInfo(modelID); ok && info.ContextWindow > 0 {
 		return info.ContextWindow
 	}
@@ -1372,6 +1400,22 @@ func (r *Registry) MaxOutputTokens(modelID string) int {
 // CustomModelInfo uses.
 func (r *Registry) RegisterCustomModel(modelID, providerID string) {
 	r.RegisterCustomModelInfo(modelID, CustomModelInfo{ProviderID: providerID})
+}
+
+// SetConfiguredContextWindow records an explicit context window declared for
+// modelID in config (ogcode.json "models"). A positive window is authoritative
+// — it outranks the catalogue and any host listing, exactly like a window the
+// user set in Settings -> Models — while 0 clears the declaration. It is kept
+// apart from the user's stored preference so a config declaration never
+// overwrites their other per-model facts.
+func (r *Registry) SetConfiguredContextWindow(modelID string, window int) {
+	r.customMu.Lock()
+	if window <= 0 {
+		delete(r.configuredWindows, modelID)
+	} else {
+		r.configuredWindows[modelID] = window
+	}
+	r.customMu.Unlock()
 }
 
 // RegisterCustomModelInfo records a user-added model and what the user told us

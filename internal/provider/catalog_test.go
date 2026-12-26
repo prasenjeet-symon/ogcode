@@ -159,6 +159,46 @@ func TestVendorSlotRefreshesItsLocalEndpoint(t *testing.T) {
 	}
 }
 
+// TestRefreshCatalogDirectAuthenticatesAndReadsWindow pins the headless
+// custom-endpoint path: the openai slot pointed at a loopback proxy in front
+// of a remote endpoint declines RefreshCatalog, so the CLI asks through the
+// direct refresher. That fetch must carry the provider's key — without it the
+// endpoint answers 401 and the listing yields nothing — and must keep the
+// context window the endpoint reports, the figure proactive compaction sizes
+// against (unknown falls back to a fixed 128k cap).
+func TestRefreshCatalogDirectAuthenticatesAndReadsWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_api_key","message":"Unauthorized"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"muse-ember-1.1","context_length":1048576}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	p := &OpenAIProvider{id: "openai", apiKey: "sk-test", baseURL: srv.URL, model: "m"}
+	if got := p.RefreshCatalog(context.Background()); got != nil {
+		t.Fatalf("openai slot at a loopback URL: RefreshCatalog = %+v, want nil (the gate RefreshCatalogDirect exists to bypass)", got)
+	}
+	got := p.RefreshCatalogDirect(context.Background())
+	if len(got) != 1 || got[0].ID != "muse-ember-1.1" {
+		t.Fatalf("RefreshCatalogDirect = %+v, want the one listed model (a 401 reads as an empty list)", got)
+	}
+	if got[0].ContextWindow != 1048576 {
+		t.Fatalf("listed context window = %d, want 1048576 from context_length", got[0].ContextWindow)
+	}
+	reg := NewRegistry()
+	reg.Register(p)
+	if w := reg.ContextWindow("muse-ember-1.1"); w != 1048576 {
+		t.Fatalf("Registry.ContextWindow(muse-ember-1.1) = %d, want 1048576", w)
+	}
+}
+
 // TestVendorSlotNeverBorrowsOpenAIFallback pins that a named slot with no
 // fetched catalogue answers with nothing rather than OpenAI's compiled-in
 // list: OpenAI models under another slot's id are a guess at what that

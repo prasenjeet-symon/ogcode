@@ -1,0 +1,5 @@
+./plugins/secretstores/docker
+./plugins/secretstores/os
+./plugins/secretstores/oauth2
+./plugins/secretstores/vault
+./plugins/secretstores/googlecloud

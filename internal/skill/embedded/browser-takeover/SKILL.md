@@ -9,10 +9,39 @@ The browser_* tools drive a tab in the user's real Chrome — the session where
 they are already signed in. The reach is bounded on purpose: only tabs the
 user has allowed, only the extension paired to this server.
 
-## 1. Pair once, then check
+## 1. Two surfaces — check which one is driving
+
+Every `browser_*` op drives one of two surfaces, chosen by `browser_status`:
+
+- **A granted ogweb extension tab** in the user's real Chrome (non-negative
+  ids). This is the logged-in surface: their session, their cookies.
+- **This session's built-in Browser panel** — the pane (negative ids;
+  `-1` is its active tab). In the desktop app the panel is the default when
+  no tab is passed, and the first pane op opens it (`browser_panel`
+  opens/closes/reports it; an explicit close stays closed until you next
+  act on the pane). In a plain-web session the pane runs invisibly —
+  `browser_panel` there says so rather than claiming a panel appeared.
+
+An explicit tab id always wins: pass a non-negative id to enforce the user's
+Chrome ("use my Chrome"), a negative id to enforce the pane. Omitting tab
+drives the default surface's last granted tab. `browser_status` merges both
+inventories; the default surface's tabs sort last.
+
+Op availability is per surface. The snapshot family (`browser_snapshot`,
+`click`, `type`, `hover`, `drag`, `select`, `upload`, `wait`, `key`,
+`scroll`, `evaluate`, `content`, `screenshot`, `tab`) runs on **both**
+surfaces with the same semantics. The event-fed ops — `browser_dialog`,
+`browser_network`/`browser_console`, and `browser_download` — also run on
+both pane lanes: the headless pane's CDP socket and the desktop shell's
+`/events` stream both feed the same capture rings (capture always on, no
+side-panel toggle to refuse on). The remaining difference is the extension:
+its capture is off by default (side-panel toggle), while both pane lanes
+capture from the first op.
 
 If `browser_status` already reports connected, skip to the workflow.
-Otherwise guide the user through pairing — never do it for them:
+Otherwise — no extension paired and no pane available (no Chromium binary
+and no desktop shell) — guide the user through pairing — never do it for
+them:
 
 1. `GET /api/browser/pair` on this ogcode server (use the origin from your
    system prompt). It returns the pairing URL `ws://…/api/browser/bridge?token=…`.
@@ -43,9 +72,10 @@ Otherwise guide the user through pairing — never do it for them:
 
 | tool | what it does |
 |---|---|
-| `browser_status` | connection, extension version/protocol, and every tab's browser, id and grant — call it first |
+| `browser_status` | both surfaces merged: extension version/protocol + every extension and pane tab's browser, id and grant — call it first |
+| `browser_panel` | open/close/report this session's built-in Browser panel (desktop-only panel; plain-web answers honestly) |
 | `browser_navigate` | open a URL in a granted tab, or in a new tab it grants itself (newTab) |
-| `browser_tab` | close, reload, or go back/forward in the tab's history |
+| `browser_tab` | close, reload, or go back/forward in the tab's history; `newTab` (optional url) and `select` manage pane tabs |
 | `browser_snapshot` | compact numbered refs for every interactive element; act on these refs |
 | `browser_content` | the page's visible text, paginated for long pages |
 | `browser_click` | real click by ref/selector; left/right/middle, double-click, modifiers |
@@ -64,17 +94,19 @@ Otherwise guide the user through pairing — never do it for them:
 | `browser_console` | console output, exceptions and browser-log entries; clear empties the ring |
 | `browser_download` | download a URL into the browser's Downloads folder (relative filename); reply carries the landed absolute path, state and danger |
 
-Downloads: `browser_download` saves a URL into the browser's Downloads
-folder — `filename` is relative to that folder (an absolute path or a
-`..` segment is refused; a name clash uniquifies), and the reply carries
-the absolute path it landed at, its state, and its `danger` class when
-Chrome flags one. A page-initiated download's Chrome "Ask where to
+Downloads: `browser_download` saves a URL into the driving browser's
+Downloads folder — `filename` is relative to that folder (an absolute path
+or a `..` segment is refused; a name clash uniquifies), and the reply
+carries the absolute path it landed at, its state, and its `danger` class
+when Chrome flags one. A page-initiated download's Chrome "Ask where to
 save" dialog cannot be suppressed after the fact —
 `interceptPageDownloads: true` only helps when armed before the page
 download starts, and the dangerous-file interstitial cannot be
 auto-accepted (a `danger` state is reported, never silently accepted).
 Firefox has no interceptor and no UI hiding; the filename is still
-relative there.
+relative there. On the built-in pane the download runs through
+`Browser.setDownloadBehavior` into `~/Downloads` with no picker; on the
+desktop panel the shell auto-saves into `~/Downloads` the same way.
 
 There is no browser video-recording tool: a screen recording of a live
 page is on the roadmap, not shipped — take screenshots (before/after)
@@ -161,14 +193,16 @@ Snapshot first, act by ref, re-snapshot after anything changes:
 6. `browser_network` reads the requests a driven tab made: url filters
    the list and `requestId` fetches one captured response body.
    `browser_console` reads the page's console output, uncaught exceptions
-   and browser log entries. Capture is OFF by default (a persistent debugger
-   is the clearest automation signal a page can see); when the side panel's
-   capture card is on, the first browser op on the tab arms the watch, so run
-   snapshot first when you need the load's requests. With capture off both
-   tools
-   refuse with `capture is off — enable it in the side panel`, so ask the
-   user to enable it there instead of retrying. `clear: true` empties a ring
-   before a fresh interaction.
+   and browser log entries. Capture is OFF by default on the extension (a
+   persistent debugger is the clearest automation signal a page can see);
+   when the side panel's capture card is on, the first browser op on the tab
+   arms the watch, so run snapshot first when you need the load's requests.
+   With capture off both tools refuse with `capture is off: enable it in
+   the side panel`, so ask the user to enable it there instead of retrying.
+   On both pane lanes capture is always on (the headless pane enables
+   Network/Runtime/Log on attach; the desktop shell streams the same
+   events), so the same tools simply answer there. `clear: true` empties
+   a ring before a fresh interaction.
 7. Never parallel-fire two browser calls: they run on one real page whose
    state you are tracking.
 
@@ -181,10 +215,11 @@ Snapshot first, act by ref, re-snapshot after anything changes:
 - Ask the user before submitting anything that leaves the machine or spends
   their standing: checkouts and payments, account settings, deletions,
   sending a message or email, accepting legal text.
-- Drive only tabs the user granted; the extension refuses the rest, and that
-  refusal is the feature working, not a bug to route around. A tab ogcode
-  opened itself is granted from birth, and unticking it in the panel locks
-  it again.
+- Drive only granted extension tabs and this session's pane tabs; the
+  extension refuses the rest, and that refusal is the feature working, not
+  a bug to route around. A tab ogcode opened itself is granted from birth,
+  and unticking it in the panel locks it again. The pane has no grant
+  concept: it is this session's own browser, isolated per conversation.
 - Say what you are about to do in the running tab, so a user watching the
   takeover is never surprised by a click.
 

@@ -187,6 +187,7 @@ func runIndex(cmd *cobra.Command, args []string) error {
 		}
 	}
 	server.RegisterModelPreferences(registry, globalDatabase)
+	server.ApplyModelWindows(registry, config.Load(dir))
 
 	// Seed each provider's catalogue from the persisted copy so Models() has an
 	// answer without a live fetch on this one-shot path. There is no background
@@ -375,9 +376,11 @@ func serve(cmd *cobra.Command, args []string) error {
 	rememberPort := false
 	switch {
 	case cmd.Flags().Changed("port"):
-		if err := portmap.Save(dir, port); err != nil {
-			slog.Warn("could not record project port", "dir", dir, "err", err)
-		}
+		// Record the bound port from onListen (after the server actually owns
+		// the project): saving it here would overwrite the project's remembered
+		// port even when Serve refuses (e.g. another server already holds the
+		// project lock).
+		rememberPort = true
 	default:
 		if remembered, ok := portmap.Lookup(dir); ok {
 			startPort = remembered

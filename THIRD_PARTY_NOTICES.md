@@ -2,12 +2,12 @@
 
 Ogcode bundles and links third-party software. Each component remains under its own
 license and its own copyright; this file records those terms as the AGPL and the
-permissive licenses require. Nothing here changes Ogcode's own license — see
+permissive licenses require. Nothing here changes Ogcode's own license; see
 [LICENSING.md](LICENSING.md).
 
-## Copyleft component — read this before taking a commercial license
+## Copyleft component: read this before taking a commercial license
 
-**`github.com/gen2brain/go-fitz` — AGPL-3.0**
+**`github.com/gen2brain/go-fitz`: AGPL-3.0**
 Vendors [MuPDF](https://mupdf.com/) (Artifex Software, Inc.), which Artifex
 dual-licenses: AGPL-3.0 or a paid commercial license. Used for PDF rasterization in
 [`internal/tool/pdf_render.go`](internal/tool/pdf_render.go) and the LaTeX preview
@@ -28,7 +28,7 @@ without the component.
 | `github.com/PuerkitoBio/goquery` | BSD-3-Clause |
 | `github.com/UserNobody14/tree-sitter-dart` | MIT |
 | `github.com/andybalholm/brotli` | MIT |
-| `github.com/gen2brain/go-fitz` (MuPDF) | **AGPL-3.0** — see above |
+| `github.com/gen2brain/go-fitz` (MuPDF) | **AGPL-3.0**, see above |
 | `github.com/go-chi/chi/v5` | MIT |
 | `github.com/go-shiori/go-readability` | MIT |
 | `github.com/joho/godotenv` | MIT |
@@ -46,7 +46,7 @@ without the component.
 
 ### Vendored in-tree
 
-- [`internal/codemap/grammars/swift`](internal/codemap/grammars/swift) — tree-sitter-swift,
+- [`internal/codemap/grammars/swift`](internal/codemap/grammars/swift): tree-sitter-swift,
   MIT, © 2021 alex-pinkus. Vendored rather than required through `go.mod` because upstream
   generates its parser at build time and publishes no tagged versions.
 
@@ -55,8 +55,8 @@ without the component.
 The browser bundle is predominantly MIT and ISC, with a small number of Apache-2.0 and
 BSD components. Two exceptions worth naming:
 
-- **`dompurify`** — MPL-2.0 OR Apache-2.0. Ogcode takes it under **Apache-2.0**.
-- **`lightningcss`** (and its platform binaries) — MPL-2.0. A build-time CSS toolchain
+- **`dompurify`**: MPL-2.0 OR Apache-2.0. Ogcode takes it under **Apache-2.0**.
+- **`lightningcss`** (and its platform binaries): MPL-2.0. A build-time CSS toolchain
   dependency of Vite; not redistributed in the browser bundle.
 
 MPL-2.0 is file-level copyleft: it attaches to modifications of the MPL files themselves,

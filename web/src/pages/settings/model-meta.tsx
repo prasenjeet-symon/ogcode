@@ -255,7 +255,7 @@ export default function ModelMetaDialog(props: {
         title={`Edit ${props.model.name}`}
         description={
           <>
-            <span class="font-mono text-[color:var(--text-secondary)] [overflow-wrap:break-word]">{props.model.id}</span>
+            <span class="font-mono text-muted-foreground [overflow-wrap:break-word]">{props.model.id}</span>
             {' — these figures sit over whatever the catalogue and the provider say.'}
           </>
         }
@@ -274,7 +274,7 @@ export default function ModelMetaDialog(props: {
             {(f, i) => (
               <label class="block">
                 <span class="flex items-baseline justify-between gap-2 mb-1">
-                  <span class="text-meta font-medium text-[color:var(--text-secondary)]">{f.label}</span>
+                  <span class="text-meta font-medium text-muted-foreground">{f.label}</span>
                   <span class="text-micro text-[color:var(--text-muted)]">{f.unit}</span>
                 </span>
                 <input
@@ -296,7 +296,7 @@ export default function ModelMetaDialog(props: {
           </For>
         </div>
 
-        <label class="mt-3.5 flex items-center gap-2 text-meta text-[color:var(--text-secondary)] cursor-pointer">
+        <label class="mt-3.5 flex items-center gap-2 text-meta text-muted-foreground cursor-pointer">
           <input
             type="checkbox"
             checked={form().images}
@@ -309,7 +309,7 @@ export default function ModelMetaDialog(props: {
           </Show>
         </label>
 
-        <label class="mt-2.5 flex items-center gap-2 text-meta text-[color:var(--text-secondary)] cursor-pointer">
+        <label class="mt-2.5 flex items-center gap-2 text-meta text-muted-foreground cursor-pointer">
           <input
             type="checkbox"
             checked={form().audio}
@@ -323,7 +323,7 @@ export default function ModelMetaDialog(props: {
         </label>
 
         <div class="mt-5 space-y-3">
-          <p class="text-meta font-medium text-[color:var(--text-secondary)]">Reasoning effort</p>
+          <p class="text-meta font-medium text-muted-foreground">Reasoning effort</p>
           <label class="block">
             <span class="block text-micro text-[color:var(--text-muted)] mb-1">Levels</span>
             <input

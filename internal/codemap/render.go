@@ -57,7 +57,11 @@ func Render(fm *FileMap) string {
 			MaxSymbols, fm.Omitted, fm.OmittedDepth))
 	}
 	if fm.ParseError {
-		notes = append(notes, "the file has syntax errors; declarations after the damaged region may be missing")
+		note := "the file has syntax errors; declarations after the damaged region may be missing"
+		if fm.ParseErrorNote != "" {
+			note = fm.ParseErrorNote
+		}
+		notes = append(notes, note)
 	}
 	if fm.Fallback {
 		notes = append(notes, "no grammar for this file type — ranges are approximate and end where the next declaration begins")

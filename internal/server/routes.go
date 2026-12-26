@@ -2,7 +2,10 @@ package server
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -89,6 +92,15 @@ func (s *Server) routes() http.Handler {
 		r.Get("/ui/nav", s.handleGetNavState)
 		r.Post("/ui/nav", s.handleSetNavState)
 
+		// Dreaming: the ~2-day memory-defrag prompt. Due is read at turn-end
+		// only (never polled); shown/dismissed/complete stamp the per-project
+		// throttle, and start posts the prepared prompt as a new turn in the
+		// same session (internal/server/dreaming_routes.go).
+		r.Get("/dreaming", s.handleGetDreaming)
+		r.Post("/dreaming/shown", s.handleDreamingShown)
+		r.Post("/dreaming/dismissed", s.handleDreamingDismissed)
+		r.Post("/dreaming/start", s.handleDreamingStart)
+
 		r.Get("/search/config", s.handleGetSearchConfig)
 		r.Post("/search/config", s.handleSetSearchConfig)
 		r.Post("/search/config/validate", s.handleValidateSearchKey)
@@ -132,11 +144,32 @@ func (s *Server) routes() http.Handler {
 		r.Get("/scrcpy/status", s.handleScrcpyStatus)
 		r.Get("/scrcpy/devices", s.handleScrcpyDevices)
 
-		// Browser takeover: the pairing surface and the websocket the companion
-		// extension connects on.
-		r.Get("/browser/status", s.handleBrowserStatus)
-		r.Get("/browser/pair", s.handleBrowserPairGet)
-		r.Post("/browser/pair", s.handleBrowserPairRotate)
+		// The browser-control surface: the pairing material and bridge status
+		// for the companion extension, the built-in pane's status and socket,
+		// and the desktop shell's control bridge. Gated here on a loopback Host
+		// and a same-host Origin (so neither a web page on this machine nor a
+		// tunnel visitor's browser can drive it) and in each handler on the
+		// loopback peer (so the tunnel itself cannot either).
+		r.Group(func(r chi.Router) {
+			r.Use(browserControlGate)
+			r.Get("/browser/status", s.handleBrowserStatus)
+			r.Get("/browser/pair", s.handleBrowserPairGet)
+			r.Post("/browser/pair", s.handleBrowserPairRotate)
+			// Built-in browser pane (right-hand panel): status + the screencast/
+			// input websocket.
+			r.Get("/pane-browser/status", s.handlePaneBrowserStatus)
+			r.Get("/pane-browser/ws", s.handlePaneBrowserWS)
+			// Desktop shell (ogcode app): registers the shell's loopback browser
+			// control bridge so agent browser_* tools drive the same native views
+			// the user sees.
+			r.Post("/desktop/attach", s.handleDesktopAttach)
+			r.Post("/desktop/detach", s.handleDesktopDetach)
+			r.Get("/desktop/status", s.handleDesktopStatus)
+			r.Post("/desktop/identity", s.handleDesktopIdentity)
+		})
+		// The bridge websocket is gated in its own handler: the pairing token,
+		// the loopback peer, and a chrome-extension:// Origin (a web page cannot
+		// forge that scheme, and coder/websocket rejects any cross-origin dial).
 		r.Get("/browser/bridge", s.handleBrowserBridge)
 		r.Get("/preview/services", s.handlePreviewServices)
 		r.Post("/preview/ports", s.handlePublishPreviewPort)
@@ -163,6 +196,10 @@ func (s *Server) routes() http.Handler {
 				r.Get("/", s.handleGetSession)
 				r.Patch("/", s.handleUpdateSession)
 				r.Delete("/", s.handleDeleteSession)
+				// Per-session Browser panel state (open/closed, mode, last URL).
+				r.Get("/ui", s.handleGetSessionUI)
+				r.Post("/ui", s.handleSetSessionUI)
+				r.Get("/changes", s.handleSessionChanges)
 				r.Post("/abort", s.handleAbortSession)
 				r.Post("/resume", s.handleResumeSession)
 				r.Post("/prompt", s.handlePrompt)
@@ -259,27 +296,96 @@ func (s *Server) routes() http.Handler {
 	return r
 }
 
+// corsMiddleware stamps the CORS policy on /api responses. An Origin is
+// echoed only when it names the very host the request was sent to (hostname
+// and port, defaults normalized): the web UI is same-origin in production and
+// behind the Vite dev proxy, so no other caller has business reading a
+// response — and reflecting an arbitrary Origin let any localhost page fetch
+// the browser-control surface. A foreign Origin gets no
+// Access-Control-Allow-Origin header, and its OPTIONS preflight is refused
+// outright instead of answered 204, so a browser never sends the request.
+// Same-origin requests carry no Origin (or their own host) and are unaffected.
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Reflect the caller's origin instead of answering "*": the UI is
-		// same-origin in production and on a dev server in development, so a
-		// wildcard buys nothing — and stamped next to a service's own header
-		// (as on preview hosts) it is rejected by browsers. Scoped to actual
-		// cross-origin callers: same-origin requests carry no Origin and get
-		// no ACAO header stamped on them.
-		if origin := r.Header.Get("Origin"); origin != "" {
+		origin := r.Header.Get("Origin")
+		sameHost := origin != "" && sameHostOrigin(origin, r.Host, requestScheme(r))
+		if r.Method == http.MethodOptions {
+			if origin != "" && !sameHost {
+				writeError(w, http.StatusForbidden, "cross-origin requests from another origin are not allowed")
+				return
+			}
+			if sameHost {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, x-ogcode-directory")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if sameHost {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, x-ogcode-directory")
 		// A cross-origin client (the web app on a dev server) can read only the
 		// response headers listed here; the transcript pager needs this one.
 		w.Header().Set("Access-Control-Expose-Headers", hasOlderHeader)
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusNoContent)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// browserControlGate is the Host/Origin gate of the browser-control surface:
+// the routes that hand out the pairing token, report tab URLs and titles, or
+// drive the built-in browser. It refuses 403 when the Host header's hostname is
+// not loopback (localhost, 127.0.0.1, ::1) or when an Origin header is present
+// and is not the request's own host. A loopback peer is checked separately in
+// each handler (isLoopbackPeer): this gate stops a web page loaded on this
+// machine or behind a tunnel hostname, the peer gate stops the tunnel client.
+func browserControlGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme := requestScheme(r)
+		host, _ := normalizeHostPort(r.Host, defaultPort(scheme))
+		if host == "" || !isLoopbackHostname(host) {
+			refuseForeignPeer(w, "the browser control surface")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !sameHostOrigin(origin, r.Host, scheme) {
+			refuseForeignPeer(w, "the browser control surface")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameHostOrigin reports whether an Origin header names the very host:port the
+// request was sent to. Hostnames compare case-insensitively and a missing port
+// takes its scheme's default, so http://localhost:80 matches a Host of
+// localhost while localhost:5173 and localhost:9595 differ. Any non-http(s)
+// origin (chrome-extension://, "null") never matches a server host.
+func sameHostOrigin(origin, reqHost, reqScheme string) bool {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	originHost, originPort := normalizeHostPort(u.Host, defaultPort(u.Scheme))
+	requestHost, requestPort := normalizeHostPort(reqHost, defaultPort(reqScheme))
+	return originHost != "" && originHost == requestHost && originPort == requestPort
+}
+
+// defaultPort is the port implied by a missing one for the given scheme.
+func defaultPort(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// normalizeHostPort splits a host or host:port into a lowercase hostname
+// (brackets trimmed) and its port, filling in defPort when none is given.
+func normalizeHostPort(hostport, defPort string) (string, string) {
+	hostport = strings.TrimSpace(hostport)
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		return strings.ToLower(trimBrackets(h)), p
+	}
+	return strings.ToLower(trimBrackets(strings.TrimSuffix(hostport, "."))), defPort
 }

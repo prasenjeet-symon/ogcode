@@ -102,7 +102,7 @@ brews:
     caveats: |
       ogcode installed! Run `ogcode --help` to get started.
 
-      Web search is built in and enabled by default — nothing else to install.
+      Web search is built in and enabled by default; nothing else to install.
     install: |
       bin.install "ogcode"
 

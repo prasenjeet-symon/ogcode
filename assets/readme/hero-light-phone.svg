@@ -9,7 +9,7 @@
 .eye{fill:var(--ground);stroke:var(--ink);stroke-width:7}
 .dive .st{stroke:var(--lichen);stroke-width:var(--s);stroke-dasharray:var(--p);stroke-linecap:butt}.dive .lit{stroke:var(--ink)}
 
-.us{--dur:2.888s}.them{--dur:4.973s}
+.us{--dur:1.668s}.them{--dur:4.856s}
 .run{stroke-dasharray:1;animation:run var(--dur) linear 1s}
 .x{animation:wait calc(var(--t)*var(--dur)) step-end 1s}
 @keyframes run{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}

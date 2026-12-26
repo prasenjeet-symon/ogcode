@@ -299,13 +299,14 @@ func checkUpstreamEntry(m CatalogModel) string {
 		return fmt.Sprintf("negative long-context threshold %d", m.LongContextThreshold)
 	}
 	for name, price := range map[string]float64{
-		"output":          m.OutputPricePerM,
-		"input":           m.InputPricePerM,
-		"cache read":      m.CacheReadPricePerM,
-		"cache write":     m.CacheWritePricePerM,
-		"long input":      m.InputPricePerMLong,
-		"long output":     m.OutputPricePerMLong,
-		"long cache read": m.CacheReadPricePerMLong,
+		"output":           m.OutputPricePerM,
+		"input":            m.InputPricePerM,
+		"cache read":       m.CacheReadPricePerM,
+		"cache write":      m.CacheWritePricePerM,
+		"long input":       m.InputPricePerMLong,
+		"long output":      m.OutputPricePerMLong,
+		"long cache read":  m.CacheReadPricePerMLong,
+		"long cache write": m.CacheWritePricePerMLong,
 	} {
 		if price < 0 {
 			return fmt.Sprintf("negative %s price", name)

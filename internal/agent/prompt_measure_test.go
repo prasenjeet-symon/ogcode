@@ -54,7 +54,7 @@ func TestMeasurePromptSizes(t *testing.T) {
 		{"memoryMDPrompt(read)", memoryMDPrompt(false, ".", []string{"MEMORY.md"}, "subagent")},
 		{"sessionMemoryPrompt(write)", sessionMemoryPrompt(true, ".ogcode/memory/sessions/x.md")},
 		{"sessionMemoryPromptFor(note)", sessionMemoryPromptFor("note", false, ".ogcode/memory/sessions/x.md")},
-		{"headlessSessionMemoryPrompt", headlessSessionMemoryPrompt(".ogcode/memory/sessions/x.md")},
+		{"headlessSessionMemoryPrompt", headlessSessionMemoryPrompt()},
 		{"historyMDPrompt(write)", historyMDPrompt(true, ".", []string{"HISTORY.md"})},
 		{"howToMDPrompt(write)", howToMDPrompt(true, ".", []string{"HOWTO.md"})},
 		{"planDocumentsPrompt(write)", planDocumentsPrompt(true, "ses_key")},

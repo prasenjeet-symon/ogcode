@@ -94,7 +94,7 @@ The label system has a job here too. In the project map, a workbook does not
 show up as a single mystery file. It shows its own table of contents:
 
 ```
-book.xlsx — forecast scenario; budget assumptions; headcount plan
+book.xlsx: forecast scenario; budget assumptions; headcount plan
 ```
 
 Three sheets, three labels, one entry. The agent finds the right sheet by its

@@ -1,0 +1,6 @@
+./plugins/inputs/graylog
+./plugins/inputs/icinga2
+./plugins/inputs/jenkins
+./plugins/inputs/hddtemp
+./plugins/inputs/fritzbox
+./plugins/inputs/jti_openconfig_telemetry

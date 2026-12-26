@@ -55,7 +55,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
       'border-[color:var(--border-subtle)]': !fromUser(),
     }}>
       <div class="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-micro text-[color:var(--text-tertiary)]">
-        <span class="font-mono" classList={{ 'text-[color:var(--accent-ink)]': fromUser(), 'text-[color:var(--text-secondary)]': !fromUser() }}>
+        <span class="font-mono" classList={{ 'text-[color:var(--accent-ink)]': fromUser(), 'text-muted-foreground': !fromUser() }}>
           {route().from}
         </span>
         <span aria-hidden="true">→</span>
@@ -66,7 +66,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
         <span class="tabular-nums">{formatPostAge(props.post.createdAt, props.now)}</span>
       </div>
       <div
-        class={`mt-0.5 text-meta whitespace-pre-wrap break-words leading-[1.55] text-[color:var(--text-secondary)] ${
+        class={`mt-0.5 text-meta whitespace-pre-wrap break-words leading-[1.55] text-muted-foreground ${
           long() && !expanded() ? 'line-clamp-3' : ''
         }`}
       >
@@ -76,7 +76,7 @@ function PostRow(props: { post: BoardPost; now: number }) {
         <button
           type="button"
           onClick={() => setExpanded(!expanded())}
-          class="mt-0.5 inline-block py-1 pointer-coarse:py-2 text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] transition-colors"
+          class="mt-0.5 inline-block py-1 pointer-coarse:py-2 text-micro text-[color:var(--text-tertiary)] hover:text-muted-foreground transition-colors"
         >
           {expanded() ? 'Show less' : 'Show more'}
         </button>
@@ -86,8 +86,8 @@ function PostRow(props: { post: BoardPost; now: number }) {
 }
 
 const fieldCls =
-  'h-7 px-2 rounded-md bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] text-meta ' +
-  'text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] focus:outline-none ' +
+  'h-7 px-2 rounded-md bg-secondary border border-border text-meta ' +
+  'text-foreground placeholder:text-[color:var(--text-muted)] focus:outline-none ' +
   'focus:border-[color:var(--accent-fg)] transition-colors disabled:opacity-50 pointer-coarse:text-[16px]';
 
 export default function BoardPostsPanel(props: {
@@ -183,20 +183,20 @@ export default function BoardPostsPanel(props: {
     `shrink-0 inline-flex items-center h-5 pointer-coarse:h-7 px-1.5 rounded-md text-micro transition-colors ${
       on
         ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)] shadow-[inset_0_0_0_1px_var(--accent-ring)]'
-        : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-hover)]'
+        : 'text-[color:var(--text-tertiary)] hover:text-muted-foreground hover:bg-accent-surface'
     }`;
 
   return (
     <section
       aria-label="Board posts"
-      class="shrink-0 border-t border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] flex flex-col"
+      class="shrink-0 border-t border-[color:var(--border-subtle)] bg-background flex flex-col"
     >
       <div class="h-8 pointer-coarse:h-11 shrink-0 flex items-center gap-2 px-3 sm:px-4">
         <button
           type="button"
           onClick={toggle}
           aria-expanded={!collapsed()}
-          class="flex items-center gap-1.5 text-ui font-semibold text-[color:var(--text-primary)] hover:text-[color:var(--accent-ink)] transition-colors pointer-coarse:min-h-11"
+          class="flex items-center gap-1.5 text-ui font-semibold text-foreground hover:text-[color:var(--accent-ink)] transition-colors pointer-coarse:min-h-11"
         >
           <svg
             class="w-3 h-3 shrink-0 transition-transform"
@@ -330,7 +330,7 @@ export default function BoardPostsPanel(props: {
             <button
               type="submit"
               disabled={sending() || problem() !== ''}
-              class="h-7 pointer-coarse:h-9 px-3 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
+              class="h-7 pointer-coarse:h-9 px-3 rounded-md text-meta font-medium bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
             >
               {sending() ? 'Sending…' : 'Send'}
             </button>

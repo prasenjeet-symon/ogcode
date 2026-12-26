@@ -129,7 +129,7 @@ export default function GitDiff(props: { diff: string; filename?: string }) {
   const truncated = createMemo(() => rows().length - shown().length);
 
   return (
-    <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden min-w-0">
+    <div class="rounded-md border border-[color:var(--border-subtle)] bg-card overflow-hidden min-w-0">
       <Show
         when={props.diff.trim() !== ''}
         fallback={

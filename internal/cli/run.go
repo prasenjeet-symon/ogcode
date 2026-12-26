@@ -226,6 +226,7 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 		}
 	}
 	server.RegisterModelPreferences(registry, globalDatabase)
+	server.ApplyModelWindows(registry, fullCfg)
 
 	// Seed each provider's catalogue from the persisted copy so a headless run
 	// resolves a model without a live fetch.
@@ -267,7 +268,15 @@ func runPromptInner(cmd *cobra.Command, args []string) error {
 		}
 		if len(models) == 0 {
 			// The provider's own refresh declined (loopback openai slot) or
-			// found nothing: ask the endpoint directly, bounded.
+			// found nothing: ask the endpoint directly, bounded. A provider
+			// with a direct refresher does that through its own model-list
+			// path — auth headers and the full parse, the reported context
+			// window included — which the generic fallback below cannot do.
+			if direct, ok := target.(provider.CatalogDirectRefresher); ok {
+				models = direct.RefreshCatalogDirect(refreshCtx)
+			}
+		}
+		if len(models) == 0 {
 			models = fetchOpenAICompatModels(refreshCtx, target)
 		}
 		if len(models) > 0 {
@@ -1361,4 +1370,3 @@ func runErrorFrom(msgs []*session.MessageWithParts) string {
 	}
 	return ""
 }
-

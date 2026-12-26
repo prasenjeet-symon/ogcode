@@ -51,7 +51,7 @@ that mutating tools run ungated, matching opencode's `--auto`).
 The ogcode figures describe the headless `run` path, not the interactive
 product: a headless run never writes turn summaries or turn-memory files (the
 loop's writers are unwired there), never generates a session title, and never
-pauses for a permission prompt — all work an interactive turn pays for. Utility
+pauses for a permission prompt (all work an interactive turn pays for). Utility
 calls that do happen headless (intent routing, risk checks, compaction) are
 folded into the reported token counts. A failed run reports `finish: "error"`
 plus an `error` field in the JSON result and exits non-zero; the harness reads
@@ -61,7 +61,7 @@ the failure from the result document, not the exit code.
 
 | Invariant | How it is enforced |
 |---|---|
-| Same task text | The prompt is the text of `tasks/<task>/task.md`, stripped and passed as one argument. It states only the failure — no code area, no how-to. ogcode's prompt alone appends a mandatory instruction to explore with its `codebase_map` tool — root call, then repeated `subdir` descents subfolder by subfolder until the relevant files are pinpointed — the capability the staged index exists for; opencode has no codebase map and its prompt is unchanged. |
+| Same task text | The prompt is the text of `tasks/<task>/task.md`, stripped and passed as one argument. It states only the failure: no code area, no how-to. ogcode's prompt alone appends a mandatory instruction to explore with its `codebase_map` tool (root call, then repeated `subdir` descents subfolder by subfolder until the relevant files are pinpointed), the capability the staged index exists for; opencode has no codebase map and its prompt is unchanged. |
 | Same starting tree | A fresh copy of `repo/` is committed for every attempt; each attempt gets its own temporary directory. |
 | No cross-run state | Worktrees are deleted after the row unless `--keep`; fixtures are snapshotted and drift is restored. |
 | Red before the agent | The verifier must exit non-zero before the agent starts, or the run stops. |
@@ -137,13 +137,13 @@ use. It excludes:
   finished. For ogcode that drain includes its post-turn **auto-index**
   refresh; the harness sets `OGCODE_AUTO_INDEX=off` for the measured run so
   the refresh cannot spend time (or provider retries) inside the window. The
-  restored index the run reads is unaffected — it is a copy made before the
+  restored index the run reads is unaffected; it is a copy made before the
   clock starts, not an auto-index.
 
 Where the work ends:
 
-- **opencode** streams NDJSON events; the **last** `step_finish` ends the work
-  — everything after is teardown. Each step emits its own `step_finish`, so
+- **opencode** streams NDJSON events; the **last** `step_finish` ends the work:
+  everything after is teardown. Each step emits its own `step_finish`, so
   the harness keeps re-stamping on every match and the last one wins (taking
   the first cut real work short by the rest of the run).
 - **ogcode** prints its JSON result document last, after its exit drains, so
@@ -157,7 +157,7 @@ bounded to retries logged before the work-end marker:
 - **ogcode** logs each retry with the wait it is about to sleep (`delay=` in the
   provider's retry loop, `backoff=` in the agent loop) in `run.log`, read from
   `OGCODE_LOG_DIR`.
-- **opencode** logs no "retrying" line — its AI SDK re-attempts on its own. It
+- **opencode** logs no "retrying" line; its AI SDK re-attempts on its own. It
   does log one `message=stream` line per attempt and one `message=loop ...
   step=N` line when a step ends, so a second `stream` line for the same call
   (session id + `small=` flag) with no step boundary between is a re-attempt,
@@ -168,10 +168,10 @@ bounded to retries logged before the work-end marker:
 A retry whose wait cannot be timed keeps its time in `duration_s` and sets
 `timing_notes`, never a silent credit.
 
-Every row therefore carries the breakdown — `duration_s` (work, the figure
+Every row therefore carries the breakdown: `duration_s` (work, the figure
 compared), `process_time_s` (whole process wall clock), `work_time_s`,
 `post_work_s`, `provider_retry_s`, `provider_retry_count`,
-`provider_retry_after_work_count`, `timing_notes` — and the report's **Timing
+`provider_retry_after_work_count`, `timing_notes`, and the report's **Timing
 exclusions** section totals them, so nothing excluded is invisible.
 
 A timed-out process is killed as a process group, so subprocesses cannot keep

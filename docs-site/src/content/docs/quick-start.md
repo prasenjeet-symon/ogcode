@@ -18,7 +18,7 @@ The server binds all interfaces on port `9595` and opens the web UI at [http://l
 
 If the port is already taken, ogcode remembers the next free one **per project** and prints the address it settled on. Pin a port instead with `-p`/`--port` (`ogcode -p 9595`, or `ogcode serve -p 9595`); `--ollama-url` and `--ollama-key` can point at a hosted Ollama-compatible endpoint.
 
-> **Keep it off the public internet.** The server binds all interfaces and has no login of its own — anyone who can reach the port can drive the agent. On a LAN or behind a firewall that is fine; never expose it unprotected. See [Remote deployment](/docs/deployment/) for safe setups.
+> **Keep it off the public internet.** The server binds all interfaces and has no login of its own: anyone who can reach the port can drive the agent. On a LAN or behind a firewall that is fine; never expose it unprotected. See [Remote deployment](/docs/deployment/) for safe setups.
 
 ## Give it a task
 
@@ -32,7 +32,7 @@ The agent follows the [permission mode](/docs/core-concepts/#permissions) you pi
 
 - **Ask** (the default): `bash`, file writes and edits, and spawning a teammate wait for your approval; reads and searches don't.
 - **Auto**: an automatic risk check lets safe calls through (reads, builds, tests) and puts the rest to you.
-- **Yolo**: no prompts. Your explicit deny rules and the catastrophic-command denylist still apply — but only use it where you are happy to lose the working tree. See [Permissions](/docs/permissions/).
+- **Yolo**: no prompts. Your explicit deny rules and the catastrophic-command denylist still apply, but only use it where you are happy to lose the working tree. See [Permissions](/docs/permissions/).
 
 ## Steer it mid-turn
 
@@ -42,7 +42,7 @@ Press <kbd>Esc</kbd> (or the stop button) to abort the current turn.
 
 ## Work without the browser
 
-Most agent work is available headlessly — a run can read, edit, build and test, but it writes no turn memory and has no browser pairing or ask-the-human surfaces:
+Most agent work is available headlessly: a run can read, edit, build and test, but it writes no turn memory and has no browser pairing or ask-the-human surfaces:
 
 ```bash
 ogcode run "add a --json flag to the CLI and document it"
@@ -52,7 +52,7 @@ In the default `text` format the transcript streams to stdout as it goes; in `js
 
 | Flag | Meaning |
 | --- | --- |
-| `-a, --agent` | Agent to run: `build` (default), `note`, `subagent` or `memory-recall` (`index` is rejected — use `ogcode index`) |
+| `-a, --agent` | Agent to run: `build` (default), `note`, `subagent` or `memory-recall` (`index` is rejected; use `ogcode index`) |
 | `-o, --output-format` | `text` (default) or `json` |
 | `--max-turns` | Stop after this many steps; `0` (the default) means no limit |
 | `--model` | Override the model for this run |
@@ -61,7 +61,7 @@ In the default `text` format the transcript streams to stdout as it goes; in `js
 | `--ephemeral` | Delete the run's session when it ends (notes it created still persist) |
 | `--yes` | Run ungated. Without it, a headless run follows your permission rules without prompting: denials block, Auto lets only risk-classified-safe calls through, and Ask denies with a reason. `--yes` is the legacy override and ignores stored deny rules |
 
-Exit status: `0` when the run completes (including when `--max-turns` stops it), `1` on error or abort — timeouts included — and `2` when you interrupt twice. A non-zero status means the run did not complete, so `run` fits into a pipeline like any other command.
+Exit status: `0` when the run completes (including when `--max-turns` stops it), `1` on error or abort (timeouts included) and `2` when you interrupt twice. A non-zero status means the run did not complete, so `run` fits into a pipeline like any other command.
 
 ## Index the project
 
@@ -71,7 +71,7 @@ The agent reads files on demand, but you can pre-build a searchable index of the
 ogcode index
 ```
 
-This walks the tree (honouring `.gitignore` and your exclude rules) and indexes source files, plus PDF, Word and spreadsheet documents, into the project's own data (`--model` picks the describing model; a configured provider is required). After a build turn in the project directory it also refreshes itself in the background — projects with more than about 500 indexable files are asked for consent first (`OGCODE_AUTO_INDEX_MAX_FILES` changes that limit; `OGCODE_AUTO_INDEX=false` turns the refresh off).
+This walks the tree (honouring `.gitignore` and your exclude rules) and indexes source files, plus PDF, Word and spreadsheet documents, into the project's own data (`--model` picks the describing model; a configured provider is required). After a build turn in the project directory it also refreshes itself in the background; projects with more than about 500 indexable files are asked for consent first (`OGCODE_AUTO_INDEX_MAX_FILES` changes that limit; `OGCODE_AUTO_INDEX=false` turns the refresh off).
 
 ## Where things live
 
@@ -81,7 +81,7 @@ This walks the tree (honouring `.gitignore` and your exclude rules) and indexes 
 | `~/.ogcode/config.db` | Machine-wide state: provider keys saved in the UI, permission modes and grants, proxy and model choices |
 | `~/.ogcode/ports.json` | The per-project port map |
 | `~/.config/ogcode/config.json` | Global file settings |
-| `ogcode.json` | Project settings. Auto-created on first run and gitignored — it can hold API keys, so do not commit it |
+| `ogcode.json` | Project settings. Auto-created on first run and gitignored: it can hold API keys, so do not commit it |
 
 ## Next
 

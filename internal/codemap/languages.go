@@ -22,7 +22,9 @@ import (
 	tspy "github.com/tree-sitter/tree-sitter-python/bindings/go"
 	tsrs "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 
+	tssql "github.com/prasenjeet-symon/ogcode/internal/codemap/grammars/sql"
 	tssw "github.com/prasenjeet-symon/ogcode/internal/codemap/grammars/swift"
+	tsyaml "github.com/tree-sitter-grammars/tree-sitter-yaml/bindings/go"
 	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 )
 
@@ -86,6 +88,20 @@ type language struct {
 	// can also sit inside a function, where the same patterns would list the
 	// function's locals.
 	localScopeKind string
+	// trailingComments marks a grammar that parks a comment following a block
+	// collection inside the collection's own subtree rather than as a sibling
+	// of the next declaration. The YAML grammar does this: a comment sitting
+	// above the next key after a mapping or sequence parses as the previous
+	// pair's trailing child. When set, buildSymbol excludes such trailing
+	// comments from the previous pair's range, and docStart walks them back out
+	// to attach them to the pair they document.
+	trailingComments bool
+	// parseErrorNote, when set, replaces the generic "the file has syntax
+	// errors" note under a map that hit one. SQL sets it: its grammar is
+	// Postgres-shaped, so valid SQLite and MySQL syntax (trigger bodies, FTS5,
+	// CREATE DOMAIN) reports as a grammar error, and the generic note would
+	// describe a dialect difference as a mistake in the file.
+	parseErrorNote string
 
 	langOnce sync.Once
 	lang     *ts.Language
@@ -206,6 +222,17 @@ var registry = map[string]*language{
 //
 // .h is read as C++: C++ parses nearly every C header as well, and a C parser
 // fails outright on the classes, namespaces and templates of a C++ one.
+//
+// SQL is dialect-dependent: the grammar is Postgres-shaped and reads SQLite's
+// FTS5 tables and trigger bodies, MySQL extensions and CREATE DOMAIN as
+// syntax errors, while an outline recovers around them and still finds the DDL
+// statements. So SQL gets an outline and stays unchecked, and a parse error
+// there is reported with SQL-specific wording instead of the generic note —
+// see parseErrorNote.
+//
+// YAML already has a template-aware validator (yaml.v3) that is what
+// check_syntax uses, and the tree-sitter grammar cannot replace it. The
+// grammar is for file_map's outline only and stays out of the checked registry.
 var outlineOnly = map[string]*language{
 	".c": cLang(),
 
@@ -225,6 +252,11 @@ var outlineOnly = map[string]*language{
 	".tf":     hcl(),
 	".tfvars": hcl(),
 	".hcl":    hcl(),
+
+	".sql": sql(),
+
+	".yaml": yamlLang(),
+	".yml":  yamlLang(),
 }
 
 // lookupForOutline returns the language file_map parses path with: any
@@ -465,6 +497,31 @@ func hcl() *language {
 		newLang:      func() *ts.Language { return ts.NewLanguage(tshcl.Language()) },
 		queryFile:    "queries/hcl.scm",
 		commentKinds: []string{"comment"},
+	}
+}
+
+// sql builds a SQL entry. The grammar is vendored rather than pulled through
+// go.mod; see grammars/sql for why.
+func sql() *language {
+	return &language{
+		name:           "sql",
+		newLang:        func() *ts.Language { return ts.NewLanguage(tssql.Language()) },
+		queryFile:      "queries/sql.scm",
+		commentKinds:   []string{"comment", "marginalia"},
+		parseErrorNote: "some SQL dialect syntax does not parse with the Postgres grammar (SQLite trigger bodies, FTS5, CREATE DOMAIN); declarations in or after an unparsed statement may be missing",
+	}
+}
+
+// yamlLang builds a YAML entry. It is outline-only because the template-aware
+// yaml.v3 validator remains what check_syntax uses for .yaml and .yml. Named
+// yamlLang because validators.go already imports gopkg.in/yaml.v3 as yaml.
+func yamlLang() *language {
+	return &language{
+		name:             "yaml",
+		newLang:          func() *ts.Language { return ts.NewLanguage(tsyaml.Language()) },
+		queryFile:        "queries/yaml.scm",
+		commentKinds:     []string{"comment"},
+		trailingComments: true,
 	}
 }
 

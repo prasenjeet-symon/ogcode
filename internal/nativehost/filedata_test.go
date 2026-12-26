@@ -180,3 +180,99 @@ func TestFileDataCapsRefuseOversizedRequestsAndFiles(t *testing.T) {
 		t.Errorf("the third chunk must carry the total-cap error, got %+v", reply.Files[2])
 	}
 }
+
+// The cap is enforced from the stat size BEFORE any byte is read: a sparse
+// file of many GiB is refused in one stat, never allocated or streamed.
+func TestFileDataRefusesHugeSparseFileWithoutReading(t *testing.T) {
+	dir := t.TempDir()
+	huge := filepath.Join(dir, "huge.bin")
+	f, err := os.Create(huge)
+	if err != nil {
+		t.Fatalf("create sparse fixture: %v", err)
+	}
+	if err := f.Truncate(1 << 40); err != nil {
+		f.Close()
+		t.Skipf("filesystem cannot hold a 1 TiB sparse file: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close sparse fixture: %v", err)
+	}
+
+	body, _ := json.Marshal(map[string]any{"type": "filedata", "paths": []string{huge}})
+	reply := decodeFileDataReply(t, string(body))
+	if !reply.OK || len(reply.Files) != 1 {
+		t.Fatalf("huge-file reply = %+v, want ok:true with one entry", reply)
+	}
+	if got := reply.Files[0]; got.Error == "" || got.DataB64 != "" || !strings.Contains(got.Error, "cap") {
+		t.Fatalf("huge-file entry = %+v, want the per-file cap error and no bytes", got)
+	}
+}
+
+// The filedata path rule refuses the user's private state — dot-directories
+// under the home dir and credential/key files anywhere — including a symlink
+// that points into a denied place, while a normal file under home still reads.
+func TestFileDataDeniesSensitivePaths(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fileDataHomeDir
+	fileDataHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { fileDataHomeDir = oldHome })
+
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.MkdirAll(downloads, 0o700); err != nil {
+		t.Fatalf("mkdir Downloads: %v", err)
+	}
+	allowed := filepath.Join(downloads, "photo.png")
+	if err := os.WriteFile(allowed, []byte("png-bytes"), 0o600); err != nil {
+		t.Fatalf("write allowed fixture: %v", err)
+	}
+
+	body, _ := json.Marshal(map[string]any{"type": "filedata", "paths": []string{allowed}})
+	reply := decodeFileDataReply(t, string(body))
+	if !reply.OK || len(reply.Files) != 1 || reply.Files[0].Error != "" || reply.Files[0].DataB64 == "" {
+		t.Fatalf("a file under home outside a dot-directory must stay readable; got %+v", reply)
+	}
+
+	secretDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(secretDir, 0o700); err != nil {
+		t.Fatalf("mkdir .ssh: %v", err)
+	}
+	secret := filepath.Join(secretDir, "known_hosts")
+	if err := os.WriteFile(secret, []byte("private"), 0o600); err != nil {
+		t.Fatalf("write secret fixture: %v", err)
+	}
+	link := filepath.Join(downloads, "looks-innocent.txt")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	outside := t.TempDir()
+	keyFile := filepath.Join(outside, "server.pem")
+	if err := os.WriteFile(keyFile, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write key fixture: %v", err)
+	}
+
+	denied := []string{
+		filepath.Join(home, ".ssh", "known_hosts"),
+		filepath.Join(home, ".ogcode", "hub-key"),
+		filepath.Join(home, ".aws", "credentials"),
+		filepath.Join(home, ".gnupg", "pubring.kbx"),
+		filepath.Join(home, ".config", "ogcode", "config.json"),
+		filepath.Join(home, ".netrc"),
+		filepath.Join(home, "Documents", "id_ed25519"),
+		filepath.Join(home, "Documents", "server.key"),
+		keyFile,
+		link,
+	}
+	body, _ = json.Marshal(map[string]any{"type": "filedata", "paths": denied})
+	reply = decodeFileDataReply(t, string(body))
+	if !reply.OK || len(reply.Files) != len(denied) {
+		t.Fatalf("denied-paths reply = ok:%v %d files, want ok:true and %d entries", reply.OK, len(reply.Files), len(denied))
+	}
+	for i, f := range reply.Files {
+		if f.DataB64 != "" {
+			t.Errorf("denied path %q travelled as bytes", denied[i])
+		}
+		if !strings.Contains(f.Error, "not permitted") {
+			t.Errorf("denied path %q error = %q, want a not-permitted refusal", denied[i], f.Error)
+		}
+	}
+}

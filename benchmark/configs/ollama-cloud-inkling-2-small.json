@@ -1,0 +1,40 @@
+{
+  "$schema": "../config.schema.json",
+  "name": "ollama-cloud-inkling-2-small",
+  "description": "Inkling 2 Small on Ollama Cloud. Ollama publishes no per-token price for this model, so pricing is zero and every cost column is 0; read the token, time and solve columns, not cost. A real run needs --allow-zero-price.",
+  "provider": {
+    "kind": "ollama-cloud",
+    "api_key_env": "OLLAMA_API_KEY"
+  },
+  "model": {
+    "id": "inkling-2-small",
+    "pricing": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_read": 0.0
+    }
+  },
+  "agents": {
+    "ogcode": {
+      "model": "inkling-2-small"
+    },
+    "opencode": {
+      "model": "ollama-cloud/inkling-2-small"
+    }
+  },
+  "run": {
+    "reps": 3,
+    "tasks": [
+      "ollama-quant-policy"
+    ],
+    "agents": [
+      "ogcode",
+      "opencode"
+    ],
+    "jobs": 1,
+    "timeout_s": 1500,
+    "verify_timeout_s": 600,
+    "index_timeout_s": 900,
+    "output_dir": "results/ollama-cloud-inkling-2-small"
+  }
+}

@@ -9,7 +9,7 @@ import { __sessionId, __switchSession } from './verify/composer-history-session-
 function Harness() {
   return (
     <div class="flex h-dvh w-full">
-      <main class="flex-1 flex flex-col min-w-0 justify-end bg-[color:var(--bg-base)]">
+      <main class="flex-1 flex flex-col min-w-0 justify-end bg-background">
         <PromptInput />
       </main>
     </div>

@@ -75,6 +75,7 @@ class MetaCommandsTest(CliTestCase):
                 "openai",
                 "openrouter",
                 "openrouter-deepseek",
+                "telegraf-suite",
             ],
         )
         self.assertIn("model=muse-ember-1.1", proc.stdout)

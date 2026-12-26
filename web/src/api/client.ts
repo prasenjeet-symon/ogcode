@@ -1205,6 +1205,7 @@ export async function speakVoiceTTS(text: string): Promise<Blob> {
 export interface NavState {
   sidebarCollapsed: boolean;
   settingsNavCollapsed: boolean;
+  browserPanelCollapsed: boolean;
 }
 
 export function getNavState(): Promise<NavState> {
@@ -1216,6 +1217,86 @@ export function setNavState(patch: Partial<NavState>): Promise<NavState> {
   return fetchAPI('/ui/nav', {
     method: 'POST',
     body: JSON.stringify(patch),
+  });
+}
+
+// Per-session Browser panel state: whether the pane is open and the page it
+// last showed belong to the conversation, so switching sessions restores each
+// session's own pane.
+export interface SessionPaneState {
+  browserPanelCollapsed: boolean;
+  browserPanelUrl: string;
+  changesPanelCollapsed: boolean;
+}
+
+export function getSessionPaneState(sessionId: string): Promise<SessionPaneState> {
+  return fetchAPI(`/session/${encodeURIComponent(sessionId)}/ui`);
+}
+
+// A field left out of the patch keeps its stored value.
+export function setSessionPaneState(sessionId: string, patch: Partial<SessionPaneState>): Promise<SessionPaneState> {
+  return fetchAPI(`/session/${encodeURIComponent(sessionId)}/ui`, {
+    method: 'POST',
+    body: JSON.stringify(patch),
+  });
+}
+
+// Cumulative per-session file changes: the diff from the bytes at this
+// session's first mutation of each file (its baseline) to the current disk
+// state. `changes` is how many times this session mutated the file.
+export interface SessionChange {
+  path: string;
+  status: 'created' | 'modified' | 'deleted';
+  adds: number;
+  dels: number;
+  changes: number;
+  lastAt: string;
+  diffOmitted?: boolean;
+}
+
+export interface SessionChangeDetail {
+  path: string;
+  status: 'created' | 'modified' | 'deleted';
+  oldText: string;
+  newText: string;
+  truncated?: boolean;
+  diffOmitted?: boolean;
+}
+
+export function getSessionChanges(sessionId: string): Promise<{ changes: SessionChange[] }> {
+  return fetchAPI(`/session/${encodeURIComponent(sessionId)}/changes`);
+}
+
+export function getSessionChangeDetail(sessionId: string, file: string): Promise<SessionChangeDetail> {
+  return fetchAPI(`/session/${encodeURIComponent(sessionId)}/changes?file=${encodeURIComponent(file)}`);
+}
+
+// Dreaming API — the memory-defrag prompt offered at most once every ~2 days
+// at a turn's end. `due` is read-only (it never stamps); the shown/dismissed
+// stamps snooze it, and start posts the server-owned prepared prompt as a
+// new turn in the same session.
+export interface DreamingStatus {
+  due: boolean;
+  prompt?: string;
+  enabled: boolean;
+}
+
+export function getDreaming(): Promise<DreamingStatus> {
+  return fetchAPI('/dreaming');
+}
+
+export function stampDreamingShown(): Promise<{ ok: boolean }> {
+  return fetchAPI('/dreaming/shown', { method: 'POST' });
+}
+
+export function stampDreamingDismissed(): Promise<{ ok: boolean }> {
+  return fetchAPI('/dreaming/dismissed', { method: 'POST' });
+}
+
+export function startDreaming(sessionId: string): Promise<{ ok: boolean }> {
+  return fetchAPI('/dreaming/start', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId }),
   });
 }
 
@@ -1857,6 +1938,26 @@ export function publishPreviewPort(port: number, directory?: string): Promise<{ 
 // preview hostname stops being served (until the agent announces it again).
 export function unpublishPreviewPort(port: number): Promise<void> {
   return fetchAPI(`/preview/ports/${port}`, { method: 'DELETE' });
+}
+
+// Built-in browser pane API — the right-hand Browser panel's Web mode.
+export interface PaneBrowserStatus {
+  available: boolean;
+  running: boolean;
+  browserPath: string;
+  url?: string;
+  title?: string;
+}
+
+export function getPaneBrowserStatus(sessionId?: string): Promise<PaneBrowserStatus> {
+  const query = sessionId ? `?session=${encodeURIComponent(sessionId)}` : '';
+  return fetchAPI(`/pane-browser/status${query}`);
+}
+
+export function paneBrowserWSURL(sessionId?: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const query = sessionId ? `?session=${encodeURIComponent(sessionId)}` : '';
+  return `${proto}//${window.location.host}/api/pane-browser/ws${query}`;
 }
 
 // Public API — the workspace's public/ folder, listed for the Artifacts page.

@@ -8,11 +8,15 @@
 #      solvable, and the grader is not broken).
 #
 # Usage:
-#   sh check_fixtures.sh                 # every task
+#   sh check_fixtures.sh                 # every task a preset's "all" runs
 #   sh check_fixtures.sh deep            # every task in a suite
 #   sh check_fixtures.sh py-shop-billing # selected tasks
 #
 # Set BENCHMARK_VERIFY_TIMEOUT to change the per-check timeout in seconds.
+# Set BENCHMARK_VERIFY_DIR to rebuild every checked tree at that one path
+# instead of a random temporary directory: a compiler cache keyed by source
+# path then carries over from task to task (the Telegraf suite's tasks share
+# one tree, so this turns an hour of recompiling into minutes).
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -24,6 +28,7 @@ exec python3 - "$@" <<'PY'
 from __future__ import annotations
 
 import os
+import pathlib
 import sys
 
 from benchlib import fixtures, providers
@@ -32,8 +37,10 @@ selectors = sys.argv[1:]
 if selectors:
     names, unknown = fixtures.expand_selectors(selectors)
 else:
-    names, unknown = fixtures.discover_all_tasks(), []
+    names, unknown = fixtures.discover_default_tasks(), []
 timeout_s = int(os.environ.get("BENCHMARK_VERIFY_TIMEOUT", "300"))
+verify_dir = os.environ.get("BENCHMARK_VERIFY_DIR", "").strip()
+rebuilt = pathlib.Path(verify_dir).expanduser() if verify_dir else None
 env = providers.verifier_env()
 
 known = set(fixtures.discover_all_tasks())
@@ -49,7 +56,7 @@ for name in names:
         failed.append(name)
         continue
 
-    result = fixtures.check_task(name, timeout_s, env)
+    result = fixtures.check_task(name, timeout_s, env, rebuilt)
     if result["red_as_expected"]:
         print(f"ok   {name}: red as shipped")
     else:

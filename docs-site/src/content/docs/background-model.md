@@ -24,7 +24,7 @@ Everything that runs behind the scenes rather than in your transcript:
 | **Task sub-agents** | The read-only `task` children, and background tasks started to keep working on their own. |
 | **Note generation** | The NoteAgent that researches a topic into a wiki page, and the title and summary of each note it produces. |
 | **Audio & video understanding** | The model that hears a recording or watches a video clip for the `analyze_audio` / `analyze_video` tools, including choosing between them when a question names neither. |
-| **Image understanding** | The model that looks at a screenshot or photo for `analyze_image` / `view_image` — except this one has its own setting: the **Image model** row beside this one in Settings → General, wired separately headlessly as well. Audio analysis likewise keeps its own prefs (Settings → General → Audio), consulted for the native engine and the transcription fallback rather than through this row. |
+| **Image understanding** | The model that looks at a screenshot or photo for `analyze_image` / `view_image`, except this one has its own setting: the **Image model** row beside this one in Settings → General, wired separately headlessly as well. Audio analysis likewise keeps its own prefs (Settings → General → Audio), consulted for the native engine and the transcription fallback rather than through this row. |
 | **Speech-to-text fallback** | When a recording is heard by transcription instead of a native audio model, the speech-to-text endpoint it is sent to. |
 
 Smaller jobs such as the note text transform follow the same setting when they are not handed a model of their own.
@@ -43,11 +43,11 @@ Choosing a model pins it instead. The setting is honoured only while that model 
 
 ## What it does not change
 
-Your conversation always runs on the **session's** model: the one picked in the composer, or the one passed with `--model` to `ogcode run`. The background setting never redirects a turn, so a small, fast background model is a way to keep titles and summaries cheap without touching the model you actually work with. Two qualifications: a deliberately pinned sub-agent model — the complexity routing that sends a `task` child to a stronger or cheaper model — is an explicit choice and wins over the background setting; and a `0`-token or otherwise unusable background model makes background-routed calls fail visibly instead of quietly falling back (a malformed pin can never be saved in the first place).
+Your conversation always runs on the **session's** model: the one picked in the composer, or the one passed with `--model` to `ogcode run`. The background setting never redirects a turn, so a small, fast background model is a way to keep titles and summaries cheap without touching the model you actually work with. Two qualifications: a deliberately pinned sub-agent model (the complexity routing that sends a `task` child to a stronger or cheaper model) is an explicit choice and wins over the background setting; and a `0`-token or otherwise unusable background model makes background-routed calls fail visibly instead of quietly falling back (a malformed pin can never be saved in the first place).
 
-One more boundary: capability probing is gone. Ogcode never sends canary requests to learn whether a model accepts images or audio; support resolves from your force-on setting, then the built-in catalogue, then the provider's own listing. The background model plays no part in that choice — a multimodal background model does not make a text-only session model see images.
+One more boundary: capability probing is gone. Ogcode never sends canary requests to learn whether a model accepts images or audio; support resolves from your force-on setting, then the built-in catalogue, then the provider's own listing. The background model plays no part in that choice: a multimodal background model does not make a text-only session model see images.
 
-The reverse direction has a limit worth knowing: the background model only replaces a model that would otherwise be **inherited** from the session. When a job names a model of its own — a manual index build with an explicit `model`, or a note text transform given one — that explicit choice wins and the background setting is not consulted.
+The reverse direction has a limit worth knowing: the background model only replaces a model that would otherwise be **inherited** from the session. When a job names a model of its own (a manual index build with an explicit `model`, or a note text transform given one), that explicit choice wins and the background setting is not consulted.
 
 ## A sensible split
 

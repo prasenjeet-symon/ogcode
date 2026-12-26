@@ -38,6 +38,28 @@ func (f *fakeDispatcher) Dispatch(_ context.Context, op string, tab *int64, args
 	return f.data, nil
 }
 
+// fakePanelDispatcher is a dispatcher that also offers the panel surface,
+// standing in for panebrowser.OR over the pane Manager.
+type fakePanelDispatcher struct {
+	fakeDispatcher
+	open   bool
+	known  bool
+	desk   bool
+	setErr error
+}
+
+func (f *fakePanelDispatcher) SetPanelOpen(_ context.Context, open bool) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	f.open, f.known = open, true
+	return nil
+}
+
+func (f *fakePanelDispatcher) PanelOpen(_ context.Context) (bool, bool, bool) {
+	return f.open, f.known, f.desk
+}
+
 func browserTctx() Context {
 	return Context{SessionID: session.SessionID("ses_browser_test")}
 }
@@ -828,7 +850,7 @@ func TestBrowserScreenshotTreatsADroppedBridgeAsUnpaired(t *testing.T) {
 	assertUnpaired(t, res, err, "dropped bridge")
 }
 
-func TestNewBrowserToolsTwentyUniqueIDs(t *testing.T) {
+func TestNewBrowserToolsTwentyOneUniqueIDs(t *testing.T) {
 	tools := NewBrowserTools(nil)
 	want := map[string]bool{
 		"browser_status":     true,
@@ -851,6 +873,7 @@ func TestNewBrowserToolsTwentyUniqueIDs(t *testing.T) {
 		"browser_network":    true,
 		"browser_console":    true,
 		"browser_download":   true,
+		"browser_panel":      true,
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(tools), len(want))
@@ -887,7 +910,7 @@ func TestBrowserToolSchemasAreValidJSON(t *testing.T) {
 // name, so a registration order that drifts from the reported ids would put
 // the wrong family on the wire.
 func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
-	want := make([]string, 0, 20)
+	want := make([]string, 0, 21)
 	for _, tl := range NewBrowserTools(nil) {
 		want = append(want, tl.ID())
 	}
@@ -902,8 +925,131 @@ func TestBrowserToolIDsMatchesRegistration(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	if len(got) != 20 {
-		t.Errorf("got %d ids, want 20", len(got))
+	if len(got) != 21 {
+		t.Errorf("got %d ids, want 21", len(got))
+	}
+}
+
+func TestBrowserPanelTool(t *testing.T) {
+	desk := &fakePanelDispatcher{desk: true}
+	desk.status = browser.Status{Connected: true, Version: "desktop app", Tabs: []browser.TabInfo{{ID: -2, Granted: true, Browser: "chromium", BrowserID: "desktop", Title: "Example"}}}
+
+	res, err := execBrowser(t, BrowserPanelTool{Disp: desk}, map[string]any{"action": "open"})
+	if err != nil || !desk.open {
+		t.Fatalf("open: res=%+v err=%v fake=%+v", res, err, desk)
+	}
+	if !strings.Contains(res.Output, "applies live in the desktop app") || !strings.Contains(res.Output, "tab -2") {
+		t.Errorf("open output = %q, want live-apply wording and the pane tab", res.Output)
+	}
+
+	res, err = execBrowser(t, BrowserPanelTool{Disp: desk}, map[string]any{"action": "status"})
+	if err != nil || !strings.Contains(res.Output, "Browser panel: open") {
+		t.Fatalf("status: res=%+v err=%v", res, err)
+	}
+
+	plain := &fakePanelDispatcher{}
+	res, err = execBrowser(t, BrowserPanelTool{Disp: plain}, map[string]any{"action": "open"})
+	if err != nil || !strings.Contains(res.Output, "plain-web session") {
+		t.Fatalf("plain-web open: res=%+v err=%v", res, err)
+	}
+
+	bare := &fakeDispatcher{}
+	res, err = execBrowser(t, BrowserPanelTool{Disp: bare}, map[string]any{"action": "open"})
+	if err != nil || !strings.Contains(res.Output, "No built-in Browser panel is wired") {
+		t.Fatalf("unwired panel: res=%+v err=%v", res, err)
+	}
+	if len(bare.calls) != 0 {
+		t.Errorf("unwired panel dispatched ops: %#v", bare.calls)
+	}
+}
+
+func TestBrowserTabNewTabAndSelectRefuseExtensionTabs(t *testing.T) {
+	fake := &fakeDispatcher{status: browser.Status{Connected: true, Tabs: []browser.TabInfo{{ID: 5, Granted: true}}}}
+	for _, action := range []string{"newTab", "select"} {
+		res, err := execBrowser(t, BrowserTabTool{Disp: fake}, map[string]any{"action": action, "tab": 5})
+		if err != nil || !strings.Contains(res.Output, "pane action") {
+			t.Errorf("%s on extension tab: res=%+v err=%v", action, res, err)
+		}
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("refused tab actions dispatched: %#v", fake.calls)
+	}
+	// With no tab given, an extension-only merged status (a granted extension
+	// tab, no pane surface) gets the same refusal instead of a dispatch that
+	// fails inside the extension.
+	fakeNoTab := &fakeDispatcher{status: browser.Status{Connected: true, Tabs: []browser.TabInfo{{ID: 5, Granted: true}}}}
+	for _, action := range []string{"newTab", "select"} {
+		res, err := execBrowser(t, BrowserTabTool{Disp: fakeNoTab}, map[string]any{"action": action})
+		if err != nil || !strings.Contains(res.Output, "pane action") {
+			t.Errorf("%s without a tab on extension: res=%+v err=%v", action, res, err)
+		}
+	}
+	if len(fakeNoTab.calls) != 0 {
+		t.Errorf("refused tab actions dispatched: %#v", fakeNoTab.calls)
+	}
+
+	// A cold pane (version "built-in pane", negative tab) keeps dispatching:
+	// newTab/select are pane actions there.
+	coldPane := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Version:   "built-in pane",
+		Tabs:      []browser.TabInfo{{ID: -1, Granted: true}},
+	}}
+	for _, action := range []string{"newTab", "select"} {
+		if _, err := execBrowser(t, BrowserTabTool{Disp: coldPane}, map[string]any{"action": action}); err != nil {
+			t.Fatalf("cold pane %s: %v", action, err)
+		}
+	}
+	if len(coldPane.calls) != 2 || coldPane.calls[0].args["action"] != "newTab" || coldPane.calls[1].args["action"] != "select" {
+		t.Fatalf("cold pane calls = %#v", coldPane.calls)
+	}
+	if coldPane.calls[0].tab == nil || *coldPane.calls[0].tab != -1 {
+		t.Errorf("cold pane newTab tab = %v, want the pane tab -1", coldPane.calls[0].tab)
+	}
+
+	// A granted extension tab merged beside a desktop-app surface stays on the
+	// pane, so it still dispatches.
+	desk := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Version:   "desktop app",
+		Tabs: []browser.TabInfo{
+			{ID: 9, Granted: true},
+			{ID: -2, Granted: true},
+		},
+	}}
+	if _, err := execBrowser(t, BrowserTabTool{Disp: desk}, map[string]any{"action": "newTab"}); err != nil {
+		t.Fatalf("desktop newTab: %v", err)
+	}
+	if len(desk.calls) != 1 || desk.calls[0].tab == nil || *desk.calls[0].tab != -2 {
+		t.Fatalf("desktop newTab calls = %#v, want tab -2", desk.calls)
+	}
+
+	// A granted extension tab merged beside a cold pane: the merged default
+	// surface is the extension (its version wins), so a tab-less pane-only
+	// action is refused rather than sent to the extension.
+	both := &fakeDispatcher{status: browser.Status{
+		Connected: true,
+		Version:   "2.1.0",
+		Tabs: []browser.TabInfo{
+			{ID: -1, Granted: true},
+			{ID: 5, Granted: true},
+		},
+	}}
+	res, err := execBrowser(t, BrowserTabTool{Disp: both}, map[string]any{"action": "newTab"})
+	if err != nil || !strings.Contains(res.Output, "pane action") {
+		t.Errorf("newTab with extension+panes merged: res=%+v err=%v", res, err)
+	}
+	if len(both.calls) != 0 {
+		t.Errorf("refused tab action dispatched: %#v", both.calls)
+	}
+
+	// A pane tab id forwards newTab with its optional url.
+	fake2 := &fakeDispatcher{status: browser.Status{Connected: true}}
+	if _, err := execBrowser(t, BrowserTabTool{Disp: fake2}, map[string]any{"action": "newTab", "url": "https://example.test/", "tab": -1}); err != nil {
+		t.Fatalf("pane newTab: %v", err)
+	}
+	if len(fake2.calls) != 1 || fake2.calls[0].args["action"] != "newTab" || fake2.calls[0].args["url"] != "https://example.test/" {
+		t.Fatalf("pane newTab calls = %#v", fake2.calls)
 	}
 }
 
@@ -1003,7 +1149,7 @@ func TestBrowserTabForwardsAction(t *testing.T) {
 	if len(fake.calls) != 0 {
 		t.Errorf("malformed action dispatched %#v", fake.calls)
 	}
-	if !strings.Contains(res.Output, "action must be close, reload, back, or forward") {
+	if !strings.Contains(res.Output, "action must be close, reload, back, forward, newTab, or select") {
 		t.Errorf("malformed action output = %q, want the action refusal", res.Output)
 	}
 }

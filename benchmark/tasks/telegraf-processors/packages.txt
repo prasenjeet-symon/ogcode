@@ -1,0 +1,12 @@
+./plugins/processors/filepath
+./plugins/processors/parser
+./plugins/processors/pivot
+./plugins/processors/port_name
+./plugins/processors/regex
+./plugins/processors/rename
+./plugins/processors/s2geo
+./plugins/processors/scale
+./plugins/processors/split
+./plugins/processors/strings
+./plugins/processors/template
+./plugins/processors/timestamp

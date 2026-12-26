@@ -96,6 +96,10 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	cmd.WaitDelay = 10 * time.Second
 	setProcessGroup(cmd)
 
+	// Pre-command snapshot for the Changes-panel baseline: the before-bytes
+	// must be read now, before the command can change them.
+	pre := snapshotShellFiles(tctx)
+
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -147,7 +151,7 @@ func (BashTool) Execute(ctx context.Context, args json.RawMessage, tctx Context)
 	// The gate cannot see a shell command write a file; it can see the file
 	// afterwards. Recorded before the result returns, so a mutation still
 	// running in this turn is decided against the post-command bytes.
-	observeShell(ctx, tctx, input.Command)
+	observeShell(ctx, tctx, input.Command, pre)
 
 	return Result{
 		Title:     input.Command,

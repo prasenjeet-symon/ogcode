@@ -1,0 +1,488 @@
+diff --git a/migrations/general_common_tls/migration.go b/migrations/general_common_tls/migration.go
+index ba40691..d9153e5 100644
+--- a/migrations/general_common_tls/migration.go
++++ b/migrations/general_common_tls/migration.go
+@@ -35,9 +35,7 @@ func migrate(category, name string, tbl *ast.Table) ([]byte, string, error) {
+ 		"ssl_key":  "tls_key",
+ 	}
+ 
+-	// Check if the old settings are present and set the new TLS settings. Warn
+-	// on conflicting settings where both the old and the new setting is
+-	// present.
++	// Check if the old settings are present and set the new TLS settings.
+ 	for oldSetting, newSetting := range mapping {
+ 		rawOld, found := plugin[oldSetting]
+ 		if !found {
+@@ -47,16 +45,7 @@ func migrate(category, name string, tbl *ast.Table) ([]byte, string, error) {
+ 		if !ok {
+ 			return nil, "", fmt.Errorf("unexpected type %T for %q", rawOld, oldSetting)
+ 		}
+-		rawNew, present := plugin[newSetting]
+-		if present {
+-			if vNew, ok := rawNew.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for %q", rawOld, newSetting)
+-			} else if vOld != vNew {
+-				return nil, "", fmt.Errorf("contradicting setting for %q and %q", oldSetting, newSetting)
+-			}
+-		} else {
+-			plugin[newSetting] = vOld
+-		}
++		plugin[newSetting] = vOld
+ 		applied = true
+ 
+ 		// Remove the deprecated option
+diff --git a/migrations/global_agent/migration.go b/migrations/global_agent/migration.go
+index c93a7fc..1c104cd 100644
+--- a/migrations/global_agent/migration.go
++++ b/migrations/global_agent/migration.go
+@@ -1,8 +1,6 @@
+ package global_agent
+ 
+ import (
+-	"errors"
+-
+ 	"github.com/influxdata/toml"
+ 	"github.com/influxdata/toml/ast"
+ 
+@@ -35,24 +33,12 @@ func migrate(name string, tbl *ast.Table) ([]byte, string, error) {
+ 		}
+ 	}
+ 
+-	var logformat string
+-	var logformatFound bool
+-	if raw, found := agent["logformat"]; found {
+-		if v, ok := raw.(string); ok {
+-			logformat = v
+-			logformatFound = true
+-		}
+-	}
+-
+ 	if logtargetFound {
+ 		switch logtarget {
+ 		case "stderr":
+ 			delete(agent, "logfile")
+ 		case "file":
+ 		case "eventlog":
+-			if logformatFound && logformat != "eventlog" {
+-				return nil, "", errors.New("contradicting setting for 'logtarget' and 'logformat'")
+-			}
+ 			agent["logformat"] = "eventlog"
+ 			delete(agent, "logfile")
+ 		}
+diff --git a/migrations/inputs_consul/migration.go b/migrations/inputs_consul/migration.go
+index 116ca2d..5214c3f 100644
+--- a/migrations/inputs_consul/migration.go
++++ b/migrations/inputs_consul/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_consul
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -27,15 +26,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'datacentre'", rawOldDatacentre)
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are
+-		// conflicting.
+-		if rawNewDatacenter, found := plugin["datacenter"]; found {
+-			if newDatacenter, ok := rawNewDatacenter.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'datacenter'", rawNewDatacenter)
+-			} else if oldDatacentre != newDatacenter {
+-				return nil, "", errors.New("contradicting setting for 'datacentre' and 'datacenter'")
+-			}
+-		}
+ 		applied = true
+ 
+ 		// Remove the deprecated option and replace the modified one
+diff --git a/migrations/inputs_elasticsearch/migration.go b/migrations/inputs_elasticsearch/migration.go
+index 0575f00..83c9fca 100644
+--- a/migrations/inputs_elasticsearch/migration.go
++++ b/migrations/inputs_elasticsearch/migration.go
+@@ -1,8 +1,6 @@
+ package inputs_elasticsearch
+ 
+ import (
+-	"fmt"
+-
+ 	"github.com/influxdata/toml"
+ 	"github.com/influxdata/toml/ast"
+ 
+@@ -23,17 +21,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 	if httpTimeoutValue, found := plugin["http_timeout"]; found {
+ 		applied = true
+ 
+-		// Check if 'timeout' already exists
+-		if timeoutValue, exists := plugin["timeout"]; exists {
+-			// Both exist - check for conflicts
+-			if httpTimeoutValue != timeoutValue {
+-				return nil, "", fmt.Errorf("contradicting setting for 'http_timeout' (%v) and 'timeout' (%v)", httpTimeoutValue, timeoutValue)
+-			}
+-			// Values are the same, just remove the deprecated one
+-		} else {
+-			// Only http_timeout exists - migrate it to timeout
+-			plugin["timeout"] = httpTimeoutValue
+-		}
++		// Migrate the deprecated option to 'timeout'
++		plugin["timeout"] = httpTimeoutValue
+ 
+ 		// Remove the deprecated setting
+ 		delete(plugin, "http_timeout")
+diff --git a/migrations/inputs_gnmi/migration.go b/migrations/inputs_gnmi/migration.go
+index 7627150..942e82d 100644
+--- a/migrations/inputs_gnmi/migration.go
++++ b/migrations/inputs_gnmi/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_gnmi
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -38,15 +37,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'enable_tls'", rawOldEnableTLS)
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are
+-		// conflicting.
+-		if rawNewTLSEnable, found := plugin["tls_enable"]; found {
+-			if newTLSEnable, ok := rawNewTLSEnable.(bool); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'tls_enable'", rawNewTLSEnable)
+-			} else if oldEnableTLS != newTLSEnable {
+-				return nil, "", errors.New("contradicting setting for 'enable_tls' and 'tls_enable'")
+-			}
+-		}
+ 		applied = true
+ 
+ 		// Remove the deprecated option and replace the modified one
+diff --git a/migrations/inputs_http/migration.go b/migrations/inputs_http/migration.go
+index 36c7fbb..4703d3d 100644
+--- a/migrations/inputs_http/migration.go
++++ b/migrations/inputs_http/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_http
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -27,15 +26,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'bearer_token'", rawOldBearerToken)
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are
+-		// conflicting.
+-		if rawNewTokenFile, found := plugin["token_file"]; found {
+-			if newTokenFile, ok := rawNewTokenFile.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'token_file'", rawNewTokenFile)
+-			} else if oldBearerToken != newTokenFile {
+-				return nil, "", errors.New("contradicting setting for 'bearer_token' and 'token_file'")
+-			}
+-		}
+ 		applied = true
+ 
+ 		// Remove the deprecated option and replace the modified one
+diff --git a/migrations/inputs_internet_speed/migration.go b/migrations/inputs_internet_speed/migration.go
+index c8ccd7f..b41b146 100644
+--- a/migrations/inputs_internet_speed/migration.go
++++ b/migrations/inputs_internet_speed/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_internet_speed
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -29,14 +28,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'enable_file_download'", rawOldEnableFileDownload)
+ 		}
+ 
+-		// Merge the option with the replacement
+-		if rawNewMemorySavingMode, found := plugin["memory_saving_mode"]; found {
+-			if newMemorySavingMode, ok := rawNewMemorySavingMode.(bool); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'memory_saving_mode'", rawNewMemorySavingMode)
+-			} else if newMemorySavingMode != oldEnableFileDownload {
+-				return nil, "", errors.New("contradicting setting for 'enable_file_download' and 'memory_saving_mode'")
+-			}
+-		} else if oldEnableFileDownload {
++		// Only set the replacement if it differs from its default
++		if oldEnableFileDownload {
+ 			plugin["memory_saving_mode"] = true
+ 		}
+ 
+diff --git a/migrations/inputs_kafka_consumer/migration.go b/migrations/inputs_kafka_consumer/migration.go
+index 45f4250..6f2b255 100644
+--- a/migrations/inputs_kafka_consumer/migration.go
++++ b/migrations/inputs_kafka_consumer/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_kafka_consumer
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 	"strings"
+ 
+@@ -38,18 +37,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 		case "", "startup":
+ 			// Default behavior corresponding to 'startup_error_behavior = "error"'
+ 		case "defer":
+-			// Check if the new option already exists and if it has a
+-			// contradicting value. If the new option is not present, migrate
+-			// the old value to the equivalent behavior.
+-			if rawNewValue, found := plugin["startup_error_behavior"]; found {
+-				if newValue, ok := rawNewValue.(string); !ok {
+-					return nil, "", fmt.Errorf("unexpected type %T for 'startup_error_behavior'", rawNewValue)
+-				} else if newValue != "retry" {
+-					return nil, "", errors.New("contradicting setting for 'startup_error_behavior' and 'connection_strategy'")
+-				}
+-			} else {
+-				plugin["startup_error_behavior"] = "retry"
+-			}
++			// Migrate the old value to the equivalent behavior.
++			plugin["startup_error_behavior"] = "retry"
+ 		default:
+ 			return nil, "", fmt.Errorf("invalid connection strategy %q", oldValue)
+ 		}
+diff --git a/migrations/inputs_openldap/migration.go b/migrations/inputs_openldap/migration.go
+index a58b2ad..9169cbb 100644
+--- a/migrations/inputs_openldap/migration.go
++++ b/migrations/inputs_openldap/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_openldap
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -31,17 +30,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'ssl'", rawOldValue)
+ 		}
+ 
+-		// Check if the new option already exists and if it has a contradicting
+-		// value. If the new option is not present, migrate the old value.
+-		if rawNewValue, found := plugin["tls"]; !found {
+-			plugin["tls"] = oldValue
+-		} else {
+-			if newValue, ok := rawNewValue.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'tls'", rawNewValue)
+-			} else if newValue != oldValue {
+-				return nil, "", errors.New("contradicting setting for 'tls' and 'ssl'")
+-			}
+-		}
++		// Migrate the old value
++		plugin["tls"] = oldValue
+ 
+ 		// Remove the deprecated setting
+ 		delete(plugin, "ssl")
+@@ -57,17 +47,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'ssl_ca'", rawOldValue)
+ 		}
+ 
+-		// Check if the new option already exists and if it has a contradicting
+-		// value. If the new option is not present, migrate the old value.
+-		if rawNewValue, found := plugin["tls_ca"]; !found {
+-			plugin["tls_ca"] = oldValue
+-		} else {
+-			if newValue, ok := rawNewValue.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'tltls_cas'", rawNewValue)
+-			} else if newValue != oldValue {
+-				return nil, "", errors.New("contradicting setting for 'tls_ca' and 'ssl_ca'")
+-			}
+-		}
++		// Migrate the old value
++		plugin["tls_ca"] = oldValue
+ 
+ 		// Remove the deprecated setting
+ 		delete(plugin, "ssl_ca")
+diff --git a/migrations/inputs_rabbitmq/migration.go b/migrations/inputs_rabbitmq/migration.go
+index 8dfe715..ffd2ca1 100644
+--- a/migrations/inputs_rabbitmq/migration.go
++++ b/migrations/inputs_rabbitmq/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_rabbitmq
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 	"slices"
+ 
+@@ -37,15 +36,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 		if rawTags, found := plugin["tags"]; found {
+ 			if tags, ok = rawTags.(map[string]interface{}); !ok {
+ 				return nil, "", fmt.Errorf("unexpected type %T for 'tags'", rawTags)
+-			} else if rawName, found := tags["name"]; found {
+-				if name, ok := rawName.(string); !ok {
+-					return nil, "", fmt.Errorf("unexpected type %T for 'name' tag", rawName)
+-				} else if name != oldName {
+-					return nil, "", errors.New("contradicting setting for 'name' and 'name' tag")
+-				}
+-			} else {
+-				tags["name"] = oldName
+ 			}
++			tags["name"] = oldName
+ 		} else {
+ 			tags = map[string]interface{}{"name": oldName}
+ 		}
+diff --git a/migrations/inputs_statsd/migration.go b/migrations/inputs_statsd/migration.go
+index c943216..909f157 100644
+--- a/migrations/inputs_statsd/migration.go
++++ b/migrations/inputs_statsd/migration.go
+@@ -1,7 +1,6 @@
+ package inputs_statsd
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -36,16 +35,8 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'parse_data_dog_tags'", rawOldParseDataDogTags)
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are
+-		// conflicting.
+-		if rawNewDataDogExtensions, found := plugin["datadog_extensions"]; found {
+-			if newDataDogExtensions, ok := rawNewDataDogExtensions.(bool); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'datadog_extensions'", rawNewDataDogExtensions)
+-			} else if oldParseDataDogTags != newDataDogExtensions {
+-				return nil, "", errors.New("contradicting setting for 'parse_data_dog_tags' and 'datadog_extensions'")
+-			}
+-		} else if oldParseDataDogTags {
+-			// Only set the option if it is not the default for the new option
++		// Only set the option if it is not the default for the new option
++		if oldParseDataDogTags {
+ 			plugin["datadog_extensions"] = true
+ 		}
+ 
+diff --git a/migrations/outputs_kinesis/migration.go b/migrations/outputs_kinesis/migration.go
+index 3aafb33..f7d801b 100644
+--- a/migrations/outputs_kinesis/migration.go
++++ b/migrations/outputs_kinesis/migration.go
+@@ -1,7 +1,6 @@
+ package outputs_kinesis
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -33,14 +32,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'partitionkey'", rawOldPartitionKey)
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are conflicting.
+-		if rawNewPartitionKey, found := newPartition["key"]; found {
+-			if newPartitionKey, ok := rawNewPartitionKey.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'partition.key'", rawNewPartitionKey)
+-			} else if oldPartitionKey != newPartitionKey {
+-				return nil, "", errors.New("contradicting setting for 'partitionkey' and 'partition.key'")
+-			}
+-		}
+ 		applied = true
+ 
+ 		// Remove the deprecated option and replace the modified one
+@@ -60,17 +51,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			oldRandomKey = false
+ 		}
+ 
+-		// Check if the new setting is present and if so, check if the values are conflicting.
+-		if rawNewMethod, found := newPartition["method"]; found {
+-			if newMethod, ok := rawNewMethod.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'datacenter'", rawNewMethod)
+-			} else if (oldRandomKey && newMethod != "random") || (!oldRandomKey && newMethod != "static") {
+-				// If old random key is true, method is expected to be "random"
+-				// If old random key is false, method is expected to be "static"
+-				return nil, "", errors.New("contradicting setting for 'use_random_partitionkey' and 'partition.method'")
+-			}
+-		}
+-
+ 		// Remove the deprecated option and replace the modified one
+ 		if oldRandomKey {
+ 			newPartition["method"] = "random"
+diff --git a/migrations/outputs_librato/migration.go b/migrations/outputs_librato/migration.go
+index 80ac07e..6cbf0d4 100644
+--- a/migrations/outputs_librato/migration.go
++++ b/migrations/outputs_librato/migration.go
+@@ -1,7 +1,6 @@
+ package outputs_librato
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -27,14 +26,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'source_tag'", rawSourceTag)
+ 		}
+ 
+-		if rawTemplate, found := plugin["template"]; found {
+-			if template, ok := rawTemplate.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'template'", rawTemplate)
+-			} else if sourceTag != template {
+-				return nil, "", errors.New("contradicting setting for 'source_tag' and 'template'")
+-			}
+-		}
+-
+ 		applied = true
+ 		plugin["template"] = sourceTag
+ 		delete(plugin, "source_tag")
+diff --git a/migrations/outputs_remotefile/migration.go b/migrations/outputs_remotefile/migration.go
+index 2f747e7..a62b924 100644
+--- a/migrations/outputs_remotefile/migration.go
++++ b/migrations/outputs_remotefile/migration.go
+@@ -1,7 +1,6 @@
+ package outputs_remotefile
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -27,14 +26,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			return nil, "", fmt.Errorf("unexpected type %T for 'trace'", rawTrace)
+ 		}
+ 
+-		if rawLogLevel, found := plugin["log_level"]; found {
+-			if logLevel, ok := rawLogLevel.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'log_level'", rawLogLevel)
+-			} else if (trace && logLevel != "trace") || (!trace && logLevel == "trace") {
+-				return nil, "", errors.New("contradicting setting for 'trace' and 'log_level'")
+-			}
+-		}
+-
+ 		applied = true
+ 		if trace {
+ 			plugin["log_level"] = "trace"
+diff --git a/migrations/outputs_wavefront/migration.go b/migrations/outputs_wavefront/migration.go
+index b254bad..55a7a34 100644
+--- a/migrations/outputs_wavefront/migration.go
++++ b/migrations/outputs_wavefront/migration.go
+@@ -1,7 +1,6 @@
+ package outputs_wavefront
+ 
+ import (
+-	"errors"
+ 	"fmt"
+ 
+ 	"github.com/influxdata/toml"
+@@ -42,14 +41,6 @@ func migrate(tbl *ast.Table) ([]byte, string, error) {
+ 			newURL = "http://%s" + host
+ 		}
+ 
+-		if rawURL, found := plugin["url"]; found {
+-			if url, ok := rawURL.(string); !ok {
+-				return nil, "", fmt.Errorf("unexpected type %T for 'url'", rawURL)
+-			} else if url != newURL {
+-				return nil, "", errors.New("contradicting setting for 'host' and 'port' with 'url'")
+-			}
+-		}
+-
+ 		applied = true
+ 		delete(plugin, "host")
+ 		delete(plugin, "port")

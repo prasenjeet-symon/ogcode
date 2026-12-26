@@ -1,0 +1,166 @@
+diff --git a/plugins/outputs/syslog/syslog_test.go b/plugins/outputs/syslog/syslog_test.go
+index bf39cd8..88ad599 100644
+--- a/plugins/outputs/syslog/syslog_test.go
++++ b/plugins/outputs/syslog/syslog_test.go
+@@ -3,8 +3,6 @@ package syslog
+ import (
+ 	"bytes"
+ 	"net"
+-	"os"
+-	"path/filepath"
+ 	"sync"
+ 	"testing"
+ 	"time"
+@@ -13,12 +11,9 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/influxdata/telegraf"
+-	"github.com/influxdata/telegraf/config"
+ 	"github.com/influxdata/telegraf/internal"
+ 	"github.com/influxdata/telegraf/metric"
+ 	"github.com/influxdata/telegraf/models"
+-	"github.com/influxdata/telegraf/plugins/outputs"
+-	"github.com/influxdata/telegraf/plugins/parsers/influx"
+ 	"github.com/influxdata/telegraf/testutil"
+ )
+ 
+@@ -437,95 +432,6 @@ func TestStartupErrorBehaviorRetry(t *testing.T) {
+ 	require.NotEmpty(t, string(buf))
+ }
+ 
+-func TestCases(t *testing.T) {
+-	// Get all testcase directories
+-	folders, err := os.ReadDir("testcases")
+-	require.NoError(t, err)
+-
+-	// Register the plugin
+-	outputs.Add("syslog", func() telegraf.Output { return newSyslog() })
+-
+-	for _, f := range folders {
+-		// Only handle folders
+-		if !f.IsDir() {
+-			continue
+-		}
+-
+-		t.Run(f.Name(), func(t *testing.T) {
+-			testcasePath := filepath.Join("testcases", f.Name())
+-			configFilename := filepath.Join(testcasePath, "telegraf.conf")
+-			inputFilename := filepath.Join(testcasePath, "input.influx")
+-			expectedFilename := filepath.Join(testcasePath, "expected.out")
+-			expectedErrorFilename := filepath.Join(testcasePath, "expected.err")
+-
+-			// Get parser to parse input and expected output
+-			parser := &influx.Parser{}
+-			require.NoError(t, parser.Init())
+-
+-			// Load the input data
+-			input, err := testutil.ParseMetricsFromFile(inputFilename, parser)
+-			require.NoError(t, err)
+-
+-			// Read the expected output if any
+-			var expected []byte
+-			if _, err := os.Stat(expectedFilename); err == nil {
+-				expected, err = os.ReadFile(expectedFilename)
+-				require.NoError(t, err)
+-			}
+-
+-			// Read the expected output if any
+-			var expectedError string
+-			if _, err := os.Stat(expectedErrorFilename); err == nil {
+-				expectedErrors, err := testutil.ParseLinesFromFile(expectedErrorFilename)
+-				require.NoError(t, err)
+-				require.Len(t, expectedErrors, 1)
+-				expectedError = expectedErrors[0]
+-			}
+-
+-			// Configure the plugin
+-			cfg := config.NewConfig()
+-			require.NoError(t, cfg.LoadConfig(configFilename))
+-			require.Len(t, cfg.Outputs, 1)
+-
+-			// Create a mock-server to receive the data
+-			server, err := newMockServer()
+-			require.NoError(t, err)
+-
+-			var wg sync.WaitGroup
+-			wg.Add(1)
+-			go func() {
+-				defer wg.Done()
+-				server.listen()
+-			}()
+-			defer server.close()
+-
+-			// Setup the plugin
+-			plugin := cfg.Outputs[0].Output.(*Syslog)
+-			plugin.Address = "udp://" + server.address()
+-			plugin.Log = testutil.Logger{}
+-			require.NoError(t, plugin.Init())
+-			require.NoError(t, plugin.Connect())
+-			defer plugin.Close()
+-
+-			// Write the data and wait for it to arrive
+-			err = plugin.Write(input)
+-			if expectedError != "" {
+-				require.ErrorContains(t, err, expectedError)
+-				return
+-			}
+-			require.NoError(t, err)
+-			require.NoError(t, plugin.Close())
+-
+-			require.Eventuallyf(t, func() bool {
+-				return server.len() >= len(expected)
+-			}, 3*time.Second, 100*time.Millisecond, "received %q", server.message())
+-
+-			// Check the received data
+-			require.Equal(t, string(expected), server.message())
+-		})
+-	}
+-}
+-
+ type mockServer struct {
+ 	conn *net.UDPConn
+ 
+diff --git a/plugins/outputs/syslog/testcases/issue_16012/expected.out b/plugins/outputs/syslog/testcases/issue_16012/expected.out
+deleted file mode 100644
+index d1dfa79..0000000
+--- a/plugins/outputs/syslog/testcases/issue_16012/expected.out
++++ /dev/null
+@@ -1 +0,0 @@
+-342 <13>1 2024-10-11T21:30:04Z draco Telegraf - scc-change-logs [additional entityUid="6b580296-7199-47b5-9736-9b91329c284e" lastEventDate="2024-10-09T19:26:13Z" status="COMPLETED" uid="544ee602-1f4c-4f5f-bbd2-365d865d78b3"][events action="UPDATE" date="2024-10-09T19:26:08Z" description="Changed ASA Config" diff="" username="user@mydomain.com"]
+\ No newline at end of file
+diff --git a/plugins/outputs/syslog/testcases/issue_16012/input.influx b/plugins/outputs/syslog/testcases/issue_16012/input.influx
+deleted file mode 100644
+index cf241ae..0000000
+--- a/plugins/outputs/syslog/testcases/issue_16012/input.influx
++++ /dev/null
+@@ -1 +0,0 @@
+-scc-change-logs,host=draco events_description="Changed ASA Config",events_diff="@@ -5,1 +5,1 @@\\n-: Written by lockhart at 18:53:02.210 UTC Tue Oct 8 2024\\n+: Written by lockhart at 19:24:54.048 UTC Wed Oct 9 2024\\n@@ -135,2 +135,0 @@\\n-object network 1.1.1.1\\n-host 1.1.1.1\\n@@ -239,0 +237,2 @@\\n+object network 1.1.1.1\\n+host 1.1.1.1\\n@@ -1108,1 +1108,1 @@\\n-Cryptochecksum:b06f479add1a10f8388a2958d0ee0018\\n+Cryptochecksum:b858dfb10323f3dbc9694a49b8c94168",events_username="user@mydomain.com",events_date="2024-10-09T19:26:08Z",events_action="UPDATE",uid="544ee602-1f4c-4f5f-bbd2-365d865d78b3",status="COMPLETED",lastEventDate="2024-10-09T19:26:13Z",entityUid="6b580296-7199-47b5-9736-9b91329c284e" 1728682204000000000
+diff --git a/plugins/outputs/syslog/testcases/issue_16012/telegraf.conf b/plugins/outputs/syslog/testcases/issue_16012/telegraf.conf
+deleted file mode 100644
+index b2db24a..0000000
+--- a/plugins/outputs/syslog/testcases/issue_16012/telegraf.conf
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[[outputs.syslog]]
+-  address = "udp://127.0.0.1:0"
+-  default_sdid = "additional"
+-  sdids = ["events"]
+diff --git a/plugins/outputs/websocket/websocket_test.go b/plugins/outputs/websocket/websocket_test.go
+index 6cd19f9..5b8660c 100644
+--- a/plugins/outputs/websocket/websocket_test.go
++++ b/plugins/outputs/websocket/websocket_test.go
+@@ -210,14 +210,3 @@ func TestWebSocket_Write_Reconnect(t *testing.T) {
+ 		t.Fatal("timeout receiving data")
+ 	}
+ }
+-
+-func TestWebSocket_Close(t *testing.T) {
+-	s := newTestServer(t, nil, false)
+-	defer s.Close()
+-
+-	w := initWebSocket(s)
+-	connect(t, w)
+-	require.NoError(t, w.Close())
+-	// Check no error on second close.
+-	require.NoError(t, w.Close())
+-}

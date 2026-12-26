@@ -75,15 +75,23 @@ type CatalogModel struct {
 	// TranscriptionModels), and a vision model sets it only when its vendor
 	// documents audio input.
 	SupportsAudio bool `json:"supportsAudio,omitempty"`
-	// Long-context pricing tier (xAI): the rates that apply to a request whose
-	// prompt is at or past LongContextThreshold tokens. 0 = no long tier for
-	// that side; LongContextThreshold 0 = the model has no tier at all. See
-	// ModelPrice.Cost. Populated from xAI's /v1/models listing or the compiled
-	// xAI catalogue; every other vendor leaves these unset.
-	LongContextThreshold   int     `json:"longContextThreshold,omitempty"`
-	InputPricePerMLong     float64 `json:"inputPricePerMLong,omitempty"`
-	OutputPricePerMLong    float64 `json:"outputPricePerMLong,omitempty"`
-	CacheReadPricePerMLong float64 `json:"cacheReadPricePerMLong,omitempty"`
+	// Long-context pricing tier: the rates that apply to a whole request whose
+	// prompt (input + cache read + cache write, the prompt side of the wire) is
+	// at or past LongContextThreshold tokens. LongContextThreshold is the size
+	// at which the long rates first apply: a vendor that bills long for prompts
+	// OVER N tokens records N+1 (a Claude Haiku 5.5 prompt of exactly 100K still
+	// bills short), an ">= N" vendor records N. 0 on a side = that side keeps its
+	// standard rate past the threshold; LongContextThreshold 0 = no tier at all.
+	// See ModelPrice.Cost. Vendors with a published tier: xAI (200K; the older
+	// grok-420 pair 128K), OpenAI (272K on the 922K-input models), Google
+	// (Gemini 3.1 Pro and 2.5 Pro over 200K), Anthropic (Haiku 5.5 over 100K).
+	// DeepSeek's peak/off-peak split is a time tier, not a context tier, and is
+	// not modelled here.
+	LongContextThreshold    int     `json:"longContextThreshold,omitempty"`
+	InputPricePerMLong      float64 `json:"inputPricePerMLong,omitempty"`
+	OutputPricePerMLong     float64 `json:"outputPricePerMLong,omitempty"`
+	CacheReadPricePerMLong  float64 `json:"cacheReadPricePerMLong,omitempty"`
+	CacheWritePricePerMLong float64 `json:"cacheWritePricePerMLong,omitempty"`
 	// ContextWindow is the most a request can hold, in tokens (0 = unknown →
 	// byte-size fallback). Where a vendor caps input below the total window —
 	// OpenAI's 1.05M models take at most 922K in, its 400K models 272K — the
@@ -184,6 +192,8 @@ var (
 	// Meta's muse-spark and muse-ember: the full ladder below xhigh too, and
 	// no "none" — the hosted API refuses it.
 	minimalToMaxEfforts = []string{EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}
+	// Gemini Helium: five thinking levels, minimal through xhigh, no max.
+	minimalToXHighEfforts = []string{EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh}
 	// The GPT-5.x pro models.
 	mediumToXHighEfforts = []string{EffortMedium, EffortHigh, EffortXHigh}
 	// DeepSeek V4: off, or thinking at low, high or max.
@@ -221,10 +231,12 @@ var AnthropicModels = []CatalogModel{
 	// Fable 5.2 writes at 1.25x input ($10) and reads at $0.20.
 	{ID: "claude-fable-5-2", Name: "Claude Fable 5.2", ActiveByDefault: true, InputPricePerM: 8, OutputPricePerM: 40, CacheWritePricePerM: 10, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortHigh},
 	{ID: "claude-opus-5-5", Name: "Claude Opus 5.5", ActiveByDefault: true, InputPricePerM: 4, OutputPricePerM: 20, CacheWritePricePerM: 5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortMedium},
-	{ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortHigh},
+	{ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortHigh},
 	// Haiku 5.5 bills prompts of up to 100K tokens at $0.10 / $0.50 and longer
-	// ones at $0.50 / $2.50; the first tier is recorded here.
-	{ID: "claude-haiku-5-5", Name: "Claude Haiku 5.5", ActiveByDefault: true, InputPricePerM: 0.1, OutputPricePerM: 0.5, CacheWritePricePerM: 0.125, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortHigh},
+	// ones at $0.50 / $2.50 (5x, cache rates scaling with them); the threshold
+	// is 100001 because a prompt of exactly 100K still bills short.
+	{ID: "claude-haiku-5-5", Name: "Claude Haiku 5.5", ActiveByDefault: true, InputPricePerM: 0.1, OutputPricePerM: 0.5, CacheWritePricePerM: 0.125, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, LongContextThreshold: 100_001, InputPricePerMLong: 0.5, OutputPricePerMLong: 2.5, CacheReadPricePerMLong: 0.05, CacheWritePricePerMLong: 0.625, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortMedium},
+
 	// Invitation-only (Project Glasswing), the same model and price as Fable
 	// 5.2: listed so an invited account can pick it.
 	{ID: "claude-mythos-5-2", Name: "Claude Mythos 5.2", InputPricePerM: 8, OutputPricePerM: 40, CacheWritePricePerM: 10, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Thinking: "adaptive", RejectsSampling: true, Efforts: claudeEfforts, DefaultEffort: EffortHigh},
@@ -260,7 +272,10 @@ var AnthropicModels = []CatalogModel{
 // ladders are what Chat Completions accepts: "max" is Responses-only on GPT-5.6
 // and GPT-6, so it is left off. GPT-5.5 and later default to medium even with
 // tools, where Chat Completions takes only "none" — see ToolsNeedNoReasoning. Prices are
-// the Standard tier for prompts under 272K tokens. Already-retired models are
+// the Standard tier for prompts under 272K tokens; the long tier (2x input,
+// 1.5x output over 272K, cache rates scaling with input) is encoded on the
+// GPT-6.1, GPT-6 and GPT-5.6 rows, whose sections document that rule.
+// Already-retired models are
 // left out (the retired Codex models OpenRouter still serves are in
 // LegacyModels), as are gpt-oss (in OpenModels: OpenAI does not serve it) and
 // the chat-latest aliases, which OpenAI does not recommend for API use.
@@ -270,35 +285,51 @@ var OpenAIModels = []CatalogModel{
 	// GPT-6: over 272K input bills 2x input and 1.5x output, and cache writes
 	// cost 1.25x input. Tool calling needs the Responses API and neither model
 	// takes "none", so the OpenAI provider does not offer them.
-	{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra", InputPricePerM: 1, OutputPricePerM: 5, CacheWritePricePerM: 1.25, CacheReadPricePerM: 0.05, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ResponsesOnly: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	// GPT-6.3 Astra and GPT-6.2 (verified 2026-12-19, OpenAI pricing + model
+	// pages): same 922K input cap and long rule. Both Astras refuse "none"
+	// and need the Responses API for tools, like GPT-6 Astra. 6.2 Sol refuses
+	// "none" too (its model page, unlike 6.1 Sol's noneToXHigh ladder) —
+	// recorded lowToXHigh with floor "low"; if a host accepts "none" the
+	// effort-refusal recovery clears it.
+	{ID: "gpt-6.3-astra", Aliases: []string{"gpt-6.3-astra-pro"}, Name: "GPT-6.3 Astra", InputPricePerM: 8, OutputPricePerM: 40, CacheWritePricePerM: 10, CacheReadPricePerM: 0.4, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 16, OutputPricePerMLong: 60, CacheReadPricePerMLong: 0.8, CacheWritePricePerMLong: 20, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts},
+	{ID: "gpt-6.2-sol", Aliases: []string{"gpt-6.2-sol-pro"}, Name: "GPT-6.2 Sol", InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 4, OutputPricePerMLong: 15, CacheReadPricePerMLong: 0.2, CacheWritePricePerMLong: 5, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-6.2-astra", Aliases: []string{"gpt-6.2-astra-pro"}, Name: "GPT-6.2 Astra", InputPricePerM: 8, OutputPricePerM: 40, CacheWritePricePerM: 10, CacheReadPricePerM: 0.4, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 16, OutputPricePerMLong: 60, CacheReadPricePerMLong: 0.8, CacheWritePricePerMLong: 20, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts},
+	{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 4, OutputPricePerMLong: 15, CacheReadPricePerMLong: 0.2, CacheWritePricePerMLong: 5, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra", InputPricePerM: 1, OutputPricePerM: 5, CacheWritePricePerM: 1.25, CacheReadPricePerM: 0.05, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 2, OutputPricePerMLong: 7.5, CacheReadPricePerMLong: 0.1, CacheWritePricePerMLong: 2.5, EffortFloor: "none", ResponsesOnly: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
 
 	// ── GPT-6 ─────────────────────────────────────────────────────────────
 	// 1.05M-token window with at most 922K in and 128K out. A prompt over 272K
-	// input tokens bills the whole request at 2x input and 1.5x output; the
-	// estimates here use the standard rates. Cache writes cost 1.25x input.
-	{ID: "gpt-6-sol", Aliases: []string{"gpt-6-sol-pro"}, Name: "GPT-6 Sol", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gpt-6-luna", Aliases: []string{"gpt-6-luna-pro"}, Name: "GPT-6 Luna", ActiveByDefault: true, InputPricePerM: 0.1, OutputPricePerM: 0.5, CacheWritePricePerM: 0.125, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	// input tokens bills the whole request at 2x input and 1.5x output (cache
+	// rates scale with input); the Long fields record that tier, threshold
+	// 272001 because 272K exactly still bills short. Cache writes cost 1.25x input.
+	{ID: "gpt-6-sol", Aliases: []string{"gpt-6-sol-pro"}, Name: "GPT-6 Sol", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 10, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 4, OutputPricePerMLong: 15, CacheReadPricePerMLong: 0.4, CacheWritePricePerMLong: 5, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-6-luna", Aliases: []string{"gpt-6-luna-pro"}, Name: "GPT-6 Luna", ActiveByDefault: true, InputPricePerM: 0.1, OutputPricePerM: 0.5, CacheWritePricePerM: 0.125, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 0.2, OutputPricePerMLong: 0.75, CacheReadPricePerMLong: 0.02, CacheWritePricePerMLong: 0.25, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
 	// Astra's tool calling needs the Responses API, and it has no "none" effort.
-	{ID: "gpt-6-astra", Aliases: []string{"gpt-6-astra-pro"}, Name: "GPT-6 Astra", InputPricePerM: 10, OutputPricePerM: 50, CacheWritePricePerM: 12.5, CacheReadPricePerM: 1, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts},
+	{ID: "gpt-6-astra", Aliases: []string{"gpt-6-astra-pro"}, Name: "GPT-6 Astra", InputPricePerM: 10, OutputPricePerM: 50, CacheWritePricePerM: 12.5, CacheReadPricePerM: 1, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 20, OutputPricePerMLong: 75, CacheReadPricePerMLong: 2, CacheWritePricePerMLong: 25, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts},
 
 	// ── GPT-5.6 ─────────────────────────────────────────────────────────────
-	// Same limits and long-prompt rule as GPT-6. Sol's $4/$20 is promotional,
-	// "available at least through November 21, 2026"; "gpt-5.6" routes to Sol.
-	{ID: "gpt-5.6-sol", Aliases: []string{"gpt-5.6", "gpt-5.6-sol-pro"}, Name: "GPT-5.6 Sol", ActiveByDefault: true, InputPricePerM: 4, OutputPricePerM: 20, CacheWritePricePerM: 5, CacheReadPricePerM: 0.4, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gpt-5.6-terra", Aliases: []string{"gpt-5.6-terra-pro"}, Name: "GPT-5.6 Terra", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 12, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gpt-5.6-luna", Aliases: []string{"gpt-5.6-luna-pro"}, Name: "GPT-5.6 Luna", InputPricePerM: 0.2, OutputPricePerM: 1.2, CacheWritePricePerM: 0.25, CacheReadPricePerM: 0.02, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	// Same limits and long-prompt rule as GPT-6. Sol's $4/$20 was promotional
+	// (through 2026-11-21); the standard rate since is $5/$30 (verified
+	// 2026-12-19). "gpt-5.6" routes to Sol.
+	{ID: "gpt-5.6-sol", Aliases: []string{"gpt-5.6", "gpt-5.6-sol-pro"}, Name: "GPT-5.6 Sol", ActiveByDefault: true, InputPricePerM: 5, OutputPricePerM: 30, CacheWritePricePerM: 6.25, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 10, OutputPricePerMLong: 45, CacheReadPricePerMLong: 1, CacheWritePricePerMLong: 12.5, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-5.6-terra", Aliases: []string{"gpt-5.6-terra-pro"}, Name: "GPT-5.6 Terra", ActiveByDefault: true, InputPricePerM: 2, OutputPricePerM: 12, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.2, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 4, OutputPricePerMLong: 18, CacheReadPricePerMLong: 0.4, CacheWritePricePerMLong: 5, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-5.6-luna", Aliases: []string{"gpt-5.6-luna-pro"}, Name: "GPT-5.6 Luna", InputPricePerM: 0.2, OutputPricePerM: 1.2, CacheWritePricePerM: 0.25, CacheReadPricePerM: 0.02, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 0.4, OutputPricePerMLong: 1.8, CacheReadPricePerMLong: 0.04, CacheWritePricePerMLong: 0.5, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
 
 	// ── GPT-5.5 and 5.4 ─────────────────────────────────────────────────────
 	// OpenAI states no input cap for the 1.05M models here; 922K is the cap it
 	// states for the same window on GPT-5.6 and 6. Pro models have no cache
 	// discount and need the Responses API.
-	{ID: "gpt-5.5", Name: "GPT-5.5", InputPricePerM: 5, OutputPricePerM: 30, CacheWritePricePerM: 5, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gpt-5.5-pro", Name: "GPT-5.5 Pro", InputPricePerM: 30, OutputPricePerM: 180, CacheWritePricePerM: 30, CacheReadPricePerM: 30, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "medium", ResponsesOnly: true, Efforts: mediumToXHighEfforts, DefaultEffort: EffortHigh},
-	{ID: "gpt-5.4", Name: "GPT-5.4", InputPricePerM: 2.5, OutputPricePerM: 15, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.25, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortNone},
+	// The 5.5/5.4 rows carry the same 272K long rule (2x input, 1.5x output) —
+	// confirmed 2026-12-19 on OpenAI's pricing page and the GPT-5.4 model page
+	// (">272K input tokens are priced at 2x input and 1.5x output"). The pro
+	// models publish no cache rates, so their cache fields stay at the input
+	// price with no long cache tier.
+	{ID: "gpt-5.5", Name: "GPT-5.5", InputPricePerM: 5, OutputPricePerM: 30, CacheWritePricePerM: 5, CacheReadPricePerM: 0.5, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 10, OutputPricePerMLong: 45, CacheReadPricePerMLong: 1, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-5.5-pro", Name: "GPT-5.5 Pro", InputPricePerM: 30, OutputPricePerM: 180, CacheWritePricePerM: 30, CacheReadPricePerM: 30, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 60, OutputPricePerMLong: 270, EffortFloor: "medium", ResponsesOnly: true, Efforts: mediumToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gpt-5.4", Name: "GPT-5.4", InputPricePerM: 2.5, OutputPricePerM: 15, CacheWritePricePerM: 2.5, CacheReadPricePerM: 0.25, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 5, OutputPricePerMLong: 22.5, CacheReadPricePerMLong: 0.5, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortNone},
 	{ID: "gpt-5.4-mini", Name: "GPT-5.4 Mini", InputPricePerM: 0.75, OutputPricePerM: 4.5, CacheWritePricePerM: 0.75, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 272_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortNone},
 	{ID: "gpt-5.4-nano", Name: "GPT-5.4 Nano", InputPricePerM: 0.2, OutputPricePerM: 1.25, CacheWritePricePerM: 0.2, CacheReadPricePerM: 0.02, SupportsImages: true, ContextWindow: 272_000, EffortFloor: "none", ToolsNeedNoReasoning: true, Efforts: noneToXHighEfforts, DefaultEffort: EffortNone},
-	{ID: "gpt-5.4-pro", Name: "GPT-5.4 Pro", InputPricePerM: 30, OutputPricePerM: 180, CacheWritePricePerM: 30, CacheReadPricePerM: 30, SupportsImages: true, ContextWindow: 922_000, EffortFloor: "medium", ResponsesOnly: true, Efforts: mediumToXHighEfforts, DefaultEffort: EffortMedium},
+	{ID: "gpt-5.4-pro", Name: "GPT-5.4 Pro", InputPricePerM: 30, OutputPricePerM: 180, CacheWritePricePerM: 30, CacheReadPricePerM: 30, SupportsImages: true, ContextWindow: 922_000, LongContextThreshold: 272_001, InputPricePerMLong: 60, OutputPricePerMLong: 270, EffortFloor: "medium", ResponsesOnly: true, Efforts: mediumToXHighEfforts, DefaultEffort: EffortMedium},
 	{ID: "gpt-5.3-codex", Name: "GPT-5.3 Codex", InputPricePerM: 1.75, OutputPricePerM: 14, CacheWritePricePerM: 1.75, CacheReadPricePerM: 0.175, SupportsImages: true, ContextWindow: 272_000, EffortFloor: "low", ResponsesOnly: true, Efforts: lowToXHighEfforts},
 
 	// ── GPT-5.2 and 5.1 ─────────────────────────────────────────────────────
@@ -366,11 +397,20 @@ var OpenAIModels = []CatalogModel{
 // thinking off; 2.5 Flash and Flash-Lite can ("none"). Gemini answers a level a
 // model lacks with a 400, which is why every level here is per model.
 var GoogleModels = []CatalogModel{
-	{ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", InputPricePerM: 1.5, OutputPricePerM: 7.5, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	// Carbon may decode up to the full window, but the streamed path — the one
-	// ogcode uses — writes at most 65,536 tokens. Its introductory price runs
-	// through 2026-11-30.
-	{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", InputPricePerM: 2, OutputPricePerM: 10, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	// Thinking levels and defaults verified 2026-12-19 against Google's
+	// thinking guide: Carbon low..high (default medium, no xhigh/minimal);
+	// Neon and Hydrogen low..xhigh (default high); Helium minimal..xhigh
+	// (default high) — the only Gemini 4 model that takes minimal. Cache
+	// reads are implicit-only 0.05x on the 4.x line; cache writes are not
+	// billed until 2027-01-12 (1.25x then), recorded 0 for now.
+	{ID: "gemini-4-neon", Name: "Gemini 4 Neon", InputPricePerM: 3, OutputPricePerM: 15, CacheReadPricePerM: 0.15, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-helium", Name: "Gemini Helium", InputPricePerM: 1.5, OutputPricePerM: 7.5, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToXHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", InputPricePerM: 1.5, OutputPricePerM: 7.5, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToXHighEfforts, DefaultEffort: EffortHigh},
+	// Carbon may decode up to the full window (long decode), but the streamed
+	// path — the one ogcode uses — writes at most 65,536 tokens. Its
+	// introductory $2/$10 ran through 2026-11-30; standard is $4/$20 with
+	// implicit caching at $0.20 (verified 2026-12-19).
+	{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", InputPricePerM: 4, OutputPricePerM: 20, CacheReadPricePerM: 0.2, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
 	// The flagship reasoning model. Implicit caching only, and its own API caps
 	// output at 32,768 tokens where the rest write 65,536. gemini-pro-latest
 	// points here.
@@ -378,19 +418,17 @@ var GoogleModels = []CatalogModel{
 	// gemini-flash-latest points here.
 	{ID: "gemini-3.8-flash", Aliases: []string{"gemini-flash-latest"}, Name: "Gemini 3.8 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
 	{ID: "gemini-3.7-flash", Name: "Gemini 3.7 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.6-flash", Name: "Gemini 3.6 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
-	{ID: "gemini-3.5-flash", Name: "Gemini 3.5 Flash", InputPricePerM: 1.5, OutputPricePerM: 9, CacheReadPricePerM: 0.15, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
+	// 3.6 Flash takes minimal (thinking guide) where 3.8 Flash rejects it.
+	{ID: "gemini-3.6-flash", Name: "Gemini 3.6 Flash", InputPricePerM: 0.75, OutputPricePerM: 3.75, CacheReadPricePerM: 0.075, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMedium},
 	{ID: "gemini-3.5-flash-lite", Aliases: []string{"gemini-flash-lite-latest"}, Name: "Gemini 3.5 Flash-Lite", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
 	{ID: "gemini-3.1-flash-lite", Name: "Gemini 3.1 Flash-Lite", InputPricePerM: 0.25, OutputPricePerM: 1.5, CacheReadPricePerM: 0.025, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortMinimal},
 	// The retired gemini-3-pro-preview id now routes here. Prompts over 200K
-	// tokens cost $4 / $18 / $0.40.
-	{ID: "gemini-3.1-pro-preview", Aliases: []string{"gemini-3.1-pro-preview-customtools", "gemini-3-pro-preview"}, Name: "Gemini 3.1 Pro (preview)", InputPricePerM: 2, OutputPricePerM: 12, CacheReadPricePerM: 0.2, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
-	{ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash (preview)", InputPricePerM: 0.5, OutputPricePerM: 3, CacheReadPricePerM: 0.05, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
-	// 2.5 thinks on a budget the model sizes itself unless told otherwise, so
-	// its default is not a level. Prompts over 200K tokens on Pro cost $2.50 /
-	// $15 / $0.25.
-	{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", InputPricePerM: 1.25, OutputPricePerM: 10, CacheReadPricePerM: 0.125, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: lowToHighEfforts},
-	{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts},
+	// tokens cost $4 / $18 / $0.40 — encoded as the Long tier below.
+	{ID: "gemini-3.1-pro-preview", Aliases: []string{"gemini-3.1-pro-preview-customtools", "gemini-3-pro-preview"}, Name: "Gemini 3.1 Pro (preview)", InputPricePerM: 2, OutputPricePerM: 12, CacheReadPricePerM: 0.2, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, LongContextThreshold: 200_001, InputPricePerMLong: 4, OutputPricePerMLong: 18, CacheReadPricePerMLong: 0.4, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash (preview)", InputPricePerM: 0.5, OutputPricePerM: 3, CacheReadPricePerM: 0.05, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: minimalToHighEfforts, DefaultEffort: EffortHigh},
+	// The 2.5 Pro/Flash rows moved to LegacyModels 2026-12-19: absent from
+	// Google's live pricing page, still served by other hosts. 2.5 Flash-Lite
+	// remains listed there.
 	{ID: "gemini-2.5-flash-lite", Name: "Gemini 2.5 Flash-Lite", InputPricePerM: 0.1, OutputPricePerM: 0.4, CacheReadPricePerM: 0.01, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts, DefaultEffort: EffortNone},
 }
 
@@ -483,6 +521,14 @@ var OpenModels = []CatalogModel{
 	// distill as Ollama's default tag.
 	{ID: "deepseek-ai/DeepSeek-R1-0528", Aliases: []string{"deepseek-r1:671b", "deepseek-r1:671b-0528"}, Name: "DeepSeek R1 0528", InputPricePerM: 0.5, OutputPricePerM: 2.15, CacheReadPricePerM: 0.35, ContextWindow: 163_840},
 
+	// Qwen4-Max and the 3.7 line (Alibaba Model Studio, International prices,
+	// verified 2026-12-19): 1M windows. Effort ladders are not published on
+	// the billing page, so none is recorded — a host listing carries them.
+	{ID: "qwen4-max", Name: "Qwen4 Max", InputPricePerM: 1.5, OutputPricePerM: 4.5, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072},
+	{ID: "qwen3.7-max", Name: "Qwen3.7 Max", InputPricePerM: 2.5, OutputPricePerM: 7.5, ContextWindow: 1_000_000, MaxOutputTokens: 131_072},
+	{ID: "qwen3.7-plus", Name: "Qwen3.7 Plus", InputPricePerM: 0.4, OutputPricePerM: 1.6, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072},
+	{ID: "qwen3.7-flash", Name: "Qwen3.7 Flash", InputPricePerM: 0.03, OutputPricePerM: 0.13, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 65_536},
+
 	// ── Qwen (Alibaba Qwen Cloud / Model Studio) ────────────────────────────
 	// The 3.8 models serve 1M, of which 983K may be input while thinking; the
 	// weights are 262K native, so a self-hosted copy may serve less. Coder
@@ -525,6 +571,10 @@ var OpenModels = []CatalogModel{
 	// ── GLM (Z.ai) ──────────────────────────────────────────────────────────
 	// 5.2 and later: 1M, which Ollama's cloud serves as 1,000,000 tokens. GLM-5.3
 	// and 5.3 Flash always think.
+	// GLM-5.4 (Z.ai pricing page, verified 2026-12-19; also served by Mistral
+	// as zai-glm-5-4 at the same rates): 1M, multimodal per Mistral's compare
+	// table, same $1.4/$4.4/$0.26 as 5.3. No published effort ladder yet.
+	{ID: "glm-5.4", Aliases: []string{"zai-glm-5-4"}, Name: "GLM-5.4", InputPricePerM: 1.4, OutputPricePerM: 4.4, CacheReadPricePerM: 0.26, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072},
 	{ID: "glm-5.3", Aliases: []string{"glm-5p3"}, Name: "GLM-5.3", InputPricePerM: 1.4, OutputPricePerM: 4.4, CacheReadPricePerM: 0.26, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Efforts: lowHighMaxEfforts, DefaultEffort: EffortMax},
 	{ID: "glm-5.3-flash", Aliases: []string{"glm-5p3-flash", "ogx-glm-5.3-flash"}, Name: "GLM-5.3 Flash", InputPricePerM: 0.15, OutputPricePerM: 0.5, CacheReadPricePerM: 0.03, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Efforts: lowHighMaxEfforts, DefaultEffort: EffortMax},
 	{ID: "glm-5.3-flashx", Name: "GLM-5.3 FlashX", InputPricePerM: 0.37, OutputPricePerM: 1.25, CacheReadPricePerM: 0.075, SupportsImages: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Efforts: lowHighMaxEfforts, DefaultEffort: EffortMax},
@@ -542,14 +592,20 @@ var OpenModels = []CatalogModel{
 	// M3 is 1M first-party (billed double past 512K input), but MiniMax's own
 	// OpenRouter endpoint, Together and Ollama's cloud all serve 512K. The M2
 	// line is 204,800 first-party, 196,608 in the weights' config and on Groq.
-	{ID: "MiniMax-M3", Name: "MiniMax M3", InputPricePerM: 0.3, OutputPricePerM: 1.2, CacheReadPricePerM: 0.06, SupportsImages: true, ContextWindow: 524_288, Efforts: onOffEfforts, DefaultEffort: EffortOn},
+	// M4 (MiniMax platform pricing, verified 2026-12-19): $0.80/$3.10, reads
+	// $0.05; the highspeed variant doubles the pair. M3 bills double past
+	// 512K input ("Permanent 50% discount ≤512k" on the same page) — the
+	// Long tier records the >512K rates at the 512001 threshold.
+	{ID: "MiniMax-M4", Name: "MiniMax M4", InputPricePerM: 0.8, OutputPricePerM: 3.1, CacheReadPricePerM: 0.05, SupportsImages: true, ContextWindow: 1_000_000},
+	{ID: "MiniMax-M4-Highspeed", Name: "MiniMax M4 Highspeed", InputPricePerM: 1.6, OutputPricePerM: 6.2, CacheReadPricePerM: 0.1, SupportsImages: true, ContextWindow: 1_000_000},
+	{ID: "MiniMax-M3", Name: "MiniMax M3", InputPricePerM: 0.3, OutputPricePerM: 1.2, CacheReadPricePerM: 0.06, SupportsImages: true, ContextWindow: 1_000_000, LongContextThreshold: 512_001, InputPricePerMLong: 0.6, OutputPricePerMLong: 2.4, CacheReadPricePerMLong: 0.12, Efforts: onOffEfforts, DefaultEffort: EffortOn},
 	// M3.1 Flash is what OGX's gateway serves as "ogx-minimax-m3.1-flash".
 	// Thinking is a bare switch with no named depth levels, so it records no
 	// efforts: the gateway's listing carries them when the model has them,
 	// and a fallback picker here would offer levels the model ignores. No
 	// published output ceiling either, so none is recorded. Prices are the
 	// gateway's billed rates, not MiniMax's list.
-	{ID: "MiniMax-M3.1-Flash", Aliases: []string{"ogx-minimax-m3.1-flash"}, Name: "MiniMax M3.1 Flash", InputPricePerM: 0.22, OutputPricePerM: 0.9, CacheReadPricePerM: 0.022, SupportsImages: true, ContextWindow: 1_000_000},
+	{ID: "MiniMax-M3.1-Flash", Aliases: []string{"ogx-minimax-m3.1-flash"}, Name: "MiniMax M3.1 Flash", InputPricePerM: 0.15, OutputPricePerM: 0.6, CacheReadPricePerM: 0.015, SupportsImages: true, ContextWindow: 1_000_000},
 	{ID: "MiniMax-M2.7", Name: "MiniMax M2.7", InputPricePerM: 0.3, OutputPricePerM: 1.2, CacheWritePricePerM: 0.375, CacheReadPricePerM: 0.06, ContextWindow: 196_608},
 	{ID: "MiniMax-M2.7-highspeed", Name: "MiniMax M2.7 Highspeed", InputPricePerM: 0.6, OutputPricePerM: 2.4, CacheWritePricePerM: 0.375, CacheReadPricePerM: 0.06, ContextWindow: 196_608},
 	{ID: "MiniMax-M2.5", Name: "MiniMax M2.5", InputPricePerM: 0.3, OutputPricePerM: 1.2, CacheWritePricePerM: 0.375, CacheReadPricePerM: 0.03, ContextWindow: 196_608},
@@ -578,13 +634,21 @@ var OpenModels = []CatalogModel{
 	// the window. Devstral, Magistral and Small 3.2 are retired from Mistral's
 	// API; their weights are still served elsewhere. Not "mistral-medium-3":
 	// Mistral points it at 3.5, OpenRouter at the retired 128K Medium 3.
+	// Mistral Large 4, the 5 Flash/Nano pair and Magistral Medium (Mistral
+	// pricing + compare pages, verified 2026-12-19): Large 4 is 1M with a
+	// low/medium/high ladder (default high, no "none"); the 5 pair are 1M
+	// preview models. Medium 3.5 and Large 3 are deprecated on Mistral's own
+	// API (retire 2027-04-30) — rows stay while other hosts serve them.
+	{ID: "mistral-large-4", Aliases: []string{"mistral-large-4-0", "mistral-large-latest", "mistralai/mistral-large-4-0"}, Name: "Mistral Large 4", InputPricePerM: 0.7, OutputPricePerM: 2.1, CacheReadPricePerM: 0.07, SupportsImages: true, ContextWindow: 1_048_576, Efforts: lowToHighEfforts, DefaultEffort: EffortHigh},
+	{ID: "mistral-5-flash", Aliases: []string{"mistral-5-0-flash", "mistralai/mistral-5-flash"}, Name: "Mistral 5 Flash", InputPricePerM: 0.21, OutputPricePerM: 0.6, CacheReadPricePerM: 0.025, SupportsImages: true, ContextWindow: 1_048_576},
+	{ID: "mistral-5-nano", Aliases: []string{"mistral-5-0-nano", "mistralai/mistral-5-nano"}, Name: "Mistral 5 Nano", InputPricePerM: 0.105, OutputPricePerM: 0.3, CacheReadPricePerM: 0.0125, SupportsImages: true, ContextWindow: 1_048_576},
+	{ID: "magistral-medium-2509", Aliases: []string{"magistral-medium-latest"}, Name: "Magistral Medium", InputPricePerM: 2, OutputPricePerM: 5, ContextWindow: 131_072},
 	{ID: "mistral-medium-3-5", Aliases: []string{"mistralai/Mistral-Medium-3.5-128B", "mistral-medium-3.5:128b"}, Name: "Mistral Medium 3.5", InputPricePerM: 1.5, OutputPricePerM: 7.5, CacheReadPricePerM: 0.15, SupportsImages: true, ContextWindow: 262_144, Efforts: onOffEfforts},
 	{ID: "mistral-small-2603", Aliases: []string{"mistralai/Mistral-Small-4-119B-2603"}, Name: "Mistral Small 4", InputPricePerM: 0.15, OutputPricePerM: 0.6, CacheReadPricePerM: 0.015, SupportsImages: true, ContextWindow: 262_144, Efforts: onOffEfforts},
 	{ID: "mistral-large-2512", Aliases: []string{"mistralai/Mistral-Large-3-675B-Instruct-2512", "mistral-large-3:675b"}, Name: "Mistral Large 3", InputPricePerM: 0.5, OutputPricePerM: 1.5, CacheReadPricePerM: 0.05, SupportsImages: true, ContextWindow: 262_144},
 	{ID: "ministral-14b-2512", Aliases: []string{"mistralai/Ministral-3-14B-Instruct-2512", "ministral-3:14b"}, Name: "Ministral 3 14B", InputPricePerM: 0.2, OutputPricePerM: 0.2, CacheReadPricePerM: 0.02, SupportsImages: true, ContextWindow: 262_144},
 	{ID: "ministral-8b-2512", Aliases: []string{"mistralai/Ministral-3-8B-Instruct-2512", "ministral-3:8b", "ministral-3"}, Name: "Ministral 3 8B", InputPricePerM: 0.15, OutputPricePerM: 0.15, CacheReadPricePerM: 0.015, SupportsImages: true, ContextWindow: 262_144},
-	// Mistral's own endpoint serves the 3B at 128K, not the 256K of its card.
-	{ID: "ministral-3b-2512", Aliases: []string{"mistralai/Ministral-3-3B-Instruct-2512", "ministral-3:3b"}, Name: "Ministral 3 3B", InputPricePerM: 0.1, OutputPricePerM: 0.1, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 131_072},
+	{ID: "ministral-3b-2512", Aliases: []string{"mistralai/Ministral-3-3B-Instruct-2512", "ministral-3:3b"}, Name: "Ministral 3 3B", InputPricePerM: 0.1, OutputPricePerM: 0.1, CacheReadPricePerM: 0.01, SupportsImages: true, ContextWindow: 262_144},
 	{ID: "devstral-2512", Aliases: []string{"mistralai/Devstral-2-123B-Instruct-2512", "devstral-2:123b", "devstral-2"}, Name: "Devstral 2", InputPricePerM: 0.4, OutputPricePerM: 2, CacheReadPricePerM: 0.04, ContextWindow: 262_144},
 	{ID: "mistralai/Devstral-Small-2-24B-Instruct-2512", Aliases: []string{"labs-devstral-small-2512", "devstral-small-2:24b", "devstral-small-2"}, Name: "Devstral Small 2", SupportsImages: true, ContextWindow: 262_144},
 	{ID: "mistralai/Devstral-Small-2507", Aliases: []string{"devstral:24b", "devstral"}, Name: "Devstral Small 1.1", ContextWindow: 131_072},
@@ -662,6 +726,14 @@ var LegacyModels = []CatalogModel{
 	{ID: "gpt-5.1-codex", Name: "GPT-5.1 Codex", InputPricePerM: 1.25, OutputPricePerM: 10, CacheWritePricePerM: 1.25, CacheReadPricePerM: 0.125, SupportsImages: true, ContextWindow: 272_000},
 	{ID: "gpt-5.1-codex-max", Name: "GPT-5.1 Codex Max", InputPricePerM: 1.25, OutputPricePerM: 10, CacheWritePricePerM: 1.25, CacheReadPricePerM: 0.125, SupportsImages: true, ContextWindow: 272_000},
 	{ID: "gpt-5.1-codex-mini", Name: "GPT-5.1 Codex Mini", InputPricePerM: 0.25, OutputPricePerM: 2, CacheWritePricePerM: 0.25, CacheReadPricePerM: 0.025, SupportsImages: true, ContextWindow: 272_000},
+
+	// Gemini 2.5 Pro/Flash and 3.5 Flash: dropped from Google's own pricing
+	// page (verified 2026-12-19) but still served on other hosts, so they
+	// stay catalogue-only here. 2.5 Pro's over-200K tier is the published
+	// $2.50/$15/$0.25; 2.5 Flash thinks on a budget the model sizes itself.
+	{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", InputPricePerM: 1.25, OutputPricePerM: 10, CacheReadPricePerM: 0.125, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, LongContextThreshold: 200_001, InputPricePerMLong: 2.5, OutputPricePerMLong: 15, CacheReadPricePerMLong: 0.25, Efforts: lowToHighEfforts},
+	{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash", InputPricePerM: 0.3, OutputPricePerM: 2.5, CacheReadPricePerM: 0.03, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Efforts: noneToHighEfforts},
+	{ID: "gemini-3.5-flash", Name: "Gemini 3.5 Flash", InputPricePerM: 1.5, OutputPricePerM: 9, CacheReadPricePerM: 0.15, SupportsImages: true, SupportsAudio: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, RejectsSampling: true, Efforts: lowToHighEfforts, DefaultEffort: EffortMedium},
 }
 
 // TranscriptionModels are the dedicated speech-to-text ids a Transcriber

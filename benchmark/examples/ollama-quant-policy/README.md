@@ -1,4 +1,4 @@
-# ollama-quant-policy — bundled sample
+# ollama-quant-policy: bundled sample
 
 This directory is a recorded 3-repetition sample of the bundled
 `ollama-quant-policy` task (`tasks/ollama-quant-policy/`): a trimmed Ollama

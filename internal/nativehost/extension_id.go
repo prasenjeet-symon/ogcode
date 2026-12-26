@@ -14,10 +14,20 @@ import (
 // lowercased spelling this file hashed until 2026-10-25 produced an id Chrome
 // never assigned, so the boot-written manifest allowlisted an origin no
 // installed extension could launch the host from.
+//
+// Symlinks are resolved first (falling back to the Abs spelling when the path
+// cannot be resolved, e.g. it does not exist): Chrome loads the unpacked
+// extension under its canonical path, so a repo opened through a symlink
+// (macOS /tmp -> /private/tmp, /var -> /private/var) must hash the resolved
+// path or the derived id is one Chrome never assigns. Path case is still
+// preserved from the resolved spelling.
 func ExtensionIDForPath(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
 	}
 	return extensionID(abs)
 }

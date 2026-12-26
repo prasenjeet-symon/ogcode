@@ -1,0 +1,14 @@
+./plugins/parsers/avro
+./plugins/parsers/collectd
+./plugins/parsers/dropwizard
+./plugins/parsers/graphite
+./plugins/parsers/grok
+./plugins/parsers/influx
+./plugins/parsers/influx/influx_upstream
+./plugins/parsers/json
+./plugins/parsers/logfmt
+./plugins/parsers/openmetrics
+./plugins/parsers/opentsdb
+./plugins/parsers/parquet
+./plugins/parsers/prometheus
+./plugins/parsers/prometheusremotewrite

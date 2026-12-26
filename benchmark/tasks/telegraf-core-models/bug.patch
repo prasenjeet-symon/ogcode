@@ -1,0 +1,40 @@
+diff --git a/models/buffer_disk.go b/models/buffer_disk.go
+index ba5ed5a..94ebbe6 100644
+--- a/models/buffer_disk.go
++++ b/models/buffer_disk.go
+@@ -208,6 +208,7 @@ func (b *DiskBuffer) EndTransaction(tx *Transaction) {
+ 
+ 	b.Lock()
+ 	defer b.Unlock()
++	defer b.BufferSize.Set(int64(b.length()))
+ 
+ 	// Mark metrics which should be removed in the internal mask
+ 	remove := make([]int, 0, len(tx.Accept)+len(tx.Reject))
+@@ -262,7 +263,6 @@ func (b *DiskBuffer) EndTransaction(tx *Transaction) {
+ 	}
+ 
+ 	b.resetBatch()
+-	b.BufferSize.Set(int64(b.length()))
+ }
+ 
+ func (b *DiskBuffer) Stats() BufferStats {
+diff --git a/models/buffer_mem.go b/models/buffer_mem.go
+index 250ecef..645123d 100644
+--- a/models/buffer_mem.go
++++ b/models/buffer_mem.go
+@@ -78,6 +78,7 @@ func (b *MemoryBuffer) BeginTransaction(batchSize int) *Transaction {
+ func (b *MemoryBuffer) EndTransaction(tx *Transaction) {
+ 	b.Lock()
+ 	defer b.Unlock()
++	defer b.BufferSize.Set(int64(b.length()))
+ 
+ 	// Ignore invalid transactions and make sure they can only be finished once
+ 	if !tx.valid {
+@@ -116,7 +117,6 @@ func (b *MemoryBuffer) EndTransaction(tx *Transaction) {
+ 	}
+ 
+ 	b.resetBatch()
+-	b.BufferSize.Set(int64(b.length()))
+ }
+ 
+ func (*MemoryBuffer) Close() error {

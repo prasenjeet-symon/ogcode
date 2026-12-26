@@ -303,6 +303,12 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The session's browser pane and its profile (cookies/logins) belong to
+	// the conversation; stop the browser and remove the profile with it.
+	if s.paneBrowser != nil {
+		s.paneBrowser.Drop(string(id))
+	}
+
 	s.bus.Publish("session.deleted", map[string]string{"id": string(id)})
 	w.WriteHeader(http.StatusNoContent)
 }

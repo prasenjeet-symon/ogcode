@@ -326,6 +326,7 @@ var sessionDependents = []string{
 	`DELETE FROM memory_search WHERE session_id = ?`,
 	`DELETE FROM memory_turn_index WHERE session_id = ?`,
 	`DELETE FROM file_bookmark WHERE session_id = ?`,
+	`DELETE FROM session_ui_prefs WHERE session_id = ?`,
 }
 
 // Delete removes a session, everything that cascades from it, and the rows

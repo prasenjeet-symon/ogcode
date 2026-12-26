@@ -78,7 +78,7 @@ const rows = buildTree(handles);
 function Harness() {
   const [now] = createSignal(Date.now());
   return (
-    <div class="h-dvh w-full flex flex-col bg-[color:var(--bg-base)] text-[color:var(--text-primary)]">
+    <div class="h-dvh w-full flex flex-col bg-background text-foreground">
       <header class="flex items-baseline gap-3 px-5 py-3 border-b border-[color:var(--border-subtle)]">
         <h1 class="text-ui font-semibold">agent board — hover tooltip</h1>
         <p class="text-meta text-[color:var(--text-muted)]">

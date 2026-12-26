@@ -344,7 +344,7 @@ Two of our first ten candidate questions were not in the document at all: 429 is
 
 The token charts above price the three strategies. They do not say what the tokens buy, and that is where retrieval's bill actually lands. A 500-token window is not a unit of meaning in a Word document; it is a unit of arithmetic, and the arithmetic was chosen before anything was read.
 
-The measured run shows what that gap looks like on the page. Ten questions opened seventeen pages, and every page belonged to the answer that cited it. Each answer came back with the address attached — "pp. 53–54", "p. 96", "p. 100" — so a reviewer can open the file and check the sentence, not just the gist.
+The measured run shows what that gap looks like on the page. Ten questions opened seventeen pages, and every page belonged to the answer that cited it. Each answer came back with the address attached ("pp. 53–54", "p. 96", "p. 100"), so a reviewer can open the file and check the sentence, not just the gist.
 
 <figure class="bp-chart">
   <div class="bp-chart-pan" tabindex="0">
@@ -367,7 +367,7 @@ Four properties put retrieval in that position.
 
 **What this does not prove.** We did not run a graded head-to-head against a tuned retrieval pipeline, and a number from a hurried one would be a rigged comparison rather than a measurement. Embedding search is good at finding passages, and with reranking and metadata filters it can keep an argument together. The claim here is narrower and measured: on this document, with this index, seventeen pages were opened, none was a miss, every answer carried the page it came from, and the questions the file does not answer were reported as absent.
 
-That is the other half of the token argument. Retrieval is cheap per question and getting cheaper. What those tokens buy is a fragment of a page — and in this document a page is already bigger than the fragment that stands in for it. The part left out does not send an error.
+That is the other half of the token argument. Retrieval is cheap per question and getting cheaper. What those tokens buy is a fragment of a page, and in this document a page is already bigger than the fragment that stands in for it. The part left out does not send an error.
 
 ## Transactional Indexing
 

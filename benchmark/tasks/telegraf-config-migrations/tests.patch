@@ -1,0 +1,338 @@
+diff --git a/migrations/general_common_tls/migration_test.go b/migrations/general_common_tls/migration_test.go
+index c801348..98ece20 100644
+--- a/migrations/general_common_tls/migration_test.go
++++ b/migrations/general_common_tls/migration_test.go
+@@ -101,68 +101,6 @@ func TestNoMigration(t *testing.T) {
+ 	}
+ }
+ 
+-func TestConflict(t *testing.T) {
+-	tests := []struct {
+-		name string
+-		cfg  string
+-	}{
+-		{
+-			name: "ca",
+-			cfg: `
+-# Dummy plugin
+-[[inputs.dummy]]
+-  ## A dummy server
+-  servers = ["tcp://127.0.0.1:1883"]
+-  tls_ca = "foo.pem"
+-  ssl_ca = "bar.pem"
+-
+-  ## A commented option
+-  # timeout = "10s"
+-`,
+-		},
+-		{
+-			name: "cert",
+-			cfg: `
+-# Dummy plugin
+-[[inputs.dummy]]
+-  ## A dummy server
+-  servers = ["tcp://127.0.0.1:1883"]
+-  tls_cert = "foo.pem"
+-  ssl_cert = "bar.pem"
+-
+-  ## A commented option
+-  # timeout = "10s"
+-`,
+-		},
+-		{
+-			name: "key",
+-			cfg: `
+-# Dummy plugin
+-[[inputs.dummy]]
+-  ## A dummy server
+-  servers = ["tcp://127.0.0.1:1883"]
+-  tls_key = "foo.pem"
+-  ssl_key = "bar.pem"
+-
+-  ## A commented option
+-  # timeout = "10s"
+-`,
+-		},
+-	}
+-
+-	for _, tt := range tests {
+-		t.Run(tt.name, func(t *testing.T) {
+-			cfg := []byte(tt.cfg)
+-
+-			// Migrate and check that nothing changed
+-			output, n, err := config.ApplyMigrations(cfg)
+-			require.ErrorContains(t, err, "contradicting setting")
+-			require.Empty(t, output)
+-			require.Zero(t, n)
+-		})
+-	}
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/global_agent/migration_test.go b/migrations/global_agent/migration_test.go
+index 599c8c6..c4b3b1f 100644
+--- a/migrations/global_agent/migration_test.go
++++ b/migrations/global_agent/migration_test.go
+@@ -42,21 +42,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, string(expectedBuffer), string(output))
+ }
+ 
+-func TestLogTargetEventlogCollision(t *testing.T) {
+-	fn := filepath.Join("testcases", "logtarget_eventlog_collision.conf")
+-
+-	// Read the input data
+-	input, remote, err := config.LoadConfigFile(fn)
+-	require.NoError(t, err)
+-	require.False(t, remote)
+-	require.NotEmpty(t, input)
+-
+-	// Migrate
+-	_, n, err := config.ApplyMigrations(input)
+-	require.ErrorContains(t, err, "contradicting setting for 'logtarget' and 'logformat'")
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_consul/migration_test.go b/migrations/inputs_consul/migration_test.go
+index dc1097d..881a008 100644
+--- a/migrations/inputs_consul/migration_test.go
++++ b/migrations/inputs_consul/migration_test.go
+@@ -24,20 +24,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, defaultCfg, string(output))
+ }
+ 
+-func TestDataCentreConflict(t *testing.T) {
+-	cfg := []byte(`
+-[[inputs.consul]]
+-  address = "localhost:8500"
+-  datacenter = "us-est"
+-  datacentre = "foobar"
+-	`)
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'datacentre' and 'datacenter'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_elasticsearch/migration_test.go b/migrations/inputs_elasticsearch/migration_test.go
+index b53b602..b95f018 100644
+--- a/migrations/inputs_elasticsearch/migration_test.go
++++ b/migrations/inputs_elasticsearch/migration_test.go
+@@ -24,21 +24,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, string(defaultCfg), string(output))
+ }
+ 
+-func TestTimeoutConflict(t *testing.T) {
+-	cfg := []byte(`
+-[[inputs.elasticsearch]]
+-  servers = ["http://localhost:9200"]
+-  http_timeout = "10s"
+-  timeout = "15s"
+-	`)
+-
+-	// Migrate and check that it fails with conflict error
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'http_timeout' (10s) and 'timeout' (15s)")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testcases
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_gnmi/migration_test.go b/migrations/inputs_gnmi/migration_test.go
+index cd7efe1..3238e7a 100644
+--- a/migrations/inputs_gnmi/migration_test.go
++++ b/migrations/inputs_gnmi/migration_test.go
+@@ -24,29 +24,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, string(defaultCfg), string(output))
+ }
+ 
+-func TestEnableTLSConflict(t *testing.T) {
+-	cfg := []byte(`
+-		[[inputs.gnmi]]
+-		addresses = ["10.49.234.114:57777"]
+-		username = "cisco"
+-		password = "cisco"
+-		enable_tls = true
+-		tls_enable = false
+-		[[inputs.gnmi.subscription]]
+-			name = "ifcounters"
+-			origin = "openconfig-interfaces"
+-			path = "/interfaces/interface/state/counters"
+-			subscription_mode = "sample"
+-			sample_interval = "10s"
+-	`)
+-
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'enable_tls' and 'tls_enable'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_http/migration_test.go b/migrations/inputs_http/migration_test.go
+index eb249bb..671cbe0 100644
+--- a/migrations/inputs_http/migration_test.go
++++ b/migrations/inputs_http/migration_test.go
+@@ -25,23 +25,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, defaultCfg, string(output))
+ }
+ 
+-func TestBearerToken(t *testing.T) {
+-	cfg := []byte(`
+-		[[inputs.http]]
+-		urls = [
+-			"http://localhost/metrics",
+-			"http+unix:///run/user/420/podman/podman.sock:/d/v4.0.0/libpod/pods/json"
+-		]
+-		token_file = "/path/to/file"
+-		bearer_token = "/path/to/another/file"
+-  	`)
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'bearer_token' and 'token_file'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_internet_speed/migration_test.go b/migrations/inputs_internet_speed/migration_test.go
+index 5085dc6..bbfa422 100644
+--- a/migrations/inputs_internet_speed/migration_test.go
++++ b/migrations/inputs_internet_speed/migration_test.go
+@@ -23,20 +23,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Zero(t, n)
+ 	require.Equal(t, defaultCfg, string(output))
+ }
+-
+-func TestEnableFileDownloadConflict(t *testing.T) {
+-	cfg := []byte(`
+-		[[inputs.internet_speed]]
+-		memory_saving_mode = true
+-		enable_file_download = false
+-	`)
+-
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'enable_file_download' and 'memory_saving_mode'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/inputs_kafka_consumer/migration_test.go b/migrations/inputs_kafka_consumer/migration_test.go
+index 4b42188..d572e3d 100644
+--- a/migrations/inputs_kafka_consumer/migration_test.go
++++ b/migrations/inputs_kafka_consumer/migration_test.go
+@@ -25,21 +25,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, defaultCfg, string(output))
+ }
+ 
+-func TestStartupErrorBehaviorConflict(t *testing.T) {
+-	cfg := []byte(`
+-[[inputs.kafka_consumer]]
+-  brokers = ["localhost:9092"]
+-  topics = ["telegraf"]
+-  connection_strategy = "defer"
+-  startup_error_behavior = "ignore"
+-	`)
+-	// Migrate and check that the contradicting settings are caught
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'startup_error_behavior' and 'connection_strategy'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestInvalidConnectionStrategy(t *testing.T) {
+ 	cfg := []byte(`
+ [[inputs.kafka_consumer]]
+diff --git a/migrations/inputs_rabbitmq/migration_test.go b/migrations/inputs_rabbitmq/migration_test.go
+index e4f8739..5ca6fd1 100644
+--- a/migrations/inputs_rabbitmq/migration_test.go
++++ b/migrations/inputs_rabbitmq/migration_test.go
+@@ -24,29 +24,6 @@ func TestNoMigration(t *testing.T) {
+ 	require.Equal(t, string(defaultCfg), string(output))
+ }
+ 
+-func TestNameConflict(t *testing.T) {
+-	cfg := []byte(`
+-		[[inputs.rabbitmq]]
+-			url = "http://rabbitmq.example.com:15672"
+-			username = "admin"
+-			password = "secret"
+-			header_timeout = "3s"
+-			client_timeout = "4s"
+-			nodes = ["rabbit@node1", "rabbit@node2"]
+-			exchanges = ["telegraf", "metrics"]
+-			queue_name_include = ["important.*", "critical.*"]
+-			queue_name_exclude = ["temp.*"]
+-			tags = {"name" = "foobar"}
+-			name = "production-rabbitmq"
+-	`)
+-
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'name' and 'name' tag")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testcases
+ 	folders, err := os.ReadDir("testcases")
+diff --git a/migrations/outputs_kinesis/migration_test.go b/migrations/outputs_kinesis/migration_test.go
+index c155f79..3a4a28b 100644
+--- a/migrations/outputs_kinesis/migration_test.go
++++ b/migrations/outputs_kinesis/migration_test.go
+@@ -13,36 +13,6 @@ import (
+ 	_ "github.com/influxdata/telegraf/plugins/serializers/influx" // register serializer
+ )
+ 
+-func TestPartitionKeyConflict(t *testing.T) {
+-	cfg := []byte(`
+-[[outputs.kinesis]]
+-  partitionkey = "test_key"
+-  [outputs.kinesis.partition]
+-    key = "test_key2"
+-    method = "static"
+-	`)
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'partitionkey' and 'partition.key'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+-func TestPartitionMethodConflict(t *testing.T) {
+-	cfg := []byte(`
+-[[outputs.kinesis]]
+-  partitionkey = "test_key"
+-  [outputs.kinesis.partition]
+-    key = "test_key"
+-    method = "random"
+-	`)
+-	// Migrate and check that nothing changed
+-	output, n, err := config.ApplyMigrations(cfg)
+-	require.ErrorContains(t, err, "contradicting setting for 'use_random_partitionkey' and 'partition.method'")
+-	require.Empty(t, output)
+-	require.Zero(t, n)
+-}
+-
+ func TestCases(t *testing.T) {
+ 	// Get all directories in testdata
+ 	folders, err := os.ReadDir("testcases")

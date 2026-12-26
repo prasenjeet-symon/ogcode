@@ -244,7 +244,7 @@ export function CatalogueGroup(props: { hide: Hide }) {
               target="_blank"
               rel="noreferrer noopener"
               title={source()}
-              class="font-mono text-micro text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:underline underline-offset-2 truncate min-w-0 transition-colors"
+              class="font-mono text-micro text-muted-foreground hover:text-foreground hover:underline underline-offset-2 truncate min-w-0 transition-colors"
             >
               {shortSource()}
             </a>

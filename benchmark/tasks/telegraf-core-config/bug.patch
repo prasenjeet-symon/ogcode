@@ -1,0 +1,33 @@
+diff --git a/config/config.go b/config/config.go
+index 9c35cf2..54dc4fb 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -906,9 +906,9 @@ func fetchConfig(u *url.URL, urlRetryAttempts int) ([]byte, error) {
+ 		return nil, err
+ 	}
+ 
+-	if v, exists := os.LookupEnv("TELEGRAF_CONTROLLER_TOKEN"); exists {
++	if v := os.Getenv("TELEGRAF_CONTROLLER_TOKEN"); v != "" {
+ 		req.Header.Add("Authorization", "Bearer "+v)
+-	} else if v, exists := os.LookupEnv("INFLUX_TOKEN"); exists {
++	} else if v := os.Getenv("INFLUX_TOKEN"); v != "" {
+ 		req.Header.Add("Authorization", "Token "+v)
+ 	}
+ 	req.Header.Add("Accept", "application/toml")
+diff --git a/config/envvar.go b/config/envvar.go
+index fbc9b6f..79a8734 100644
+--- a/config/envvar.go
++++ b/config/envvar.go
+@@ -260,10 +260,8 @@ func substituteEnvironmentStrict(contents []byte, oldReplacementBehavior bool) (
+ 			return nil
+ 		}
+ 		replacement, err := template.SubstituteWithOptions(v.Value, func(k string) (string, bool) {
+-			if v, ok := envMap[k]; ok {
+-				return v, ok
+-			}
+-			return "", false
++			v := envMap[k]
++			return v, v != ""
+ 		}, options...)
+ 		if err != nil {
+ 			return err

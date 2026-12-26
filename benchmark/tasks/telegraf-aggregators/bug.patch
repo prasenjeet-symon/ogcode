@@ -1,0 +1,137 @@
+diff --git a/plugins/aggregators/basicstats/basicstats.go b/plugins/aggregators/basicstats/basicstats.go
+index d246297..513d585 100644
+--- a/plugins/aggregators/basicstats/basicstats.go
++++ b/plugins/aggregators/basicstats/basicstats.go
+@@ -228,7 +228,9 @@ func (b *BasicStats) Push(acc telegraf.Accumulator) {
+ }
+ 
+ func (b *BasicStats) Reset() {
+-	b.cache = make(map[uint64]aggregate)
++	if b.cache == nil {
++		b.cache = make(map[uint64]aggregate)
++	}
+ }
+ 
+ // member function for logging.
+diff --git a/plugins/aggregators/derivative/derivative.go b/plugins/aggregators/derivative/derivative.go
+index f54af64..bc8948d 100644
+--- a/plugins/aggregators/derivative/derivative.go
++++ b/plugins/aggregators/derivative/derivative.go
+@@ -114,7 +114,6 @@ func (d *Derivative) Push(acc telegraf.Accumulator) {
+ func (d *Derivative) Reset() {
+ 	for id, aggregate := range d.cache {
+ 		if aggregate.rollOver < d.MaxRollOver {
+-			aggregate.first = aggregate.last
+ 			aggregate.rollOver = aggregate.rollOver + 1
+ 			d.cache[id] = aggregate
+ 			d.Log.Debugf("Roll-Over %q for the %d time.", aggregate.name, aggregate.rollOver)
+diff --git a/plugins/aggregators/final/final.go b/plugins/aggregators/final/final.go
+index e40106f..78d45c5 100644
+--- a/plugins/aggregators/final/final.go
++++ b/plugins/aggregators/final/final.go
+@@ -53,7 +53,7 @@ func (m *Final) Push(acc telegraf.Accumulator) {
+ 	// Preserve timestamp of original metric
+ 	acc.SetPrecision(time.Nanosecond)
+ 
+-	for id, metric := range m.metricCache {
++	for _, metric := range m.metricCache {
+ 		if m.OutputStrategy == "timeout" && time.Since(metric.Time()) <= time.Duration(m.SeriesTimeout) {
+ 			// We output on timeout but the last metric of the series was
+ 			// younger than that. So skip the output for this period.
+@@ -70,7 +70,6 @@ func (m *Final) Push(acc telegraf.Accumulator) {
+ 		}
+ 
+ 		acc.AddFields(metric.Name(), fields, metric.Tags(), metric.Time())
+-		delete(m.metricCache, id)
+ 	}
+ }
+ 
+diff --git a/plugins/aggregators/histogram/histogram.go b/plugins/aggregators/histogram/histogram.go
+index 3f0834e..7ac7c1a 100644
+--- a/plugins/aggregators/histogram/histogram.go
++++ b/plugins/aggregators/histogram/histogram.go
+@@ -150,7 +150,7 @@ func (h *Histogram) Push(acc telegraf.Accumulator) {
+ // Otherwise, if config parameter 'reset' has 'true' value, we will get a histogram
+ // with a small amount of the distribution. However, in some use cases, a reset is useful.
+ func (h *Histogram) Reset() {
+-	if h.ResetBuckets {
++	if h.ResetBuckets && !h.Cumulative {
+ 		h.resetCache()
+ 		h.buckets = make(bucketsByMetrics)
+ 	}
+diff --git a/plugins/aggregators/merge/merge.go b/plugins/aggregators/merge/merge.go
+index e4818ff..dccea7b 100644
+--- a/plugins/aggregators/merge/merge.go
++++ b/plugins/aggregators/merge/merge.go
+@@ -52,8 +52,7 @@ func (a *Merge) Push(acc telegraf.Accumulator) {
+ 	}
+ }
+ 
+-func (a *Merge) Reset() {
+-	a.grouper = metric.NewSeriesGrouper()
++func (*Merge) Reset() {
+ }
+ 
+ func init() {
+diff --git a/plugins/aggregators/minmax/minmax.go b/plugins/aggregators/minmax/minmax.go
+index 916ef13..2216327 100644
+--- a/plugins/aggregators/minmax/minmax.go
++++ b/plugins/aggregators/minmax/minmax.go
+@@ -85,7 +85,9 @@ func (m *MinMax) Push(acc telegraf.Accumulator) {
+ }
+ 
+ func (m *MinMax) Reset() {
+-	m.cache = make(map[uint64]aggregate)
++	if m.cache == nil {
++		m.cache = make(map[uint64]aggregate)
++	}
+ }
+ 
+ func convert(in interface{}) (float64, bool) {
+diff --git a/plugins/aggregators/quantile/quantile.go b/plugins/aggregators/quantile/quantile.go
+index 5697325..97bfb81 100644
+--- a/plugins/aggregators/quantile/quantile.go
++++ b/plugins/aggregators/quantile/quantile.go
+@@ -125,7 +125,9 @@ func (q *Quantile) Push(acc telegraf.Accumulator) {
+ }
+ 
+ func (q *Quantile) Reset() {
+-	q.cache = make(map[uint64]aggregate)
++	if q.cache == nil {
++		q.cache = make(map[uint64]aggregate)
++	}
+ }
+ 
+ func convert(in interface{}) (float64, bool) {
+diff --git a/plugins/aggregators/starlark/starlark.go b/plugins/aggregators/starlark/starlark.go
+index e32e9cf..afefb1d 100644
+--- a/plugins/aggregators/starlark/starlark.go
++++ b/plugins/aggregators/starlark/starlark.go
+@@ -95,11 +95,7 @@ func (s *Starlark) Push(acc telegraf.Accumulator) {
+ 	}
+ }
+ 
+-func (s *Starlark) Reset() {
+-	_, err := s.Call("reset")
+-	if err != nil {
+-		s.LogError(err)
+-	}
++func (*Starlark) Reset() {
+ }
+ 
+ func init() {
+diff --git a/plugins/aggregators/valuecounter/valuecounter.go b/plugins/aggregators/valuecounter/valuecounter.go
+index 22b3309..4676170 100644
+--- a/plugins/aggregators/valuecounter/valuecounter.go
++++ b/plugins/aggregators/valuecounter/valuecounter.go
+@@ -65,7 +65,9 @@ func (vc *ValueCounter) Push(acc telegraf.Accumulator) {
+ }
+ 
+ func (vc *ValueCounter) Reset() {
+-	vc.cache = make(map[uint64]aggregate)
++	if vc.cache == nil {
++		vc.cache = make(map[uint64]aggregate)
++	}
+ }
+ 
+ func newValueCounter() telegraf.Aggregator {

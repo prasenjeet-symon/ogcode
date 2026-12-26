@@ -32,7 +32,7 @@ if (light) {
 
 render(
   () => (
-    <div class="min-h-dvh bg-[color:var(--bg-base)] flex justify-center">
+    <div class="min-h-dvh bg-background flex justify-center">
       <div class="w-full max-w-[46rem] px-6 py-10">
         <div class="mb-6 text-meta font-medium text-[color:var(--text-muted)]">
           Inline code — {light ? 'light' : 'dark'} theme

@@ -118,6 +118,12 @@ type FileMap struct {
 	// missing declarations after the damaged region, and a reader deserves to
 	// know that before trusting a gap.
 	ParseError bool
+	// ParseErrorNote, when non-empty, replaces the generic syntax-error note in
+	// Render with wording the language chose. SQL sets it: its grammar is
+	// Postgres-shaped, so valid SQLite and MySQL syntax reports as a grammar
+	// error and the generic "syntax errors" note would send a reader hunting
+	// for a mistake the file does not contain.
+	ParseErrorNote string
 }
 
 // Outline parses path and returns its structural map.
@@ -171,6 +177,7 @@ func OutlineRange(path string, from, to int) (*FileMap, error) {
 		}
 		fm.Symbols = syms
 		fm.ParseError = parseErr
+		fm.ParseErrorNote = lang.parseErrorNote
 	}
 
 	if from > 0 {
@@ -419,6 +426,29 @@ func buildSymbol(node *ts.Node, src []byte, kind string, lang *language) *Symbol
 		endByte = max(endByte, int(body.EndByte()))
 	}
 
+	// A grammar can park a comment that follows a block collection inside that
+	// collection's subtree (YAML does). Such a comment documents what comes
+	// after it, so it must not extend this declaration's range — trim the
+	// trailing run when it sits at this declaration's own indentation, which
+	// keeps an indented comment belonging to the collection itself.
+	if lang.trailingComments {
+		if cs := trailingComments(node, lang); len(cs) > 0 && startsItsLine(cs[0], src) &&
+			cs[0].StartPosition().Column <= node.StartPosition().Column {
+			// Cut at the last content byte before the comment — not at the
+			// comment itself, which would also swallow the blank line or
+			// indentation between them and leave nested symbols no longer
+			// contained in their parent.
+			cut := int(cs[0].StartByte())
+			for cut > 0 && strings.ContainsRune(" \t\r\n", rune(src[cut-1])) {
+				cut--
+			}
+			if cut > startByte {
+				endByte = cut
+				endLine = bytes.Count(src[:cut], []byte{'\n'}) + 1
+			}
+		}
+	}
+
 	// A docstring is inside the body, so it never moves the start line the way
 	// a comment above the declaration does. Where a language has both, the
 	// docstring wins: it is the one the language itself treats as the doc.
@@ -524,7 +554,8 @@ func docStart(node *ts.Node, src []byte, lang *language) (int, int, string) {
 	var block []*ts.Node
 	expectedRow := int(anchor.StartPosition().Row) - 1
 
-	for prev := anchor.PrevNamedSibling(); prev != nil; prev = prev.PrevNamedSibling() {
+	var prev *ts.Node
+	for prev = anchor.PrevNamedSibling(); prev != nil; prev = prev.PrevNamedSibling() {
 		if !lang.isComment(prev.Kind()) {
 			break
 		}
@@ -536,6 +567,23 @@ func docStart(node *ts.Node, src []byte, lang *language) (int, int, string) {
 		}
 		block = append(block, prev)
 		expectedRow = int(prev.StartPosition().Row) - 1
+	}
+
+	// For grammars that park a trailing comment inside the previous sibling's
+	// subtree, look there for the comment run directly above node. Only a
+	// comment at anchor's own column can document it; a more deeply indented
+	// one belongs to the collection that holds it.
+	if lang.trailingComments && prev != nil && lastContentRow(prev) == expectedRow {
+		cs := trailingComments(prev, lang)
+		for i := len(cs) - 1; i >= 0; i-- {
+			c := cs[i]
+			if lastContentRow(c) != expectedRow || !startsItsLine(c, src) ||
+				c.StartPosition().Column != anchor.StartPosition().Column {
+				break
+			}
+			block = append(block, c)
+			expectedRow = int(c.StartPosition().Row) - 1
+		}
 	}
 
 	if len(block) == 0 {
@@ -588,6 +636,13 @@ func isDirective(raw string) bool {
 	if rest, ok := strings.CutPrefix(s, "//"); ok {
 		if goDirective.MatchString(rest) ||
 			strings.HasPrefix(rest, "line ") || strings.HasPrefix(rest, "export ") || strings.HasPrefix(rest, "extern ") {
+			return true
+		}
+	}
+	if rest, ok := strings.CutPrefix(s, "--"); ok {
+		// goose migration markers annotate the file for the migration tool,
+		// not the reader: never let "+goose Up" become a table's doc.
+		if strings.HasPrefix(strings.TrimSpace(rest), "+goose") {
 			return true
 		}
 	}
@@ -760,6 +815,9 @@ func stripDocMarkers(raw string) string {
 	if rest, ok := strings.CutPrefix(s, "#"); ok {
 		return strings.TrimSpace(rest)
 	}
+	if rest, ok := strings.CutPrefix(s, "--"); ok {
+		return strings.TrimSpace(rest)
+	}
 	s = strings.TrimPrefix(s, "/*")
 	s = strings.TrimPrefix(s, "!")
 	s = strings.TrimSuffix(s, "*/")
@@ -767,6 +825,35 @@ func stripDocMarkers(raw string) string {
 	s = strings.TrimPrefix(s, "<!--")
 	s = strings.TrimSuffix(s, "-->")
 	return strings.TrimSpace(s)
+}
+
+// trailingComments returns the comment nodes at the very end of node's
+// subtree, in source order. It descends through rightmost non-comment children
+// to reach comments the grammar attached inside a nested collection — YAML's
+// tree-sitter grammar parks a comment following a block mapping or sequence as
+// a child of that collection.
+func trailingComments(node *ts.Node, lang *language) []*ts.Node {
+	var tail []*ts.Node
+	for i := int(node.NamedChildCount()) - 1; i >= 0; i-- {
+		child := node.NamedChild(uint(i))
+		if child == nil {
+			continue
+		}
+		if lang.isComment(child.Kind()) {
+			tail = append(tail, child)
+			continue
+		}
+		if len(tail) > 0 {
+			break
+		}
+		// No comment at this level; the rightmost child may itself end in one.
+		return trailingComments(child, lang)
+	}
+	// Collected right-to-left; return in source order.
+	for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+		tail[i], tail[j] = tail[j], tail[i]
+	}
+	return tail
 }
 
 // lastContentRow returns the 0-based row where node's text actually ends.
@@ -828,6 +915,17 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 func namesOf(node *ts.Node, src []byte, kind string) []string {
 	if kind == "import" || kind == "package" {
 		return nil
+	}
+
+	// SQL DDL statements bind their object through an object_reference rather
+	// than a name field — DROP INDEX is the exception, carrying `name:` (and
+	// `schema:`) on the statement node itself — so they are named here, ahead
+	// of the generic name-field check, to give every one the same
+	// schema-qualified, unquoted form.
+	if sqlDDLKind[node.Kind()] {
+		if name := sqlObjectName(node, src); name != "" {
+			return []string{name}
+		}
 	}
 
 	// Most declarations name themselves directly: Go funcs and types,
@@ -926,6 +1024,11 @@ func namesOf(node *ts.Node, src []byte, kind string) []string {
 		// "aws_instance" "web" is aws_instance.web.
 		if name := hclBlockName(node, src); name != "" {
 			return []string{name}
+		}
+	case "block_mapping_pair":
+		// A YAML mapping pair is named by its key, quoted or not.
+		if key := node.ChildByFieldName("key"); key != nil {
+			return []string{strings.Trim(key.Utf8Text(src), `"'`)}
 		}
 	}
 
@@ -1159,6 +1262,111 @@ func hclBlockName(node *ts.Node, src []byte) string {
 		return id.Utf8Text(src)
 	}
 	return ""
+}
+
+// sqlDDLKind lists the SQL DDL statement kinds the outline query captures.
+var sqlDDLKind = map[string]bool{
+	"create_table": true, "create_view": true, "create_materialized_view": true,
+	"create_index": true, "create_trigger": true, "create_function": true,
+	"create_type": true, "create_schema": true, "create_sequence": true,
+	"create_extension": true, "create_policy": true, "create_procedure": true,
+	"create_role": true, "create_database": true,
+
+	"alter_table": true, "alter_view": true, "alter_index": true,
+	"alter_sequence": true, "alter_schema": true, "alter_type": true,
+	"alter_materialized_view": true, "alter_policy": true, "alter_role": true,
+	"alter_database": true,
+
+	"drop_table": true, "drop_view": true, "drop_materialized_view": true,
+	"drop_index": true, "drop_function": true, "drop_procedure": true,
+	"drop_type": true, "drop_schema": true, "drop_sequence": true,
+	"drop_extension": true, "drop_role": true, "drop_database": true,
+
+	"comment_statement": true, "grant_statement": true, "revoke_statement": true,
+	"refresh_materialized_view": true,
+}
+
+// sqlIdentifierKind lists the SQL DDL statement kinds whose subject is named
+// by a bare identifier child rather than an object_reference: CREATE SCHEMA,
+// CREATE EXTENSION, CREATE ROLE, CREATE DATABASE, ALTER INDEX/SCHEMA/TYPE/
+// ROLE/DATABASE, and their DROPs. They are checked before the
+// object_reference walk because some carry a second object_reference or
+// identifier that is not the subject — ALTER INDEX's rename target,
+// GRANT/REVOKE's grantee after TO/FROM.
+var sqlIdentifierKind = map[string]bool{
+	"create_schema": true, "create_extension": true, "create_role": true,
+	"create_database": true,
+
+	"alter_index": true, "alter_schema": true, "alter_type": true,
+	"alter_role": true, "alter_database": true,
+
+	"drop_schema": true, "drop_extension": true, "drop_role": true,
+	"drop_database": true,
+}
+
+// sqlObjectName names the object a SQL DDL statement declares.
+//
+// The grammar puts no name field on the DDL statement node; where the object is
+// named by a reference it is an object_reference carrying `name:` and, when
+// qualified, `schema:`. A handful of statements instead carry a bare
+// identifier child (CREATE SCHEMA, CREATE EXTENSION, CREATE ROLE, CREATE
+// DATABASE, ALTER INDEX, ALTER SCHEMA, ALTER TYPE, ALTER ROLE, ALTER DATABASE,
+// and their DROP counterparts), and DROP INDEX carries `name:` (and `schema:`)
+// on the statement node itself. CREATE INDEX is the exception on the other
+// side: its index name sits in the `column` field while its object_reference
+// is the table being indexed.
+//
+// A qualified name is returned schema-qualified (public.widgets) so two
+// schemas' tables do not collide in the outline, and identifier quotes are
+// stripped ("Quoted Tbl" → Quoted Tbl, `t` → t, [t] → t) — they are syntax,
+// not part of the name.
+func sqlObjectName(node *ts.Node, src []byte) string {
+	if col := node.ChildByFieldName("column"); col != nil {
+		return sqlIdent(col.Utf8Text(src))
+	}
+	if sqlIdentifierKind[node.Kind()] {
+		if id := firstChildOfKind(node, []string{"identifier"}); id != nil {
+			return sqlIdent(id.Utf8Text(src))
+		}
+	}
+	if ref := firstDescendantOfKind(node, []string{"object_reference"}); ref != nil {
+		if n := ref.ChildByFieldName("name"); n != nil {
+			return sqlQualifiedName(ref, n, src)
+		}
+	}
+	if n := node.ChildByFieldName("name"); n != nil {
+		return sqlQualifiedName(node, n, src)
+	}
+	return ""
+}
+
+// sqlQualifiedName joins an object's name with its schema when the node that
+// owns the name carries a schema field, stripping identifier quotes from each
+// part.
+func sqlQualifiedName(owner, name *ts.Node, src []byte) string {
+	n := sqlIdent(name.Utf8Text(src))
+	if schema := owner.ChildByFieldName("schema"); schema != nil {
+		return sqlIdent(schema.Utf8Text(src)) + "." + n
+	}
+	return n
+}
+
+// sqlIdent strips the quoting a SQL identifier may carry: double quotes
+// (standard SQL, doubled inside to escape one), backticks (MySQL) or square
+// brackets (T-SQL). Anything else is returned unchanged.
+func sqlIdent(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		switch {
+		case s[0] == '"' && s[len(s)-1] == '"':
+			return strings.ReplaceAll(s[1:len(s)-1], `""`, `"`)
+		case s[0] == '`' && s[len(s)-1] == '`':
+			return strings.ReplaceAll(s[1:len(s)-1], "``", "`")
+		case s[0] == '[' && s[len(s)-1] == ']':
+			return strings.ReplaceAll(s[1:len(s)-1], "]]", "]")
+		}
+	}
+	return s
 }
 
 // firstDescendantOfKind returns the first node of any of kinds found in a

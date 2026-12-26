@@ -2,7 +2,7 @@
 // The post's comment thread: giscus paints GitHub Discussions at the foot
 // of the article. This is the blog's one
 // deliberate exception to "zero client-side JavaScript", so it must never
-// cost the first paint — the giscus client.js is injected only once the
+// cost the first paint: the giscus client.js is injected only once the
 // mount comes within ~400px of the viewport (IntersectionObserver), and
 // the section plus its GitHub fallback link work with no JS at all.
 // Styles live in post.css; importing it here keeps the section

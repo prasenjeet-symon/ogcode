@@ -1,0 +1,9 @@
+./plugins/aggregators/basicstats
+./plugins/aggregators/derivative
+./plugins/aggregators/final
+./plugins/aggregators/histogram
+./plugins/aggregators/merge
+./plugins/aggregators/minmax
+./plugins/aggregators/quantile
+./plugins/aggregators/starlark
+./plugins/aggregators/valuecounter

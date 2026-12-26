@@ -30,7 +30,7 @@ export default function Breadcrumb(props: BreadcrumbProps) {
                   could never be opened in a new tab. */}
               <A
                 href={item.href!}
-                class="text-zinc-500 hover:text-zinc-200 transition truncate min-w-0 max-w-[7rem] sm:max-w-[200px] pointer-coarse:inline-flex pointer-coarse:h-8 pointer-coarse:items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)] rounded-sm"
+                class="text-zinc-500 hover:text-zinc-200 transition truncate min-w-0 max-w-[7rem] sm:max-w-[200px] pointer-coarse:inline-flex pointer-coarse:h-8 pointer-coarse:items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
               >
                 {item.label}
               </A>

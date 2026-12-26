@@ -44,16 +44,23 @@ func (p *AnthropicProvider) Models() []ModelInfo {
 	all := make([]ModelInfo, 0, len(models))
 	for _, m := range models {
 		all = append(all, ModelInfo{
-			ID:              m.ID,
-			Name:            m.Name,
-			ProviderID:      "anthropic",
-			ActiveByDefault: m.ActiveByDefault,
-			Default:         m.ID == p.model,
-			InputPricePerM:  m.InputPricePerM,
-			OutputPricePerM: m.OutputPricePerM,
-			SupportsImages:  m.SupportsImages,
-			ContextWindow:   m.ContextWindow,
-			MaxOutputTokens: m.MaxOutputTokens,
+			ID:                      m.ID,
+			Name:                    m.Name,
+			ProviderID:              "anthropic",
+			ActiveByDefault:         m.ActiveByDefault,
+			Default:                 m.ID == p.model,
+			InputPricePerM:          m.InputPricePerM,
+			OutputPricePerM:         m.OutputPricePerM,
+			CacheReadPricePerM:      m.CacheReadPricePerM,
+			CacheWritePricePerM:     m.CacheWritePricePerM,
+			LongContextThreshold:    m.LongContextThreshold,
+			InputPricePerMLong:      m.InputPricePerMLong,
+			OutputPricePerMLong:     m.OutputPricePerMLong,
+			CacheReadPricePerMLong:  m.CacheReadPricePerMLong,
+			CacheWritePricePerMLong: m.CacheWritePricePerMLong,
+			SupportsImages:          m.SupportsImages,
+			ContextWindow:           m.ContextWindow,
+			MaxOutputTokens:         m.MaxOutputTokens,
 		})
 	}
 	return all

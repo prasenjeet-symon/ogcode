@@ -1,0 +1,15 @@
+./plugins/inputs/phpfpm
+./plugins/inputs/powerdns
+./plugins/inputs/powerdns_recursor
+./plugins/inputs/redis
+./plugins/inputs/redis_sentinel
+./plugins/inputs/rethinkdb
+./plugins/inputs/riak
+./plugins/inputs/sqlserver
+./plugins/inputs/zookeeper
+./plugins/inputs/tacacs
+./plugins/inputs/radius
+./plugins/inputs/ravendb
+./plugins/inputs/vault
+./plugins/inputs/supervisor
+./plugins/inputs/rabbitmq

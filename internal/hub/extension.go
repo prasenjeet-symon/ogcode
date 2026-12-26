@@ -41,10 +41,14 @@ type extConn struct {
 	closeErr error
 
 	// Guarded by Hub.mu: the last hello this browser sent, per project.
+	// greeted records that this socket sent at least one hello: a socket that
+	// never did holds no inventory of its own, so its departure must leave
+	// whatever the hub is holding for its origin alone.
 	version  string
 	protocol int
 	ops      []string
 	tabs     map[string][]browser.TabInfo
+	greeted  bool
 }
 
 // goneExt is one browser's last inventory, held while it reconnects: its
@@ -154,6 +158,18 @@ func (h *Hub) attachExtension(ec *extConn) []*pendingOp {
 	h.mu.Lock()
 	old := h.exts[ec.origin]
 	h.exts[ec.origin] = ec
+	if old != nil && old.greeted && h.gone[ec.origin] == nil {
+		// The socket being replaced was the browser's live inventory: hold it
+		// until the new socket greets. A replacement that drops before its
+		// hello must not cost the projects the tabs they still hold; the
+		// first hello deletes the held entry again.
+		h.gone[ec.origin] = &goneExt{
+			version:  old.version,
+			protocol: old.protocol,
+			tabs:     copyTabInventory(old.tabs),
+			lostAt:   time.Now(),
+		}
+	}
 	stale := h.takePendingForLocked(old)
 	h.mu.Unlock()
 	if old != nil {
@@ -175,26 +191,8 @@ func (h *Hub) detachExtension(ec *extConn) {
 		return
 	}
 	delete(h.exts, ec.origin)
-	// The browser may only be restarting its worker: keep its hub-wide tab
-	// mappings and its last inventory, so the reconnect and every project that
-	// already knew its tabs survive. The sweep drops both once
-	// reconnectGrace runs out.
-	h.gone[ec.origin] = &goneExt{
-		version:  ec.version,
-		protocol: ec.protocol,
-		tabs:     copyTabInventory(ec.tabs),
-		lostAt:   time.Now(),
-	}
+	servers := h.holdExtensionLocked(ec)
 	stale := h.takePendingForLocked(ec)
-	servers := make([]string, 0, len(ec.tabs))
-	for server := range ec.tabs {
-		servers = append(servers, server)
-	}
-	for server, origin := range h.affinity {
-		if origin == ec.origin {
-			delete(h.affinity, server)
-		}
-	}
 	h.mu.Unlock()
 
 	h.failPending(stale)
@@ -203,6 +201,36 @@ func (h *Hub) detachExtension(ec *extConn) {
 	}
 	h.broadcastState()
 	slog.Info("hub: extension disconnected", "origin", ec.origin)
+}
+
+// holdExtensionLocked records ec's last inventory in h.gone, so the browser's
+// reconnect and every project that already knew its tabs survive (the sweep
+// drops both the held inventory and the hub-wide tab mappings once
+// reconnectGrace runs out), and clears the affinity ec held. It returns the
+// servers ec had greeted, whose projects must be told their tabs are held now
+// rather than live. A socket that never greeted leaves any inventory already
+// held for its origin untouched and has no servers to tell: a hello-less
+// reconnect must not overwrite what the projects still hold.
+func (h *Hub) holdExtensionLocked(ec *extConn) []string {
+	for server, origin := range h.affinity {
+		if origin == ec.origin {
+			delete(h.affinity, server)
+		}
+	}
+	if !ec.greeted {
+		return nil
+	}
+	h.gone[ec.origin] = &goneExt{
+		version:  ec.version,
+		protocol: ec.protocol,
+		tabs:     copyTabInventory(ec.tabs),
+		lostAt:   time.Now(),
+	}
+	servers := make([]string, 0, len(ec.tabs))
+	for server := range ec.tabs {
+		servers = append(servers, server)
+	}
+	return servers
 }
 
 // takePendingForLocked drains the pending map of every op one browser owed.
@@ -344,6 +372,7 @@ func (h *Hub) forwardHello(f frame, server string, ec *extConn) {
 		ec.protocol = protocol
 		ec.ops = append([]string(nil), ops...)
 		ec.tabs[server] = append([]browser.TabInfo(nil), tabs...)
+		ec.greeted = true
 		// A fresh hello replaces a held inventory at once: this browser is
 		// live again and its tabs are available.
 		delete(h.gone, ec.origin)

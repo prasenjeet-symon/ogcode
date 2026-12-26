@@ -52,17 +52,17 @@ const (
 
 // errNoExtension is the result a project gets when it dispatches an op while
 // no browser holds an outer socket. The wording points at the fix.
-const errNoExtension = "browser extension is not connected to the ogcode hub — open Chrome or Firefox with ogweb"
+const errNoExtension = "browser extension is not connected to the ogcode hub: open Chrome or Firefox with ogweb"
 
 // errNoTabOwner is the result an op gets when its tab id belongs to no
 // connected browser: the tab closed, or the browser that announced it left.
-const errNoTabOwner = "tab %d is not announced by any connected browser — run browser_status"
+const errNoTabOwner = "tab %d is not announced by any connected browser: run browser_status"
 
 // errTabHeld is the result an op gets when its tab belongs to a browser the
 // hub is still holding across a reconnect: the tab is real, its browser is
 // just not answering yet, so the caller is told to retry rather than to look
 // for another tab.
-const errTabHeld = "tab %d belongs to %s (%s), which is disconnected right now — it reconnects on its own; retry in a moment or run browser_status"
+const errTabHeld = "tab %d belongs to %s (%s), which is disconnected right now; it reconnects on its own; retry in a moment or run browser_status"
 
 // Options configures Run.
 type Options struct {
@@ -274,10 +274,15 @@ func (h *Hub) routes() http.Handler {
 
 // handleHealth answers the autostart probe. It is unauthenticated but still
 // loopback-only: the hub never answers a request that reached this machine
-// from off-box.
+// from off-box, nor one a page on it sent under a foreign Host header (DNS
+// rebinding reaches 127.0.0.1 by name and picks its own Host).
 func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if !isLoopbackPeer(r) {
 		refuseForeignPeer(w, "the hub health endpoint")
+		return
+	}
+	if !isLoopbackHost(r.Host) {
+		refuseForeignHost(w, "the hub health endpoint")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -335,9 +340,22 @@ func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.key = newKey
 	exts := make([]*extConn, 0, len(h.exts))
+	held := map[string]bool{}
+	var servers []string
 	for origin, ec := range h.exts {
 		exts = append(exts, ec)
 		delete(h.exts, origin)
+		// Every rotated origin goes through the detach path: its last
+		// inventory and hub-wide tab ids are held across the reconnect (the
+		// sweep drops both once reconnectGrace runs out) and its projects are
+		// told with a merged hello, instead of keeping tabs from a socket
+		// that can never answer.
+		for _, server := range h.holdExtensionLocked(ec) {
+			if !held[server] {
+				held[server] = true
+				servers = append(servers, server)
+			}
+		}
 	}
 	stale := h.takeAllPendingLocked()
 	h.mu.Unlock()
@@ -349,6 +367,10 @@ func (h *Hub) handleKey(w http.ResponseWriter, r *http.Request) {
 	}
 	// The old sockets can never answer what they owed; the projects learn now.
 	h.failPending(stale)
+	for _, server := range servers {
+		h.sendMergedHello(server)
+	}
+	h.broadcastState()
 	slog.Info("hub: key rotated")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -389,10 +411,11 @@ func (h *Hub) gate(w http.ResponseWriter, r *http.Request) bool {
 const keySubprotocolPrefix = "ogcode-key-"
 
 // presentedKey extracts the hub key from a request in the fixed transport
-// order: Authorization: Bearer, then the ogcode-key- subprotocol, then the
-// legacy ?key=/?token= query (kept so an older extension still pairs with a
-// new hub). The first transport that presents ANY value wins — a wrong
-// Bearer is not rescued by a right query key.
+// order: Authorization: Bearer, then the ogcode-key- subprotocol (how a
+// browser extension presents it — a page cannot set headers on a WebSocket).
+// The first transport that presents ANY value wins, so a wrong Bearer is not
+// rescued by a right subprotocol. No query parameter is accepted: a key never
+// rides a URL, where it would land in logs and history.
 func presentedKey(r *http.Request) string {
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
@@ -402,10 +425,7 @@ func presentedKey(r *http.Request) string {
 			return strings.TrimPrefix(proto, keySubprotocolPrefix)
 		}
 	}
-	if key := r.URL.Query().Get("key"); key != "" {
-		return key
-	}
-	return r.URL.Query().Get("token")
+	return ""
 }
 
 // offeredSubprotocols splits the Sec-WebSocket-Protocol header the client
@@ -579,9 +599,34 @@ func isLoopbackPeer(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// isLoopbackHost reports whether a request's Host header names this machine:
+// localhost, or a loopback IP literal such as 127.0.0.1 or [::1], with or
+// without a port. The peer check alone does not stop a page in a browser on
+// this machine: it chooses the Host it sends.
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func refuseForeignPeer(w http.ResponseWriter, surface string) {
 	writeJSON(w, http.StatusForbidden, map[string]string{
 		"error": surface + " answers this machine only",
+	})
+}
+
+func refuseForeignHost(w http.ResponseWriter, surface string) {
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error": surface + " answers only a loopback Host (localhost or 127.0.0.1)",
 	})
 }
 

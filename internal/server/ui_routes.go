@@ -11,14 +11,16 @@ import (
 // left-hand navigation panels. It is stored per project, so each project's
 // server answers with its own.
 type navStatePayload struct {
-	SidebarCollapsed     bool `json:"sidebarCollapsed"`
-	SettingsNavCollapsed bool `json:"settingsNavCollapsed"`
+	SidebarCollapsed      bool `json:"sidebarCollapsed"`
+	SettingsNavCollapsed  bool `json:"settingsNavCollapsed"`
+	BrowserPanelCollapsed bool `json:"browserPanelCollapsed"`
 }
 
 func navStateFrom(state session.NavState) navStatePayload {
 	return navStatePayload{
-		SidebarCollapsed:     state.SidebarCollapsed,
-		SettingsNavCollapsed: state.SettingsNavCollapsed,
+		SidebarCollapsed:      state.SidebarCollapsed,
+		SettingsNavCollapsed:  state.SettingsNavCollapsed,
+		BrowserPanelCollapsed: state.BrowserPanelCollapsed,
 	}
 }
 
@@ -38,14 +40,15 @@ func (s *Server) handleGetNavState(w http.ResponseWriter, r *http.Request) {
 // own. The full state comes back, which is what the client keeps.
 func (s *Server) handleSetNavState(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SidebarCollapsed     *bool `json:"sidebarCollapsed"`
-		SettingsNavCollapsed *bool `json:"settingsNavCollapsed"`
+		SidebarCollapsed      *bool `json:"sidebarCollapsed"`
+		SettingsNavCollapsed  *bool `json:"settingsNavCollapsed"`
+		BrowserPanelCollapsed *bool `json:"browserPanelCollapsed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	state, err := session.SetNavState(s.db, req.SidebarCollapsed, req.SettingsNavCollapsed)
+	state, err := session.SetNavState(s.db, req.SidebarCollapsed, req.SettingsNavCollapsed, req.BrowserPanelCollapsed)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save nav state"})
 		return

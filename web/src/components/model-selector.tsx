@@ -3,6 +3,7 @@ import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
 import type { ModelInfo } from '../api/client';
 import { modelGroup } from '../lib/providers';
+import { placePopover } from '../lib/popover-place';
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
@@ -85,7 +86,7 @@ interface ModelSelectorProps {
 export default function ModelSelector(props: ModelSelectorProps = {}) {
   const session = useSession();
   const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal<{ left: number; top?: number; bottom?: number; maxH: number } | null>(null);
+  const [pos, setPos] = createSignal<{ style: ReturnType<typeof placePopover>['style'] } | null>(null);
   let triggerRef: HTMLButtonElement | undefined;
 
   // Map model IDs to their pinned hotkey slot (1–4) for badge display.
@@ -107,16 +108,10 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
   const place = () => {
     const r = triggerRef?.getBoundingClientRect();
     if (!r) return;
-    const W = Math.min(384, window.innerWidth - 16), GAP = 6, M = 8; // dropdown width (w-96 capped to viewport), gap, margin
-    const vw = window.innerWidth, vh = window.innerHeight;
-    let left = Math.min(r.left, vw - W - M);
-    if (left < M) left = M;
-    const below = vh - r.bottom - GAP - M;
-    const above = r.top - GAP - M;
-    const preferUp = (props.placement ?? 'top') === 'top';
-    const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
-    if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
-    else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
+    // Right-anchored + visualViewport-clamped (see lib/popover-place): a
+    // 384px menu left-aligned to this right-end trigger ran off the window
+    // edge and under the browser panel's native view.
+    setPos(placePopover({ rect: r, width: 384, preferUp: (props.placement ?? 'top') === 'top' }));
   };
 
   const toggleOpen = () => {
@@ -184,7 +179,7 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
   };
 
   return (
-    <div class="relative">
+    <div class="relative min-w-0">
       <button
         ref={triggerRef}
         type="button"
@@ -193,8 +188,8 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         aria-expanded={open()}
         title={selectedModelInfo()?.name}
         class="flex min-w-0 items-center gap-1.5 px-2 py-1 h-8 pointer-coarse:h-11 text-meta font-medium text-zinc-300
-               hover:bg-[color:var(--bg-hover)] rounded-md
-               transition-colors whitespace-nowrap max-w-[min(200px,42vw)]"
+               hover:bg-accent-surface rounded-md
+               transition-colors whitespace-nowrap max-w-[min(170px,38cqw)] @min-[400px]:max-w-[min(200px,42cqw)]"
       >
         <span class={`w-1.5 h-1.5 rounded-full ${
           selectedModelInfo() ? groupDot(modelGroup(selectedModelInfo()!)) : 'bg-zinc-500'
@@ -208,12 +203,8 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
         <Portal>
           <div class="fixed inset-0 z-[210]" onClick={() => setOpen(false)} />
           <div
-            class="model-dropdown fixed w-96 max-w-[calc(100vw-1rem)] bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
-            style={{
-              left: `${pos()?.left ?? 0}px`,
-              ...(pos()?.top !== undefined ? { top: `${pos()!.top}px` } : { bottom: `${pos()?.bottom ?? 0}px` }),
-              'max-height': `${pos()?.maxH ?? 384}px`,
-            }}
+            class="model-dropdown fixed max-w-[calc(100vw-1rem)] bg-popover border border-border rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
+            style={pos()?.style ?? { left: '8px', bottom: '8px', width: '384px', 'max-height': '384px' }}
           >
           <For each={[...grouped().entries()]}>
             {([group, models]) => (
@@ -236,7 +227,7 @@ export default function ModelSelector(props: ModelSelectorProps = {}) {
                                 flex items-center justify-between gap-2
                                 ${isSelected()
                                   ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]'
-                                  : 'text-zinc-200 hover:bg-[color:var(--bg-hover)]'
+                                  : 'text-zinc-200 hover:bg-accent-surface'
                                 }`}
                       >
                         <span class="min-w-0 truncate flex items-center gap-2">

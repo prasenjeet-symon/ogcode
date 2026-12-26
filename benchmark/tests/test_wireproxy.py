@@ -399,6 +399,40 @@ class WireProxyTests(unittest.TestCase):
         )
 
 
+class ContainerClientHostTests(unittest.TestCase):
+    """A Harbor container dials the host listener by gateway name."""
+
+    def test_client_base_url_uses_given_host_and_keeps_path_prefix(self) -> None:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="wireproxy-host-"))
+        proxy = wireproxy.WireProxy(
+            "http://127.0.0.1:1/v1",
+            tmp / "wire.jsonl",
+            client_host="host.docker.internal",
+        ).start()
+        try:
+            url = proxy.client_base_url
+            self.assertTrue(url.startswith("http://host.docker.internal:"))
+            self.assertTrue(url.endswith("/v1"))
+            # The listener itself stays on loopback.
+            self.assertEqual(proxy._server.server_address[0], "127.0.0.1")
+        finally:
+            proxy.stop()
+
+    def test_client_base_url_brackets_ipv6_host(self) -> None:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="wireproxy-host-"))
+        proxy = wireproxy.WireProxy(
+            "http://127.0.0.1:1/v1",
+            tmp / "wire.jsonl",
+            client_host="::1",
+        ).start()
+        try:
+            self.assertTrue(
+                proxy.client_base_url.startswith("http://[::1]:")
+            )
+        finally:
+            proxy.stop()
+
+
 class ViaProxyTests(unittest.TestCase):
     def test_proxied_provider_keeps_identity_and_swaps_endpoint(self) -> None:
         original = providers.resolve_provider(

@@ -14,9 +14,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// validator checks a data format no tree-sitter grammar is compiled in for,
-// with Go's own parser for it. These formats have no declarations to outline,
-// so they sit beside the registry rather than in it: file_map is unaffected.
+// validator checks a data format with Go's own parser for it. These formats
+// have no declarations to outline, so they sit beside the registry rather than
+// in it. YAML also has an outline-only grammar (see outlineOnly in
+// languages.go) for file_map, but check_syntax still reaches this template-aware
+// validator first and never parses it with tree-sitter.
 //
 // check returns the problems found, or a non-empty reason when the file,
 // although of this type, cannot honestly be checked.

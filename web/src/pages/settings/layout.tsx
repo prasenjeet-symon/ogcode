@@ -209,14 +209,14 @@ export default function SettingsLayout(props: RouteSectionProps) {
         class={compact
           ? `w-8 h-8 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg flex items-center justify-center shrink-0 transition-all active:scale-[0.92]
              ${active()
-               ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-               : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+               ? 'bg-secondary text-foreground font-medium'
+               : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
              }`
           : `flex items-center gap-2 md:w-full h-8 pointer-coarse:h-11 px-3 rounded-lg text-left text-ui shrink-0
-             transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+             transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
              ${active()
-               ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-               : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+               ? 'bg-secondary text-foreground font-medium'
+               : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
              }`}
       >
         {/* The icon inherits the row's colour, exactly as the session
@@ -241,13 +241,13 @@ export default function SettingsLayout(props: RouteSectionProps) {
 
   return (
     <SettingsShell.Provider value={{ query, setQuery, report: setReport }}>
-      <div class="h-dvh w-full flex flex-col bg-[color:var(--bg-base)]"
+      <div class="h-dvh w-full flex flex-col bg-background"
            style={{ 'padding-top': 'env(safe-area-inset-top)', 'padding-bottom': 'env(safe-area-inset-bottom)' }}>
         {/* Nav bar. The page title is centred and the back control names its
             destination, so the bar reads the same whichever page is open. */}
         <header
           class="h-12 shrink-0 grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-2 sm:px-3
-                 bg-[color:var(--bg-surface)]/90 backdrop-blur-xl
+                 bg-card/90 backdrop-blur-xl
                  border-b border-[color:var(--border-subtle)] z-10"
         >
           <div class="flex items-center gap-2 min-w-0">
@@ -256,7 +256,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
               onClick={goBack}
               title="Close settings"
               class="flex items-center gap-0.5 h-8 pointer-coarse:h-10 pl-1 pr-2 rounded-lg shrink-0 transition-colors
-                     text-[color:var(--accent-ink)] hover:bg-[color:var(--bg-hover)]"
+                     text-[color:var(--accent-ink)] hover:bg-accent-surface"
             >
               <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
@@ -267,7 +267,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
 
           {/* The compact title fades in as the large one scrolls away. */}
           <span
-            class="text-ui font-semibold text-[color:var(--text-primary)] text-center truncate transition-opacity duration-150"
+            class="text-ui font-semibold text-foreground text-center truncate transition-opacity duration-150"
             style={{ opacity: collapsed() ? 1 : 0 }}
           >
             {currentPage().label}
@@ -290,8 +290,8 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 placeholder={`Search ${report().noun}`}
                 aria-label={`Search ${report().noun}`}
                 spellcheck={false}
-                class="w-full h-8 pl-8 pr-8 rounded-[7px] bg-[color:var(--bg-elevated)]
-                       border border-transparent text-meta text-[color:var(--text-primary)]
+                class="w-full h-8 pl-8 pr-8 rounded-[7px] bg-secondary
+                       border border-transparent text-meta text-foreground
                        placeholder:text-[color:var(--text-muted)] focus:outline-none
                        focus:border-[color:var(--accent-fg)] transition-colors"
               />
@@ -390,7 +390,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                   onClick={() => setMenuCollapsed(false)}
                   title="Expand menu"
                   aria-label="Expand menu"
-                  class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+                  class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface flex items-center justify-center transition-all active:scale-[0.92]"
                 >
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                     <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -419,12 +419,12 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 aria-label="Resize settings menu"
                 aria-valuenow={menu.width()}
                 aria-valuemin={menu.min}
-                aria-valuemax={menu.max}
+                aria-valuemax={Math.round(menu.max())}
                 tabindex="0"
                 onPointerDown={menu.start}
                 onKeyDown={menu.nudge}
                 title="Drag to resize"
-                class="absolute top-0 -right-[4px] bottom-0 w-[10px] cursor-col-resize z-10 hidden md:block hover:bg-[color:var(--accent)]/25 focus-visible:bg-[color:var(--accent)]/40 focus-visible:outline-none transition-colors"
+                class="absolute top-0 -right-[4px] bottom-0 w-[10px] cursor-col-resize z-10 hidden md:block hover:bg-primary/25 focus-visible:bg-primary/40 focus-visible:outline-none transition-colors"
               />
             </Show>
           </nav>
@@ -443,7 +443,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
             class="page-enter relative flex-1 min-w-0 overflow-y-auto"
           >
             <div class="max-w-[52rem] mx-auto px-3 sm:px-6 py-4 pb-28">
-              <h1 class="px-1 sm:px-4 pb-2 text-[1.4rem] sm:text-[1.75rem] font-bold tracking-[-0.02em] text-[color:var(--text-primary)]">
+              <h1 class="px-1 sm:px-4 pb-2 text-[1.4rem] sm:text-[1.75rem] font-bold tracking-[-0.02em] text-foreground">
                 {currentPage().label}
               </h1>
               <Show when={query().trim()}>

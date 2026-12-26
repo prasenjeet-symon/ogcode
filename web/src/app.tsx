@@ -100,7 +100,7 @@ function AppWrapper(props: { children?: any }) {
                             AppWrapper mounts once and observes every change. */}
                         <DrawerNavCloser />
                         <PageviewTracker />
-                        <div class="flex h-dvh bg-[color:var(--bg-base)] text-zinc-100 antialiased">
+                        <div class="flex h-dvh bg-background text-zinc-100 antialiased">
                           {props.children}
                         </div>
                         <UpdateNotification />

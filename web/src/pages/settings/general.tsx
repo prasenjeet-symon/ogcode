@@ -318,7 +318,7 @@ function ThemeGroup(props: { hide: Hide }) {
         <div
           role="radiogroup"
           aria-label="Theme mode"
-          class="inline-flex items-center gap-0.5 rounded-[5px] border border-[color:var(--border-default)] p-0.5"
+          class="inline-flex items-center gap-0.5 rounded-[5px] border border-border p-0.5"
         >
           <For each={MODES}>
             {(m) => {
@@ -375,7 +375,7 @@ function ThemeGroup(props: { hide: Hide }) {
         hidden={props.hide('Accent colour', 'theme primary color palette hex')}
       >
         <div class="flex items-center gap-2 flex-wrap">
-          <label class="relative w-8 h-8 shrink-0 rounded-[3px] overflow-hidden border border-[color:var(--border-default)] cursor-pointer" style={{ background: current() }}>
+          <label class="relative w-8 h-8 shrink-0 rounded-[3px] overflow-hidden border border-border cursor-pointer" style={{ background: current() }}>
             <input
               type="color"
               value={current()}
@@ -401,7 +401,7 @@ function ThemeGroup(props: { hide: Hide }) {
             <button
               type="button"
               onClick={() => apply(DEFAULTS.primaryColor)}
-              class="text-meta font-medium text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] transition-colors"
+              class="text-meta font-medium text-[color:var(--text-tertiary)] hover:text-foreground transition-colors"
             >
               Reset
             </button>
@@ -431,7 +431,7 @@ function ThemeGroup(props: { hide: Hide }) {
                   }}
                 >
                   <Show when={active()}>
-                    <svg class="w-3 h-3 text-[color:var(--on-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.5">
+                    <svg class="w-3 h-3 text-primary-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.5">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
                   </Show>
@@ -841,14 +841,14 @@ function AudioGroup(props: { hide: Hide }) {
         class={`min-w-0 flex-1 rounded-lg border p-3 text-left transition-colors ${
           on()
             ? 'border-[color:var(--accent-fg)] bg-[color-mix(in_srgb,var(--accent-fg)_8%,transparent)]'
-            : 'border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]'
+            : 'border-border hover:border-[color:var(--border-strong)]'
         }`}
       >
         <span class="flex items-center gap-2">
           <span
             class={`w-2 h-2 rounded-full shrink-0 ${on() ? 'bg-[color:var(--accent-fg)]' : 'bg-[color:var(--border-strong)]'}`}
           />
-          <span class="text-ui font-medium text-[color:var(--text-primary)]">{e.title}</span>
+          <span class="text-ui font-medium text-foreground">{e.title}</span>
         </span>
         <span class="mt-1 block text-meta leading-[1.5] text-[color:var(--text-tertiary)]">{e.body}</span>
       </button>

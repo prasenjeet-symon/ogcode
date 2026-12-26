@@ -12,7 +12,9 @@ import (
 )
 
 // CTAEnumerateTool is the one CTA tool: it enumerates every CTA visible in
-// the live Chrome tab the ogweb extension is paired to. The main agent names
+// the live tab the browser tools drive — a granted ogweb extension tab, this
+// session's headless pane tab, or the desktop panel tab (the merged
+// dispatcher picks the default surface). The main agent names
 // the tab (or rides the last granted one); the tool runs one measure-only
 // snapshot at the page's current scroll and returns every button, link,
 // input, select, textarea, tab, checkbox, radio and contenteditable in the
@@ -23,7 +25,7 @@ type CTAEnumerateTool struct{ Disp BrowserDispatcher }
 func (CTAEnumerateTool) ID() string { return "cta_enumerate" }
 
 func (CTAEnumerateTool) Description() string {
-	return "Enumerate every CTA visible in the live Chrome tab under focus, with live coordinates. " +
+	return "Enumerate every CTA visible in the driving tab under focus (a granted ogweb extension tab, this session's built-in pane tab, or the desktop panel tab), with live coordinates. " +
 		"Drive it at the tab the user is on. " +
 		"One measure-only snapshot at the page's current scroll returns each button, link, input, select, textarea, tab, checkbox, radio and contenteditable in the viewport: " +
 		"its ref (act on it with browser_click or browser_type once those tools are offered — a plan step or skill_mcp_tool_matcher that names the browser-takeover skill puts the whole browser family, including this tool, on your toolset), role, text, viewport-relative rect and center, and enabled/checked state. " +
@@ -35,12 +37,13 @@ func (CTAEnumerateTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"tab": {"type": "integer", "description": "Optional tab id from browser_status; omit for the last granted tab."}
+			"tab": {"type": "integer", "description": "Optional tab id from browser_status; omit for the last granted tab (the built-in pane in the desktop app). Negative ids are pane tabs."}
 		}
 	}`)
 }
 
-func (t CTAEnumerateTool) Execute(ctx context.Context, args json.RawMessage, _ Context) (Result, error) {
+func (t CTAEnumerateTool) Execute(ctx context.Context, args json.RawMessage, tctx Context) (Result, error) {
+	base := browserBase{disp: t.Disp, sessionID: tctx.SessionID}
 	var in struct {
 		Tab *int64 `json:"tab"`
 	}
@@ -52,7 +55,7 @@ func (t CTAEnumerateTool) Execute(ctx context.Context, args json.RawMessage, _ C
 	// can name the tab it drove.
 	tab := in.Tab
 	if tab == nil {
-		tab = lastGrantedTab(browserBase{t.Disp}.status())
+		tab = lastGrantedTab(base.status())
 	}
 
 	var (
@@ -60,12 +63,19 @@ func (t CTAEnumerateTool) Execute(ctx context.Context, args json.RawMessage, _ C
 		snap     cta.Snapshot
 		parseErr error
 	)
-	res, err := browserBase{t.Disp}.run(ctx, "CTA enumerate", browser.OpSnapshot,
+	res, err := base.run(ctx, "CTA enumerate", browser.OpSnapshot,
 		map[string]any{"rects": true, "viewportOnly": true}, tab,
 		func(data map[string]any) (string, bool) {
 			payload = data
 			snap, parseErr = cta.ParseSnapshot(data)
 			if parseErr != nil {
+				if tab != nil && *tab < 0 {
+					// The built-in pane always answers measured snapshots;
+					// a rectless reply there means the snapshot op ran
+					// without rects — name the pane path, not an
+					// extension update.
+					return "the built-in pane returned no element rects — retry with browser_snapshot rects:true (cta_enumerate already asks), or the page changed mid-measure; re-run cta_enumerate", true
+				}
 				return parseErr.Error(), true
 			}
 			return renderCTAEnumeration(snap), true

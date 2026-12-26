@@ -1,0 +1,15 @@
+./migrations/general_common_tls
+./migrations/global_agent
+./migrations/inputs_consul
+./migrations/inputs_elasticsearch
+./migrations/inputs_gnmi
+./migrations/inputs_http
+./migrations/inputs_internet_speed
+./migrations/inputs_kafka_consumer
+./migrations/inputs_openldap
+./migrations/inputs_rabbitmq
+./migrations/inputs_statsd
+./migrations/outputs_kinesis
+./migrations/outputs_librato
+./migrations/outputs_remotefile
+./migrations/outputs_wavefront

@@ -2,6 +2,8 @@ package nativehost
 
 import (
 	"crypto/sha256"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -52,5 +54,34 @@ func TestExtensionIDPreservesPathCase(t *testing.T) {
 	lower := ExtensionIDForPath("/users/echo/browser-extension")
 	if upper == lower {
 		t.Fatalf("path casing was folded away: %q == %q", upper, lower)
+	}
+}
+
+// A path reached through a symlink must derive the same id as its resolved
+// target: Chrome loads the unpacked extension under the canonical path, so
+// hashing the symlink spelling would produce an id Chrome never assigns
+// (macOS /tmp and /var are themselves symlinks, hence t.TempDir() below may
+// differ from its resolved spelling).
+func TestExtensionIDResolvesSymlinks(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "BrowserExtension")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatalf("mkdir fixture: %v", err)
+	}
+	link := filepath.Join(base, "through-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatalf("resolve fixture: %v", err)
+	}
+	got := ExtensionIDForPath(link)
+	want := ExtensionIDForPath(resolved)
+	if got != want {
+		t.Fatalf("id through symlink = %q, want the resolved path's %q", got, want)
+	}
+	if got == extensionID(link) {
+		t.Fatalf("the symlink spelling %q was hashed instead of the resolved path %q", link, resolved)
 	}
 }

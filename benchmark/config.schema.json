@@ -80,6 +80,11 @@
             {"$ref": "#/$defs/pricing"}
           ],
           "description": "USD per 1M tokens. When null, pricing.json is used."
+        },
+        "context_window": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Explicit context window in tokens. Written into the measured ogcode child's project config (ogcode.json models block, keyed by the model id ogcode receives) so compaction and the context meter size against this window rather than the 128K fallback when the endpoint's listing omits it."
         }
       }
     },
@@ -156,6 +161,33 @@
           "additionalProperties": {"type": "string"},
           "default": {},
           "description": "Extra environment for the measured ogcode child only, recorded with every row. An arm's env knob (e.g. OGCODE_READ_PRESSURE_THRESHOLD_TOKENS) belongs here rather than in the launching shell. Additive: the harness's own pins always win."
+        },
+        "sandbox": {
+          "enum": ["host", "offline"],
+          "default": "host",
+          "description": "What each measured agent process may reach. 'offline' runs it under an OS sandbox: no outbound network except loopback (the wire proxy is the route to the provider, so wire_proxy must be on) and no read access to the task sources or hidden_paths. Needed for a fixture cut from a public repository."
+        },
+        "hidden_paths": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "Extra directories an 'offline' agent may not read. {home} is the developer's home directory."
+        },
+        "workdir": {
+          "type": "string",
+          "default": "",
+          "description": "Run every attempt at this one path instead of a random temporary directory ({home} is the developer's home). Both agents print the working directory into their system prompt, so a random path makes every attempt's first request a provider-cache miss. Requires jobs = 1."
+        },
+        "agent_env": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "default": {},
+          "description": "Extra environment for both measured agents, e.g. a prepared offline toolchain cache ({home} is the developer's home). Additive: the harness's own pins always win."
+        },
+        "ogcode_directive": {
+          "enum": ["tests", "symptom", "workflow"],
+          "default": "tests",
+          "description": "Wording of the codebase-map directive appended to ogcode's prompt: 'tests' for a task that names a failing command, 'symptom' for one that describes a problem and names no test, 'workflow' for the whole map-first workflow spelled out step by step (codebase_map descent, then file_map before any read)."
         }
       }
     }

@@ -443,8 +443,8 @@ function SessionSidebarInner() {
       <div
         class={`group/row relative flex items-center gap-2 rounded-lg h-8 pointer-coarse:h-11 pl-3 pr-2 text-ui transition-colors
           ${isActive()
-            ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-            : 'text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)]'
+            ? 'bg-secondary text-foreground font-medium'
+            : 'text-muted-foreground hover:bg-accent-surface hover:text-foreground'
           }`}
       >
         {/* Active state is the flat elevated fill on the row itself. */}
@@ -464,8 +464,8 @@ function SessionSidebarInner() {
               onClick={(e) => e.stopPropagation()}
               onDblClick={(e) => e.stopPropagation()}
               placeholder="Untitled"
-              class="flex-1 min-w-0 bg-[color:var(--bg-base)] border border-[color:var(--border-default)]
-                     rounded-md px-1.5 h-6 pointer-coarse:h-9 text-ui pointer-coarse:text-base text-[color:var(--text-primary)]
+              class="flex-1 min-w-0 bg-background border border-border
+                     rounded-md px-1.5 h-6 pointer-coarse:h-9 text-ui pointer-coarse:text-base text-foreground
                      focus:outline-none focus:border-[color:var(--accent-fg)]"
             />
           }
@@ -479,14 +479,14 @@ function SessionSidebarInner() {
             onDblClick={() => startRename(s)}
             title={s.title || 'Untitled'}
             aria-current={isActive() ? 'true' : undefined}
-            class="flex items-center gap-2 flex-1 min-w-0 h-full text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]"
+            class="flex items-center gap-2 flex-1 min-w-0 h-full text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <Show when={s.status === 'running' || s.status === 'failed'}>
               <span
                 role="img"
                 aria-label={s.status === 'failed' ? 'Task failed' : 'Task running'}
                 title={s.status === 'failed' ? 'Task failed' : 'Task running'}
-                class={`w-1.5 h-1.5 rounded-full shrink-0 ${s.status === 'failed' ? 'bg-[color:var(--danger)]' : 'bg-amber-400 animate-pulse'}`}
+                class={`w-1.5 h-1.5 rounded-full shrink-0 ${s.status === 'failed' ? 'bg-destructive' : 'bg-amber-400 animate-pulse'}`}
               />
             </Show>
             <span class="truncate flex-1 min-w-0">{s.title || 'Untitled'}</span>
@@ -508,7 +508,7 @@ function SessionSidebarInner() {
                 </i>
               </Show>
               <Show when={finCount() > 0}>
-                <i class="flex items-center justify-center w-3.5 h-3.5 rounded-full border-[1.5px] border-[color:var(--bg-surface)] bg-[color:var(--bg-elevated)] text-[color:var(--text-label)] text-[8px] font-bold not-italic font-mono" title="Finished teammates">
+                <i class="flex items-center justify-center w-3.5 h-3.5 rounded-full border-[1.5px] border-[color:var(--bg-surface)] bg-secondary text-[color:var(--text-label)] text-[8px] font-bold not-italic font-mono" title="Finished teammates">
                   {finCount()}
                 </i>
               </Show>
@@ -517,7 +517,7 @@ function SessionSidebarInner() {
           {/* Timestamp and actions share the row end. The time stays put on
               hover — the actions appear beside it rather than replacing it,
               so the moment you were reading is not the moment it vanishes. */}
-          <span class={`text-micro tabular-nums shrink-0 ${isActive() ? 'text-[color:var(--text-secondary)]' : 'text-[color:var(--text-label)]'}`}>
+          <span class={`text-micro tabular-nums shrink-0 ${isActive() ? 'text-muted-foreground' : 'text-[color:var(--text-label)]'}`}>
             {formatTime(rowTime(s))}
           </span>
           <span class={`items-center gap-0.5 shrink-0 ${isPinned() ? 'flex' : 'hidden group-hover/row:flex group-focus-within/row:flex'}`}>
@@ -525,10 +525,10 @@ function SessionSidebarInner() {
               onClick={(e) => togglePin(e, s.id)}
               title={isPinned() ? 'Unpin' : 'Pin'}
               aria-label={isPinned() ? 'Unpin session' : 'Pin session'}
-              class={`w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]
+              class={`w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
                      ${isPinned()
-                       ? 'text-[color:var(--accent-ink)] hover:bg-[color:var(--bg-elevated)]'
-                       : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-elevated)]'
+                       ? 'text-[color:var(--accent-ink)] hover:bg-secondary'
+                       : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-secondary'
                      }`}
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -539,8 +539,8 @@ function SessionSidebarInner() {
               onClick={(e) => { e.stopPropagation(); startRename(s); }}
               title="Rename"
               aria-label="Rename session"
-              class="w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]
-                     text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-elevated)]"
+              class="w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
+                     text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-secondary"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125" />
@@ -550,7 +550,7 @@ function SessionSidebarInner() {
               onClick={(e) => handleDelete(e, s.id)}
               title="Delete"
               aria-label="Delete session"
-              class="w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]
+              class="w-5 h-5 pointer-coarse:min-w-9 pointer-coarse:min-h-9 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
                      text-[color:var(--text-tertiary)] hover:text-red-400 hover:bg-red-500/10"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -591,15 +591,15 @@ function SessionSidebarInner() {
             onClick={() => m.sessionId && handleSelect(m.sessionId)}
             title={m.sessionId ? `Open session — ${m.title || m.handle} (${meta.label})` : `${m.handle} (${meta.label})`}
             class="group/row relative flex items-center gap-2 h-7 rounded-lg pr-2 text-meta cursor-pointer
-                   text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)]"
+                   text-muted-foreground hover:bg-accent-surface hover:text-foreground"
           >
             {/* Indent rail + elbow, drawn from the depth, one pair per level —
                 the rail-and-elbow guide a nested tree row carries. */}
-            <span aria-hidden="true" class="absolute top-0 bottom-0 w-px bg-[color:var(--border-default)]" style={{ left: `${railX}px` }} />
-            <span aria-hidden="true" class="absolute top-1/2 -translate-y-1/2 h-px w-2.5 bg-[color:var(--border-default)]" style={{ left: `${railX}px` }} />
+            <span aria-hidden="true" class="absolute top-0 bottom-0 w-px bg-border" style={{ left: `${railX}px` }} />
+            <span aria-hidden="true" class="absolute top-1/2 -translate-y-1/2 h-px w-2.5 bg-border" style={{ left: `${railX}px` }} />
             <span role="img" aria-label={meta.label} class={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dot}`} />
             <Show when={m.kind === 'task'}>
-              <span class="shrink-0 text-[8px] font-bold leading-none tracking-[0.05em] not-italic px-1 py-[2px] rounded bg-[color:var(--bg-elevated)] text-[color:var(--text-tertiary)] border border-[color:var(--border-subtle)]">T</span>
+              <span class="shrink-0 text-[8px] font-bold leading-none tracking-[0.05em] not-italic px-1 py-[2px] rounded bg-secondary text-[color:var(--text-tertiary)] border border-[color:var(--border-subtle)]">T</span>
             </Show>
             <span class="truncate flex-1 min-w-0">{m.title || m.handle}</span>
             <span class="text-micro tabular-nums shrink-0 text-[color:var(--text-label)] opacity-0 group-hover/row:opacity-100">open</span>
@@ -626,12 +626,12 @@ function SessionSidebarInner() {
     <Show
       when={!collapsed()}
       fallback={
-        <div class="w-12 border-r border-[color:var(--border-subtle)] overflow-hidden flex flex-col items-center py-2 gap-1 bg-[color:var(--bg-surface)]">
+        <div class="w-12 border-r border-[color:var(--border-subtle)] overflow-hidden flex flex-col items-center py-2 gap-1 bg-card">
           <button
             onClick={() => setCollapsed(false)}
             title="Expand sidebar"
             aria-label="Expand sidebar"
-            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface flex items-center justify-center transition-all active:scale-[0.92]"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -642,7 +642,7 @@ function SessionSidebarInner() {
             onClick={() => openSessionPalette()}
             title="Search sessions (⌘K)"
             aria-label="Search sessions"
-            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent-surface flex items-center justify-center transition-all active:scale-[0.92]"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -652,7 +652,7 @@ function SessionSidebarInner() {
             onClick={handleNew}
             title="New session"
             aria-label="New session"
-            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent-surface flex items-center justify-center transition-all active:scale-[0.92]"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
@@ -664,8 +664,8 @@ function SessionSidebarInner() {
               aria-label="Wiki"
               class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
                 ${(location.pathname.startsWith('/wiki') || location.pathname.startsWith('/notes'))
-                  ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
-                  : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                  ? 'text-foreground bg-secondary font-medium'
+                  : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
                 }`}
             >
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -678,8 +678,8 @@ function SessionSidebarInner() {
             aria-label="Source"
             class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
               ${location.pathname.startsWith('/docindex')
-                ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'text-foreground bg-secondary font-medium'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -693,8 +693,8 @@ function SessionSidebarInner() {
             aria-label="Device"
             class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
               ${location.pathname.startsWith('/device')
-                ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'text-foreground bg-secondary font-medium'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -708,8 +708,8 @@ function SessionSidebarInner() {
             aria-label="Agents"
             class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
               ${location.pathname.startsWith('/agents')
-                ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'text-foreground bg-secondary font-medium'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -722,8 +722,8 @@ function SessionSidebarInner() {
             aria-label="Artifacts"
             class={`w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center transition-all active:scale-[0.92]
               ${location.pathname.startsWith('/preview')
-                ? 'text-[color:var(--text-primary)] bg-[color:var(--bg-elevated)] font-medium'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'text-foreground bg-secondary font-medium'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -735,7 +735,7 @@ function SessionSidebarInner() {
             onClick={() => navigate('/settings', { state: { from: location.pathname } })}
             title="Settings"
             aria-label="Settings"
-            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] flex items-center justify-center transition-all active:scale-[0.92]"
+            class="w-8 h-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface flex items-center justify-center transition-all active:scale-[0.92]"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -753,10 +753,10 @@ function SessionSidebarInner() {
           aria-label="Home"
           class="flex items-center gap-2 flex-1 min-w-0"
         >
-          <span class="w-6 h-6 rounded-md bg-[color:var(--accent)] flex items-center justify-center shrink-0">
-            <Logo class="w-3 h-3 text-[color:var(--on-primary)]" small />
+          <span class="w-6 h-6 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <Logo class="w-3 h-3 text-primary-foreground" small />
           </span>
-          <span class="text-ui font-semibold text-[color:var(--text-primary)] truncate">ogcode</span>
+          <span class="text-ui font-semibold text-foreground truncate">ogcode</span>
         </button>
         <button
           onClick={() => setCollapsed(true)}
@@ -785,14 +785,14 @@ function SessionSidebarInner() {
             title="Search what every session was about (⌘K)"
             placeholder="Search sessions"
             aria-label="Search sessions"
-            class="w-full h-8 pointer-coarse:h-11 pl-7 pr-10 bg-[color:var(--bg-hover)]/40 border border-transparent
-                   rounded-lg text-meta pointer-coarse:text-base text-[color:var(--text-primary)] placeholder:text-[color:var(--text-label)]
-                   focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-[color:var(--bg-elevated)]
+            class="w-full h-8 pointer-coarse:h-11 pl-7 pr-10 bg-accent-surface/40 border border-transparent
+                   rounded-lg text-meta pointer-coarse:text-base text-foreground placeholder:text-[color:var(--text-label)]
+                   focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-secondary
                    transition-colors"
           />
           <Show when={!query()}>
             <kbd
-              class="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none pointer-coarse:hidden text-[10px] font-mono leading-none text-[color:var(--text-label)] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] rounded px-1 py-px"
+              class="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none pointer-coarse:hidden text-[10px] font-mono leading-none text-[color:var(--text-label)] bg-secondary border border-[color:var(--border-subtle)] rounded px-1 py-px"
               title="Search what every session was about (⌘K)"
             >
               ⌘K
@@ -804,7 +804,7 @@ function SessionSidebarInner() {
           onClick={handleNew}
           title="New session"
           aria-label="New session"
-          class="w-full h-8 pointer-coarse:h-11 px-3 flex items-center gap-2 rounded-lg bg-[color:var(--bg-elevated)] text-ui text-left text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]"
+          class="w-full h-8 pointer-coarse:h-11 px-3 flex items-center gap-2 rounded-lg bg-secondary text-ui text-left text-muted-foreground hover:text-foreground hover:bg-accent-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
@@ -824,10 +824,10 @@ function SessionSidebarInner() {
           <button
             type="button"
             onClick={() => navigate('/wiki')}
-            class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+            class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
               ${(location.pathname.startsWith('/wiki') || location.pathname.startsWith('/notes'))
-                ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-                : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'bg-secondary text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -838,10 +838,10 @@ function SessionSidebarInner() {
         <button
           type="button"
           onClick={() => navigate('/docindex')}
-          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
             ${location.pathname.startsWith('/docindex')
-              ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-              : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+              ? 'bg-secondary text-foreground font-medium'
+              : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
             }`}
         >
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -853,10 +853,10 @@ function SessionSidebarInner() {
           <button
             type="button"
             onClick={() => navigate('/device')}
-            class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+            class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
               ${location.pathname.startsWith('/device')
-                ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-                : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                ? 'bg-secondary text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -868,10 +868,10 @@ function SessionSidebarInner() {
         <button
           type="button"
           onClick={() => navigate('/agents')}
-          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
             ${location.pathname.startsWith('/agents')
-              ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-              : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+              ? 'bg-secondary text-foreground font-medium'
+              : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
             }`}
         >
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -882,10 +882,10 @@ function SessionSidebarInner() {
         <button
           type="button"
           onClick={() => navigate('/preview')}
-          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+          class={`w-full flex items-center gap-2 px-3 h-8 pointer-coarse:h-11 rounded-lg text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
             ${location.pathname.startsWith('/preview')
-              ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)] font-medium'
-              : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+              ? 'bg-secondary text-foreground font-medium'
+              : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface'
             }`}
         >
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -908,7 +908,7 @@ function SessionSidebarInner() {
             <button
               type="button"
               onClick={() => setPinnedOpen((v) => !v)}
-              class="w-full flex items-center gap-1 px-3 pt-2.5 pb-1 pointer-coarse:min-h-9 text-meta font-medium text-[color:var(--text-label)] select-none hover:text-[color:var(--text-secondary)] transition-colors"
+              class="w-full flex items-center gap-1 px-3 pt-2.5 pb-1 pointer-coarse:min-h-9 text-meta font-medium text-[color:var(--text-label)] select-none hover:text-muted-foreground transition-colors"
             >
               <svg class={`w-2.5 h-2.5 transition-transform ${pinnedOpen() ? '' : '-rotate-90'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -945,7 +945,7 @@ function SessionSidebarInner() {
           onClick={() => navigate('/settings', { state: { from: location.pathname } })}
           title="Settings"
           aria-label="Settings"
-          class="h-8 pointer-coarse:h-11 px-2 flex items-center gap-2 rounded-lg text-ui text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors active:scale-[0.98] shrink-0"
+          class="h-8 pointer-coarse:h-11 px-2 flex items-center gap-2 rounded-lg text-ui text-muted-foreground hover:text-foreground hover:bg-accent-surface transition-colors active:scale-[0.98] shrink-0"
         >
           <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -970,12 +970,12 @@ function SessionSidebarInner() {
         aria-label="Resize sidebar"
         aria-valuenow={sidebar.width()}
         aria-valuemin={sidebar.min}
-        aria-valuemax={sidebar.max}
+        aria-valuemax={Math.round(sidebar.max())}
         tabindex="0"
         onPointerDown={sidebar.start}
         onKeyDown={sidebar.nudge}
         title="Drag to resize"
-        class="absolute top-0 -right-[4px] bottom-0 w-[10px] cursor-col-resize z-10 hidden lg:block hover:bg-[color:var(--accent)]/25 focus-visible:bg-[color:var(--accent)]/40 focus-visible:outline-none transition-colors"
+        class="absolute top-0 -right-[4px] bottom-0 w-[10px] cursor-col-resize z-10 hidden lg:block hover:bg-primary/25 focus-visible:bg-primary/40 focus-visible:outline-none transition-colors"
       />
     </div>
     </Show>

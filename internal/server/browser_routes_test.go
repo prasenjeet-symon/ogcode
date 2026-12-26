@@ -69,7 +69,8 @@ func browserWaitGreeted(t *testing.T, url string) browser.Status {
 
 // browserRequest drives h with a request from a loopback peer — the address a
 // real extension or tunnel client connects from. httptest.NewRequest stamps a
-// non-loopback RemoteAddr, which the pair and bridge gates refuse.
+// non-loopback RemoteAddr and an example.com Host, both of which the gates
+// refuse, so the request carries the loopback host a real panel/extension uses.
 func browserRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var reader io.Reader
@@ -78,6 +79,7 @@ func browserRequest(t *testing.T, h http.Handler, method, path, body string) *ht
 	}
 	req := httptest.NewRequest(method, path, reader)
 	req.RemoteAddr = "127.0.0.1:52103"
+	req.Host = "127.0.0.1:9595"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -102,10 +104,10 @@ func TestBrowserRoutesWithoutABridge(t *testing.T) {
 		t.Error("no bridge is wired but status reports connected")
 	}
 
-	if rec := boardRequest(t, h, "GET", "/api/browser/pair", ""); rec.Code != http.StatusServiceUnavailable {
+	if rec := browserRequest(t, h, "GET", "/api/browser/pair", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("pair without a bridge = %d, want 503", rec.Code)
 	}
-	if rec := boardRequest(t, h, "GET", "/api/browser/bridge?token=x", ""); rec.Code != http.StatusServiceUnavailable {
+	if rec := browserRequest(t, h, "GET", "/api/browser/bridge?token=x", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("bridge without a wire = %d, want 503", rec.Code)
 	}
 }
@@ -126,9 +128,9 @@ func TestBrowserPairReturnsThePairingURL(t *testing.T) {
 	if !browserTokenShape.MatchString(got["token"]) {
 		t.Errorf("token = %q, want 64 lowercase hex chars", got["token"])
 	}
-	want := "ws://example.com/api/browser/bridge?token=" + got["token"]
+	want := "ws://127.0.0.1:9595/api/browser/bridge?token=" + got["token"]
 	if got["url"] != want {
-		t.Errorf("url = %q, want %q (httptest default host, no TLS)", got["url"], want)
+		t.Errorf("url = %q, want %q (the request's loopback host, no TLS)", got["url"], want)
 	}
 }
 
@@ -373,8 +375,10 @@ func TestBrowserPeerGateIgnoresForwardedFor(t *testing.T) {
 	h := srv.routes()
 
 	for _, method := range []string{"GET", "POST"} {
-		// Public peer + loopback XFF: the spoof must not pass.
+		// Public peer + loopback XFF: the spoof must not pass. (The loopback
+		// Host clears the C4 Host gate, so the refusal is the peer gate's.)
 		req := httptest.NewRequest(method, "/api/browser/pair", nil)
+		req.Host = "127.0.0.1:9595"
 		req.RemoteAddr = "192.0.2.1:1234"
 		req.Header.Set("X-Forwarded-For", "127.0.0.1")
 		rec := httptest.NewRecorder()
@@ -388,6 +392,7 @@ func TestBrowserPeerGateIgnoresForwardedFor(t *testing.T) {
 
 		// Loopback peer (a tunnel hop) + public XFF: the real peer passes.
 		req = httptest.NewRequest(method, "/api/browser/pair", nil)
+		req.Host = "127.0.0.1:9595"
 		req.RemoteAddr = "127.0.0.1:52103"
 		req.Header.Set("X-Forwarded-For", "203.0.113.9")
 		rec = httptest.NewRecorder()
@@ -468,30 +473,29 @@ func TestBrowserPairAdvertisesWssBehindATlsEdge(t *testing.T) {
 	srv.browserBridge = browser.New()
 	h := srv.routes()
 
-	// A TLS-terminating tunnel hands the request to the server over plain
-	// HTTP; the pairing URL must advertise the wss:// edge the extension
-	// actually dials, not the ws:// hop in between.
+	// A tunnel hostname is refused outright (contract C4): the pair endpoint
+	// answers a loopback Host only, so a tunnel visitor can never read the
+	// token — the wss:// edge the extension would have dialed is never handed
+	// out. The wss:// scheme advertisement still applies to a loopback host
+	// reached through a TLS-terminating proxy (X-Forwarded-Proto).
 	edged := httptest.NewRequest("GET", "/api/browser/pair", nil)
 	edged.RemoteAddr = "127.0.0.1:52103"
 	edged.Host = "tunnel.example.com"
 	edged.Header.Set("X-Forwarded-Proto", "https")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, edged)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("pair behind the edge = %d body %s, want 200", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("pair behind a tunnel host = %d body %s, want 403", rec.Code, rec.Body.String())
 	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode pair body %q: %v", rec.Body.String(), err)
-	}
-	if !strings.HasPrefix(got["url"], "wss://") {
-		t.Fatalf("url = %q, want a wss:// edge scheme", got["url"])
+	if strings.Contains(rec.Body.String(), "token") {
+		t.Fatalf("pair behind a tunnel host leaked token material: %s", rec.Body.String())
 	}
 
 	want := map[string]string{"http": "ws://", "": "ws://", "https": "wss://"}
 	for proto, scheme := range want {
 		hop := httptest.NewRequest("GET", "/api/browser/pair", nil)
 		hop.RemoteAddr = "127.0.0.1:52103"
+		hop.Host = "127.0.0.1:9595"
 		if proto == "" {
 			hop.Header.Del("X-Forwarded-Proto")
 		} else {
@@ -500,7 +504,7 @@ func TestBrowserPairAdvertisesWssBehindATlsEdge(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, hop)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("pair with X-Forwarded-Proto %q = %d, want 200", proto, rec.Code)
+			t.Fatalf("pair with X-Forwarded-Proto %q = %d body %s, want 200", proto, rec.Code, rec.Body.String())
 		}
 		var body map[string]string
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

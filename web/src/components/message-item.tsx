@@ -3,7 +3,9 @@ import { Dynamic } from 'solid-js/web';
 import type { MessageWithParts, Part, TextPartData, ToolPartData, ToolState, ReasoningPartData, ImagePartData, AgentPartData, Interruption, InterruptReason } from '../api/client';
 import AgentPart from './agent-part';
 import MarkdownContent from './markdown-content';
-import FileDiff, { diffStat } from './file-diff';
+import { diffStat } from './file-diff';
+import { openDiffViewer } from '../lib/diff-viewer';
+import { openDiffPanel } from '../lib/session-pane-state';
 import { useNote } from '../context/note';
 import { useSession } from '../context/session';
 import { useServer } from '../context/server';
@@ -173,8 +175,25 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
   // this row.
   const isDeepSearch = () => tool() === 'deep_search';
 
-  // File-editing tools render a GitHub-style before/after diff instead of raw input.
+  // File-editing tools: the row itself is the file list entry — its path is
+  // the summary, +n −n the counts — and the diff lives only in the side
+  // panel viewer. Expanding a row shows the call's raw input/output, never
+  // an inline diff.
   const isFileEdit = () => tool() === 'edit' || tool() === 'write';
+  const filePath = () => {
+    if (!isFileEdit()) return '';
+    const input = state().input || {} as Record<string, any>;
+    return String(input.path ?? input.file_path ?? '').trim();
+  };
+  const viewThisDiff = (e: MouseEvent) => {
+    e.stopPropagation();
+    const sessionId = session.activeSession()?.id || '';
+    const d = fileDiff();
+    const path = filePath();
+    if (!sessionId || !path || !d) return;
+    openDiffViewer({ sessionId, path, oldText: d.oldText, newText: d.newText, mode: d.mode, omitted: d.omitted });
+    openDiffPanel(sessionId);
+  };
 
   // pdf_index / docx_index answer with a page -> labels JSON array. That shape
   // reads as a wall of quoted strings in a code block; the page list is what
@@ -291,9 +310,9 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
   // the plain surface and lifts only on hover — and only when the row can be
   // clicked at all.
   const rowClass = () => {
-    if (expanded()) return 'bg-[color:var(--bg-elevated)] border-[color:var(--border-default)]';
-    if (isAgentNavTool()) return 'bg-[color:var(--bg-surface)] border-[color:var(--border-subtle)]';
-    return 'bg-[color:var(--bg-surface)] border-[color:var(--border-subtle)] hover:bg-[color:var(--bg-elevated)] hover:border-[color:var(--border-default)]';
+    if (expanded()) return 'bg-secondary border-border';
+    if (isAgentNavTool()) return 'bg-card border-[color:var(--border-subtle)]';
+    return 'bg-card border-[color:var(--border-subtle)] hover:bg-secondary hover:border-border';
   };
 
   const statusColor = () => {
@@ -384,7 +403,7 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
           </Show>
         </div>
         <span
-          class={`min-w-0 truncate font-medium ${status() === 'running' ? 'sweep-text' : 'text-[color:var(--text-secondary)]'}`}
+          class={`min-w-0 truncate font-medium ${status() === 'running' ? 'sweep-text' : 'text-muted-foreground'}`}
           title={title()}
         >
           {title()}
@@ -454,16 +473,28 @@ export function ToolPartDisplay(props: { data: ToolPartData }) {
         <div class="reveal">
           <div>
             <div class="mt-1.5 ml-[1.15rem] space-y-1.5 min-w-0 overflow-hidden">
-              <Show when={isFileEdit() && fileDiff()}>
-                <FileDiff oldText={fileDiff()!.oldText} newText={fileDiff()!.newText} mode={fileDiff()!.mode} omitted={fileDiff()!.omitted} />
+              {/* No inline diff: the expanded row offers the side-panel viewer
+                  (the header row above is the file-list entry, with its
+                  +n −n counts). The raw input/output stay below it for
+                  anyone who opened the disclosure. */}
+              <Show when={isFileEdit() && filePath()}>
+                <button
+                  type="button"
+                  class="self-start flex items-center gap-1.5 h-7 px-2 rounded-md border border-[color:var(--border-subtle)] text-meta text-foreground hover:bg-accent-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  title="View diff in the side panel"
+                  onClick={viewThisDiff}
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><path stroke-linecap="round" d="M3 9h18M12 9v12" /></svg>
+                  View diff in side panel
+                </button>
               </Show>
               <Show when={syntaxIssue()?.note}>
                 <CodeBlock label="syntax" maxHeight={200} text={syntaxIssue()!.note} />
               </Show>
-              <Show when={!isFileEdit() && state().input && Object.keys(state().input).length > 0}>
+              <Show when={state().input && Object.keys(state().input).length > 0}>
                 <CodeBlock label="input" maxHeight={160} text={safeStringify(state().input)} />
               </Show>
-              <Show when={state().output && !isFileEdit()}>
+              <Show when={state().output}>
                 <Show
                   when={docIndexEntries()}
                   fallback={<CodeBlock label="output" maxHeight={280} text={state().output || ''} />}
@@ -711,8 +742,8 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
   };
 
   return (
-    <div class="relative group/code rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden w-full min-w-0">
-      <div class="flex items-center justify-between px-2 py-0.5 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-base)]/40">
+    <div class="relative group/code rounded-md border border-[color:var(--border-subtle)] bg-card overflow-hidden w-full min-w-0">
+      <div class="flex items-center justify-between px-2 py-0.5 border-b border-[color:var(--border-subtle)] bg-background/40">
         <span class="text-micro uppercase tracking-[0.08em] text-[color:var(--text-muted)] font-medium">{props.label}</span>
         <div class="flex items-center gap-1">
           <button
@@ -722,7 +753,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
             class={`h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
               ${wrap()
                 ? 'text-[color:var(--accent-ink)] bg-[color:var(--accent-soft)] hover:bg-[color:var(--accent-soft)]'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -737,7 +768,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
             class={`h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1
               ${copied()
                 ? 'text-emerald-300 bg-emerald-500/10'
-                : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'
+                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
               }`}
           >
             <Show
@@ -760,7 +791,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
               onClick={(e) => { e.stopPropagation(); setExpanded(!expanded()); }}
               title={expanded() ? 'Collapse block' : 'Expand block'}
               aria-label={expanded() ? 'Collapse block' : 'Expand block'}
-              class="h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1 text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]"
+              class="h-6 pointer-coarse:h-10 px-1.5 rounded text-micro font-medium transition flex items-center gap-1 text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d={expanded() ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6'} />
@@ -773,7 +804,7 @@ function CodeBlock(props: { label: string; text: string; maxHeight: number }) {
       <pre
         tabindex="0"
         aria-label={`${props.label} block`}
-        class={`text-micro text-[color:var(--text-secondary)] font-mono leading-[1.6] p-2.5 overflow-y-auto
+        class={`text-micro text-muted-foreground font-mono leading-[1.6] p-2.5 overflow-y-auto
           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--accent-ring)]
           ${wrap() ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'whitespace-pre overflow-x-auto'}`}
         style={{ 'max-height': expanded() ? '70vh' : `${props.maxHeight}px` }}
@@ -1037,7 +1068,7 @@ function UserBubble(props: { msg: MessageWithParts }) {
               // border-default rather than -subtle: with a neutral custom accent
               // the tint alone is nearly invisible, and the bubble still has to
               // read as a bubble.
-              'rounded-2xl px-3.5 py-2 border border-[color:var(--border-default)] min-w-0 max-w-full break-words': true,
+              'rounded-2xl px-3.5 py-2 border border-border min-w-0 max-w-full break-words': true,
               'overflow-hidden': !expanded(),
             }}
             style={{
@@ -1063,7 +1094,7 @@ function UserBubble(props: { msg: MessageWithParts }) {
           <button
             type="button"
             onClick={() => setExpanded(!expanded())}
-            class="text-micro text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)] mt-1 mr-1 inline-flex items-center pointer-coarse:min-h-10 transition-colors"
+            class="text-micro text-[color:var(--text-tertiary)] hover:text-muted-foreground mt-1 mr-1 inline-flex items-center pointer-coarse:min-h-10 transition-colors"
           >
             {expanded() ? 'Show less' : 'Show more'}
           </button>

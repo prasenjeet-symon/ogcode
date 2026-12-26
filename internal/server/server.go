@@ -31,6 +31,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/memfile"
 	"github.com/prasenjeet-symon/ogcode/internal/nativehost"
 	"github.com/prasenjeet-symon/ogcode/internal/note"
+	"github.com/prasenjeet-symon/ogcode/internal/panebrowser"
 	"github.com/prasenjeet-symon/ogcode/internal/permission"
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/question"
@@ -74,6 +75,16 @@ type Server struct {
 	// is always built; the browser tools answer refusal-shaped results until
 	// an extension actually connects (see internal/server/browser_routes.go).
 	browserBridge *browser.Bridge
+	// browserOR is the merged dispatcher (extension + pane/desktop) every
+	// browser_* tool and cta_enumerate ride.
+	browserOR panebrowser.OR
+	// paneBrowser is the built-in right-panel browser: one lazily launched
+	// headless Chromium per session (see internal/panebrowser), so each
+	// session keeps its own cookies, logins and page. The browser_* tools
+	// dispatch through panebrowser.OR: an explicit tab id always wins, an
+	// attached desktop shell defaults to the pane, otherwise a granted ogweb
+	// tab wins and the session's pane is the fallback surface.
+	paneBrowser *panebrowser.Manager
 	// toolRegistry is the live tool set the agent loop reads each step. Held so
 	// the MCP settings toggle can register a newly enabled server's tools and
 	// remove a disabled one's, taking effect on the next turn.
@@ -462,7 +473,22 @@ func (s *Server) serve(ctx context.Context) error {
 	if err := nativehost.EnsureRegistered(s.dir); err != nil {
 		slog.Warn("browser: native host registration", "err", err)
 	}
-	for _, t := range tool.NewBrowserTools(s.browserBridge) {
+	s.paneBrowser = panebrowser.NewManager(s.dir, func(sessionID, pageURL string) {
+		if err := session.SetSessionBrowserURL(s.db, session.SessionID(sessionID), pageURL); err != nil {
+			slog.Debug("panebrowser: persist session url", "session", sessionID, "err", err)
+		}
+	})
+	// The agent's browser_panel tool (and pane auto-open) drive the panel
+	// through this hook: persist the collapsed state and broadcast it, so an
+	// open web UI applies it live mid-turn.
+	s.paneBrowser.SetPanelHook(func(sessionID string, collapsed bool) {
+		if _, err := s.setSessionUIStateAndPublish(session.SessionID(sessionID), &collapsed, nil, nil); err != nil {
+			slog.Debug("panebrowser: persist panel state", "session", sessionID, "err", err)
+		}
+	})
+	orDisp := panebrowser.OR{Primary: s.browserBridge, Fallback: s.paneBrowser}
+	s.browserOR = orDisp
+	for _, t := range tool.NewBrowserTools(orDisp) {
 		toolRegistry.Register(t)
 	}
 
@@ -605,6 +631,7 @@ func (s *Server) serve(ctx context.Context) error {
 			}
 		}
 	}
+	ApplyModelWindows(registry, fullCfg)
 
 	s.permissions = permission.NewManager(permission.NewStore(s.globalDB))
 	s.questions = question.NewManager()
@@ -664,8 +691,58 @@ func (s *Server) serve(ctx context.Context) error {
 		// is the latest hello's inventory, which is exactly what the takeover
 		// tools would act on this turn.
 		BrowserStatus: func() (connected bool, granted int) {
-			st := s.browserBridge.Status()
+			// The merged inventory (extension + pane surface), so a pane-only
+			// or app session still reads connected and the steer is emitted.
+			// The surface it names is resolved per session below; the tools'
+			// own status is likewise per-session (StatusForSession).
+			st := (panebrowser.OR{Primary: s.browserBridge, Fallback: s.paneBrowser}).Status()
 			return st.Connected, st.GrantedCount()
+		},
+		// The surface an op without an explicit tab lands on for this session,
+		// read off the same merged per-session status browser_status reports.
+		BrowserSurfaceFor: func(sessionID session.SessionID) agent.BrowserSurface {
+			or := panebrowser.OR{Primary: s.browserBridge, Fallback: s.paneBrowser}
+			st := or.StatusForSession(string(sessionID))
+			paneDefault := (st.Version == "built-in pane" || st.Version == "desktop app") && hasNegativeTab(st)
+			switch {
+			case paneDefault && s.paneBrowser != nil && s.paneBrowser.DesktopAttached():
+				return agent.SurfacePaneApp
+			case paneDefault:
+				return agent.SurfacePaneOnly
+			case st.Connected && st.GrantedCount() > 0 && extensionGranted(st):
+				return agent.SurfaceExtension
+			case hasNegativeTab(st):
+				return agent.SurfacePaneOnly
+			default:
+				return agent.SurfaceExtension
+			}
+		},
+		// Open the assets a finished turn generated in new tabs of this
+		// session's built-in Browser panel. The loop stages each into
+		// public/ and hands over the /public-relative paths; here they
+		// become loopback URLs on this server's bound port and ride the
+		// merged dispatcher with an explicit pane tab id (-1), so the
+		// asset always lands in the side panel — never in the user's real
+		// Chrome on a granted extension tab — and the pane op auto-opens
+		// the panel (panebrowser Manager.Dispatch). Each asset fails on
+		// its own: a pane that cannot launch logs and the rest still open.
+		BrowserOpenAsset: func(sessionID session.SessionID, publicRels []string) {
+			if s.paneBrowser == nil || len(publicRels) == 0 {
+				return
+			}
+			port := s.Port()
+			if port == 0 {
+				return
+			}
+			or := panebrowser.OR{Primary: s.browserBridge, Fallback: s.paneBrowser}
+			paneTab := int64(panebrowser.PaneTabID)
+			ctx := browser.WithSessionID(context.Background(), string(sessionID))
+			for _, rel := range publicRels {
+				url := fmt.Sprintf("http://127.0.0.1:%d/public/%s", port, escapePublicPath(rel))
+				if _, err := or.Dispatch(ctx, browser.OpNavigate, &paneTab, map[string]any{"url": url, "newTab": true}); err != nil {
+					slog.Debug("open generated asset in browser panel", "session", sessionID, "url", url, "err", err)
+				}
+			}
 		},
 		// Report the resources a turn consumed — resident memory, CPU,
 		// goroutines — as one analytics event per turn the user asked for.
@@ -1112,6 +1189,9 @@ func (s *Server) serve(ctx context.Context) error {
 // used to return with all of it running and both databases open, and a worker
 // that hosts many servers in one process kept those handles for good.
 func (s *Server) stopSubsystems() {
+	if s.paneBrowser != nil {
+		s.paneBrowser.Close()
+	}
 	// Stop the resource sampler.
 	if s.resourcesCancel != nil {
 		s.resourcesCancel()

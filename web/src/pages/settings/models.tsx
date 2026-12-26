@@ -308,7 +308,7 @@ export default function ModelsSettings() {
           header, so switching providers never costs a scroll back to the top. */}
       <div
         class="sticky top-0 z-10 -mx-3 sm:-mx-6 px-3 sm:px-6 pt-1 pb-3
-               bg-[color:var(--bg-base)]"
+               bg-background"
       >
         <div
           role="tablist"
@@ -328,13 +328,13 @@ export default function ModelsSettings() {
                           transition-colors duration-150
                     ${
                       on()
-                        ? 'text-[color:var(--text-primary)] font-medium'
-                        : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]/50'
+                        ? 'text-foreground font-medium'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface/50'
                     }`}
                 >
                   <span
                     class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      on() ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--border-strong)]'
+                      on() ? 'bg-primary' : 'bg-[color:var(--border-strong)]'
                     }`}
                   />
                   {slot.label}
@@ -347,7 +347,7 @@ export default function ModelsSettings() {
                     {/* The accent underline rides the bottom border, not the
                         tab: the tab itself stays a quiet shape, and the marker
                         reads as part of the rule it interrupts. */}
-                    <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[color:var(--accent)]" />
+                    <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-primary" />
                   </Show>
                 </button>
               );
@@ -368,8 +368,8 @@ export default function ModelsSettings() {
                     transition-colors duration-150
               ${
                 showAddVendor()
-                  ? 'text-[color:var(--text-primary)] font-medium'
-                  : 'text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)]'
+                  ? 'text-foreground font-medium'
+                  : 'text-[color:var(--text-muted)] hover:text-foreground'
               }`}
           >
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -781,7 +781,7 @@ function OGXSection(props: {
   };
 
   const waiting = () => (
-    <span class="inline-flex items-center gap-2 text-meta text-[color:var(--text-secondary)]">
+    <span class="inline-flex items-center gap-2 text-meta text-muted-foreground">
       <Spinner class="w-3.5 h-3.5" />
       Waiting for your browser…
       <Button variant="text" onClick={stopPolling}>
@@ -812,10 +812,10 @@ function OGXSection(props: {
 
         <Show when={state() === 'loading' && !error()}>
           <div data-setting class="flex items-center gap-3 px-4 py-4">
-            <span class="w-10 h-10 rounded-[7px] bg-[color:var(--bg-hover)] animate-pulse" />
+            <span class="w-10 h-10 rounded-[7px] bg-accent-surface animate-pulse" />
             <span class="flex-1 space-y-2">
-              <span class="block h-3 w-24 rounded bg-[color:var(--bg-hover)] animate-pulse" />
-              <span class="block h-2.5 w-56 max-w-full rounded bg-[color:var(--bg-hover)] animate-pulse" />
+              <span class="block h-3 w-24 rounded bg-accent-surface animate-pulse" />
+              <span class="block h-2.5 w-56 max-w-full rounded bg-accent-surface animate-pulse" />
             </span>
           </div>
         </Show>
@@ -828,7 +828,7 @@ function OGXSection(props: {
         <Show when={state() === 'disconnected'}>
           <div data-setting class="px-6 pt-9 pb-8 text-center">
             <OGXMark class="mx-auto w-11 h-11" />
-            <p class="mt-3.5 text-ui font-semibold text-[color:var(--text-primary)]">Connect your ogcode plan</p>
+            <p class="mt-3.5 text-ui font-semibold text-foreground">Connect your ogcode plan</p>
             <p class="mx-auto mt-1.5 max-w-[26rem] text-meta leading-[1.6] text-[color:var(--text-tertiary)]">
               Three fast models and $2 of tokens every day for one flat monthly price. OGX Free needs no
               plan at all. Sign in with OGLAB in your browser to link this install.
@@ -860,7 +860,7 @@ function OGXSection(props: {
           <div data-setting class="flex items-start gap-3.5 px-4 py-4 border-b border-[color:var(--border-subtle)] max-sm:flex-wrap">
             <OGXMark class="w-10 h-10" />
             <div class="min-w-0 flex-1 self-center">
-              <p class="text-ui font-semibold text-[color:var(--text-primary)] leading-snug">
+              <p class="text-ui font-semibold text-foreground leading-snug">
                 {{ active: 'OGX', noplan: 'OGX Free', revoked: 'Connection expired' }[state() as 'active' | 'noplan' | 'revoked']}
               </p>
               <p class="mt-0.5 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[34rem]">
@@ -902,8 +902,8 @@ function OGXSection(props: {
                   title="Check the plan again"
                   aria-label="Check the plan again"
                   class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors
-                         text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]
-                         hover:bg-[color:var(--bg-hover)] disabled:cursor-default"
+                         text-[color:var(--text-tertiary)] hover:text-foreground
+                         hover:bg-accent-surface disabled:cursor-default"
                 >
                   <svg class={`w-4 h-4 ${checking() ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                     <path stroke-linecap="round" stroke-linejoin="round" d={REFRESH_ICON} />
@@ -924,7 +924,7 @@ function OGXSection(props: {
               >
                 {initials()}
               </span>
-              <span class="text-meta text-[color:var(--text-secondary)] truncate max-w-[10rem] sm:max-w-[16rem]">
+              <span class="text-meta text-muted-foreground truncate max-w-[10rem] sm:max-w-[16rem]">
                 {status()?.email || 'Connected'}
               </span>
             </span>
@@ -1452,7 +1452,7 @@ function Credentials(props: {
           <div>
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <span class="text-meta font-medium text-[color:var(--text-primary)]">API key</span>
+                <span class="text-meta font-medium text-foreground">API key</span>
                 <Show when={keyState()}>
                   <span
                     class="inline-flex items-center gap-1.5 text-micro font-medium"
@@ -1496,7 +1496,7 @@ function Credentials(props: {
           <Show when={props.def.hasBaseURL}>
             <div>
               <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <span class="text-meta font-medium text-[color:var(--text-primary)]">Base URL</span>
+                <span class="text-meta font-medium text-foreground">Base URL</span>
                 <Show when={baseURL().trim() !== '' && guide()?.defaultBaseURL}>
                   <LinkAction onClick={() => setBaseURL('')}>Use default</LinkAction>
                 </Show>
@@ -1664,7 +1664,7 @@ function ModelList(props: {
                   onClick={() => setQuery('')}
                   aria-label="Clear model search"
                   class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded
-                         text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition-colors"
+                         text-[color:var(--text-muted)] hover:text-foreground hover:bg-accent-surface transition-colors"
                 >
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -1803,13 +1803,13 @@ function ModelItem(props: {
   // A disabled row steps the text down one token instead of dimming the whole row
   // with opacity (which composites text toward the background and drops below
   // WCAG AA). The unchecked switch plus this colour step are the disabled cues.
-  const nameColor = () => props.model.enabled ? 'text-[color:var(--text-primary)]' : 'text-[color:var(--text-secondary)]';
+  const nameColor = () => props.model.enabled ? 'text-foreground' : 'text-muted-foreground';
   const numColor = () => props.model.enabled ? 'text-[color:var(--text-tertiary)]' : 'text-[color:var(--text-muted)]';
   return (
     <>
     <div
       class={`group/row flex items-center gap-3 min-h-9 max-sm:flex-wrap max-sm:py-1.5 px-2 -mx-2 rounded-md border-b border-[color:var(--border-subtle)] last:border-b-0
-              hover:bg-[color:var(--bg-hover)]/40 transition-colors`}
+              hover:bg-accent-surface/40 transition-colors`}
     >
       <button
         type="button"
@@ -1819,8 +1819,8 @@ function ModelItem(props: {
         onClick={props.onToggle}
         class={`w-[15px] h-[15px] relative shrink-0 rounded-[3px] border flex items-center justify-center transition-colors after:content-[''] after:absolute after:-inset-2 pointer-coarse:after:-inset-x-2.5 pointer-coarse:after:-inset-y-3
           ${props.model.enabled
-            ? 'bg-[color:var(--accent)] border-[color:var(--accent-edge)] text-[color:var(--on-primary)]'
-            : 'bg-[color:var(--bg-elevated)] border-[color:var(--border-strong)] text-transparent hover:border-[color:var(--text-tertiary)]'
+            ? 'bg-primary border-[color:var(--accent-edge)] text-primary-foreground'
+            : 'bg-secondary border-[color:var(--border-strong)] text-transparent hover:border-[color:var(--text-tertiary)]'
           }`}
       >
         <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.5">
@@ -2030,7 +2030,7 @@ function MetaFields(props: {
           {(f) => <option value={f.value}>{f.label}</option>}
         </For>
       </select>
-      <label class="inline-flex items-center gap-1.5 h-8 pointer-coarse:h-11 text-meta text-[color:var(--text-secondary)] cursor-pointer">
+      <label class="inline-flex items-center gap-1.5 h-8 pointer-coarse:h-11 text-meta text-muted-foreground cursor-pointer">
         <input
           type="checkbox"
           checked={props.form.images}
@@ -2105,8 +2105,8 @@ function AddModelRow(props: {
           type="button"
           onClick={start}
           class="mt-2 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-meta font-medium
-                 text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]
-                 hover:bg-[color:var(--bg-hover)] transition-colors"
+                 text-[color:var(--text-tertiary)] hover:text-foreground
+                 hover:bg-accent-surface transition-colors"
         >
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
@@ -2157,7 +2157,7 @@ function AddModelRow(props: {
             onClick={() => setAdvanced(!advanced())}
             aria-expanded={advanced()}
             class="inline-flex items-center gap-1 shrink-0 h-5 text-micro font-medium
-                   text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] transition-colors"
+                   text-[color:var(--text-tertiary)] hover:text-foreground transition-colors"
           >
             Advanced
             <svg

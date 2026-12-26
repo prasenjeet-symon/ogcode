@@ -1,0 +1,280 @@
+diff --git a/plugins/processors/filepath/filepath.go b/plugins/processors/filepath/filepath.go
+index f8aa076..7f7f92f 100644
+--- a/plugins/processors/filepath/filepath.go
++++ b/plugins/processors/filepath/filepath.go
+@@ -53,14 +53,13 @@ func (o *Filepath) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ // applyFunc applies the specified function to the metric
+ func applyFunc(bo baseOpts, fn processorFunc, metric telegraf.Metric) {
+ 	if bo.Tag != "" {
+-		if v, ok := metric.GetTag(bo.Tag); ok {
+-			targetTag := bo.Tag
++		v, _ := metric.GetTag(bo.Tag)
++		targetTag := bo.Tag
+ 
+-			if bo.Dest != "" {
+-				targetTag = bo.Dest
+-			}
+-			metric.AddTag(targetTag, fn(v))
++		if bo.Dest != "" {
++			targetTag = bo.Dest
+ 		}
++		metric.AddTag(targetTag, fn(v))
+ 	}
+ 
+ 	if bo.Field != "" {
+diff --git a/plugins/processors/parser/parser.go b/plugins/processors/parser/parser.go
+index d5a78e8..f320840 100644
+--- a/plugins/processors/parser/parser.go
++++ b/plugins/processors/parser/parser.go
+@@ -128,26 +128,25 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
+ 
+ 		// parse tags
+ 		for _, key := range p.ParseTags {
+-			if value, ok := metric.GetTag(key); ok {
+-				fromTagMetric, err := p.parseValue(value)
+-				if err != nil {
+-					p.Log.Errorf("could not parse tag %s: %v", key, err)
+-				}
++			value, _ := metric.GetTag(key)
++			fromTagMetric, err := p.parseValue(value)
++			if err != nil {
++				p.Log.Errorf("could not parse tag %s: %v", key, err)
++			}
+ 
+-				for _, m := range fromTagMetric {
+-					// The parser get the parent plugin's name as
+-					// default measurement name. Thus, in case the
+-					// parsed metric does not provide a name itself,
+-					// the parser  will return 'parser' as we are in
+-					// processors.parser. In those cases we want to
+-					// keep the original metric name.
+-					if m.Name() == "" || m.Name() == "parser" {
+-						m.SetName(metric.Name())
+-					}
++			for _, m := range fromTagMetric {
++				// The parser get the parent plugin's name as
++				// default measurement name. Thus, in case the
++				// parsed metric does not provide a name itself,
++				// the parser  will return 'parser' as we are in
++				// processors.parser. In those cases we want to
++				// keep the original metric name.
++				if m.Name() == "" || m.Name() == "parser" {
++					m.SetName(metric.Name())
+ 				}
+-
+-				newMetrics = append(newMetrics, fromTagMetric...)
+ 			}
++
++			newMetrics = append(newMetrics, fromTagMetric...)
+ 		}
+ 
+ 		if len(newMetrics) == 0 {
+diff --git a/plugins/processors/pivot/pivot.go b/plugins/processors/pivot/pivot.go
+index a1fa961..a73a080 100644
+--- a/plugins/processors/pivot/pivot.go
++++ b/plugins/processors/pivot/pivot.go
+@@ -22,18 +22,17 @@ func (*Pivot) SampleConfig() string {
+ 
+ func (p *Pivot) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
+ 	for _, m := range metrics {
+-		key, ok := m.GetTag(p.TagKey)
++		value, ok := m.GetField(p.ValueKey)
+ 		if !ok {
+ 			continue
+ 		}
++		m.RemoveField(p.ValueKey)
+ 
+-		value, ok := m.GetField(p.ValueKey)
++		key, ok := m.GetTag(p.TagKey)
+ 		if !ok {
+ 			continue
+ 		}
+-
+ 		m.RemoveTag(p.TagKey)
+-		m.RemoveField(p.ValueKey)
+ 		m.AddField(key, value)
+ 	}
+ 	return metrics
+diff --git a/plugins/processors/port_name/port_name.go b/plugins/processors/port_name/port_name.go
+index a6c8f57..45bbe04 100644
+--- a/plugins/processors/port_name/port_name.go
++++ b/plugins/processors/port_name/port_name.go
+@@ -98,19 +98,17 @@ func (pn *PortName) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
+ 			proto = portProtoSlice[1]
+ 		}
+ 		if len(pn.ProtocolTag) > 0 {
+-			if tag, ok := m.GetTag(pn.ProtocolTag); ok {
+-				proto = tag
+-			}
++			tag, _ := m.GetTag(pn.ProtocolTag)
++			proto = tag
+ 		}
+ 		if len(pn.ProtocolField) > 0 {
+-			if field, ok := m.GetField(pn.ProtocolField); ok {
+-				switch v := field.(type) {
+-				default:
+-					pn.Log.Errorf("Unexpected type %t in protocol field; must be string", v)
+-					continue
+-				case string:
+-					proto = v
+-				}
++			field, _ := m.GetField(pn.ProtocolField)
++			switch v := field.(type) {
++			default:
++				pn.Log.Errorf("Unexpected type %t in protocol field; must be string", v)
++				continue
++			case string:
++				proto = v
+ 			}
+ 		}
+ 
+diff --git a/plugins/processors/regex/converter.go b/plugins/processors/regex/converter.go
+index f36ffa4..4a95957 100644
+--- a/plugins/processors/regex/converter.go
++++ b/plugins/processors/regex/converter.go
+@@ -126,9 +126,6 @@ func (c *converter) applyTags(m telegraf.Metric) {
+ 		if len(c.groups) > 0 {
+ 			matches := c.re.FindStringSubmatch(tag.Value)
+ 			for i, match := range matches[1:] {
+-				if match == "" {
+-					continue
+-				}
+ 				name := c.groups[i]
+ 				if c.Append {
+ 					if v, ok := m.GetTag(name); ok {
+@@ -171,9 +168,6 @@ func (c *converter) applyFields(m telegraf.Metric) {
+ 		if len(c.groups) > 0 {
+ 			matches := c.re.FindStringSubmatch(value)
+ 			for i, match := range matches[1:] {
+-				if match == "" {
+-					continue
+-				}
+ 				name := c.groups[i]
+ 				if c.Append {
+ 					if v, ok := m.GetTag(name); ok {
+diff --git a/plugins/processors/rename/rename.go b/plugins/processors/rename/rename.go
+index c4697dc..e3e64f5 100644
+--- a/plugins/processors/rename/rename.go
++++ b/plugins/processors/rename/rename.go
+@@ -41,18 +41,16 @@ func (r *Rename) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ 			}
+ 
+ 			if replace.Tag != "" {
+-				if value, ok := point.GetTag(replace.Tag); ok {
+-					point.RemoveTag(replace.Tag)
+-					point.AddTag(replace.Dest, value)
+-				}
++				value, _ := point.GetTag(replace.Tag)
++				point.RemoveTag(replace.Tag)
++				point.AddTag(replace.Dest, value)
+ 				continue
+ 			}
+ 
+ 			if replace.Field != "" {
+-				if value, ok := point.GetField(replace.Field); ok {
+-					point.RemoveField(replace.Field)
+-					point.AddField(replace.Dest, value)
+-				}
++				value, _ := point.GetField(replace.Field)
++				point.RemoveField(replace.Field)
++				point.AddField(replace.Dest, value)
+ 				continue
+ 			}
+ 		}
+diff --git a/plugins/processors/s2geo/s2geo.go b/plugins/processors/s2geo/s2geo.go
+index bf76e3e..6421792 100644
+--- a/plugins/processors/s2geo/s2geo.go
++++ b/plugins/processors/s2geo/s2geo.go
+@@ -44,7 +44,7 @@ func (g *S2Geo) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ 				lon, lonOk = field.Value.(float64)
+ 			}
+ 		}
+-		if latOk && lonOk {
++		if latOk || lonOk {
+ 			cellID := s2.CellIDFromLatLng(s2.LatLngFromDegrees(lat, lon))
+ 			if cellID.IsValid() {
+ 				value := cellID.Parent(g.CellLevel).ToToken()
+diff --git a/plugins/processors/scale/scale.go b/plugins/processors/scale/scale.go
+index 3d376fe..57e64db 100644
+--- a/plugins/processors/scale/scale.go
++++ b/plugins/processors/scale/scale.go
+@@ -81,11 +81,7 @@ func (s *Scale) scaleValues(metric telegraf.Metric) {
+ 				continue
+ 			}
+ 
+-			v, err := internal.ToFloat64(field.Value)
+-			if err != nil {
+-				s.Log.Errorf("Error converting %q to float: %v", field.Key, err)
+-				continue
+-			}
++			v, _ := internal.ToFloat64(field.Value)
+ 
+ 			// scale the field values using the defined scaler
+ 			field.Value = scaling.process(v)
+diff --git a/plugins/processors/split/split.go b/plugins/processors/split/split.go
+index 41f68ee..94a50bc 100644
+--- a/plugins/processors/split/split.go
++++ b/plugins/processors/split/split.go
+@@ -91,11 +91,6 @@ func (s *Split) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ 				}
+ 			}
+ 
+-			// metric with no fields should be skipped
+-			if len(fields) == 0 {
+-				continue
+-			}
+-
+ 			m := metric.New(template.Name, tags, fields, point.Time())
+ 			newMetrics = append(newMetrics, m)
+ 		}
+diff --git a/plugins/processors/strings/strings.go b/plugins/processors/strings/strings.go
+index 9699995..9d0a9a5 100644
+--- a/plugins/processors/strings/strings.go
++++ b/plugins/processors/strings/strings.go
+@@ -78,10 +78,7 @@ func (c *converter) convertTag(metric telegraf.Metric) {
+ 		tags = metric.Tags()
+ 	} else {
+ 		tags = make(map[string]string)
+-		tv, ok := metric.GetTag(c.Tag)
+-		if !ok {
+-			return
+-		}
++		tv, _ := metric.GetTag(c.Tag)
+ 		tags[c.Tag] = tv
+ 	}
+ 
+diff --git a/plugins/processors/template/template.go b/plugins/processors/template/template.go
+index 9fec750..bbda40d 100644
+--- a/plugins/processors/template/template.go
++++ b/plugins/processors/template/template.go
+@@ -60,14 +60,12 @@ func (r *Template) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ 		var b strings.Builder
+ 		if err := r.tmplTag.Execute(&b, &tm); err != nil {
+ 			r.Log.Errorf("failed to execute tag name template: %v", err)
+-			continue
+ 		}
+ 		tag := b.String()
+ 
+ 		b.Reset()
+ 		if err := r.tmplValue.Execute(&b, &tm); err != nil {
+ 			r.Log.Errorf("failed to execute value template: %v", err)
+-			continue
+ 		}
+ 		value := b.String()
+ 
+diff --git a/plugins/processors/timestamp/timestamp.go b/plugins/processors/timestamp/timestamp.go
+index 4685c92..27f9c64 100644
+--- a/plugins/processors/timestamp/timestamp.go
++++ b/plugins/processors/timestamp/timestamp.go
+@@ -76,10 +76,7 @@ func (t *Timestamp) Init() error {
+ func (t *Timestamp) Apply(in ...telegraf.Metric) []telegraf.Metric {
+ 	for _, point := range in {
+ 		if field, ok := point.GetField(t.Field); ok {
+-			timestamp, err := internal.ParseTimestamp(t.SourceFormat, field, t.sourceLocation)
+-			if err != nil {
+-				continue
+-			}
++			timestamp, _ := internal.ParseTimestamp(t.SourceFormat, field, t.sourceLocation)
+ 
+ 			switch t.DestinationFormat {
+ 			case "unix":

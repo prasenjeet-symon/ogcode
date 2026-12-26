@@ -13,7 +13,19 @@ export interface SidebarWidthOptions {
   key?: string;
   min?: number;
   max?: number;
+  /**
+   * Dynamic ceiling, re-evaluated on every drag, key press and programmatic
+   * set (e.g. the viewport width minus a reserved chat width). Wins over
+   * `max` when both are supplied; never drops below `min`.
+   */
+  maxForViewport?: () => number;
   defaultWidth?: number;
+  /**
+   * The grip sits on the panel's LEFT edge (a right-hand panel): dragging
+   * left widens, and ArrowLeft widens. Home jumps to max (widest), End to
+   * min — the mirror of the left panels' Home=min.
+   */
+  invert?: boolean;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -33,19 +45,25 @@ function loadWidth(key: string, min: number, max: number, fallback: number): num
 
 export interface SidebarWidth {
   width: Accessor<number>;
+  /** Programmatic width (clamped + persisted) — e.g. a saved-size restore. */
+  setWidth: (n: number) => void;
   start: (e: PointerEvent) => void;
   /** Keyboard resizing — the grip is a focusable separator, so arrows move it. */
   nudge: (e: KeyboardEvent) => void;
   min: number;
-  max: number;
+  /** Current ceiling: the fixed `max`, or `maxForViewport()` when supplied. */
+  max: Accessor<number>;
 }
 
 export function createSidebarWidth(options: SidebarWidthOptions = {}): SidebarWidth {
   const key = options.key ?? STORAGE_KEY;
   const min = options.min ?? MIN_WIDTH;
-  const max = options.max ?? MAX_WIDTH;
-  const fallback = clamp(options.defaultWidth ?? DEFAULT_WIDTH, min, max);
-  const [width, setWidth] = createSignal(loadWidth(key, min, max, fallback));
+  const fixedMax = options.max ?? MAX_WIDTH;
+  const dynamicMax = options.maxForViewport;
+  const max = () => Math.max(min, dynamicMax ? dynamicMax() : fixedMax);
+  const invert = options.invert ?? false;
+  const fallback = clamp(options.defaultWidth ?? DEFAULT_WIDTH, min, max());
+  const [width, setWidth] = createSignal(loadWidth(key, min, max(), fallback));
 
   const persist = () => {
     try {
@@ -53,6 +71,11 @@ export function createSidebarWidth(options: SidebarWidthOptions = {}): SidebarWi
     } catch {
       // private mode / quota — resizing still works for this session
     }
+  };
+
+  const setWidthClamped = (n: number) => {
+    setWidth(clamp(n, min, max()));
+    persist();
   };
 
   const start = (e: PointerEvent) => {
@@ -63,7 +86,7 @@ export function createSidebarWidth(options: SidebarWidthOptions = {}): SidebarWi
     try { grip?.setPointerCapture(e.pointerId); } catch { /* not supported */ }
     const x0 = e.clientX;
     const w0 = width();
-    const onMove = (ev: PointerEvent) => setWidth(clamp(w0 + (ev.clientX - x0), min, max));
+    const onMove = (ev: PointerEvent) => setWidth(clamp(invert ? w0 + (x0 - ev.clientX) : w0 + (ev.clientX - x0), min, max()));
     const stop = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', stop);
@@ -83,16 +106,16 @@ export function createSidebarWidth(options: SidebarWidthOptions = {}): SidebarWi
     const step = e.shiftKey ? 24 : 8;
     let next: number;
     switch (e.key) {
-      case 'ArrowLeft': next = width() - step; break;
-      case 'ArrowRight': next = width() + step; break;
-      case 'Home': next = min; break;
-      case 'End': next = max; break;
+      case 'ArrowLeft': next = width() + (invert ? step : -step); break;
+      case 'ArrowRight': next = width() + (invert ? -step : step); break;
+      case 'Home': next = invert ? max() : min; break;
+      case 'End': next = invert ? min : max(); break;
       default: return;
     }
     e.preventDefault();
-    setWidth(clamp(next, min, max));
+    setWidth(clamp(next, min, max()));
     persist();
   };
 
-  return { width, start, nudge, min, max };
+  return { width, setWidth: setWidthClamped, start, nudge, min, max };
 }

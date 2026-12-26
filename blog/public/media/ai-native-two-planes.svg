@@ -64,5 +64,5 @@
 <g filter="url(#wob)" transform="rotate(0.4 792.0 453.0)"><rect x="692.0" y="422.0" width="200.0" height="62.0" rx="14" fill="#143530" stroke="#b4c8bf" stroke-width="1.5"/></g>
 <text x="706.0" y="447.0" fill="#eef3f0" font-size="11.5" font-weight="600">gps · radio</text>
 <text x="706.0" y="465.0" fill="#8fb0a4" font-size="10">typed + tested</text>
-<text x="24.0" y="540.0" fill="#b4c8bf" font-size="11.5">swap the skill folder + toolset — same runtime, new app (advisor -&gt; field tech)</text>
+<text x="24.0" y="540.0" fill="#b4c8bf" font-size="11.5">swap the skill folder + toolset: same runtime, new app (advisor -&gt; field tech)</text>
 </svg>

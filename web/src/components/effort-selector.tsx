@@ -2,6 +2,7 @@ import { createSignal, For, Show, createMemo, onCleanup, createEffect } from 'so
 import { Portal } from 'solid-js/web';
 import { useSession } from '../context/session';
 import type { ModelInfo } from '../api/client';
+import { placePopover } from '../lib/popover-place';
 
 // The reasoning-effort picker that sits beside the model picker in the
 // composer. Effort is how long the model thinks before it acts: the levels on
@@ -82,7 +83,7 @@ interface EffortSelectorProps {
 export default function EffortSelector(props: EffortSelectorProps = {}) {
   const session = useSession();
   const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal<{ left: number; top?: number; bottom?: number; maxH: number } | null>(null);
+  const [pos, setPos] = createSignal<{ style: ReturnType<typeof placePopover>['style'] } | null>(null);
   let triggerRef: HTMLButtonElement | undefined;
 
   const modelId = () => (props.modelId ? props.modelId() : session.selectedModel());
@@ -104,22 +105,17 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
 
   const triggerLabel = () => (effective() ? effortLabel(effective()) : 'Default');
 
-  // Place the menu as a viewport-fixed popover clamped to the viewport. On
-  // phones (<640px) the .model-dropdown CSS turns it into a bottom sheet
-  // and this math is skipped — !important wins over the inline styles.
+  // Place the menu as a viewport-fixed popover clamped to the VISIBLE
+  // viewport, right-anchored to the trigger — the trigger sits at the
+  // composer's right end, so left-aligning a 288px menu to it ran the menu
+  // off the window edge (and under the browser panel's native view, which
+  // paints over web content). On phones (<640px) the .model-dropdown CSS
+  // turns it into a bottom sheet and this math is skipped — !important wins
+  // over the inline styles.
   const place = () => {
     const r = triggerRef?.getBoundingClientRect();
     if (!r) return;
-    const W = Math.min(288, window.innerWidth - 16), GAP = 6, M = 8; // menu width (w-72 capped to viewport), gap, margin
-    const vw = window.innerWidth, vh = window.innerHeight;
-    let left = Math.min(r.left, vw - W - M);
-    if (left < M) left = M;
-    const below = vh - r.bottom - GAP - M;
-    const above = r.top - GAP - M;
-    const preferUp = (props.placement ?? 'top') === 'top';
-    const openUp = preferUp ? !(above < 200 && below > above) : (below < 200 && above > below);
-    if (openUp) setPos({ left, bottom: vh - r.top + GAP, maxH: Math.max(160, above) });
-    else setPos({ left, top: r.bottom + GAP, maxH: Math.max(160, below) });
+    setPos(placePopover({ rect: r, width: 288, preferUp: (props.placement ?? 'top') === 'top' }));
   };
 
   const toggleOpen = () => {
@@ -175,7 +171,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
 
   return (
     <Show when={levels().length > 0 || note()}>
-      <div class="relative">
+      <div class="relative min-w-0 shrink-0">
         <button
           ref={triggerRef}
           type="button"
@@ -187,15 +183,19 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
             ? `Reasoning effort: ${triggerLabel()} — how hard the model thinks before it acts`
             : note()}
           class="flex items-center gap-1.5 px-2 py-1 h-8 pointer-coarse:h-11 text-meta font-medium rounded-md transition-colors whitespace-nowrap
-                 hover:bg-[color:var(--bg-hover)]"
+                 hover:bg-accent-surface"
           classList={{
             'text-zinc-300': levels().length > 0,
             'text-zinc-500': levels().length === 0,
-            'bg-[color:var(--bg-hover)]': open(),
+            'bg-accent-surface': open(),
           }}
         >
           <EffortGauge level={levels().length > 0 ? effective() : 'none'} class="w-3 h-3 shrink-0" />
-          <span class="effort-trigger-label">{levels().length > 0 ? triggerLabel() : 'Effort'}</span>
+          {/* @container here is the .composer (or the home box's @container):
+              the label yields below 460px of container width — staged with
+              Shazam's icon-only point — so the toolbar keeps every control
+              on one line instead of wrapping. The gauge + title carry it. */}
+          <span class="effort-trigger-label hidden @min-[460px]:inline">{levels().length > 0 ? triggerLabel() : 'Effort'}</span>
           <svg class="w-3 h-3 text-zinc-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
           </svg>
@@ -206,12 +206,8 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
             <div
               role="menu"
               aria-label="Reasoning effort"
-              class="model-dropdown fixed w-72 max-w-[calc(100vw-1rem)] bg-[color:var(--bg-overlay)] border border-[color:var(--border-default)] rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
-              style={{
-                left: `${pos()?.left ?? 0}px`,
-                ...(pos()?.top !== undefined ? { top: `${pos()!.top}px` } : { bottom: `${pos()?.bottom ?? 0}px` }),
-                'max-height': `${pos()?.maxH ?? 384}px`,
-              }}
+              class="model-dropdown fixed max-w-[calc(100vw-1rem)] bg-popover border border-border rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[211] py-1 overflow-y-auto overscroll-contain"
+              style={pos()?.style ?? { left: '8px', bottom: '8px', width: '288px', 'max-height': '384px' }}
             >
               <div class="px-3 pt-2 pb-1 text-micro font-semibold uppercase tracking-wider text-zinc-500">
                 Reasoning effort
@@ -236,7 +232,7 @@ export default function EffortSelector(props: EffortSelectorProps = {}) {
                       class={`w-full text-left px-3 py-1.5 pointer-coarse:py-2.5 transition-colors flex items-center gap-2
                               ${isSelected()
                                 ? 'bg-[color:var(--accent-soft)] text-[color:var(--accent-ink)]'
-                                : 'text-zinc-200 hover:bg-[color:var(--bg-hover)]'
+                                : 'text-zinc-200 hover:bg-accent-surface'
                               }`}
                     >
                       <Show when={isSelected()} fallback={<span class="w-3.5 shrink-0" />}>

@@ -68,7 +68,7 @@ func TestOpenAICompatibleEffortSpecs(t *testing.T) {
 		{"GPT-6 Sol", effortProvider("openai", "https://api.openai.com/v1"), "gpt-6-sol", nil, "", true},
 		{"a model that does not reason", effortProvider("openai", "https://api.openai.com/v1"), "gpt-4.1", nil, "", false},
 		{"Gemini 3.8 Flash", effortProvider("openai", "https://generativelanguage.googleapis.com/v1beta/openai/"), "models/gemini-3.8-flash", lowToHighEfforts, EffortMedium, false},
-		{"Gemini 2.5 Flash can turn thinking off", effortProvider("openai", "https://generativelanguage.googleapis.com/v1beta/openai/"), "gemini-2.5-flash", noneToHighEfforts, "", false},
+		{"Gemini 2.5 Flash-Lite can turn thinking off", effortProvider("openai", "https://generativelanguage.googleapis.com/v1beta/openai/"), "gemini-2.5-flash-lite", noneToHighEfforts, EffortNone, false},
 		{"Gemma on the Gemini API is not Gemini", effortProvider("openai", "https://generativelanguage.googleapis.com/v1beta/openai/"), "gemma-4-31b-it", nil, "", false},
 		{"DeepSeek's own API", effortProvider("openai", "https://api.deepseek.com/v1"), "deepseek-flash", noneLowHighMaxEfforts, EffortHigh, false},
 		{"another vendor's model on DeepSeek's API", effortProvider("openai", "https://api.deepseek.com/v1"), "kimi-k3", nil, "", false},

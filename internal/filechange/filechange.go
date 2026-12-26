@@ -34,6 +34,12 @@ const (
 	DiffMaxBytes = 8 * 1024
 )
 
+// BaselineMaxBytes caps the before-bytes a capture point hands to Record for
+// the session-baseline table (migration 106). A file larger than this gets
+// no baseline: the Changes panel omits it rather than guess at its start
+// state. The route applies the same cap to the current-disk side.
+const BaselineMaxBytes = 512 * 1024
+
 // Change is one mutation that landed: who made it, what they said they were
 // doing, and the diff it produced.
 type Change struct {
@@ -65,6 +71,34 @@ type Change struct {
 	// was capped.
 	Diff        string `json:"diff,omitempty"`
 	DiffOmitted bool   `json:"diffOmitted,omitempty"`
+	// Before is the file's bytes before this mutation, when the caller had
+	// them (write prior, edit data, a bash pre-snapshot). It is capture-only:
+	// it never enters the ring, the stored row or JSON — Record strips it
+	// before either — and its only durable use is the session baseline.
+	Before []byte `json:"-"`
+	// BeforeKnown says Before is the true before-state (nil/empty when the
+	// file did not exist), as opposed to "the caller never looked". A capture
+	// point that could not read the prior bytes (unreadable existing file,
+	// oversize, binary) leaves it false and no baseline is attempted.
+	BeforeKnown bool `json:"-"`
+	// BaselineSession, when set, attributes the baseline to this session
+	// instead of Session. Bash rows stay Session="" (crediting the running
+	// session would excuse a foreign change from the gate), but the command
+	// ran in that session's name, so its pre-snapshot belongs in that
+	// session's Changes panel. Ignored by the ring and the row.
+	BaselineSession session.SessionID `json:"-"`
+}
+
+// Baseline is a session's first-touch before-state for one file: what the
+// file was before that session first mutated it. Existed false means the
+// file did not exist then (Content is empty); the Changes panel diffs this
+// against the current disk state.
+type Baseline struct {
+	Path    string
+	Session session.SessionID
+	Existed bool
+	Content string
+	At      time.Time
 }
 
 // Bookmark is the revision one session last read a file at.
@@ -85,6 +119,10 @@ func (c Change) capped() Change {
 		c.Diff = truncate(c.Diff, DiffMaxBytes)
 		c.DiffOmitted = true
 	}
+	// Capture-only fields never enter the ring or the row: Record reads them
+	// into the baseline before capping, and every other holder sees the
+	// stripped copy.
+	c.Before, c.BeforeKnown, c.BaselineSession = nil, false, ""
 	return c
 }
 

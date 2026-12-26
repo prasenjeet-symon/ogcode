@@ -1,0 +1,141 @@
+diff --git a/plugins/serializers/carbon2/carbon2_test.go b/plugins/serializers/carbon2/carbon2_test.go
+index 21c4082..28cdf77 100644
+--- a/plugins/serializers/carbon2/carbon2_test.go
++++ b/plugins/serializers/carbon2/carbon2_test.go
+@@ -168,45 +168,6 @@ func TestSerializeMetricInt(t *testing.T) {
+ 	}
+ }
+ 
+-func TestSerializeMetricString(t *testing.T) {
+-	now := time.Now()
+-	tags := map[string]string{
+-		"cpu": "cpu0",
+-	}
+-	fields := map[string]interface{}{
+-		"usage_idle": "foobar",
+-	}
+-	m := metric.New("cpu", tags, fields, now)
+-
+-	testcases := []struct {
+-		format   string
+-		expected string
+-	}{
+-		{
+-			format:   "field_separate",
+-			expected: "",
+-		},
+-		{
+-			format:   "metric_includes_field",
+-			expected: "",
+-		},
+-	}
+-
+-	for _, tc := range testcases {
+-		t.Run(tc.format, func(t *testing.T) {
+-			s := &Serializer{
+-				Format: tc.format,
+-			}
+-			require.NoError(t, s.Init())
+-
+-			buf, err := s.Serialize(m)
+-			require.NoError(t, err)
+-
+-			require.Equal(t, tc.expected, string(buf))
+-		})
+-	}
+-}
+-
+ func TestSerializeMetricBool(t *testing.T) {
+ 	requireMetric := func(tim time.Time, value bool) telegraf.Metric {
+ 		tags := map[string]string{
+diff --git a/plugins/serializers/nowmetric/nowmetric_test.go b/plugins/serializers/nowmetric/nowmetric_test.go
+index e0b2de3..364da05 100644
+--- a/plugins/serializers/nowmetric/nowmetric_test.go
++++ b/plugins/serializers/nowmetric/nowmetric_test.go
+@@ -105,24 +105,6 @@ func TestSerializeMetricInt(t *testing.T) {
+ 	require.Equal(t, string(expS), string(buf))
+ }
+ 
+-func TestSerializeMetricString(t *testing.T) {
+-	now := time.Now()
+-	tags := map[string]string{
+-		"cpu": "cpu0",
+-	}
+-	fields := map[string]interface{}{
+-		"usage_idle": "foobar",
+-	}
+-	m := metric.New("cpu", tags, fields, now)
+-
+-	s := &Serializer{}
+-	var buf []byte
+-	buf, err := s.Serialize(m)
+-	require.NoError(t, err)
+-
+-	require.Equal(t, "null", string(buf))
+-}
+-
+ func TestSerializeMultiFields(t *testing.T) {
+ 	now := time.Now()
+ 	tags := map[string]string{
+diff --git a/plugins/serializers/prometheusremotewrite/prometheusremotewrite_test.go b/plugins/serializers/prometheusremotewrite/prometheusremotewrite_test.go
+index 7bb4d3e..bffc076 100644
+--- a/plugins/serializers/prometheusremotewrite/prometheusremotewrite_test.go
++++ b/plugins/serializers/prometheusremotewrite/prometheusremotewrite_test.go
+@@ -758,25 +758,6 @@ cpu_time_user{cpu="cpu3"} 94148
+ 			expected: []byte(`
+ rpc_duration_seconds_count 2693
+ rpc_duration_seconds_sum 17560473
+-`),
+-		},
+-		{
+-			name:          "empty label string value",
+-			stringAsLabel: true,
+-			metrics: []telegraf.Metric{
+-				metric.New(
+-					"prometheus",
+-					map[string]string{
+-						"cpu": "",
+-					},
+-					map[string]interface{}{
+-						"time_idle": 42.0,
+-					},
+-					time.Unix(0, 0),
+-				),
+-			},
+-			expected: []byte(`
+-			time_idle 42
+ `),
+ 		},
+ 	}
+diff --git a/plugins/serializers/splunkmetric/splunkmetric_test.go b/plugins/serializers/splunkmetric/splunkmetric_test.go
+index df9193d..30f52ca 100644
+--- a/plugins/serializers/splunkmetric/splunkmetric_test.go
++++ b/plugins/serializers/splunkmetric/splunkmetric_test.go
+@@ -125,27 +125,6 @@ func TestSerializeMetricBoolHec(t *testing.T) {
+ 	require.Equal(t, expS, string(buf))
+ }
+ 
+-func TestSerializeMetricString(t *testing.T) {
+-	now := time.Unix(0, 0)
+-	tags := map[string]string{
+-		"cpu": "cpu0",
+-	}
+-	fields := map[string]interface{}{
+-		"processorType": "ARMv7 Processor rev 4 (v7l)",
+-		"usage_idle":    int64(5),
+-	}
+-	m := metric.New("cpu", tags, fields, now)
+-
+-	s := &Serializer{}
+-	var buf []byte
+-	buf, err := s.Serialize(m)
+-	require.NoError(t, err)
+-
+-	expS := `{"_value":5,"cpu":"cpu0","metric_name":"cpu.usage_idle","time":0}`
+-	require.Equal(t, expS, string(buf))
+-	require.NoError(t, err)
+-}
+-
+ func TestSerializeBatch(t *testing.T) {
+ 	m := metric.New(
+ 		"cpu",

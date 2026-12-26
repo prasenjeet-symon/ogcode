@@ -1,0 +1,2 @@
+Needs the Telegraf suite's run environment (offline sandbox, prepared Go
+module cache, one stable work path): use configs/telegraf-suite.json.

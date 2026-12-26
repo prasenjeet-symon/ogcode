@@ -256,7 +256,33 @@ After calling "deep_search", report the findings as your own SHORT synthesis —
 // role is the agent id, carried only for the call-site symmetry with
 // deepSearchPrompt; every caller passes a browser-capable agent, and the one
 // such agent today is build, so the wording is the build wording.
+// BrowserSurface is the per-turn browser default the steer names: which
+// surface an op without an explicit tab lands on. It is a plain value (not
+// the server's status type) so this package stays import-free of
+// internal/browser; the server closure maps its merged status onto it.
+type BrowserSurface int
+
+const (
+	// SurfaceExtension: a granted ogweb tab is the default (plain web with
+	// the extension paired, or the app with no panel attached).
+	SurfaceExtension BrowserSurface = iota
+	// SurfacePaneApp: the desktop app is attached, so this session's
+	// built-in Browser panel is the default surface.
+	SurfacePaneApp
+	// SurfacePaneOnly: no extension is paired; the invisible headless pane
+	// is the only surface (plain-web sessions).
+	SurfacePaneOnly
+)
+
 func browserSteerPrompt(role string, granted int, hasSearch bool, paths ...[]string) string {
+	return browserSteerFor(role, granted, SurfaceExtension, hasSearch, paths...)
+}
+
+// browserSteerFor is browserSteerPrompt with the surface variant: the
+// panel-default and pane-only wordings name their surface instead of the
+// extension's grant story, so the agent never claims a panel (or a granted
+// Chrome tab) that is not there.
+func browserSteerFor(role string, granted int, surface BrowserSurface, hasSearch bool, paths ...[]string) string {
 	pointer := ""
 	if len(paths) > 0 {
 		pointer = browserMDPointer(paths[0])
@@ -268,6 +294,17 @@ func browserSteerPrompt(role string, granted int, hasSearch bool, paths ...[]str
 	fallback := `There is no web-search backend on this run, so the tab is the way to the web. If the browser tools are not on the wire yet, load the "browser-takeover" skill and they arrive.`
 	if hasSearch {
 		fallback = `"deep_search" is the fallback, not the default: reach for it when the question needs many sources at once and one tab cannot carry the breadth, when a site refuses to be driven, or when the browser drops mid-turn. When a deep_search answer hinges on one specific page being current, open that page in a tab before presenting it as the latest. If the browser tools are not on the wire yet, load the "browser-takeover" skill and they arrive.`
+	}
+	if surface == SurfacePaneApp || surface == SurfacePaneOnly {
+		where := "the built-in Browser panel is this session's browser (browser_panel opens and closes it; the first pane op opens it)"
+		if surface == SurfacePaneOnly {
+			where = "the built-in pane browser is this session's browser — it runs invisibly in this plain-web session (the panel itself lives in the ogcode desktop app; browser_panel says so rather than claiming a panel appeared)"
+		}
+		return `## Browser at hand
+
+` + where + `. Drive it with the same browser_* tools: browser_navigate to the page, then route on how the step ends — a click, fill or submit → browser_snapshot (limit ~60, or query for a known target), then act by ref; an answer from the page's text → browser_content (maxChars ~4000, offset), a further slice only when nextOffset says it was cut. Pane tabs carry negative ids in browser_status (-1 = the session's active pane tab); passing an explicit non-negative tab id enforces a granted extension tab instead. Carry the URL you read into what you report.
+
+` + fallback + pointer
 	}
 	if granted > 0 {
 		return fmt.Sprintf(`## Browser at hand
@@ -499,9 +536,19 @@ Under each heading, short bullets with the file, test, command or env var that s
 // run — benchmark runs included. What survives is the pointer itself and the
 // one rule that still matters headlessly: a durable project fact belongs in
 // MEMORY.md, which later sessions DO read.
-func headlessSessionMemoryPrompt(relPath string) string {
+//
+// It takes no path on purpose. The path carries the session key, and this
+// section sits in the middle of the system message, ahead of the tool schemas
+// on OpenAI-compatible endpoints: one per-session byte here ends the provider's
+// cached prefix for the rest of the prompt and every tool definition. Measured
+// on the 2026-12-18 Terminal-Bench pilot: the first request of every run paid
+// ~14K uncached tokens of a ~21K prompt, the whole input gap to opencode. A
+// one-shot run always starts a fresh session (`ogcode run` cannot resume one),
+// so there is no file to point at, and the section already tells the agent not
+// to keep one. TestHeadlessPromptIsIdenticalAcrossSessions pins this.
+func headlessSessionMemoryPrompt() string {
 	base := "## Session memory — this conversation\n\n"
-	base += "This conversation's memory file is at `" + relPath + "`. It is scoped to this one-shot run and dies with it: do not maintain it or save plan documents for it.\n\n"
+	base += "This is a one-shot run: its session memory file is scoped to the run and dies with it, so there is none to check. Do not create or maintain one, and do not save plan documents for it.\n\n"
 	base += "What DOES outlive the run is project `MEMORY.md` (see above): a durable gotcha, invariant or decision this run establishes belongs there, in the shape that file's section describes — hooking a future lookup costs one `file_map` on the headings."
 	return base
 }
@@ -1030,7 +1077,7 @@ The server exposes one workspace folder over HTTP at /public. Place any file the
 
   /public/<filename>
 
-Return that path (or a full URL made from it) when you produce a file the user may want to download or view in the browser. The folder is deliberately exposed: reachable on the LAN during interactive serve and through the user's tunnel in hosted worktrees — no secrets in it. Write to it with the regular write/bash tools; there is no separate upload tool.`, dir)
+Return that path (or a full URL made from it) when you produce a file the user may want to download or view in the browser. A renderable file you generate — an HTML report, a PDF, an image — is also opened for the user automatically, in a new tab of the side Browser panel, when your turn ends: one you wrote straight into public/, and one generated elsewhere (a latex_to_pdf PDF, a build output) after the server stages it into public/. Do not open it yourself with browser_navigate as well — that would show the user the same asset twice; still return the URL, and only drive the panel by hand when the user asks you to look at or work in it. The folder is deliberately exposed: reachable on the LAN during interactive serve and through the user's tunnel in hosted worktrees — no secrets in it. Write to it with the regular write/bash tools; there is no separate upload tool.`, dir)
 }
 
 // previewServingPrompt returns a section advertising the live-preview proxy: a

@@ -22,16 +22,16 @@
 <text x="936.0" y="34.0" fill="#8fb0a4" font-size="11" text-anchor="end" transform="rotate(-1 936.0 34.0)">napkin sketch · not to scale</text>
 <g filter="url(#wob)" transform="rotate(-0.2 480.0 138.0)"><rect x="24.0" y="96.0" width="912.0" height="84.0" rx="14" fill="#143530" stroke="#ff5e1f" stroke-width="2.0"/></g>
 <text x="48.0" y="126.0" fill="#ff5e1f" font-size="12.5" font-weight="600">LAYER 1 · mask the tools</text>
-<text x="48.0" y="151.0" fill="#b4c8bf" font-size="11.5">EmptyCart sees [search, add] — pay does not exist yet</text>
+<text x="48.0" y="151.0" fill="#b4c8bf" font-size="11.5">EmptyCart sees [search, add]: pay does not exist yet</text>
 <g filter="url(#wob)" transform="rotate(-0.2 480.0 238.0)"><rect x="24.0" y="196.0" width="912.0" height="84.0" rx="14" fill="#143530" stroke="#eef3f0" stroke-width="1.7"/></g>
 <text x="48.0" y="226.0" fill="#eef3f0" font-size="12.5" font-weight="600">LAYER 2 · vault doors in every tool</text>
-<text x="48.0" y="251.0" fill="#b4c8bf" font-size="11.5">processPayment() checks owner, status, amount — in code</text>
+<text x="48.0" y="251.0" fill="#b4c8bf" font-size="11.5">processPayment() checks owner, status, amount: in code</text>
 <g filter="url(#wob)" transform="rotate(-0.2 480.0 338.0)"><rect x="24.0" y="296.0" width="912.0" height="84.0" rx="14" fill="#143530" stroke="#eef3f0" stroke-width="1.7"/></g>
 <text x="48.0" y="326.0" fill="#eef3f0" font-size="12.5" font-weight="600">LAYER 3 · blocked? explain + retry</text>
-<text x="48.0" y="351.0" fill="#b4c8bf" font-size="11.5">ILLEGAL_TRANSITION returns as english — the plan reroutes</text>
+<text x="48.0" y="351.0" fill="#b4c8bf" font-size="11.5">ILLEGAL_TRANSITION returns as english: the plan reroutes</text>
 <g filter="url(#wob)" transform="rotate(-0.2 480.0 438.0)"><rect x="24.0" y="396.0" width="912.0" height="84.0" rx="14" fill="#143530" stroke="#eef3f0" stroke-width="1.7"/></g>
 <text x="48.0" y="426.0" fill="#eef3f0" font-size="12.5" font-weight="600">LAYER 4 · undo + ask a human</text>
-<text x="48.0" y="451.0" fill="#b4c8bf" font-size="11.5">sagas unwind partial paths — money waits for a tap</text>
+<text x="48.0" y="451.0" fill="#b4c8bf" font-size="11.5">sagas unwind partial paths: money waits for a tap</text>
 <path d="M44,138 Q200,124 330,138 T620,138" fill="none" stroke="#ff5e1f" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ahB)" filter="url(#wob)"/>
 <text x="660.0" y="142.0" fill="#ff5e1f" font-size="10.5" transform="rotate(-1 660.0 142.0)">any valid order</text>
 <path d="M44,238 Q260,224 470,238" fill="none" stroke="#eef3f0" stroke-width="2" stroke-linecap="round" filter="url(#wob)"/>

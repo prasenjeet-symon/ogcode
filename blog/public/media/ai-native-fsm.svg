@@ -60,7 +60,7 @@
 <g filter="url(#wob)" transform="rotate(-0.7 864.0 258.0)"><rect x="792.0" y="232.0" width="144.0" height="52.0" rx="14" fill="#0f2b25" stroke="#8fb0a4" stroke-width="1.4"/></g>
 <text x="804.0" y="252.0" fill="#8fb0a4" font-size="11">… × N more</text>
 <text x="804.0" y="269.0" fill="#8fb0a4" font-size="10">its own arrows</text>
-<text x="24.0" y="318.0" fill="#b4c8bf" font-size="11.5">every combination needs its own arrow — combinatorial explosion</text>
+<text x="24.0" y="318.0" fill="#b4c8bf" font-size="11.5">every combination needs its own arrow: combinatorial explosion</text>
 <path d="M24.0,328.0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0 q35.8,-5.0 71.7,0 q35.8,5.0 71.7,0" fill="none" stroke="#ff5e1f" stroke-width="2.2" stroke-linecap="round" opacity="0.85" filter="url(#wob)"/>
 <text x="24.0" y="372.0" fill="#b4c8bf" font-size="11.5">the only things that advance the clock:</text>
 <g filter="url(#wob)" transform="rotate(0.4 124.0 412.0)"><rect x="24.0" y="386.0" width="200.0" height="52.0" rx="14" fill="#143530" stroke="#b4c8bf" stroke-width="1.5"/></g>

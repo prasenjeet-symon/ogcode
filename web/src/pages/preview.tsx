@@ -344,16 +344,16 @@ export default function PreviewPage() {
   // Per-tab empty states, for when that tab is picked while the other still
   // has content (the both-empty case keeps the combined one in the body).
   const filesEmptyState = (
-    <div class="rounded-xl border border-dashed border-[color:var(--border-default)] bg-[color:var(--bg-surface)] px-6 py-10 text-center">
-      <p class="text-[13px] font-semibold text-[color:var(--text-primary)]">No files in public/ yet</p>
+    <div class="rounded-xl border border-dashed border-border bg-card px-6 py-10 text-center">
+      <p class="text-[13px] font-semibold text-foreground">No files in public/ yet</p>
       <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1.5 leading-relaxed">
         Files the agent writes to this project's <code class="font-mono text-[11px]">public/</code> folder appear here.
       </p>
     </div>
   );
   const previewsEmptyState = (
-    <div class="rounded-xl border border-dashed border-[color:var(--border-default)] bg-[color:var(--bg-surface)] px-6 py-10 text-center">
-      <p class="text-[13px] font-semibold text-[color:var(--text-primary)]">No live previews</p>
+    <div class="rounded-xl border border-dashed border-border bg-card px-6 py-10 text-center">
+      <p class="text-[13px] font-semibold text-foreground">No live previews</p>
       <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1.5 leading-relaxed">
         Live services the agent hands back a preview URL for — or a port you add above — appear here.
       </p>
@@ -362,13 +362,13 @@ export default function PreviewPage() {
   // A search with no hits is its own state, distinct from a list that is
   // empty to begin with: say so, and offer the way back (clear the search).
   const noMatchState = (what: string, hint: string, clear: () => void) => (
-    <div class="rounded-xl border border-dashed border-[color:var(--border-default)] bg-[color:var(--bg-surface)] px-6 py-10 text-center">
-      <p class="text-[13px] font-semibold text-[color:var(--text-primary)]">No {what} match your search</p>
+    <div class="rounded-xl border border-dashed border-border bg-card px-6 py-10 text-center">
+      <p class="text-[13px] font-semibold text-foreground">No {what} match your search</p>
       <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1.5 leading-relaxed">{hint}</p>
       <button
         type="button"
         onClick={clear}
-        class="mt-3 h-7 px-2.5 rounded-lg text-[12px] font-medium text-[color:var(--accent-ink)] hover:bg-[color:var(--bg-hover)] transition"
+        class="mt-3 h-7 px-2.5 rounded-lg text-[12px] font-medium text-[color:var(--accent-ink)] hover:bg-accent-surface transition"
       >
         Clear search
       </button>
@@ -392,8 +392,8 @@ export default function PreviewPage() {
       onKeyDown={(e) => onTabKeyDown(e, i)}
       class={`relative flex items-center gap-1.5 h-9 pointer-coarse:h-11 px-2.5 rounded-t-lg text-[13px] whitespace-nowrap shrink-0 ${
         activeTab() === id
-          ? 'text-[color:var(--text-primary)] font-medium'
-          : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]/50'
+          ? 'text-foreground font-medium'
+          : 'text-muted-foreground hover:text-foreground hover:bg-accent-surface/50'
       }`}
     >
       {icon}
@@ -402,20 +402,20 @@ export default function PreviewPage() {
         <span class="text-[11px] font-mono tabular-nums text-[color:var(--text-muted)]">{count()}</span>
       </Show>
       <Show when={activeTab() === id}>
-        <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[color:var(--accent)]" />
+        <span class="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-primary" />
       </Show>
     </button>
   );
   const tabStrip = (
-    <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-3 sm:px-4">
+    <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card px-3 sm:px-4">
       <div role="tablist" aria-label="Artifacts" class="flex gap-1 overflow-x-auto hide-scrollbar">
         {renderTab('files', 0, 'Files', () => (files.length ? String(files.length) : ''), (
-          <svg class="w-4 h-4 text-[color:var(--text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <svg class="w-4 h-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 011.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125v-9.75" />
           </svg>
         ))}
         {renderTab('previews', 1, 'Live previews', () => (services.length ? String(services.length) : ''), (
-          <svg class="w-4 h-4 text-[color:var(--text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <svg class="w-4 h-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 010 18 15 15 0 010-18z" />
           </svg>
         ))}
@@ -434,9 +434,9 @@ export default function PreviewPage() {
   });
 
   const headerBtn =
-    'h-8 px-3 rounded-lg text-[12px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0';
+    'h-8 px-3 rounded-lg text-[12px] bg-secondary border border-[color:var(--border-subtle)] text-muted-foreground hover:text-foreground hover:border-border disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1.5 shrink-0';
   const iconBtn =
-    'h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] disabled:opacity-50 transition shrink-0';
+    'h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface disabled:opacity-50 transition shrink-0';
 
   // The dedicated search field (mirrors the sidebar's): quiet at rest, the
   // accent border when focused, and its own clear button while a query is in.
@@ -456,7 +456,7 @@ export default function PreviewPage() {
         onInput={(e) => set(e.currentTarget.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        class="w-full h-9 pointer-coarse:h-11 pl-9 pr-8 rounded-lg text-[13px] pointer-coarse:text-[16px] bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-label)] focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-[color:var(--bg-surface)] transition-colors"
+        class="w-full h-9 pointer-coarse:h-11 pl-9 pr-8 rounded-lg text-[13px] pointer-coarse:text-[16px] bg-secondary border border-[color:var(--border-subtle)] text-foreground placeholder:text-[color:var(--text-label)] focus:outline-none focus:border-[color:var(--accent-fg)] focus:bg-card transition-colors"
       />
       <Show when={get()}>
         <button
@@ -464,7 +464,7 @@ export default function PreviewPage() {
           onClick={() => set('')}
           aria-label="Clear search"
           title="Clear search"
-          class="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] transition shrink-0"
+          class="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface transition shrink-0"
         >
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -478,9 +478,9 @@ export default function PreviewPage() {
     <div class="flex h-dvh w-full">
       <Sidebar />
 
-      <main class="flex-1 flex flex-col overflow-hidden bg-[color:var(--bg-base)]">
+      <main class="flex-1 flex flex-col overflow-hidden bg-background">
         {/* ---- Header ---- */}
-        <header class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
+        <header class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card pl-2 pr-2 sm:pl-3 sm:pr-2.5 h-12 flex items-center gap-2 sm:gap-3"
                 style={{ [ 'padding-top']: 'env(safe-area-inset-top)' }}>
           <DrawerToggle drawer="sessions" label="Open navigation" />
           <div class="flex items-center gap-2.5 min-w-0">
@@ -490,7 +490,7 @@ export default function PreviewPage() {
               </svg>
             </div>
             <div class="min-w-0">
-              <h1 class="text-[13px] font-semibold text-[color:var(--text-primary)] leading-tight">Artifacts</h1>
+              <h1 class="text-[13px] font-semibold text-foreground leading-tight">Artifacts</h1>
               <p class="text-[10px] text-[color:var(--text-muted)] font-mono truncate leading-tight">
                 {checking() ? 'loading…' : summary()}
               </p>
@@ -512,7 +512,7 @@ export default function PreviewPage() {
               maxlength={5}
               placeholder="Port"
               aria-label="Port to preview"
-              class="h-8 w-[64px] sm:w-[80px] px-2.5 rounded-lg text-[12px] pointer-coarse:text-[16px] font-mono bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-default)]"
+              class="h-8 w-[64px] sm:w-[80px] px-2.5 rounded-lg text-[12px] pointer-coarse:text-[16px] font-mono bg-secondary border border-[color:var(--border-subtle)] text-foreground placeholder:text-[color:var(--text-muted)] focus:outline-none focus:border-border"
             />
             <button type="submit" class={headerBtn} disabled={!addValue().trim() || busyPort() !== 0} title="Preview the service on this port">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -531,7 +531,7 @@ export default function PreviewPage() {
         </header>
 
         <Show when={notice()}>
-          <div class="shrink-0 px-3 sm:px-4 py-2 text-[12px] border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] text-[color:var(--text-secondary)] flex items-center gap-2">
+          <div class="shrink-0 px-3 sm:px-4 py-2 text-[12px] border-b border-[color:var(--border-subtle)] bg-card text-muted-foreground flex items-center gap-2">
             <span class="flex-1 min-w-0 break-words">{notice()}</span>
             <button onClick={() => setNotice('')} class={iconBtn} title="Dismiss">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -560,7 +560,7 @@ export default function PreviewPage() {
               Hidden while its list is empty — the empty state below already
               says what to do there. */}
           <Show when={activeTab() === 'previews' ? services.length : files.length}>
-            <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-3 sm:px-4 py-2.5 flex items-center gap-3">
+            <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card px-3 sm:px-4 py-2.5 flex items-center gap-3">
               <Show
                 when={activeTab() === 'previews'}
                 fallback={searchField(() => filesQuery(), setFilesQuery, 'Search files', 'Search files')}
@@ -586,12 +586,12 @@ export default function PreviewPage() {
             when={services.length || files.length}
             fallback={
               <div class="min-h-full flex flex-col items-center justify-center text-center px-8 py-10">
-                <div class="w-14 h-14 rounded-2xl bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">
+                <div class="w-14 h-14 rounded-2xl bg-card border border-[color:var(--border-subtle)] flex items-center justify-center mb-4">
                   <svg class="w-6 h-6 text-[color:var(--text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
                   </svg>
                 </div>
-                <p class="text-[14px] font-semibold text-[color:var(--text-primary)]">Nothing here yet</p>
+                <p class="text-[14px] font-semibold text-foreground">Nothing here yet</p>
                 <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1.5 max-w-[400px] leading-relaxed">
                   Files the agent leaves in this project's <code class="font-mono text-[11px]">public/</code> folder appear
                   here, as do live services once it hands you a preview URL. To preview a service you started yourself,
@@ -603,21 +603,21 @@ export default function PreviewPage() {
               {/* ---- Files tab: everything the agent left in public/ ---- */}
               <Show when={activeTab() === 'files'}>
                 <Show when={filteredFiles().length} fallback={files.length ? noMatchState('files', 'Try a different name or folder.', () => setFilesQuery('')) : filesEmptyState}>
-                  <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
+                  <div class="rounded-xl border border-[color:var(--border-subtle)] bg-card overflow-hidden">
                     <For each={filteredFiles()}>
                       {(f) => {
                         const href = f.renderable ? f.url : `${f.url}?download=1`;
                         const kind = fileKindLabel(f);
                         const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
                         return (
-                          <div class="flex items-center gap-3 px-3 py-2.5 border-b border-[color:var(--border-subtle)] last:border-b-0 hover:bg-[color:var(--bg-hover)] transition-colors">
-                            <div class="w-8 h-8 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] flex items-center justify-center shrink-0">
-                              <svg class="w-4 h-4 text-[color:var(--text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
+                          <div class="flex items-center gap-3 px-3 py-2.5 border-b border-[color:var(--border-subtle)] last:border-b-0 hover:bg-accent-surface transition-colors">
+                            <div class="w-8 h-8 rounded-lg bg-secondary border border-[color:var(--border-subtle)] flex items-center justify-center shrink-0">
+                              <svg class="w-4 h-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 011.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125v-9.75" />
                               </svg>
                             </div>
                             <div class="min-w-0 flex-1">
-                              <p class="text-[13px] font-medium text-[color:var(--text-primary)] truncate leading-tight" title={f.path}>{f.name}</p>
+                              <p class="text-[13px] font-medium text-foreground truncate leading-tight" title={f.path}>{f.name}</p>
                               <p class="text-[11px] font-mono text-[color:var(--text-muted)] truncate leading-tight mt-0.5">
                                 <Show when={dir} fallback={<span>public/</span>}><span>{dir}/</span></Show>
                                 {kind ? ` · ${kind}` : ''} · {formatBytes(f.size)}
@@ -652,7 +652,7 @@ export default function PreviewPage() {
               {/* ---- Live previews tab: published ports, opened in a new tab ---- */}
               <Show when={activeTab() === 'previews'}>
                 <Show when={loopbackOnlyPreviews()}>
-                  <div class="mb-3 sm:mb-4 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-3 py-2.5 text-[12px] leading-relaxed text-[color:var(--text-secondary)]">
+                  <div class="mb-3 sm:mb-4 rounded-xl border border-[color:var(--border-subtle)] bg-card px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground">
                     Preview links use <code class="font-mono text-[11px]">{loopbackOnlyPreviews()}</code>, which a browser
                     resolves to its own machine. You opened ogcode at{' '}
                     <code class="font-mono text-[11px]">{window.location.hostname}</code>, so unless this browser runs on
@@ -667,7 +667,7 @@ export default function PreviewPage() {
                       service itself is never embedded here — a published port
                       opens in its own tab, an unpublished one is previewed
                       from its row. No expansion, no detail panel. */}
-                  <div class="rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden">
+                  <div class="rounded-xl border border-[color:var(--border-subtle)] bg-card overflow-hidden">
                     <div class="hidden sm:flex items-center gap-3 px-3 py-2 border-b border-[color:var(--border-subtle)]">
                       <span class="w-2 shrink-0" aria-hidden="true" />
                       <span class="flex-1 min-w-0 text-meta text-[color:var(--text-label)] select-none">Preview</span>
@@ -676,11 +676,11 @@ export default function PreviewPage() {
                     </div>
                     <For each={filteredServices()}>
                       {(svc) => (
-                        <div class="flex items-center gap-3 px-3 py-2.5 border-b border-[color:var(--border-subtle)] last:border-b-0 hover:bg-[color:var(--bg-hover)] transition-colors">
+                        <div class="flex items-center gap-3 px-3 py-2.5 border-b border-[color:var(--border-subtle)] last:border-b-0 hover:bg-accent-surface transition-colors">
                           <span
                             class={`w-2 h-2 rounded-full shrink-0 ${
                               !svc.published
-                                ? 'border-2 border-[color:var(--border-control)] bg-transparent'
+                                ? 'border-2 border-input bg-transparent'
                                 : svc.up
                                   ? 'bg-[color:var(--success)]'
                                   : 'bg-[color:var(--warning)]'
@@ -688,7 +688,7 @@ export default function PreviewPage() {
                             title={!svc.published ? 'Not published' : svc.up ? 'Listening' : 'Not reachable'}
                           />
                           <div class="min-w-0 flex-1">
-                            <p class="text-[13px] font-medium text-[color:var(--text-primary)] truncate leading-tight" title={label(svc)}>
+                            <p class="text-[13px] font-medium text-foreground truncate leading-tight" title={label(svc)}>
                               {label(svc)}
                             </p>
                             <p class="text-[11px] font-mono text-[color:var(--text-muted)] truncate leading-tight mt-0.5">
@@ -696,7 +696,7 @@ export default function PreviewPage() {
                               {svc.published ? '' : ' · not previewed'}
                             </p>
                           </div>
-                          <span class="hidden sm:block w-[120px] shrink-0 text-[12px] text-[color:var(--text-secondary)]">
+                          <span class="hidden sm:block w-[120px] shrink-0 text-[12px] text-muted-foreground">
                             {!svc.published ? 'Not published' : svc.up ? 'Listening' : 'Not reachable'}
                           </span>
                           <div class="flex items-center gap-1 shrink-0 sm:w-[76px] sm:justify-end">
@@ -708,7 +708,7 @@ export default function PreviewPage() {
                                   onClick={() => publish(svc.port)}
                                   disabled={busyPort() === svc.port}
                                   title={`Preview port ${svc.port}`}
-                                  class="h-7 px-2.5 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:opacity-90 disabled:opacity-50 transition"
+                                  class="h-7 px-2.5 rounded-lg text-[12px] font-medium bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 transition"
                                 >
                                   {busyPort() === svc.port ? 'Publishing…' : 'Preview'}
                                 </button>
@@ -721,7 +721,7 @@ export default function PreviewPage() {
                                 onClick={() => trackPreviewOpened({ port: svc.port, source: 'new_tab' })}
                                 title={`Open ${label(svc)} in a new tab`}
                                 aria-label={`Open ${label(svc)} in a new tab`}
-                                class="h-7 px-2.5 rounded-lg text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:opacity-90 transition inline-flex items-center gap-1"
+                                class="h-7 px-2.5 rounded-lg text-[12px] font-medium bg-primary text-primary-foreground hover:opacity-90 transition inline-flex items-center gap-1"
                               >
                                 Open
                                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">

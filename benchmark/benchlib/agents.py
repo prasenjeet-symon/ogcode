@@ -83,6 +83,38 @@ def ogcode_isolation() -> dict[str, Any]:
     }
 
 
+def write_ogcode_model_window(
+    work: pathlib.Path, model_id: str, context_window: int
+) -> pathlib.Path:
+    """Declare an explicit context window in the worktree's ogcode.json.
+
+    The measured ogcode child reads this project config from its work directory
+    (the isolation block in :func:`ogcode_isolation` lives there too), and the
+    ``models`` block is ogcode's own declaration surface: a positive
+    ``contextWindow`` is authoritative, so the agent loop's compaction
+    threshold sizes against it instead of the 128K unknown-window fallback
+    when the catalogue and the endpoint's /v1/models listing are silent.
+    Existing entries for other models, and the isolation keys, are preserved.
+    """
+    path = work / "ogcode.json"
+    try:
+        config: dict[str, Any] = json.loads(path.read_text())
+        if not isinstance(config, dict):
+            config = {}
+    except (OSError, ValueError):
+        config = {}
+    models = config.get("models")
+    if not isinstance(models, dict):
+        models = {}
+    entry = models.get(model_id)
+    entry = dict(entry) if isinstance(entry, dict) else {}
+    entry["contextWindow"] = int(context_window)
+    models[model_id] = entry
+    config["models"] = models
+    path.write_text(json.dumps(config, indent=2) + "\n")
+    return path
+
+
 def opencode_isolation(
     provider: providers.ResolvedProvider,
     model_id: str,
@@ -140,16 +172,73 @@ OGCODE_CODEBASE_MAP_DIRECTIVE = (
     "codebase map this way is mandatory here."
 )
 
+# The same instruction for a task that describes a problem and names no test
+# (``run.ogcode_directive: "symptom"``).  Only the two phrases that pointed at
+# failing tests change; it says nothing about where the problem is or how far
+# it spreads -- anything of that kind belongs in task.md, where both agents
+# read it.
+OGCODE_CODEBASE_MAP_DIRECTIVE_SYMPTOM = (
+    "Explore this codebase with the codebase map before reading files, and "
+    "keep exploring the map until it has pinpointed the relevant files: "
+    "call `codebase_map` at the project root, then repeatedly call "
+    "`codebase_map` with `subdir` set to each folder whose labels match "
+    "the problem described above, descending subfolder by subfolder as "
+    "needed until a map level lists the specific files behind it. Do not "
+    "stop after the root call, and do not search or read the tree directly "
+    "until that descent has pinpointed the relevant files. Using the "
+    "codebase map this way is mandatory here."
+)
 
-def agent_prompt(agent: str, prompt: str) -> str:
+# The whole map-first workflow, spelled out step by step
+# (``run.ogcode_directive: "workflow"``).  ogcode's own system prompt already
+# states this workflow; the 2026-12-19 Telegraf pilot showed the model not
+# following it under the shorter wording above -- one ``codebase_map`` call at
+# the root, at most one level below it, then the shell for everything else --
+# so the index the comparison is about was barely used.  This wording names
+# each step and the point where each ends.  Like the others it is about
+# ogcode's tools only: it says nothing about where the problem is or how far
+# it spreads, and it is the same text for every task.
+OGCODE_WORKFLOW_DIRECTIVE = (
+    "How to work here. These steps are mandatory, in this order:\n"
+    "1. Locate with the codebase map, not with search. Call `codebase_map` at "
+    "the project root, then call it again with `subdir` set to the folder "
+    "whose labels match the problem described above, and keep descending one "
+    "level at a time. Stopping at the root, or one level under it, is not "
+    "enough: go down until the level you are looking at lists, one per line, "
+    "the components or files the problem could be in.\n"
+    "2. At that level read every line. Each line carries topic labels for one "
+    "folder or file: use the labels, not a search, to shortlist the entries "
+    "the problem could apply to. Then call `codebase_map` on each shortlisted "
+    "folder, all in one block, so the map names their files.\n"
+    "3. Until step 2 is done, do not locate or read code with `grep`, `glob`, "
+    "`read` or the shell. After it you may search with the `grep` tool, but "
+    "only inside the folders the map led you to.\n"
+    "4. Before you read a file, call `file_map` on it (every file you expect "
+    "to open, in one block), then read only the line ranges it gives, in one "
+    "`read` call. Never print source through the shell (`cat`, `sed`, `head`, "
+    "`grep`).\n"
+    "5. Keep the shell for building, formatting and running tests."
+)
+
+OGCODE_DIRECTIVES = {
+    "tests": OGCODE_CODEBASE_MAP_DIRECTIVE,
+    "symptom": OGCODE_CODEBASE_MAP_DIRECTIVE_SYMPTOM,
+    "workflow": OGCODE_WORKFLOW_DIRECTIVE,
+}
+
+
+def agent_prompt(agent: str, prompt: str, directive: str = "tests") -> str:
     """The user prompt one agent actually receives for a task.
 
     Both agents receive the same ``task.md`` text.  ogcode additionally gets
-    :data:`OGCODE_CODEBASE_MAP_DIRECTIVE`; opencode's prompt is the task
-    text unchanged.
+    the codebase-map directive -- :data:`OGCODE_CODEBASE_MAP_DIRECTIVE`, its
+    ``"symptom"`` wording, or the step-by-step ``"workflow"`` one, as the
+    config asks; opencode's prompt is the task text unchanged.
     """
     if agent == "ogcode":
-        return prompt + "\n\n" + OGCODE_CODEBASE_MAP_DIRECTIVE
+        if directive not in OGCODE_DIRECTIVES:
+            raise SystemExit(f"unknown ogcode directive {directive!r}")
+        return prompt + "\n\n" + OGCODE_DIRECTIVES[directive]
     if agent == "opencode":
         return prompt
     raise SystemExit(f"unknown agent {agent!r}")
@@ -181,7 +270,7 @@ def agent_command(
             "json",
             "--yes",
             *config.agents["ogcode"].extra_args,
-            agent_prompt(agent, prompt),
+            agent_prompt(agent, prompt, config.run.ogcode_directive),
         ]
     if agent == "opencode":
         return [

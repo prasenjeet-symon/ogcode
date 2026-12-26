@@ -62,7 +62,7 @@ const MAX_ROWS = 600;
 export default function FileDiff(props: {
   oldText: string;
   newText: string;
-  mode: 'create' | 'edit' | 'overwrite';
+  mode: 'create' | 'edit' | 'overwrite' | 'delete';
   omitted?: boolean;
 }) {
   const parts = createMemo(() => (props.omitted ? [] : diffLines(props.oldText || '', props.newText || '')));
@@ -80,10 +80,16 @@ export default function FileDiff(props: {
   const truncated = createMemo(() => rows().length - shown().length);
   const stat = createMemo(() => diffStatFromParts(parts()));
   const modeLabel = () =>
-    props.mode === 'create' ? 'new file' : props.mode === 'edit' ? 'edit' : 'overwrite';
+    props.mode === 'create'
+      ? 'new file'
+      : props.mode === 'delete'
+        ? 'deleted file'
+        : props.mode === 'edit'
+          ? 'edit'
+          : 'overwrite';
 
   return (
-    <div class="rounded-md border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] overflow-hidden min-w-0">
+    <div class="rounded-md border border-[color:var(--border-subtle)] bg-card overflow-hidden min-w-0">
       <div class="flex items-center gap-2 px-3 h-7 border-b border-[color:var(--border-subtle)] text-micro">
         <span class="uppercase tracking-wide font-medium" style={{ color: 'var(--text-muted)' }}>
           {modeLabel()}

@@ -28,14 +28,14 @@ export function NotFoundPanel(props: NotFoundPanelProps) {
   const label = () => props.actionLabel ?? homeLabel();
 
   return (
-    <div class="flex-1 flex items-center justify-center px-6 bg-[color:var(--bg-base)]">
+    <div class="flex-1 flex items-center justify-center px-6 bg-background">
       <div class="flex flex-col items-center text-center max-w-sm min-w-0">
-        <div class="w-11 h-11 rounded-xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] flex items-center justify-center mb-4">
+        <div class="w-11 h-11 rounded-xl border border-[color:var(--border-subtle)] bg-secondary flex items-center justify-center mb-4">
           <svg class="w-5 h-5 text-[color:var(--text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
         </div>
-        <h1 class="text-[15px] font-semibold text-[color:var(--text-primary)]">
+        <h1 class="text-[15px] font-semibold text-foreground">
           {props.title ?? 'Page not found'}
         </h1>
         <p class="mt-1.5 text-[13px] text-[color:var(--text-tertiary)] leading-relaxed">
@@ -44,9 +44,9 @@ export function NotFoundPanel(props: NotFoundPanelProps) {
         <button
           type="button"
           onClick={() => navigate(href(), { replace: true })}
-          class="mt-5 h-8 pointer-coarse:h-11 pointer-coarse:inline-flex pointer-coarse:items-center px-3.5 rounded-lg text-[12px] font-medium text-[color:var(--text-primary)]
-                 border border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]
-                 bg-[color:var(--bg-surface)] hover:bg-[color:var(--bg-hover)] transition"
+          class="mt-5 h-8 pointer-coarse:h-11 pointer-coarse:inline-flex pointer-coarse:items-center px-3.5 rounded-lg text-[12px] font-medium text-foreground
+                 border border-border hover:border-[color:var(--border-strong)]
+                 bg-card hover:bg-accent-surface transition"
         >
           {label()}
         </button>

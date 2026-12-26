@@ -48,7 +48,7 @@ See `.ogcode/specs/firefox-port.md` for the full CDP to Firefox mapping, and
    Firefox permissions, a background `scripts` list instead of a service worker, a
    `sidebar_action`, an explicit `content_security_policy.extension_pages`
    allowing loopback `connect-src` (Firefox MV3 defaults it to `'self'`, which
-   silently kills the `ws://127.0.0.1` hub socket before TCP — the panel then
+   silently kills the `ws://127.0.0.1` hub socket before TCP: the panel then
    sits at "Hub unreachable" while the hub shows no attempt at all), and no
    `side_panel` or `minimum_chrome_version` key.
 4. Zips the staging directory's contents with `zip -X`, so `manifest.json` sits at
@@ -144,9 +144,9 @@ A hub process started before a rebuild keeps running the OLD origin allowlist, a
 health probe still answers, so the native host never replaces it: the sidebar's
 `moz-extension://` handshake gets 403 and the panel says "Hub unreachable". Stop the
 stale hub (`ogcode hub stop`) and let the host spawn the current binary; check with
-`curl -H 'Origin: moz-extension://x' -H 'Connection: Upgrade' -H 'Upgrade: websocket'
+`curl -H 'Origin: moz-extension://x' -H 'Authorization: Bearer <key>' -H 'Connection: Upgrade' -H 'Upgrade: websocket'
 -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-"http://127.0.0.1:7800/api/hub?key=<key>"` — 101 means the gate is right, 403 means the
+"http://127.0.0.1:7800/api/hub"` (the extension itself sends the key as the `ogcode-key-<key>` subprotocol; a query `?key=` is refused with 401): 101 means the gate is right, 403 means the
 running hub predates the fix.
 
 ## Parity gaps with the Chrome build
@@ -158,11 +158,11 @@ driver's results where a tool asks for the capability.
 |---|---|
 | Page evaluation (`evaluate`) | Runs in an **isolated content-script world**. The DOM is readable and writable, page JavaScript globals and framework objects are not. Expressions that depended on `window.jQuery`, app internals or event listeners installed by the page will not see them. |
 | Synthetic input | Dispatched as DOM `MouseEvent` and `KeyboardEvent` objects, so `event.isTrusted` is `false`. Most sites respond; sites that explicitly reject untrusted events, or widgets that require browser-native input (some file pickers, IME flows, hardened payment and auth widgets) may not. |
-| File upload | **Works via the native host.** There is no Firefox equivalent of `DOM.setFileInputFiles`, so the driver fetches the files' bytes from the native host (`{type:"filedata"}` → base64 payloads) and assigns them in-page through a `DataTransfer`, dispatching bubbling `input` + `change`. Without host bytes upload is refused with `upload needs file bytes from the native host ({type:filedata}) — ...`. Limits: 1..10 files, each ≤ 8 MiB (host-enforced). |
-| Downloads | **Works, minus Chrome's extras.** The `download` op uses Firefox's `chrome.downloads` API (the generated manifest requests `downloads` only — no `downloads.ui`). Firefox has no `onDeterminingFilename` interceptor and no `setUiOptions`, so page-initiated downloads keep the browser's own save behaviour and its UI stays visible; the op's `notes` say so. There is no `acceptDanger` either: a dangerous download is reported, never auto-accepted. |
+| File upload | **Works via the native host.** There is no Firefox equivalent of `DOM.setFileInputFiles`, so the driver fetches the files' bytes from the native host (`{type:"filedata"}` → base64 payloads) and assigns them in-page through a `DataTransfer`, dispatching bubbling `input` + `change`. Without host bytes upload is refused with `upload needs file bytes from the native host ({type:filedata}): ...`. Limits: 1..10 files, each ≤ 8 MiB (host-enforced). |
+| Downloads | **Works, minus Chrome's extras.** The `download` op uses Firefox's `chrome.downloads` API (the generated manifest requests `downloads` only, no `downloads.ui`). Firefox has no `onDeterminingFilename` interceptor and no `setUiOptions`, so page-initiated downloads keep the browser's own save behaviour and its UI stays visible; the op's `notes` say so. There is no `acceptDanger` either: a dangerous download is reported, never auto-accepted. |
 | Network bodies | **Unavailable.** `webRequest` carries request and response metadata (URL, method, status, headers it may read), not response bodies. Body capture ops are rejected; the network ring still shows method, URL, status and timing. |
 | Screenshots | **Viewport only.** Firefox has no full-page capture through this API. A capture briefly activates the tab (`tabs.update`), captures the visible area, then restores the previously active tab. Background tabs therefore flash to the front for a moment. |
-| Dialogs | **Auto-answered only in documents where the page scripts are injected.** The scripts are registered once capture is enabled in the panel (and injected into the current document at that point); with capture off they are unregistered, so new documents load unpatched — a document already injected keeps the patch until it navigates or reloads. Where injected (MAIN world, at document start): `alert` gets OK, `confirm` gets false (dismissed), `prompt` gets null (no value can be prompted — nothing can type into a native prompt). The driver records what was shown, so the panel can report it. Accepting a `confirm` or supplying a `prompt` value is **not supported**, and a dismissed dialog cannot be re-opened later. |
+| Dialogs | **Auto-answered only in documents where the page scripts are injected.** The scripts are registered once capture is enabled in the panel (and injected into the current document at that point); with capture off they are unregistered, so new documents load unpatched; a document already injected keeps the patch until it navigates or reloads. Where injected (MAIN world, at document start): `alert` gets OK, `confirm` gets false (dismissed), `prompt` gets null (no value can be prompted: nothing can type into a native prompt). The driver records what was shown, so the panel can report it. Accepting a `confirm` or supplying a `prompt` value is **not supported**, and a dismissed dialog cannot be re-opened later. |
 | Debugger banner | **None.** Chrome shows its "started debugging this browser" banner; Firefox has no such banner for this design. |
 | Device emulation | Not available. Ops that ask for a metrics override resolve without effect, and snapshots report `emulated:false`. |
 | Permissions | Firefox cannot attach a debugger, so it does not request `debugger`. It requests `scripting` and `<all_urls>` instead, which Chrome does not need. |

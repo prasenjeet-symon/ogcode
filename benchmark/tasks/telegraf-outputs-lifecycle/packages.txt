@@ -1,0 +1,10 @@
+./plugins/outputs/kafka
+./plugins/outputs/quix
+./plugins/outputs/riemann
+./plugins/outputs/socket_writer
+./plugins/outputs/syslog
+./plugins/outputs/websocket
+./plugins/outputs/stackdriver
+./plugins/outputs/microsoft_fabric
+./plugins/outputs/opentelemetry
+./plugins/outputs/postgresql

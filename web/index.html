@@ -35,7 +35,7 @@
             var v = vars[name];
             if (typeof v === 'string' && colour.test(v)) root.style.setProperty(name, v);
           });
-        } catch (e) { /* no mirrored accent — the stylesheet default stands */ }
+        } catch (e) { /* no mirrored accent: the stylesheet default stands */ }
       } catch (e) { /* leave the default dark theme in place */ }
     })();
   </script>

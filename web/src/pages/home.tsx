@@ -99,19 +99,19 @@ function HomeContent() {
     <div class="flex h-dvh w-full">
       <SessionSidebar />
 
-      <main class="page-enter flex-1 flex flex-col min-w-0 overflow-hidden relative bg-[color:var(--bg-base)]">
+      <main class="page-enter flex-1 flex flex-col min-w-0 overflow-hidden relative bg-background">
         {/* Dot grid texture */}
         <div class="pointer-events-none absolute inset-0 bg-grid opacity-40" />
 
         <div class="relative flex flex-1 flex-col overflow-y-auto">
           {/* ── Nav bar ─────────────────────────────────────────── */}
           <header class="sticky top-0 z-20 flex items-center justify-between px-3 sm:px-6 py-3 sm:py-4
-                          backdrop-blur-md bg-[color:var(--bg-base)]/70 border-b border-[color:var(--border-subtle)]"
+                          backdrop-blur-md bg-background/70 border-b border-[color:var(--border-subtle)]"
                   style={{ 'padding-top': 'max(0.75rem, env(safe-area-inset-top))' }}>
             <div class="flex items-center gap-2.5">
               <DrawerToggle drawer="sessions" label="Open sessions" />
-              <div class="w-7 h-7 rounded-lg bg-[color:var(--accent)] flex items-center justify-center shadow-md shadow-[color:var(--accent)]/20 ring-1 ring-white/10">
-                <Logo class="w-3.5 h-3.5 text-[color:var(--on-primary)]" small />
+              <div class="w-7 h-7 rounded-lg bg-primary flex items-center justify-center shadow-md shadow-primary/20 ring-1 ring-white/10">
+                <Logo class="w-3.5 h-3.5 text-primary-foreground" small />
               </div>
               <span class="text-[14px] font-semibold tracking-tight text-zinc-100">ogcode</span>
               <Show when={version()}>
@@ -125,8 +125,8 @@ function HomeContent() {
                 type="button"
                 onClick={() => navigate('/settings', { state: { from: location.pathname } })}
                 class="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-200
-                       border border-[color:var(--border-default)] hover:border-[color:var(--border-strong)]
-                       bg-[color:var(--bg-surface)]/50 transition-all var(--spring-sm)"
+                       border border-border hover:border-[color:var(--border-strong)]
+                       bg-card/50 transition-all var(--spring-sm)"
                 title="Settings"
               >
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -140,7 +140,7 @@ function HomeContent() {
           <div class="relative flex flex-1 flex-col justify-center px-4 py-10 sm:px-6 sm:py-14">
             <section class="relative flex flex-col items-center text-center">
               <h1 class="animate-fade-in-up max-w-3xl text-[20px] sm:text-[26px] font-semibold tracking-tight
-                         leading-snug break-words text-[color:var(--text-secondary)]"
+                         leading-snug break-words text-muted-foreground"
                   style={{ 'animation-delay': '40ms' }}>
                 Hey OG coder, welcome to{' '}
                 <span class="bg-gradient-to-r from-[color:var(--accent-fg)] via-[color:var(--accent-ink)] to-[color:var(--accent-fg)]
@@ -170,7 +170,7 @@ function HomeContent() {
                       textareaRef?.focus();
                     }}
                     class="h-8 pointer-coarse:h-10 px-3 rounded-full border border-[color:var(--border-subtle)]
-                           bg-[color:var(--bg-surface)]/60 hover:border-[color:var(--accent-fg)]/50
+                           bg-card/60 hover:border-[color:var(--accent-fg)]/50
                            hover:bg-[color:var(--accent-soft)] text-[12px] text-zinc-400 hover:text-[color:var(--accent-ink)]
                            transition-all var(--spring-sm) hover:scale-[1.02] active:scale-[0.98]"
                   >
@@ -181,9 +181,9 @@ function HomeContent() {
             </div>
 
             <form onSubmit={handleSubmit} class="w-full max-w-2xl animate-fade-in-up" style={{ 'animation-delay': '160ms' }}>
-              <div class="rounded-2xl border border-[color:var(--border-default)] bg-[color:var(--bg-surface)]
+              <div class="@container rounded-2xl border border-border bg-card
                           shadow-lg shadow-black/30 transition-all var(--spring-md) focus-within:border-[color:var(--accent-fg)]/60
-                          focus-within:shadow-[color:var(--accent)]/5 focus-within:shadow-2xl">
+                          focus-within:shadow-primary/5 focus-within:shadow-2xl">
                 <textarea
                   ref={textareaRef}
                   value={text()}
@@ -206,8 +206,8 @@ function HomeContent() {
                     title={canSend() ? 'Send (Enter)' : 'Type a message'}
                     class={`h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 rounded-xl flex items-center justify-center transition-all shrink-0
                       ${canSend()
-                        ? 'bg-[color:var(--accent)] hover:bg-[color:var(--accent-hover)] text-[color:var(--on-primary)] shadow-sm hover:shadow-md hover:scale-[1.04] active:scale-[0.97]'
-                        : 'bg-[color:var(--bg-elevated)] text-zinc-600 cursor-not-allowed'
+                        ? 'bg-primary hover:bg-[color:var(--accent-hover)] text-primary-foreground shadow-sm hover:shadow-md hover:scale-[1.04] active:scale-[0.97]'
+                        : 'bg-secondary text-zinc-600 cursor-not-allowed'
                       }`}
                   >
                     <Show
@@ -230,12 +230,12 @@ function HomeContent() {
             {/* Keyboard hint. Hint keys are desktop-only. */}
             <div class="mt-3 flex items-center justify-center gap-3 text-[10.5px] text-zinc-600 composer-hints">
               <span class="flex items-center gap-1">
-                <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">↵</kbd>
+                <kbd class="px-1 py-[1px] rounded border border-border bg-secondary font-mono text-[9.5px]">↵</kbd>
                 send
               </span>
               <span class="text-zinc-700">·</span>
               <span class="flex items-center gap-1">
-                <kbd class="px-1 py-[1px] rounded border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)] font-mono text-[9.5px]">⇧ ↵</kbd>
+                <kbd class="px-1 py-[1px] rounded border border-border bg-secondary font-mono text-[9.5px]">⇧ ↵</kbd>
                 newline
               </span>
             </div>

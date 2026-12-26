@@ -5,7 +5,7 @@ import './styles/index.css';
 function Harness() {
   return (
     <div class="flex h-dvh w-full">
-      <main class="relative flex-1 flex flex-col min-w-0 bg-[color:var(--bg-base)]">
+      <main class="relative flex-1 flex flex-col min-w-0 bg-background">
         <header class="h-11 shrink-0 border-b border-[color:var(--border-subtle)] flex items-center px-3.5 gap-2">
           <h1 class="text-ui font-medium truncate">PostHog usage audit</h1>
         </header>
@@ -14,9 +14,9 @@ function Harness() {
         </div>
         <div class="relative">
           <SubagentIndicator />
-          <div class="shrink-0 bg-gradient-to-t from-[color:var(--bg-base)] via-[color:var(--bg-base)] to-transparent pt-3">
+          <div class="shrink-0 bg-gradient-to-t from-background via-background to-transparent pt-3">
             <div class="px-4 md:px-8 pb-3">
-              <div class="composer rounded-[13px] border bg-[color:var(--bg-surface)] h-24 px-4 py-3 text-meta text-[color:var(--text-muted)]">
+              <div class="composer rounded-[13px] border bg-card h-24 px-4 py-3 text-meta text-[color:var(--text-muted)]">
                 composer
               </div>
             </div>

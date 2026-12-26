@@ -27,6 +27,7 @@ from . import util
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIGS_DIR = PACKAGE_ROOT / "configs"
 TASKS_DIR = PACKAGE_ROOT / "tasks"
+SUITES_DIR = PACKAGE_ROOT / "suites"
 DEFAULT_PRICING = PACKAGE_ROOT / "pricing.json"
 
 # These names are also used by the opencode provider map.  Adding a provider is
@@ -50,10 +51,15 @@ class ProviderConfig:
 
 @dataclass
 class ModelConfig:
-    """The canonical model id plus optional per-model pricing in USD / 1M tokens."""
+    """The canonical model id, optional pricing, and optional context window."""
 
     id: str
     pricing: Optional[dict[str, float]] = None
+    #: Explicit context window in tokens, written into the ogcode child's
+    #: project config (ogcode.json "models") so its compaction threshold and
+    #: context meter size against the declared window even when the endpoint's
+    #: /v1/models listing omits it (or the model is absent from the catalogue).
+    context_window: Optional[int] = None
 
 
 @dataclass
@@ -85,6 +91,36 @@ class RunConfig:
     #: Additive: the harness's own pins always win, because they are the
     #: measurement.
     ogcode_env: dict[str, str] = field(default_factory=dict)
+    #: What the measured agent process may reach.  ``"host"`` (the default) is
+    #: the developer's machine as it is.  ``"offline"`` runs each agent under an
+    #: OS sandbox (:mod:`benchlib.sandbox`): no outbound network except
+    #: loopback -- the wire proxy is how the provider is reached, so it needs
+    #: ``wire_proxy`` -- and no read access to the task sources (fixtures,
+    #: reference trees, grading tests) or to ``hidden_paths``.  A fixture cut
+    #: from a public repository needs this: with the network up, an agent can
+    #: fetch the upstream file and copy the fix.
+    sandbox: str = "host"
+    #: Extra directories an ``"offline"`` agent may not read (``{home}`` is the
+    #: developer's home).  For a pristine checkout the fixture was cut from.
+    hidden_paths: list[str] = field(default_factory=list)
+    #: Run every attempt at this one path instead of a random temporary
+    #: directory (``{home}`` is the developer's home).  Both agents print the
+    #: working directory into their system prompt, so a random path makes the
+    #: first request of every attempt a provider-cache miss for the rest of the
+    #: prompt; a real project lives at one path.  Needs ``jobs`` = 1.
+    workdir: str = ""
+    #: Extra environment for BOTH measured agents (``{home}`` is the
+    #: developer's home), e.g. a prepared offline toolchain cache.  Merged
+    #: under every harness pin, like ``ogcode_env``.
+    agent_env: dict[str, str] = field(default_factory=dict)
+    #: Which wording of ogcode's codebase-map directive the task text gets:
+    #: ``"tests"`` for a prompt that names a failing command, ``"symptom"``
+    #: for one that describes a problem and names no test.
+    ogcode_directive: str = "tests"
+
+
+SANDBOX_MODES = ("host", "offline")
+OGCODE_DIRECTIVES = ("tests", "symptom", "workflow")
 
 
 @dataclass
@@ -134,7 +170,11 @@ class BenchmarkConfig:
                 "name": self.provider.name,
                 "opencode_provider": self.provider.opencode_provider,
             },
-            "model": {"id": self.model.id, "pricing": self.model.pricing},
+            "model": {
+                "id": self.model.id,
+                "pricing": self.model.pricing,
+                "context_window": self.model.context_window,
+            },
             "agents": {
                 name: {"model": cfg.model, "extra_args": list(cfg.extra_args)}
                 for name, cfg in self.agents.items()
@@ -150,6 +190,11 @@ class BenchmarkConfig:
                 "output_dir": self.run.output_dir,
                 "wire_proxy": self.run.wire_proxy,
                 "ogcode_env": dict(self.run.ogcode_env),
+                "sandbox": self.run.sandbox,
+                "hidden_paths": list(self.run.hidden_paths),
+                "workdir": self.run.workdir,
+                "agent_env": dict(self.run.agent_env),
+                "ogcode_directive": self.run.ogcode_directive,
             },
         }
 
@@ -259,14 +304,20 @@ def _parse_provider(raw: Any) -> ProviderConfig:
 
 def _parse_model(raw: Any, allow_zero_price: bool = False) -> ModelConfig:
     data = _as_mapping(raw, "model")
-    unknown = sorted(set(data) - {"id", "pricing"})
+    allowed = {"id", "pricing", "context_window"}
+    unknown = sorted(set(data) - allowed)
     _expect(not unknown, f"model has unknown keys: {', '.join(unknown)}")
     model_id = data.get("id")
     _expect(isinstance(model_id, str) and model_id.strip(), "model.id must be a non-empty string")
     pricing = data.get("pricing")
+    raw_window = data.get("context_window")
+    context_window = None
+    if raw_window is not None:
+        context_window = _positive_int(raw_window, "model.context_window")
     return ModelConfig(
         id=model_id.strip(),
         pricing=_validate_price(pricing, "model.pricing", allow_zero_price) if pricing is not None else None,
+        context_window=context_window,
     )
 
 
@@ -303,6 +354,11 @@ def _parse_run(raw: Any) -> RunConfig:
         "output_dir",
         "wire_proxy",
         "ogcode_env",
+        "sandbox",
+        "hidden_paths",
+        "workdir",
+        "agent_env",
+        "ogcode_directive",
     }
     unknown = sorted(set(data) - allowed)
     _expect(not unknown, f"run has unknown keys: {', '.join(unknown)}")
@@ -356,6 +412,45 @@ def _parse_run(raw: Any) -> RunConfig:
             f"run.ogcode_env.{key} must be a string",
         )
 
+    sandbox = data.get("sandbox", "host")
+    _expect(
+        sandbox in SANDBOX_MODES,
+        f"run.sandbox must be one of {', '.join(SANDBOX_MODES)}; got {sandbox!r}",
+    )
+    _expect(
+        sandbox != "offline" or wire_proxy,
+        "run.sandbox 'offline' needs run.wire_proxy: the loopback recorder is "
+        "the only route to the provider once outbound network is blocked",
+    )
+    hidden_paths = _string_list(data.get("hidden_paths", []), "run.hidden_paths")
+
+    workdir = data.get("workdir", "")
+    _expect(isinstance(workdir, str), "run.workdir must be a string")
+    workdir = workdir.strip()
+    _expect(
+        not workdir or jobs == 1,
+        "run.workdir runs every attempt at one path, so run.jobs must be 1",
+    )
+
+    agent_env_raw = data.get("agent_env", {})
+    agent_env = _as_mapping(agent_env_raw, "run.agent_env")
+    for key, value in agent_env.items():
+        _expect(
+            bool(_ENV_NAME.match(key)),
+            f"run.agent_env has an invalid variable name: {key!r}",
+        )
+        _expect(
+            isinstance(value, str),
+            f"run.agent_env.{key} must be a string",
+        )
+
+    ogcode_directive = data.get("ogcode_directive", "tests")
+    _expect(
+        ogcode_directive in OGCODE_DIRECTIVES,
+        "run.ogcode_directive must be one of "
+        f"{', '.join(OGCODE_DIRECTIVES)}; got {ogcode_directive!r}",
+    )
+
     return RunConfig(
         reps=reps,
         tasks=tasks,
@@ -367,7 +462,22 @@ def _parse_run(raw: Any) -> RunConfig:
         output_dir=output_dir.strip(),
         wire_proxy=wire_proxy,
         ogcode_env=dict(ogcode_env),
+        sandbox=sandbox,
+        hidden_paths=hidden_paths,
+        workdir=workdir,
+        agent_env=dict(agent_env),
+        ogcode_directive=ogcode_directive,
     )
+
+
+def expand_home(value: str) -> str:
+    """Replace ``{home}`` with the developer's home directory.
+
+    The measured child runs under a throwaway ``HOME``, so a path a config
+    needs to hand it -- a prepared toolchain cache, a stable work directory --
+    cannot be written with ``~`` or ``$HOME``.
+    """
+    return value.replace("{home}", str(pathlib.Path.home()))
 
 
 def load_config(
@@ -417,12 +527,13 @@ def task_names(config: BenchmarkConfig) -> list[str]:
     """Expand ``run.tasks`` against the tasks directory.
 
     ``run.tasks`` holds task names and suite labels; an empty list means every
-    task.  A label selects every task whose ``suite.txt`` holds it.
+    task that is not marked on-request (``on_request.txt``).  A label selects
+    every task whose ``suite.txt`` holds it, on-request or not.
     """
     from . import fixtures  # local import: fixtures imports TASKS_DIR from here
 
     if not config.run.tasks:
-        return fixtures.discover_all_tasks()
+        return fixtures.discover_default_tasks()
     # Config objects built by hand (tests, CLI overrides) may repeat a name;
     # expansion dedupes preserving order so a task never runs twice.
     selected, unknown = fixtures.expand_selectors(config.run.tasks)

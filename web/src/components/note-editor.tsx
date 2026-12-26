@@ -606,8 +606,8 @@ export default function NoteEditor(props: NoteEditorProps) {
     >
       {/* File drag-over hint */}
       <Show when={fileDragOver()}>
-        <div class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none rounded-md bg-[color:var(--accent)]/5">
-          <div class="flex items-center gap-2 px-4 py-2 rounded-lg bg-[color:var(--bg-elevated)] border border-[color:var(--accent)]/40 text-[13px] text-[color:var(--accent-ink)] font-medium">
+        <div class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none rounded-md bg-primary/5">
+          <div class="flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary border border-[color:var(--accent)]/40 text-[13px] text-[color:var(--accent-ink)] font-medium">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
@@ -653,7 +653,7 @@ export default function NoteEditor(props: NoteEditorProps) {
             }
 
             return (
-              <div class="my-1 rounded-lg border border-[color:var(--border-default)] overflow-hidden bg-[color:var(--bg-surface)]">
+              <div class="my-1 rounded-lg border border-border overflow-hidden bg-card">
                 <img src={src()} alt={alt()} class="max-w-full block" />
                 <div class="flex items-center gap-2 px-3 py-2 border-t border-[color:var(--border-subtle)]">
                   <svg class="w-3.5 h-3.5 text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -661,7 +661,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                   </svg>
                   <input type="text" value={alt()} onInput={e => saveAlt(e.currentTarget.value)} placeholder="Alt text…"
                     class="flex-1 min-w-0 text-[12px] pointer-coarse:text-[16px] text-zinc-400 bg-transparent focus:outline-none placeholder-zinc-700" />
-                  <button onClick={replace} class="shrink-0 text-[11px] pointer-coarse:py-2 text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)]">Replace</button>
+                  <button onClick={replace} class="shrink-0 text-[11px] pointer-coarse:py-2 text-zinc-500 hover:text-zinc-200 transition px-2 py-1 rounded border border-[color:var(--border-subtle)] hover:border-border">Replace</button>
                   <button onClick={() => { const fid = deleteBlock(block.id); notify(); if (fid) focusBlock(fid, 'end'); }}
                     class="shrink-0 text-[11px] pointer-coarse:py-2 text-red-400 hover:text-red-400 transition px-2 py-1 rounded border border-red-400/10 hover:border-red-400/30">Remove</button>
                 </div>
@@ -708,7 +708,7 @@ export default function NoteEditor(props: NoteEditorProps) {
                 </div>;
               }
               case 'code': { const cl = () => block.raw.split('\n'); const lang = () => cl()[0].slice(3).trim(); const code = () => cl().slice(1,cl().length-1).join('\n');
-                return <div onClick={() => activate()} class="cursor-text my-1"><pre class="note-code-block bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md px-4 py-3 overflow-x-auto"><Show when={lang()}><div class="text-[10px] text-zinc-600 font-mono mb-2 -mt-0.5 select-none">{lang()}</div></Show><code class="hljs text-[13px] font-mono leading-relaxed whitespace-pre" innerHTML={highlightCodeBlock(code(), lang())} /></pre></div>; }
+                return <div onClick={() => activate()} class="cursor-text my-1"><pre class="note-code-block bg-card border border-[color:var(--border-subtle)] rounded-md px-4 py-3 overflow-x-auto"><Show when={lang()}><div class="text-[10px] text-zinc-600 font-mono mb-2 -mt-0.5 select-none">{lang()}</div></Show><code class="hljs text-[13px] font-mono leading-relaxed whitespace-pre" innerHTML={highlightCodeBlock(code(), lang())} /></pre></div>; }
               case 'quote': return <blockquote onClick={() => activate()} class="border-l-2 border-zinc-600 pl-4 py-0.5 cursor-text my-0.5"><span class="text-[14px] text-zinc-400 italic leading-relaxed" innerHTML={safeInline(stripPrefix(block.raw,'quote'))} /></blockquote>;
               case 'divider': return <div onClick={() => activate()} class="py-3 cursor-text"><hr class="border-[color:var(--border-subtle)]" /></div>;
               case 'image': {
@@ -748,7 +748,7 @@ export default function NoteEditor(props: NoteEditorProps) {
               <div class="flex-1 min-w-0 relative" data-block-id={block.id}>
                 {/* Drop line above */}
                 <Show when={isDropTarget() && dragOverHalf() === 'top'}>
-                  <div class="absolute -top-px left-0 right-0 h-0.5 bg-[color:var(--accent)] rounded-full z-20 pointer-events-none" />
+                  <div class="absolute -top-px left-0 right-0 h-0.5 bg-primary rounded-full z-20 pointer-events-none" />
                 </Show>
 
                 <Show when={isActive()}>
@@ -762,7 +762,7 @@ export default function NoteEditor(props: NoteEditorProps) {
 
                 {/* Drop line below */}
                 <Show when={isDropTarget() && dragOverHalf() === 'bottom'}>
-                  <div class="absolute -bottom-px left-0 right-0 h-0.5 bg-[color:var(--accent)] rounded-full z-20 pointer-events-none" />
+                  <div class="absolute -bottom-px left-0 right-0 h-0.5 bg-primary rounded-full z-20 pointer-events-none" />
                 </Show>
               </div>
             </div>
@@ -774,7 +774,7 @@ export default function NoteEditor(props: NoteEditorProps) {
       <Show when={slashMenu() && filteredCmds().length > 0}>
         <div
           ref={paletteRef}
-          class="fixed z-50 w-56 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl overflow-hidden"
+          class="fixed z-50 w-56 bg-secondary border border-border rounded-lg shadow-xl overflow-hidden"
           style={`top:${palPos().top}px;left:${palPos().left}px;`}
         >
           <div class="px-3 py-1.5 text-[10px] text-zinc-600 font-medium uppercase tracking-wider border-b border-[color:var(--border-subtle)]">Commands</div>
@@ -787,9 +787,9 @@ export default function NoteEditor(props: NoteEditorProps) {
                     data-idx={i()}
                     onMouseDown={e => { e.preventDefault(); const aid = activeId(); if (aid) applyCmd(cmd, aid); }}
                     onMouseEnter={() => setSlashMenu(m => m ? { ...m, selectedIdx: i() } : null)}
-                    class={`w-full flex items-center gap-3 px-3 py-2 text-left transition ${sel() ? 'bg-[color:var(--accent-soft)] text-zinc-100' : 'text-zinc-300 hover:bg-[color:var(--bg-hover)]/50'}`}
+                    class={`w-full flex items-center gap-3 px-3 py-2 text-left transition ${sel() ? 'bg-[color:var(--accent-soft)] text-zinc-100' : 'text-zinc-300 hover:bg-accent-surface/50'}`}
                   >
-                    <span class={`w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${sel() ? 'bg-[color:var(--accent)]/20 text-[color:var(--accent-ink)]' : 'bg-[color:var(--bg-surface)] text-zinc-400'}`}>{cmd.textIcon}</span>
+                    <span class={`w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${sel() ? 'bg-primary/20 text-[color:var(--accent-ink)]' : 'bg-card text-zinc-400'}`}>{cmd.textIcon}</span>
                     <div class="min-w-0">
                       <div class="text-[12px] font-medium leading-none mb-0.5">{cmd.label}</div>
                       <div class="text-[10px] text-zinc-500 leading-none">{cmd.description}</div>
@@ -812,10 +812,10 @@ export default function NoteEditor(props: NoteEditorProps) {
           onMouseDown={e => e.preventDefault()}
         >
           {/* Action buttons + model picker row */}
-          <div class="flex items-center gap-0.5 p-1 bg-[color:var(--bg-elevated)] border border-[color:var(--border-default)] rounded-lg shadow-xl">
+          <div class="flex items-center gap-0.5 p-1 bg-secondary border border-border rounded-lg shadow-xl">
             {([ ['improve', 'Improve'], ['shorter', 'Shorter'], ['longer', 'Longer'], ['grammar', 'Fix grammar'] ] as [string, string][]).map(([instr, label]) => (
               <button
-                class="px-2.5 py-1.5 pointer-coarse:px-3.5 pointer-coarse:py-2.5 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[color:var(--bg-hover)] rounded-md transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                class="px-2.5 py-1.5 pointer-coarse:px-3.5 pointer-coarse:py-2.5 text-[12px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-accent-surface rounded-md transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                 disabled={transformLoading()}
                 onMouseDown={e => { e.preventDefault(); applyTransform(instr); }}
               >
@@ -830,7 +830,7 @@ export default function NoteEditor(props: NoteEditorProps) {
 
           {/* Result panel */}
           <Show when={transformResult() !== null}>
-            <div class="w-80 max-w-[calc(100vw-32px)] bg-[color:var(--bg-elevated)] border border-[color:var(--accent-fg)]/40 rounded-lg shadow-xl overflow-hidden">
+            <div class="w-80 max-w-[calc(100vw-32px)] bg-secondary border border-[color:var(--accent-fg)]/40 rounded-lg shadow-xl overflow-hidden">
               <div class="px-3 py-2 border-b border-[color:var(--border-subtle)] flex items-center justify-between">
                 <span class="text-[10px] font-medium text-[color:var(--accent-ink)] uppercase tracking-wider">Result</span>
                 <button
@@ -843,13 +843,13 @@ export default function NoteEditor(props: NoteEditorProps) {
               </div>
               <div class="px-3 py-2 border-t border-[color:var(--border-subtle)] flex items-center gap-2">
                 <button
-                  class="flex-1 px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] rounded-md hover:opacity-90 transition"
+                  class="flex-1 px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] font-medium bg-primary text-primary-foreground rounded-md hover:opacity-90 transition"
                   onMouseDown={e => { e.preventDefault(); applyResult(); }}
                 >
                   Apply
                 </button>
                 <button
-                  class="px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] text-zinc-400 hover:text-zinc-200 rounded-md border border-[color:var(--border-subtle)] hover:border-[color:var(--border-default)] transition"
+                  class="px-3 py-1.5 pointer-coarse:py-2.5 text-[12px] text-zinc-400 hover:text-zinc-200 rounded-md border border-[color:var(--border-subtle)] hover:border-border transition"
                   onMouseDown={e => { e.preventDefault(); setSelState(null); setTransformResult(null); }}
                 >
                   Dismiss

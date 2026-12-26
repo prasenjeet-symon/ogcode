@@ -1,0 +1,330 @@
+diff --git a/plugins/parsers/avro/parser.go b/plugins/parsers/avro/parser.go
+index e65ea7f..290d122 100644
+--- a/plugins/parsers/avro/parser.go
++++ b/plugins/parsers/avro/parser.go
+@@ -251,10 +251,6 @@ func (p *Parser) createMetric(data map[string]interface{}, schema string) (teleg
+ 	fields := make(map[string]interface{})
+ 	tags := make(map[string]string)
+ 
+-	// Set default tag values
+-	for k, v := range p.DefaultTags {
+-		tags[k] = v
+-	}
+ 	// Avro doesn't have a Tag/Field distinction, so we have to tell
+ 	// Telegraf which items are our tags.
+ 	for _, tag := range p.Tags {
+@@ -271,6 +267,10 @@ func (p *Parser) createMetric(data map[string]interface{}, schema string) (teleg
+ 			tags[k] = sTag
+ 		}
+ 	}
++	// Set default tag values
++	for k, v := range p.DefaultTags {
++		tags[k] = v
++	}
+ 	var fieldList []string
+ 	if len(p.Fields) != 0 {
+ 		// If you have specified your fields in the config, you
+diff --git a/plugins/parsers/collectd/parser.go b/plugins/parsers/collectd/parser.go
+index 8a617a3..6aebec4 100644
+--- a/plugins/parsers/collectd/parser.go
++++ b/plugins/parsers/collectd/parser.go
+@@ -79,10 +79,7 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
+ 	if len(p.DefaultTags) > 0 {
+ 		for _, m := range metrics {
+ 			for k, v := range p.DefaultTags {
+-				// only set the default tag if it doesn't already exist:
+-				if !m.HasTag(k) {
+-					m.AddTag(k, v)
+-				}
++				m.AddTag(k, v)
+ 			}
+ 		}
+ 	}
+diff --git a/plugins/parsers/dropwizard/parser.go b/plugins/parsers/dropwizard/parser.go
+index a0bc7d8..c4f3ab9 100644
+--- a/plugins/parsers/dropwizard/parser.go
++++ b/plugins/parsers/dropwizard/parser.go
+@@ -116,10 +116,7 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
+ 	// fill default tags last
+ 	for k, v := range p.DefaultTags {
+ 		for _, m := range metrics {
+-			// only set the default tag if it doesn't already exist:
+-			if !m.HasTag(k) {
+-				m.AddTag(k, v)
+-			}
++			m.AddTag(k, v)
+ 		}
+ 	}
+ 
+diff --git a/plugins/parsers/graphite/parser.go b/plugins/parsers/graphite/parser.go
+index 468c859..cf5ef53 100644
+--- a/plugins/parsers/graphite/parser.go
++++ b/plugins/parsers/graphite/parser.go
+@@ -165,11 +165,9 @@ func (p *Parser) ParseLine(line string) (telegraf.Metric, error) {
+ 		}
+ 	}
+ 
+-	// Set the default tags on the point if they are not already set
++	// Set the default tags on the point
+ 	for k, v := range p.DefaultTags {
+-		if _, ok := tags[k]; !ok {
+-			tags[k] = v
+-		}
++		tags[k] = v
+ 	}
+ 
+ 	return metric.New(measurement, tags, fieldValues, timestamp), nil
+@@ -188,11 +186,9 @@ func (p *Parser) ApplyTemplate(line string) (string, map[string]string, string,
+ 	// decode the name and tags
+ 	name, tags, field, err := p.templateEngine.Apply(fields[0])
+ 
+-	// Set the default tags on the point if they are not already set
++	// Set the default tags on the point
+ 	for k, v := range p.DefaultTags {
+-		if _, ok := tags[k]; !ok {
+-			tags[k] = v
+-		}
++		tags[k] = v
+ 	}
+ 
+ 	return name, tags, field, err
+diff --git a/plugins/parsers/grok/parser.go b/plugins/parsers/grok/parser.go
+index 40d8cae..2042f79 100644
+--- a/plugins/parsers/grok/parser.go
++++ b/plugins/parsers/grok/parser.go
+@@ -192,11 +192,6 @@ func (p *Parser) ParseLine(line string) (telegraf.Metric, error) {
+ 	fields := make(map[string]interface{})
+ 	tags := make(map[string]string)
+ 
+-	// add default tags
+-	for k, v := range p.DefaultTags {
+-		tags[k] = v
+-	}
+-
+ 	timestamp := p.timeFunc()
+ 	for k, v := range values {
+ 		if k == "" || v == "" {
+@@ -345,6 +340,11 @@ func (p *Parser) ParseLine(line string) (telegraf.Metric, error) {
+ 		}
+ 	}
+ 
++	// add default tags
++	for k, v := range p.DefaultTags {
++		tags[k] = v
++	}
++
+ 	if p.UniqueTimestamp != "auto" {
+ 		return metric.New(p.Measurement, tags, fields, timestamp), nil
+ 	}
+diff --git a/plugins/parsers/influx/influx_upstream/parser.go b/plugins/parsers/influx/influx_upstream/parser.go
+index 9a21458..601623e 100644
+--- a/plugins/parsers/influx/influx_upstream/parser.go
++++ b/plugins/parsers/influx/influx_upstream/parser.go
+@@ -181,9 +181,7 @@ func (p *Parser) applyDefaultTags(metrics []telegraf.Metric) {
+ 
+ func (p *Parser) applyDefaultTagsSingle(m telegraf.Metric) {
+ 	for k, v := range p.DefaultTags {
+-		if !m.HasTag(k) {
+-			m.AddTag(k, v)
+-		}
++		m.AddTag(k, v)
+ 	}
+ }
+ 
+diff --git a/plugins/parsers/influx/parser.go b/plugins/parsers/influx/parser.go
+index 1a569ad..535acd0 100644
+--- a/plugins/parsers/influx/parser.go
++++ b/plugins/parsers/influx/parser.go
+@@ -160,9 +160,7 @@ func (p *Parser) applyDefaultTags(metrics []telegraf.Metric) {
+ 
+ func (p *Parser) applyDefaultTagsSingle(metric telegraf.Metric) {
+ 	for k, v := range p.DefaultTags {
+-		if !metric.HasTag(k) {
+-			metric.AddTag(k, v)
+-		}
++		metric.AddTag(k, v)
+ 	}
+ }
+ 
+diff --git a/plugins/parsers/json/parser.go b/plugins/parsers/json/parser.go
+index d93bcb7..e1817b6 100644
+--- a/plugins/parsers/json/parser.go
++++ b/plugins/parsers/json/parser.go
+@@ -154,9 +154,6 @@ func (p *Parser) parseArray(data []interface{}, timestamp time.Time) ([]telegraf
+ 
+ func (p *Parser) parseObject(data map[string]interface{}, timestamp time.Time) ([]telegraf.Metric, error) {
+ 	tags := make(map[string]string)
+-	for k, v := range p.DefaultTags {
+-		tags[k] = v
+-	}
+ 
+ 	f := JSONFlattener{}
+ 	err := f.FullFlattenJSON("", data, true, true)
+@@ -199,6 +196,9 @@ func (p *Parser) parseObject(data map[string]interface{}, timestamp time.Time) (
+ 	}
+ 
+ 	tags, nFields := p.switchFieldToTag(tags, f.Fields)
++	for k, v := range p.DefaultTags {
++		tags[k] = v
++	}
+ 	m := metric.New(name, tags, nFields, timestamp)
+ 
+ 	return []telegraf.Metric{m}, nil
+diff --git a/plugins/parsers/logfmt/parser.go b/plugins/parsers/logfmt/parser.go
+index eaa136b..740c262 100644
+--- a/plugins/parsers/logfmt/parser.go
++++ b/plugins/parsers/logfmt/parser.go
+@@ -116,9 +116,7 @@ func (p *Parser) applyDefaultTags(metrics []telegraf.Metric) {
+ 
+ 	for _, m := range metrics {
+ 		for k, v := range p.DefaultTags {
+-			if !m.HasTag(k) {
+-				m.AddTag(k, v)
+-			}
++			m.AddTag(k, v)
+ 		}
+ 	}
+ }
+diff --git a/plugins/parsers/openmetrics/parser.go b/plugins/parsers/openmetrics/parser.go
+index fe9c0b1..4039480 100644
+--- a/plugins/parsers/openmetrics/parser.go
++++ b/plugins/parsers/openmetrics/parser.go
+@@ -135,16 +135,16 @@ func AcceptsContent(header http.Header) bool {
+ func getTagsFromLabels(m *Metric, defaultTags map[string]string) map[string]string {
+ 	result := make(map[string]string, len(defaultTags)+len(m.Labels))
+ 
+-	for key, value := range defaultTags {
+-		result[key] = value
+-	}
+-
+ 	for _, label := range m.Labels {
+ 		if v := label.GetValue(); v != "" {
+ 			result[label.Name] = v
+ 		}
+ 	}
+ 
++	for key, value := range defaultTags {
++		result[key] = value
++	}
++
+ 	return result
+ }
+ 
+diff --git a/plugins/parsers/opentsdb/parser.go b/plugins/parsers/opentsdb/parser.go
+index 5c36ca3..6d78fda 100644
+--- a/plugins/parsers/opentsdb/parser.go
++++ b/plugins/parsers/opentsdb/parser.go
+@@ -88,9 +88,6 @@ func (p *Parser) ParseLine(line string) (telegraf.Metric, error) {
+ 	}
+ 
+ 	tags := make(map[string]string, len(p.DefaultTags)+len(tagStrs))
+-	for k, v := range p.DefaultTags {
+-		tags[k] = v
+-	}
+ 
+ 	for _, tag := range tagStrs {
+ 		tagValue := strings.Split(tag, "=")
+@@ -106,6 +103,10 @@ func (p *Parser) ParseLine(line string) (telegraf.Metric, error) {
+ 		tags[name] = value
+ 	}
+ 
++	for k, v := range p.DefaultTags {
++		tags[k] = v
++	}
++
+ 	return metric.New(measurement, tags, fieldValues, timestamp), nil
+ }
+ 
+diff --git a/plugins/parsers/parquet/parser.go b/plugins/parsers/parquet/parser.go
+index e0bf000..3a27e12 100644
+--- a/plugins/parsers/parquet/parser.go
++++ b/plugins/parsers/parquet/parser.go
+@@ -95,7 +95,7 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
+ 				}
+ 
+ 				if rowGroupMetrics[rowIndex] == nil {
+-					rowGroupMetrics[rowIndex] = metric.New(p.metricName, p.defaultTags, nil, now)
++					rowGroupMetrics[rowIndex] = metric.New(p.metricName, nil, nil, now)
+ 				}
+ 
+ 				if p.MeasurementColumn != "" && s.name == p.MeasurementColumn {
+@@ -128,6 +128,15 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
+ 			}
+ 		}
+ 
++		for _, m := range rowGroupMetrics {
++			if m == nil {
++				continue
++			}
++			for k, v := range p.defaultTags {
++				m.AddTag(k, v)
++			}
++		}
++
+ 		metrics = append(metrics, rowGroupMetrics...)
+ 	}
+ 
+diff --git a/plugins/parsers/prometheus/common.go b/plugins/parsers/prometheus/common.go
+index 7c27511..85bb92a 100644
+--- a/plugins/parsers/prometheus/common.go
++++ b/plugins/parsers/prometheus/common.go
+@@ -23,15 +23,15 @@ func mapValueType(mt dto.MetricType) telegraf.ValueType {
+ 
+ func getTagsFromLabels(m *dto.Metric, defaultTags map[string]string) map[string]string {
+ 	result := make(map[string]string, len(defaultTags)+len(m.Label))
+-	for key, value := range defaultTags {
+-		result[key] = value
+-	}
+-
+ 	for _, label := range m.Label {
+ 		if v := label.GetValue(); v != "" {
+ 			result[label.GetName()] = v
+ 		}
+ 	}
+ 
++	for key, value := range defaultTags {
++		result[key] = value
++	}
++
+ 	return result
+ }
+diff --git a/plugins/parsers/prometheusremotewrite/metric_v1.go b/plugins/parsers/prometheusremotewrite/metric_v1.go
+index ff2b266..dd0eae6 100644
+--- a/plugins/parsers/prometheusremotewrite/metric_v1.go
++++ b/plugins/parsers/prometheusremotewrite/metric_v1.go
+@@ -28,12 +28,12 @@ func (p *Parser) extractMetricsV1(ts *prompb.TimeSeries) ([]telegraf.Metric, err
+ 	metrics := make([]telegraf.Metric, 0, len(ts.Samples)+len(ts.Histograms))
+ 
+ 	tags := make(map[string]string, len(p.DefaultTags)+len(ts.Labels))
+-	for key, value := range p.DefaultTags {
+-		tags[key] = value
+-	}
+ 	for _, l := range ts.Labels {
+ 		tags[l.Name] = l.Value
+ 	}
++	for key, value := range p.DefaultTags {
++		tags[key] = value
++	}
+ 
+ 	metricName := tags[model.MetricNameLabel]
+ 	if metricName == "" {
+diff --git a/plugins/parsers/prometheusremotewrite/metric_v2.go b/plugins/parsers/prometheusremotewrite/metric_v2.go
+index 2b840f8..3caeae8 100644
+--- a/plugins/parsers/prometheusremotewrite/metric_v2.go
++++ b/plugins/parsers/prometheusremotewrite/metric_v2.go
+@@ -21,12 +21,12 @@ func (p *Parser) extractMetricsV2(ts *prompb.TimeSeries) ([]telegraf.Metric, err
+ 	metrics := make([]telegraf.Metric, 0)
+ 
+ 	tags := make(map[string]string, len(p.DefaultTags)+len(ts.Labels))
+-	for key, value := range p.DefaultTags {
+-		tags[key] = value
+-	}
+ 	for _, l := range ts.Labels {
+ 		tags[l.Name] = l.Value
+ 	}
++	for key, value := range p.DefaultTags {
++		tags[key] = value
++	}
+ 
+ 	metricName := tags[model.MetricNameLabel]
+ 	if metricName == "" {

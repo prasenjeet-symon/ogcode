@@ -335,6 +335,59 @@ func TestBridgeLegacyHelloLeavesBrowsersNil(t *testing.T) {
 	}
 }
 
+// TestBridgeDisconnectAndRePairClearBrowsers pins M10/C5: the per-browser
+// inventory belongs to the link that announced it — a dropped link and a
+// replacement link both report no Browsers, and Status never reports
+// Browsers while it is not connected.
+func TestBridgeDisconnectAndRePairClearBrowsers(t *testing.T) {
+	b := New()
+	srv := httptest.NewServer(bridgeHandler(b))
+	defer srv.Close()
+
+	hello := []byte(`{"type":"hello","version":"2.1.0","protocol":2,"tabs":[` +
+		`{"id":7,"browser":"chrome","browserId":"lgecpjp","url":"https://example.com/","title":"Example","granted":true}],` +
+		`"browsers":[` +
+		`{"browser":"chrome","browserId":"lgecpjp","version":"2.1.0","protocol":2,"tabs":1,"granted":1,"connected":true}]}`)
+
+	c := dialExt(t, srv.URL, b, nil)
+	if err := c.conn.Write(context.Background(), websocket.MessageText, hello); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	waitForStatus(t, b, "the per-browser inventory", func(st Status) bool {
+		return len(st.Browsers) == 1 && len(st.Tabs) == 1
+	})
+
+	// A disconnect drops the inventory: connected false, Browsers empty.
+	if err := c.conn.Close(websocket.StatusNormalClosure, "extension vanished"); err != nil {
+		t.Logf("close: %v", err)
+	}
+	st := waitForStatus(t, b, "the disconnect", func(st Status) bool { return !st.Connected })
+	if st.State != StateNoExtension {
+		t.Errorf("state after disconnect = %q, want %q", st.State, StateNoExtension)
+	}
+	if len(st.Browsers) != 0 {
+		t.Errorf("browsers after disconnect = %#v, want empty", st.Browsers)
+	}
+
+	// A hello with browsers, then a replacement link: the new link must not
+	// inherit the old inventory before its own hello lands.
+	cA := dialExt(t, srv.URL, b, nil)
+	if err := cA.conn.Write(context.Background(), websocket.MessageText, hello); err != nil {
+		t.Fatalf("write hello A: %v", err)
+	}
+	waitForStatus(t, b, "the re-paired inventory", func(st Status) bool {
+		return st.Connected && len(st.Browsers) == 1
+	})
+	cB := dialExt(t, srv.URL, b, nil)
+	defer cB.conn.Close(websocket.StatusNormalClosure, "done")
+	st = waitForStatus(t, b, "the replacement link", func(st Status) bool {
+		return st.Connected && !st.Greeted
+	})
+	if len(st.Browsers) != 0 || len(st.Tabs) != 0 {
+		t.Errorf("replacement link inherited inventory: browsers=%#v tabs=%#v", st.Browsers, st.Tabs)
+	}
+}
+
 func TestBridgeAnswersPing(t *testing.T) {
 	b := New()
 	srv := httptest.NewServer(bridgeHandler(b))
@@ -568,7 +621,7 @@ func TestBridgeRefusesAMismatchedProtocol(t *testing.T) {
 	waitForStatus(t, b, "protocol 2", func(st Status) bool { return st.Protocol == 2 })
 
 	_, err := b.Dispatch(context.Background(), OpSnapshot, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "speaks bridge protocol 2; this server requires 1 — update the extension") {
+	if err == nil || !strings.Contains(err.Error(), "speaks bridge protocol 2; this server requires 1; update the extension") {
 		t.Fatalf("err = %v, want the protocol mismatch refusal", err)
 	}
 	select {
@@ -594,7 +647,7 @@ func TestBridgeRefusesAnOpTheHelloDoesNotList(t *testing.T) {
 	waitForStatus(t, b, "the capability list", func(st Status) bool { return len(st.Ops) == 2 })
 
 	_, err := b.Dispatch(context.Background(), OpHover, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), `browser extension 1.4.0 does not support op "hover" — update the extension`) {
+	if err == nil || !strings.Contains(err.Error(), `browser extension 1.4.0 does not support op "hover"; update the extension`) {
 		t.Fatalf("err = %v, want the missing-capability refusal", err)
 	}
 

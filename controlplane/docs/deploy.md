@@ -4,10 +4,10 @@ This walks through running the master on a Linux server with a real domain and a
 wildcard TLS certificate, then connecting a worker from another machine. Example
 domain: `panel.example.com`; example DNS provider: Cloudflare (swap for yours).
 
-The master is a **single standalone binary built from this repo** — it does not
+The master is a **single standalone binary built from this repo**: it does not
 depend on ogcode.
 
-## Part 1 — the master
+## Part 1: the master
 
 ### 0. Prerequisites
 
@@ -26,7 +26,7 @@ Verify: `dig +short panel.example.com anything.panel.example.com` → both retur
 
 ### 2. Firewall
 
-Open TCP **443** (and the cloud security group). Port 80 is not needed — the
+Open TCP **443** (and the cloud security group). Port 80 is not needed: the
 wildcard cert uses the DNS-01 challenge.
 
 ### 3. Build the binary and copy it over
@@ -150,7 +150,7 @@ curl https://panel.example.com/healthz          # → ok
 sudo journalctl -u ogcode-control-plane -f      # → listening addr=:443 tls=true, no UNAUTHENTICATED warning
 ```
 
-## Part 2 — connecting a worker (another machine)
+## Part 2: connecting a worker (another machine)
 
 The worker is outbound-only: it needs only outbound 443 to the master (NAT/CGNAT/
 corporate firewalls are fine), and no inbound ports.
@@ -159,7 +159,7 @@ corporate firewalls are fine), and no inbound ports.
 
 ogcode requires **cgo** (a tree-sitter grammar) and builds against the control-
 plane module through a local `replace`, which lives in the same repository as
-`controlplane/` — so clone the one repo and build from it:
+`controlplane/`, so clone the one repo and build from it:
 
 ```sh
 sudo apt-get install -y golang gcc git
@@ -169,12 +169,12 @@ cd ogcode && go build -o /usr/local/bin/ogcode .
 
 ### 2. Providers
 
-The worker runs sessions locally, so model keys live on that machine — env vars
+The worker runs sessions locally, so model keys live on that machine: env vars
 or `~/.config/ogcode/config.json`. e.g. `export ANTHROPIC_API_KEY=sk-…`.
 
 ### 3. Run the worker
 
-The worker hosts a full ogcode server itself — one per workspace — and reaches
+The worker hosts a full ogcode server itself (one per workspace) and reaches
 the panel through its outbound tunnel. There is no separate `ogcode serve` to
 run, and the worker listens on no inbound port:
 
@@ -184,8 +184,8 @@ cd ~/code/app && OGCODE_PAIRING_SECRET='PAIRING_SECRET' ogcode worker \
 ```
 
 `--workspace` is repeatable; each directory you list (default: the current one)
-gets its own in-process server and its own subdomain. No `--master-ca` is needed
-— the master's Let's Encrypt cert is publicly trusted. The worker logs
+gets its own in-process server and its own subdomain. No `--master-ca` is needed;
+the master's Let's Encrypt cert is publicly trusted. The worker logs
 `registered with master workerID=…`.
 
 ### 4. Open it
@@ -211,7 +211,7 @@ OGCODE_PAIRING_SECRET=PAIRING_SECRET
 ANTHROPIC_API_KEY=sk-…
 ```
 
-`ogcode-worker.service` is the only unit — the worker runs its own servers:
+`ogcode-worker.service` is the only unit: the worker runs its own servers:
 
 ```ini
 [Unit]
@@ -239,15 +239,15 @@ that user's code.
 ### Multiple workers / projects on one machine
 
 A single worker hosts every directory you give it via `--workspace`
-(repeatable) — one in-process server and one subdomain each. You only need a
+(repeatable): one in-process server and one subdomain each. You only need a
 second `ogcode worker` to register a **separate worker id** (e.g. a different
 `--name`). Workers bind no inbound ports, so there are no ports to keep
 distinct.
 
 ## Security reminders
 
-- The operator password is now internet-facing — make it strong. Login
+- The operator password is now internet-facing: make it strong. Login
   rate-limiting is **not yet built**.
 - Prefer a network-layer control (VPN/Tailscale, IP allowlist, or an
   identity-aware proxy) over exposing the login to the whole internet.
-- The pairing secret admits workers — keep it strong and rotate it.
+- The pairing secret admits workers: keep it strong and rotate it.

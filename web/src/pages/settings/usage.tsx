@@ -136,7 +136,7 @@ export default function UsageSettings() {
             </svg>
           </Chip>
         </Show>
-        <span class="w-px h-4 mx-1.5 bg-[color:var(--border-default)]" aria-hidden="true" />
+        <span class="w-px h-4 mx-1.5 bg-border" aria-hidden="true" />
         <For each={RANGES}>
           {(r) => (
             <Chip active={range() === r.id} onClick={() => pick(r.id)}>
@@ -152,7 +152,7 @@ export default function UsageSettings() {
       {/* What every figure below covers, in words, so a total is never read
           as some other project's. */}
       <p class="px-4 pb-3 text-meta text-[color:var(--text-tertiary)]">
-        Showing <span class="font-medium text-[color:var(--text-secondary)]">{scopeName()}</span>
+        Showing <span class="font-medium text-muted-foreground">{scopeName()}</span>
         <Show when={scope() === 'all' && (summary()?.projects.length ?? 0) > 0}>
           {` (${summary()!.projects.length} ${summary()!.projects.length === 1 ? 'project' : 'projects'})`}
         </Show>
@@ -245,7 +245,7 @@ function Section(props: { title: string; action?: JSX.Element; children: JSX.Ele
         <div class="flex-1" />
         <Show when={props.action}>{props.action}</Show>
       </div>
-      <div class="rounded-[7px] bg-[color:var(--bg-elevated)]/40 overflow-hidden">{props.children}</div>
+      <div class="rounded-[7px] bg-secondary/40 overflow-hidden">{props.children}</div>
     </section>
   );
 }
@@ -303,7 +303,7 @@ function Tile(props: { label: string; value: string; helper: string; class?: str
   return (
     <div class={`px-4 py-3 bg-[color-mix(in_srgb,var(--bg-elevated)_40%,var(--bg-base))] ${props.class ?? ''}`}>
       <div class="text-micro text-[color:var(--text-tertiary)]">{props.label}</div>
-      <div class="mt-1 text-[1.35rem] leading-tight font-semibold tracking-[-0.01em] text-[color:var(--text-primary)]">
+      <div class="mt-1 text-[1.35rem] leading-tight font-semibold tracking-[-0.01em] text-foreground">
         {props.value}
       </div>
       <div class="mt-0.5 text-micro text-[color:var(--text-muted)] truncate">{props.helper}</div>
@@ -363,7 +363,7 @@ function ProjectRow(props: { p: ProjectUsage; current: boolean; hidden: boolean;
       helper={`${formatTokens(p().input)} in · ${formatTokens(p().output)} out · ${formatTokens(p().cacheRead)} cache reads`}
     >
       <span class="flex flex-col items-end gap-0.5">
-        <span class="text-meta font-mono tabular-nums text-[color:var(--text-secondary)]">{formatUSD(p().costUsd)}</span>
+        <span class="text-meta font-mono tabular-nums text-muted-foreground">{formatUSD(p().costUsd)}</span>
         <Show when={p().includedListUsd > 0}>
           <span class="text-micro font-mono tabular-nums text-[color:var(--text-muted)]">
             ≈ {formatUSD(p().includedListUsd)} plan value
@@ -389,12 +389,12 @@ function Cost(props: { billing: ModelUsage['billing']; cost: number | null; list
         <Show
           when={props.billing === 'included'}
           fallback={
-            <span class="text-meta font-mono tabular-nums text-[color:var(--text-secondary)]">
+            <span class="text-meta font-mono tabular-nums text-muted-foreground">
               {formatUSD(props.cost ?? 0)}
             </span>
           }
         >
-          <span class="text-meta font-mono tabular-nums text-[color:var(--text-secondary)]">
+          <span class="text-meta font-mono tabular-nums text-muted-foreground">
             {props.list != null ? `≈ ${formatUSD(props.list)}` : '—'}
           </span>
           <Tag tone="muted">Included</Tag>
@@ -611,8 +611,8 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
                 const left = () => Math.min(88, Math.max(12, ((active()! + 0.5) / points().length) * 100));
                 return (
                   <div
-                    class="absolute top-0 z-10 -translate-x-1/2 pointer-events-none rounded-md border border-[color:var(--border-default)]
-                           bg-[color:var(--bg-overlay)] shadow-lg px-2.5 py-2 min-w-[11rem] max-w-[calc(100vw-4rem)]"
+                    class="absolute top-0 z-10 -translate-x-1/2 pointer-events-none rounded-md border border-border
+                           bg-popover shadow-lg px-2.5 py-2 min-w-[11rem] max-w-[calc(100vw-4rem)]"
                     style={{ left: `min(calc(100% - 6rem), max(3rem, calc(3rem + (100% - 3rem) * ${left() / 100})))` }}
                   >
                     <div class="text-micro text-[color:var(--text-tertiary)] mb-1">{p().long}</div>
@@ -629,7 +629,7 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
 
           {/* The same numbers without hovering. */}
           <details class="mt-3 group/tbl">
-            <summary class="inline-flex items-center min-h-6 pointer-coarse:min-h-11 pointer-coarse:flex text-micro text-[color:var(--text-tertiary)] cursor-pointer select-none hover:text-[color:var(--text-secondary)]">
+            <summary class="inline-flex items-center min-h-6 pointer-coarse:min-h-11 pointer-coarse:flex text-micro text-[color:var(--text-tertiary)] cursor-pointer select-none hover:text-muted-foreground">
               Show as table
             </summary>
             <div class="overflow-x-auto -mx-1 px-1">
@@ -643,7 +643,7 @@ function DailySpend(props: { summary: UsageSummary; range: RangeId }) {
                   <th class="font-medium py-1 text-right">Output</th>
                 </tr>
               </thead>
-              <tbody class="text-[color:var(--text-secondary)]">
+              <tbody class="text-muted-foreground">
                 <For each={[...points()].reverse()}>
                   {(p) => (
                     <tr class="border-t border-[color:var(--border-subtle)]">
@@ -678,7 +678,7 @@ function ReadoutRow(props: { color: string; value: string; label: string }) {
   return (
     <div class="flex items-center gap-2 py-px">
       <span class="w-2.5 h-[2px] rounded-full shrink-0" style={{ background: props.color }} />
-      <span class="text-meta font-medium tabular-nums text-[color:var(--text-primary)]">{props.value}</span>
+      <span class="text-meta font-medium tabular-nums text-foreground">{props.value}</span>
       <span class="text-micro text-[color:var(--text-tertiary)]">{props.label}</span>
     </div>
   );

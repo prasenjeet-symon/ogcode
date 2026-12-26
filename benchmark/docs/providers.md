@@ -187,6 +187,13 @@ Notes:
   `<provider-id>/<model-id>` or omit that field and let the default apply.
 - `pricing` can be omitted or set to `null` if the model is listed in
   `pricing.json`; a real run refuses to start without a resolved price.
+- `context_window` is the model's context window in tokens, for a model the
+  endpoint's `/v1/models` listing does not describe (or an uncatalogued custom
+  model). The harness writes it into the measured ogcode child's project
+  `ogcode.json` under `models.<model-id>.contextWindow`, where ogcode treats it
+  as authoritative: compaction and the context meter size against it instead of
+  the 128K unknown-window fallback. Omit it when ogcode can learn the window
+  from the catalogue or the endpoint.
 - `$schema` is resolved relative to the config file. The bundled configs sit in
   `configs/`, so they use `../config.schema.json`; adjust or omit it elsewhere.
 - A custom endpoint, a `provider.opencode_provider` override, or a non-default

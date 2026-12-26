@@ -15,7 +15,7 @@ import shutil
 import sys
 from typing import Optional
 
-from . import agents, config, indexcache, pricing, providers, runner, util
+from . import agents, config, indexcache, pricing, providers, runner, sandbox, util
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -204,6 +204,18 @@ def _print_dry_run(
     print(f"agents           {', '.join(cfg.run.agents)}")
     print(f"reps             {cfg.run.reps}")
     print(f"jobs             {cfg.run.jobs}")
+    if cfg.run.sandbox == "offline":
+        print(f"sandbox          {sandbox.describe()}")
+        for failure in sandbox.self_test(runner.sandbox_hidden(cfg, out_dir)):
+            print(f"                 NOT HOLDING: {failure}")
+    else:
+        print("sandbox          host (agents can reach the network)")
+    if cfg.run.workdir:
+        print(f"workdir          {config.expand_home(cfg.run.workdir)} (every attempt, wiped first)")
+    if cfg.run.agent_env:
+        print(f"agent env        {', '.join(sorted(cfg.run.agent_env))}")
+    if cfg.run.ogcode_directive != "tests":
+        print(f"ogcode directive {cfg.run.ogcode_directive}")
     print(f"timeouts         run={cfg.run.timeout_s}s verify={cfg.run.verify_timeout_s}s index={cfg.run.index_timeout_s}s")
     print(
         "measurement      "

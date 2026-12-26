@@ -267,6 +267,28 @@ Fields:
 - `run.output_dir` is resolved relative to the package root, even when the
   config file lives elsewhere. An absolute path is used as-is. `--out`
   overrides it.
+- Five further `run` keys are opt-in and default to the behaviour of every
+  recorded sample. `{home}` in their values is the developer's home directory
+  (the measured child runs under a throwaway `HOME`).
+  - `sandbox`: `"host"` (default) or `"offline"`. Offline runs each agent
+    under macOS `sandbox-exec`: no outbound network except loopback, and no
+    access to `tasks/`, the results directory or `hidden_paths`. The provider
+    stays reachable through the wire proxy, so `wire_proxy` must be on. The
+    profile is proved on the machine before the first paid request. Use it
+    for a fixture cut from a public repository: with the network up an agent
+    can fetch the upstream file and copy the fix.
+  - `hidden_paths`: extra directories an offline agent may not touch.
+  - `workdir`: run every attempt at this one path (wiped first) instead of a
+    random temporary directory. Both agents print the working directory into
+    their system prompt, so a random path makes the first request of every
+    attempt a provider-cache miss. Needs `jobs` = 1.
+  - `agent_env`: extra environment for both agents, for example a prepared
+    offline toolchain cache.
+  - `ogcode_directive`: the wording of the codebase-map instruction ogcode
+    gets. `"tests"` (default) is for a task that names a failing command,
+    `"symptom"` for one that only describes a problem, and `"workflow"` spells
+    the whole map-first workflow out step by step (descend the codebase map
+    until it lists the candidate files, then `file_map` before any read).
 
 The bundled `ollama-quant-policy` preset is the recorded Muse Ember 1.1
 medium-effort run: three repetitions, all tasks (the one task), both agents,
@@ -281,9 +303,9 @@ timeout and a 900-second index timeout.
   committed as a throwaway git repository. Runs do not share state.
 - The task prompt is the text of `tasks/ollama-quant-policy/task.md`, stripped
   and passed as one argument rather than interpolated into a shell command. It
-  states only the failure and the command that must pass — never where to look
+  states only the failure and the command that must pass: never where to look
   or how to solve it. ogcode's user prompt additionally appends a mandatory
-  instruction to explore with its `codebase_map` tool — root call, then
+  instruction to explore with its `codebase_map` tool: root call, then
   repeated `subdir` descents subfolder by subfolder until the relevant
   files are pinpointed (the index the harness stages for it); opencode
   has no such tool and receives the task text unchanged.
@@ -298,8 +320,8 @@ timeout and a 900-second index timeout.
   cold.
 - For ogcode, project config denies all skills and disables globally configured
   MCP servers, and the child also runs with `OGCODE_SKILLS_ENABLED=off`, so the
-  skill tool itself is not registered — no skill on the wire, no skill listing,
-  no skill candidates in the intent matcher — and with
+  skill tool itself is not registered (no skill on the wire, no skill listing,
+  no skill candidates in the intent matcher), and with
   `OGCODE_INTENT_MATCHER=off`, so the routing completion a stated, described plan
   step would otherwise spend behind `update_intent` is not made at all (the plan
   tool itself stays on the wire, and `skill_mcp_tool_matcher` stays registered as
@@ -360,8 +382,8 @@ The prompt asks the agent to make `go test ./create` pass without modifying
 tests; the verifier restores every `create/*_test.go` from the fixture commit
 before grading. The fix is not a single edit: `useMoreBits` can be repaired in
 `quantpolicy.go` and every architecture still fails, because each transform
-also carries its own inline window. Tests constrain both directions — layers
-between promotions must stay at the requested type — so "promote everything"
+also carries its own inline window. Tests constrain both directions (layers
+between promotions must stay at the requested type), so "promote everything"
 does not pass.
 
 The task directory holds the recipe (`task.md`, `verify.sh`, `bug.patch`, the
@@ -387,6 +409,25 @@ python3 run_benchmark.py --dry-run
 shipped fixture fails, overlays `reference/`, and proves the result passes. It
 makes no model calls. See [tasks/ollama-quant-policy/README.md](tasks/ollama-quant-policy/README.md)
 for the bug story, layout and troubleshooting.
+
+### The Telegraf suite
+
+A second set of tasks asks what the single task cannot: what happens in a
+large repository when nothing names the files and the fix is spread across
+many of them. Every task starts from the same Telegraf v1.39.3 tree (~2,300 Go
+files) carrying all of the suite's regressions at once, gets a symptom-only
+prompt, and is graded by tests the agent never sees. Nine of the fifteen
+regressions span 10 to 20 files; three are one- or two-file controls.
+
+```sh
+sh suites/telegraf/setup.sh                                   # build the fixtures
+BENCHMARK_VERIFY_TIMEOUT=1200 sh check_fixtures.sh telegraf   # red, then green
+python3 run_benchmark.py --config telegraf-suite --dry-run
+```
+
+The suite's tasks are marked `on_request.txt`: `"tasks": "all"` leaves them
+out, so the presets above still measure what they measured. See
+[suites/telegraf/README.md](suites/telegraf/README.md).
 
 ## Sample
 
@@ -552,3 +593,4 @@ source checkout, where the package directory is named `benchmark/`.
 - [Adding a task](docs/adding-tasks.md)
 - [Reproducing and comparing results](docs/reproducing-results.md)
 - [The ollama-quant-policy task](tasks/ollama-quant-policy/README.md)
+- [The Telegraf suite](suites/telegraf/README.md)

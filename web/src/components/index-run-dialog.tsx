@@ -150,24 +150,24 @@ export default function IndexRunDialog(props: {
         onClick={() => docIndex.selectModel(p.model.id)}
         class="group h-8 pointer-coarse:h-10 px-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer select-none outline-none transition-colors focus-visible:shadow-[inset_0_0_0_1px_var(--accent-ring)]"
         classList={{
-          'bg-[color:var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-default)]': isSel(),
-          'hover:bg-[color:var(--bg-elevated)]/70': !isSel(),
+          'bg-secondary shadow-[inset_0_0_0_1px_var(--border-default)]': isSel(),
+          'hover:bg-secondary/70': !isSel(),
         }}
       >
         <span
           class="w-3.5 h-3.5 rounded-full shrink-0 flex items-center justify-center border transition-colors"
           classList={{
-            'border-[color:var(--accent-edge)] bg-[color:var(--accent)]': isSel(),
+            'border-[color:var(--accent-edge)] bg-primary': isSel(),
             'border-[color:var(--border-strong)] group-hover:border-[color:var(--text-muted)]': !isSel(),
           }}
         >
           <Show when={isSel()}>
-            <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--on-primary)]" />
+            <span class="w-1.5 h-1.5 rounded-full bg-primary-foreground" />
           </Show>
         </span>
         <span
           class="flex-1 min-w-0 truncate text-ui"
-          classList={{ 'text-[color:var(--text-primary)] font-medium': isSel(), 'text-[color:var(--text-secondary)]': !isSel() }}
+          classList={{ 'text-foreground font-medium': isSel(), 'text-muted-foreground': !isSel() }}
         >
           {p.model.name}
         </span>
@@ -189,7 +189,7 @@ export default function IndexRunDialog(props: {
         class="w-2 h-2 rounded-full shrink-0"
         style={p.ring ? { 'box-shadow': `inset 0 0 0 1.5px ${p.color}` } : { background: p.color }}
       />
-      <span class="tabular-nums text-[color:var(--text-secondary)]">{p.count.toLocaleString()}</span>
+      <span class="tabular-nums text-muted-foreground">{p.count.toLocaleString()}</span>
       {p.label}
     </span>
   );
@@ -239,23 +239,23 @@ export default function IndexRunDialog(props: {
           </div>
         }>
           <Show when={!plan.error} fallback={
-            <p class="text-meta text-[color:var(--danger)] leading-relaxed">
+            <p class="text-meta text-destructive leading-relaxed">
               Couldn't scan the workspace — the run will work it out as it goes.
             </p>
           }>
             <div class="flex items-baseline gap-2">
               <Show when={!isNoop()} fallback={
-                <span class="flex items-center gap-2 text-sm font-semibold text-[color:var(--text-primary)]">
+                <span class="flex items-center gap-2 text-sm font-semibold text-foreground">
                   <svg class="w-4 h-4 text-[color:var(--success)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                   Up to date
                 </span>
               }>
-                <span class="text-[1.375rem] font-semibold tabular-nums leading-none tracking-[-0.02em] text-[color:var(--text-primary)]">
+                <span class="text-[1.375rem] font-semibold tabular-nums leading-none tracking-[-0.02em] text-foreground">
                   {workCount().toLocaleString()}
                 </span>
-                <span class="text-ui text-[color:var(--text-secondary)]">
+                <span class="text-ui text-muted-foreground">
                   {workCount() === 1 ? 'file' : 'files'} {props.rebuild ? 'to re-read' : 'to index'}
                 </span>
               </Show>
@@ -263,7 +263,7 @@ export default function IndexRunDialog(props: {
               <div class="flex items-center gap-1">
                 <For each={types()}>
                   {(t) => (
-                    <span class="text-[0.625rem] font-mono tabular-nums text-[color:var(--text-tertiary)] px-1.5 py-0.5 rounded bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]">
+                    <span class="text-[0.625rem] font-mono tabular-nums text-[color:var(--text-tertiary)] px-1.5 py-0.5 rounded bg-secondary border border-[color:var(--border-subtle)]">
                       {t.count.toLocaleString()} {t.label}
                     </span>
                   )}
@@ -271,12 +271,12 @@ export default function IndexRunDialog(props: {
               </div>
             </div>
 
-            <div class="mt-3 h-1.5 rounded-full bg-[color:var(--bg-elevated)] overflow-hidden flex gap-px" aria-hidden="true">
+            <div class="mt-3 h-1.5 rounded-full bg-secondary overflow-hidden flex gap-px" aria-hidden="true">
               <Show when={bar().done > 0}>
                 <span class="h-full bg-[color:var(--success)]/55" style={{ width: `${bar().done}%` }} />
               </Show>
               <Show when={bar().work > 0}>
-                <span class="h-full bg-[color:var(--accent)]" style={{ width: `${bar().work}%` }} />
+                <span class="h-full bg-primary" style={{ width: `${bar().work}%` }} />
               </Show>
               <Show when={bar().stale > 0}>
                 <span class="h-full bg-[color:var(--warning)]" style={{ width: `${bar().stale}%` }} />
@@ -313,7 +313,7 @@ export default function IndexRunDialog(props: {
               {' '}+ {docIndex.excludes().length} {docIndex.excludes().length === 1 ? 'pattern' : 'patterns'}
             </Show>
           </span>
-          <button type="button" onClick={props.onOpenScope} class="shrink-0 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] underline underline-offset-2 decoration-[color:var(--border-strong)]">
+          <button type="button" onClick={props.onOpenScope} class="shrink-0 text-muted-foreground hover:text-foreground underline underline-offset-2 decoration-[color:var(--border-strong)]">
             Review
           </button>
         </div>
@@ -340,7 +340,7 @@ export default function IndexRunDialog(props: {
                 onInput={(e) => setQuery(e.currentTarget.value)}
                 placeholder={`Filter ${enabled().length} models — just start typing`}
                 aria-label="Filter models"
-                class="h-8 w-full pl-7 pr-3 rounded-lg text-meta pointer-coarse:text-[16px] bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
+                class="h-8 w-full pl-7 pr-3 rounded-lg text-meta pointer-coarse:text-[16px] bg-background border border-[color:var(--border-subtle)] text-foreground placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition"
               />
             </div>
           </div>
@@ -379,7 +379,7 @@ export default function IndexRunDialog(props: {
       {/* ---- Footer ---- */}
       <DialogFooter hint={
         <Show when={selected()} fallback="Runs in the background — you can keep working.">
-          {(m) => <>With <span class="text-[color:var(--text-secondary)]">{m().name}</span> · runs in the background</>}
+          {(m) => <>With <span class="text-muted-foreground">{m().name}</span> · runs in the background</>}
         </Show>
       }>
         <button type="button" onClick={props.onClose} class="dlg-btn">

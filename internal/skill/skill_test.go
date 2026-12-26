@@ -609,6 +609,9 @@ func TestEmbedded_BrowserTakeoverPinsTheRails(t *testing.T) {
 		"Read before you drive",
 		"Write only verified gotchas",
 		"credentials, tokens, cookies",
+		"built-in Browser panel",
+		"browser_panel",
+		"negative ids",
 		"~/.ogcode/browser.md",
 	} {
 		if !strings.Contains(content, want) {

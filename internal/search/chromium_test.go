@@ -66,4 +66,14 @@ func TestChromiumArgs_DisablesAutomationControlled(t *testing.T) {
 	if !found {
 		t.Errorf("chromiumArgs missing --disable-blink-features=AutomationControlled: %v", args)
 	}
+	mockKC := false
+	for _, a := range args {
+		if a == "--use-mock-keychain" {
+			mockKC = true
+			break
+		}
+	}
+	if runtime.GOOS == "darwin" && !mockKC {
+		t.Errorf("chromiumArgs missing --use-mock-keychain on darwin: %v", args)
+	}
 }

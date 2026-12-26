@@ -172,6 +172,22 @@ type Config struct {
 	// through a local tunnel (ssh -D, privoxy) with no launch script. A
 	// real environment variable always wins. See internal/proxy.
 	Proxy ProxyConfig `json:"proxy,omitempty"`
+	// Models declares per-model facts the file knows and the serving host
+	// may not publish — currently an explicit context window for a model
+	// whose /v1/models listing omits or understates it. The window is
+	// authoritative, like one the user set in Settings -> Models, so the
+	// agent loop's compaction threshold and the context meter size against
+	// it instead of the 128K unknown-window fallback.
+	Models map[string]ModelConfig `json:"models,omitempty"`
+}
+
+// ModelConfig is what ogcode.json's "models" block declares about one model,
+// keyed by the model id the provider lists.
+type ModelConfig struct {
+	// ContextWindow is the model's total context window in tokens. Zero or
+	// absent means undeclared, falling back to the catalogue and the
+	// provider's own listing.
+	ContextWindow int `json:"contextWindow,omitempty"`
 }
 
 // ProxyConfig is ogcode.json's "proxy" block: one proxy URL per scheme
@@ -266,6 +282,15 @@ func Load(dir string) *Config {
 		if c.Proxy.NoProxy != "" {
 			merged.Proxy.NoProxy = c.Proxy.NoProxy
 		}
+		for id, mc := range c.Models {
+			if mc.ContextWindow <= 0 {
+				continue
+			}
+			if merged.Models == nil {
+				merged.Models = map[string]ModelConfig{}
+			}
+			merged.Models[id] = ModelConfig{ContextWindow: mc.ContextWindow}
+		}
 		merged.Skills.Paths = appendUnique(merged.Skills.Paths, c.Skills.Paths)
 		merged.Skills.URLs = appendUnique(merged.Skills.URLs, c.Skills.URLs)
 		for pattern, action := range c.Skills.Permissions {
@@ -297,6 +322,22 @@ func Load(dir string) *Config {
 		}
 	}
 	return merged
+}
+
+// ModelWindows returns the model context windows this config declares (a
+// positive contextWindow per model id), after the global/project merge — a
+// project value wins over the global one. Empty when nothing is declared.
+func (c *Config) ModelWindows() map[string]int {
+	if c == nil || len(c.Models) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(c.Models))
+	for id, mc := range c.Models {
+		if id != "" && mc.ContextWindow > 0 {
+			out[id] = mc.ContextWindow
+		}
+	}
+	return out
 }
 
 // CustomProviders returns the providers ogcode.json names beyond the four
@@ -405,6 +446,7 @@ const projectFileTemplate = `{
     "env": {}
   },
   "mcp": {},
+  "models": {},
   "previewDomain": "",
   "proxy": { "http": "", "https": "", "all": "", "noProxy": "" }
 }

@@ -4,7 +4,7 @@ For anyone, person or agent, changing what the public sees: the homepage, the bl
 
 The CSS is the source of truth. If this file and the code disagree, trust the code and correct this file in the same change.
 
-**Covered here:** `docs/index.html`, `blog/`, `docs-site/`, `README.md`, the share card and the blog covers.
+**Covered here:** `docs/index.html`, `blog/`, `docs-site/`, `README.md`, the share card, the blog covers and the LinkedIn kit.
 
 **Not covered:** the app in `web/` has its own compact design system with its own fonts (Geist) and tokens. `docs/ogx/` and `browser-extension/` keep their own looks. Don't carry this design into them, or theirs into here, unless asked.
 
@@ -182,9 +182,10 @@ Run them from the repository root. Each one explains itself at the top of its fi
 | `homepage-cords.py` | The three homepage figures, between the `<!-- cords:NAME -->` markers | A benchmark number or figure changes |
 | `og-card.py` | `docs/media/og.png`, the share card. Needs Chrome | The headline or the race changes |
 | `readme-art.py` | `assets/readme/*.svg`. Needs `fonttools` and `brotli` | The headline, a figure or a shared icon changes |
+| `linkedin-art.py` | `assets/linkedin/`: logo, covers, post images and carousel. Needs Chrome | The headline, a figure or a benchmark number changes |
 | `blog-covers.py [post]` | `blog/public/media/covers/*.svg` | A post is added |
 
-Run `homepage-cords.py` first: the next two read the finished homepage. Never edit what a script writes, because the next run replaces it.
+Run `homepage-cords.py` first: the next three read the finished homepage. Never edit what a script writes, because the next run replaces it.
 
 ### Motion
 
@@ -215,7 +216,8 @@ When the benchmark changes, update all of these together:
 1. `OG_TOKENS` and `OC_TOKENS` in `homepage-cords.py`
 2. In `docs/index.html`: the lead, `--og-s` and `--oc-s`, the race key, the benchmark table with its caption and notes, and the line under the monorepo section
 3. `README.md`: the table, the paragraph under it and the banner's alt text
-4. Then run `homepage-cords.py`, `og-card.py` and `readme-art.py`, in that order
+4. `assets/linkedin/page-text.md`: the About text, the posts and the image descriptions
+5. Then run `homepage-cords.py`, `og-card.py`, `readme-art.py` and `linkedin-art.py`, in that order
 
 ```bash
 grep -nE '1\.02M|2\.80M|173\.3|298\.4|44%|42%|63%|67%|60%' docs/index.html README.md

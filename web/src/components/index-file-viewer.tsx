@@ -171,7 +171,7 @@ export default function FileViewer(props: {
   return (
     <div class="@container flex flex-col h-full min-w-0">
       {/* ---- File bar ---- */}
-      <div class="shrink-0 h-10 pl-3 pr-2 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
+      <div class="shrink-0 h-10 pl-3 pr-2 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-card">
         <Show when={props.onBack}>
           <button type="button" onClick={() => props.onBack?.()} class="icon-btn -ml-1.5" title="Back to files" aria-label="Back to files">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -191,7 +191,7 @@ export default function FileViewer(props: {
           <Show when={folder()}>
             <span class="hidden @xl:block min-w-0 truncate font-mono text-micro text-[color:var(--text-muted)]">{folder()}</span>
           </Show>
-          <span class="min-w-0 max-w-full truncate font-medium text-[color:var(--text-primary)]">{name()}</span>
+          <span class="min-w-0 max-w-full truncate font-medium text-foreground">{name()}</span>
         </div>
 
         {/* Index status — opens what the index recorded */}
@@ -201,9 +201,9 @@ export default function FileViewer(props: {
           onClick={() => setDetailsOpen(!detailsOpen())}
           class="shrink-0 h-5 pl-1.5 pr-1 rounded-md flex items-center gap-1.5 text-[0.625rem] font-medium border transition-colors"
           classList={{
-            'text-[color:var(--text-secondary)] border-[color:var(--border-default)] hover:border-[color:var(--border-strong)] hover:text-[color:var(--text-primary)]': props.file.indexed,
+            'text-muted-foreground border-border hover:border-[color:var(--border-strong)] hover:text-foreground': props.file.indexed,
             'text-[color:var(--accent-ink)] border-[color:var(--accent-ring)] hover:bg-[color:var(--accent-soft)]': !props.file.indexed,
-            'bg-[color:var(--bg-hover)]': detailsOpen(),
+            'bg-accent-surface': detailsOpen(),
           }}
           aria-haspopup="dialog"
           aria-expanded={detailsOpen()}
@@ -303,18 +303,18 @@ export default function FileViewer(props: {
         }>
           <Show when={!content.error} fallback={
             <div class="h-full flex flex-col items-center justify-center text-center px-8 gap-1">
-              <p class="text-ui text-[color:var(--text-secondary)]">Couldn't open this file</p>
+              <p class="text-ui text-muted-foreground">Couldn't open this file</p>
               <p class="text-micro text-[color:var(--text-muted)] font-mono break-all">{rel()}</p>
             </div>
           }>
             <Show when={!content()?.binary} fallback={
               <div class="h-full flex flex-col items-center justify-center text-center px-8">
-                <div class="w-11 h-11 rounded-xl bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] flex items-center justify-center mb-3">
+                <div class="w-11 h-11 rounded-xl bg-card border border-[color:var(--border-subtle)] flex items-center justify-center mb-3">
                   <svg class="w-5 h-5 text-[color:var(--text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25M9 16.5v.75m3-3v3M15 12v5.25m-4.5-15H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
                   </svg>
                 </div>
-                <p class="text-ui text-[color:var(--text-secondary)]">Binary file</p>
+                <p class="text-ui text-muted-foreground">Binary file</p>
                 <p class="text-micro text-[color:var(--text-muted)] mt-1">
                   {formatBytes(content()?.size || 0)} · not shown here
                   <Show when={props.file.indexed && props.file.pageCount > 0}>
@@ -326,7 +326,7 @@ export default function FileViewer(props: {
               <Show when={showPreview()} fallback={<CodeViewer content={text()} ext={ext()} />}>
                 <div
                   ref={scroller}
-                  class="h-full overflow-y-auto overflow-x-hidden bg-[color:var(--bg-base)]"
+                  class="h-full overflow-y-auto overflow-x-hidden bg-background"
                   onScroll={trackActive}
                 >
                   <Show when={text().trim()} fallback={
@@ -350,7 +350,7 @@ export default function FileViewer(props: {
       </div>
 
       <Show when={content()?.truncated}>
-        <div class="shrink-0 px-3 py-1.5 border-t border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] text-micro text-[color:var(--warning)]">
+        <div class="shrink-0 px-3 py-1.5 border-t border-[color:var(--border-subtle)] bg-card text-micro text-[color:var(--warning)]">
           Large file — showing the first 2 MB.
         </div>
       </Show>
@@ -378,7 +378,7 @@ export default function FileViewer(props: {
                   setOutlineOpen(false);
                 }}
                 class="pop-item relative text-meta"
-                classList={{ 'text-[color:var(--text-primary)] bg-[color:var(--bg-hover)]': activeHeading() === h.id }}
+                classList={{ 'text-foreground bg-accent-surface': activeHeading() === h.id }}
                 style={{
                   'padding-left': `${0.625 + (h.level - outlineBase()) * 0.875}rem`,
                   'padding-top': '0.3125rem',
@@ -387,11 +387,11 @@ export default function FileViewer(props: {
                 title={h.text}
               >
                 <Show when={activeHeading() === h.id}>
-                  <span class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[color:var(--accent)]" />
+                  <span class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-primary" />
                 </Show>
                 <span
                   class="truncate"
-                  classList={{ 'font-medium text-[color:var(--text-primary)]': h.level === outlineBase() }}
+                  classList={{ 'font-medium text-foreground': h.level === outlineBase() }}
                 >
                   {h.text}
                 </span>
@@ -414,7 +414,7 @@ export default function FileViewer(props: {
           <div class="p-3.5 flex flex-col gap-2">
             <div class="flex items-center gap-2">
               <span class="idx-pending-dot" />
-              <p class="text-ui font-medium text-[color:var(--text-primary)]">Not in the index yet</p>
+              <p class="text-ui font-medium text-foreground">Not in the index yet</p>
             </div>
             <p class="text-meta text-[color:var(--text-tertiary)] leading-relaxed">
               Agents can still open it by path, but a search of the index won't find it. The next index run
@@ -424,7 +424,7 @@ export default function FileViewer(props: {
               type="button"
               data-autofocus
               onClick={() => { setDetailsOpen(false); props.onRunIndex(); }}
-              class="mt-1 self-start h-7 px-2.5 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] transition flex items-center gap-1.5"
+              class="mt-1 self-start h-7 px-2.5 rounded-md text-meta font-medium bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] transition flex items-center gap-1.5"
             >
               <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-14 9V3z" />

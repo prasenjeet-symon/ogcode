@@ -1,7 +1,7 @@
 # Stable per-project URLs with `ogcode tunnel`
 
-Every local ogcode project gets one stable public URL —
-`https://<slug>.<domain>/` — that survives server restarts, port changes
+Every local ogcode project gets one stable public URL,
+`https://<slug>.<domain>/`, that survives server restarts, port changes
 and tunnel-daemon restarts. Quick tunnels (`trycloudflare.com`) rotate on
 every run; this uses a **named** Cloudflare tunnel: one tunnel per
 machine/domain, DNS routed once per hostname, all projects as ingress
@@ -11,7 +11,7 @@ rules in one generated config.
 
 You need: a free Cloudflare account and a domain whose DNS is on
 Cloudflare (add the domain to Cloudflare and point its nameservers there
-first). ogcode downloads `cloudflared` itself — or uses yours if one is
+first). ogcode downloads `cloudflared` itself, or uses yours if one is
 already on PATH. No package manager, no sudo, no API token to mint or
 paste anywhere.
 
@@ -38,7 +38,7 @@ ogcode tunnel start
 `ogcode`) or creates one; `--tunnel-id` pins a specific tunnel. State
 lives at `~/.ogcode/tunnel/` (`state.json` settings, `hosts.json`
 hostname allocations, generated `config.yml`); hostname allocation is
-persisted per canonical project dir, so the URL never changes — a second
+persisted per canonical project dir, so the URL never changes: a second
 dir with the same folder name gets `-2`, `-3`, …
 
 Per project, in its directory (once its port is recorded):
@@ -59,7 +59,7 @@ point a launchd/systemd unit at the generated config
 cloudflared tunnel --config ~/.ogcode/tunnel/config.yml run <tunnel-id>
 ```
 
-Only **one** cloudflared may run per tunnel — two instances fight over
+Only **one** cloudflared may run per tunnel: two instances fight over
 connections and the metrics port, and `ogcode tunnel start` refuses
 while one is already answering `/ready`.
 
@@ -67,7 +67,7 @@ while one is already answering `/ready`.
 
 ogcode has shell/file tools; a public hostname is a public shell unless
 gated. Put **one wildcard Access application** (`*.<domain>`) in front
-so every current and future project is covered — `ogcode tunnel access`
+so every current and future project is covered: `ogcode tunnel access`
 prints the exact dashboard steps. Access must be enabled on the
 account first (dashboard → Access → Enable Access); the API cannot
 enable it. ogcode's own auth still applies behind Access.
@@ -76,7 +76,7 @@ Notes:
 
 - DNS routing needs an authenticated `cloudflared` (`ogcode tunnel login`)
   or a `CLOUDFLARE_API_TOKEN` with zone DNS edit rights (`route dns` uses the
-  origin cert; an invalid/expired one fails with code 10000 — re-run
+  origin cert; an invalid/expired one fails with code 10000: re-run
   `ogcode tunnel login`, or route DNS headlessly with the token:
   `CLOUDFLARE_API_TOKEN=… ogcode tunnel sync --route-dns`). HTTPS tunnelling
   itself never needs the token.

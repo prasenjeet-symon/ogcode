@@ -3,7 +3,9 @@
 A task is a self-contained fixture under `tasks/`. The harness discovers every
 directory that contains both a `task.md` and a `repo/` tree; there is no
 registry to edit and no Python change to make. The package ships one task,
-`ollama-quant-policy`; a new task would join it in `all` runs.
+`ollama-quant-policy`, and the Telegraf suite
+([`suites/telegraf/README.md`](../suites/telegraf/README.md)); a new task joins
+`all` runs unless it is marked on-request.
 
 Read [methodology.md](methodology.md) for the attempt lifecycle and
 [providers.md](providers.md) for model and pricing configuration.
@@ -17,7 +19,16 @@ tasks/<name>/
   verify.sh   grader run before and after the agent
   reference/  known-good tree overlaid to prove the task is solvable
   suite.txt   optional suite label, for selecting several tasks by label
+  on_request.txt    optional: `all` leaves the task out; name it or its suite
+  index_group.txt   optional: share one ogcode index with tasks of this group
 ```
+
+`on_request.txt` is for a task that needs a run environment the ordinary
+presets do not set up (an offline sandbox, a prepared toolchain cache), so that
+adding it does not change what an existing preset measures. `index_group.txt`
+is for tasks that start from one identical tree: the index is built once for
+the group instead of once per task. Tasks with different trees never share an
+index, whatever the file says.
 
 The bundled `ollama-quant-policy` task keeps its recipe (`task.md`,
 `verify.sh`, `bug.patch`, the contract test, `setup.sh` and a README) beside
@@ -64,7 +75,7 @@ prompt the way the bundled task does:
 The prompt states the bug only. Never name the code area, package, file or
 symptom location, and never say how to solve it: locating the failure is part
 of what the benchmark measures. An empty `task.md` is an error. Do not put the
-solution, a patch or agent-specific instructions in the prompt — the harness
+solution, a patch or agent-specific instructions in the prompt; the harness
 appends ogcode's codebase-map directive itself
 (`benchlib/agents.py: agent_prompt`), and opencode has no codebase map to be
 told about.

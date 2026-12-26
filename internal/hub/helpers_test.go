@@ -104,9 +104,10 @@ func dialHubOrigin(t *testing.T, port int, key, origin string) *wsClient {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	target := fmt.Sprintf("ws://127.0.0.1:%d/api/hub?key=%s", port, key)
+	target := fmt.Sprintf("ws://127.0.0.1:%d/api/hub", port)
 	conn, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{origin}},
+		HTTPHeader:   http.Header{"Origin": []string{origin}},
+		Subprotocols: []string{keySubprotocolPrefix + key},
 	})
 	if err != nil {
 		if resp != nil && resp.Body != nil {
@@ -184,10 +185,11 @@ func (c *wsClient) send(v any) {
 	}
 }
 
-// hubStatus asks the live hub for its project list.
+// hubStatus asks the live hub for its project list, presenting the key as a
+// Bearer token the way the CLI does.
 func hubStatus(t *testing.T, port int, key string) []serverView {
 	t.Helper()
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/hub/status?key=%s", port, key))
+	resp, err := getBearer(fmt.Sprintf("http://127.0.0.1:%d/api/hub/status", port), key)
 	if err != nil {
 		t.Fatalf("GET hub status: %v", err)
 	}
@@ -258,8 +260,8 @@ func dialHubExpectFails(t *testing.T, port int, key, origin string) (*websocket.
 	if origin != "" {
 		header.Set("Origin", origin)
 	}
-	conn, resp, err := websocket.Dial(ctx, fmt.Sprintf("ws://127.0.0.1:%d/api/hub?key=%s", port, key),
-		&websocket.DialOptions{HTTPHeader: header})
+	conn, resp, err := websocket.Dial(ctx, fmt.Sprintf("ws://127.0.0.1:%d/api/hub", port),
+		&websocket.DialOptions{HTTPHeader: header, Subprotocols: []string{keySubprotocolPrefix + key}})
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode

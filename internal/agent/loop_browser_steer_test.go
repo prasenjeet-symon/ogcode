@@ -288,6 +288,43 @@ func TestBrowserSteerPromptVariants(t *testing.T) {
 	// above is the only wording, in both grant states.
 }
 
+// TestBrowserSteerForSurfaceVariants pins the two pane surface wordings: the
+// app panel default and the plain-web pane-only default must name their
+// surface (and never claim a granted Chrome tab), while the extension
+// wording stays byte-identical to browserSteerPrompt's — the wrapper's whole
+// job is that the old calls cannot tell the difference.
+func TestBrowserSteerForSurfaceVariants(t *testing.T) {
+	if got, want := browserSteerFor("build", 2, SurfaceExtension, true), browserSteerPrompt("build", 2, true); got != want {
+		t.Errorf("extension-surface steer differs from the legacy wording:\n%q\nvs\n%q", got, want)
+	}
+
+	app := browserSteerFor("build", 0, SurfacePaneApp, true)
+	for _, want := range []string{"built-in Browser panel is this session's browser", "browser_panel", "negative ids", "fallback, not the default"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app-panel steer missing %q:\n%s", want, app)
+		}
+	}
+	if strings.Contains(app, "tab(s) are granted") || strings.Contains(app, "Do web research in the granted tab") {
+		t.Errorf("app-panel steer still claims the extension grant story:\n%s", app)
+	}
+
+	pane := browserSteerFor("build", 0, SurfacePaneOnly, true)
+	for _, want := range []string{"invisibly", "plain-web", "desktop app", "negative ids"} {
+		if !strings.Contains(pane, want) {
+			t.Errorf("pane-only steer missing %q:\n%s", want, pane)
+		}
+	}
+	if strings.Contains(pane, "tab(s) are granted") {
+		t.Errorf("pane-only steer still claims tabs are granted:\n%s", pane)
+	}
+
+	// The browser.md pointer rides the surface wordings too.
+	withFile := browserSteerFor("build", 0, SurfacePaneApp, true, []string{"/tmp/proj/browser.md"})
+	if !strings.Contains(withFile, "/tmp/proj/browser.md") {
+		t.Errorf("app-panel steer lost the browser.md pointer:\n%s", withFile)
+	}
+}
+
 // TestDeepSearchPromptDefersToTheBrowserSteer pins the cross-reference: the
 // static external-knowledge section is baked in without knowing whether a
 // browser is connected, so the build wording points at the per-turn steer

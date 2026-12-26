@@ -488,7 +488,7 @@ export default function AgentGraph(props: AgentGraphProps) {
             onClick={fitView}
             title="Fit graph"
             aria-label="Fit graph"
-            class="tabular-nums text-micro w-9 pointer-coarse:w-11 pointer-coarse:h-9 text-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] transition-colors"
+            class="tabular-nums text-micro w-9 pointer-coarse:w-11 pointer-coarse:h-9 text-center text-[color:var(--text-tertiary)] hover:text-foreground transition-colors"
           >
             {Math.round(view().z * 100)}%
           </button>

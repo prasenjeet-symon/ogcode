@@ -16,35 +16,49 @@ import (
 var nativeHostIDs []string
 
 // IsBrowserLaunched reports whether argv is a browser's native-messaging
-// launch of this binary, in either family's spelling. Chrome executes the
-// manifest's path with the calling extension's origin as the first argument —
-// "chrome-extension://<id>/" — optionally followed by flags such as
-// --parent-window. Firefox executes it with the manifest's own path and then
-// the calling add-on's gecko id, "ogweb@ogcode.in". Neither spells the
-// `native-host` subcommand, which is only the human's way to run the host, so
-// any other argument list falls through to cobra's dispatch.
+// launch of this binary, in either family's exact spelling. Chrome executes
+// the manifest's path with the calling extension's origin as the first
+// argument — "chrome-extension://<32 a-p chars>/" — and nothing else names
+// it before that origin (Chrome may append flags such as --parent-window
+// afterwards). Firefox executes it with the manifest's own path as the first
+// argument and the calling add-on's gecko id, "ogweb@ogcode.in", as the
+// second. Neither spells the `native-host` subcommand, which is only the
+// human's way to run the host, so any other argument list falls through to
+// cobra's dispatch.
 func IsBrowserLaunched(argv []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
-	first := argv[0]
-	if strings.HasPrefix(first, "chrome-extension://") {
+	if isChromeExtensionOrigin(argv[0]) {
 		return true
 	}
-	// Chrome names a parent window for an extension's popup before the
-	// origin only on some channels; accepting that flag alone keeps the
-	// host runnable however the caller orders its launch arguments.
-	if len(argv) > 1 && strings.HasPrefix(first, "--parent-window=") {
+	// Firefox: "<exe> <manifest path> <gecko id>" — exactly two arguments, the
+	// manifest path then the add-on's gecko id.
+	if len(argv) == 2 && argv[1] == nativehost.FirefoxExtensionID &&
+		argv[0] != "" && !strings.HasPrefix(argv[0], "-") {
 		return true
-	}
-	// Firefox passes the manifest path and the add-on id; a gecko id carries
-	// "@", which a Chrome id (the 32-character a-p hash) never does.
-	for _, arg := range argv {
-		if arg == nativehost.FirefoxExtensionID || strings.HasPrefix(arg, "moz-extension://") {
-			return true
-		}
 	}
 	return false
+}
+
+// isChromeExtensionOrigin reports whether s is the origin argument Chrome
+// hands a native-messaging host: "chrome-extension://<id>/" where id is the
+// 32-character a-p id Chrome derives from an unpacked extension's path.
+func isChromeExtensionOrigin(s string) bool {
+	const prefix = "chrome-extension://"
+	if !strings.HasPrefix(s, prefix) {
+		return false
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(s, prefix), "/")
+	if len(rest) != 32 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < 'a' || rest[i] > 'p' {
+			return false
+		}
+	}
+	return true
 }
 
 var nativeHostCmd = &cobra.Command{

@@ -311,5 +311,42 @@ class ProviderRetryTestCase(unittest.TestCase):
         self.assertTrue(agents.work_end_seen("opencode", '{"type": "step_finish"}\n'))
 
 
+class OgcodeModelWindowTest(unittest.TestCase):
+    def test_write_model_window_merges_into_isolation_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            existing = {
+                "skills": {"permissions": {"*": "deny"}},
+                "mcp": {},
+                "models": {"other-model": {"contextWindow": 32000, "note": "keep"}},
+            }
+            (work / "ogcode.json").write_text(json.dumps(existing))
+
+            path = agents.write_ogcode_model_window(work, "muse-ember-1.1", 1048576)
+
+            self.assertEqual(path, work / "ogcode.json")
+            written = json.loads(path.read_text())
+            self.assertEqual(written["skills"]["permissions"]["*"], "deny")
+            self.assertEqual(written["models"]["other-model"], {"contextWindow": 32000, "note": "keep"})
+            self.assertEqual(written["models"]["muse-ember-1.1"]["contextWindow"], 1048576)
+
+    def test_write_model_window_overwrites_existing_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            (work / "ogcode.json").write_text(
+                json.dumps({"models": {"muse-ember-1.1": {"contextWindow": 128000, "extra": 1}}})
+            )
+            agents.write_ogcode_model_window(work, "muse-ember-1.1", 1048576)
+            entry = json.loads((work / "ogcode.json").read_text())["models"]["muse-ember-1.1"]
+            self.assertEqual(entry, {"contextWindow": 1048576, "extra": 1})
+
+    def test_write_model_window_creates_file_when_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            agents.write_ogcode_model_window(work, "m", 64000)
+            written = json.loads((work / "ogcode.json").read_text())
+            self.assertEqual(written["models"]["m"]["contextWindow"], 64000)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -71,7 +71,7 @@ export default function UpdateNotification() {
   return (
     <Show when={!shouldHide()}>
       <section
-        class="update-toast fixed inset-x-2 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:left-auto z-50 sm:w-[22rem] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] max-h-[85dvh] overflow-y-auto rounded-xl border border-[color:var(--border-default)] bg-[color:var(--bg-elevated)]"
+        class="update-toast fixed inset-x-2 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:left-auto z-50 sm:w-[22rem] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] max-h-[85dvh] overflow-y-auto rounded-xl border border-border bg-secondary"
         aria-label="Update available"
       >
         {/* Header */}
@@ -82,18 +82,18 @@ export default function UpdateNotification() {
             </svg>
           </span>
           <div class="min-w-0 flex-1">
-            <div class="text-[13px] font-semibold text-[color:var(--text-primary)]">Update available</div>
+            <div class="text-[13px] font-semibold text-foreground">Update available</div>
             <div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-[color:var(--text-tertiary)]">
               <span class="font-mono">v{versionInfo()?.version}</span>
               <svg class="h-3 w-3 shrink-0 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 6l6 6-6 6" />
               </svg>
-              <span class="font-mono font-medium text-[color:var(--text-secondary)]">v{latestVersion()}</span>
+              <span class="font-mono font-medium text-muted-foreground">v{latestVersion()}</span>
             </div>
           </div>
           <button
             onClick={handleDismiss}
-            class="-mr-1 -mt-1 flex h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 items-center justify-center rounded-md text-[color:var(--text-tertiary)] transition-colors hover:bg-[color:var(--bg-hover)] hover:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent-ring)]"
+            class="-mr-1 -mt-1 flex h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 items-center justify-center rounded-md text-[color:var(--text-tertiary)] transition-colors hover:bg-accent-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             title="Dismiss for 24 hours"
             aria-label="Dismiss for 24 hours"
           >
@@ -108,7 +108,7 @@ export default function UpdateNotification() {
           <div class="px-4 pb-3">
             <button
               onClick={() => setShowNotes((v) => !v)}
-              class="flex w-full min-h-6 pointer-coarse:min-h-11 items-center justify-between text-[11px] font-medium uppercase tracking-wide text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-secondary)]"
+              class="flex w-full min-h-6 pointer-coarse:min-h-11 items-center justify-between text-[11px] font-medium uppercase tracking-wide text-[color:var(--text-tertiary)] transition-colors hover:text-muted-foreground"
               aria-expanded={showNotes()}
             >
               What's new
@@ -134,7 +134,7 @@ export default function UpdateNotification() {
                 </div>
               }
             >
-              <div class="update-notes mt-2 max-h-40 overflow-y-auto rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] p-3 text-[color:var(--text-secondary)]">
+              <div class="update-notes mt-2 max-h-40 overflow-y-auto rounded-lg border border-[color:var(--border-subtle)] bg-card p-3 text-muted-foreground">
                 <MarkdownContent text={versionInfo()?.releaseNotes || ''} class="text-[12px]" />
               </div>
             </Show>
@@ -160,7 +160,7 @@ export default function UpdateNotification() {
                 {copied() ? 'Copied' : 'Copy'}
               </button>
             </div>
-            <code class="block truncate rounded-lg border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-3 py-2 font-mono text-[12px] text-[color:var(--text-secondary)]">
+            <code class="block truncate rounded-lg border border-[color:var(--border-subtle)] bg-card px-3 py-2 font-mono text-[12px] text-muted-foreground">
               {versionInfo()?.installCommand}
             </code>
           </div>
@@ -170,7 +170,7 @@ export default function UpdateNotification() {
         <footer class="flex items-center justify-between border-t border-[color:var(--border-subtle)] px-4 py-2.5">
           <button
             onClick={handleDismissPermanent}
-            class="text-[11px] pointer-coarse:py-2.5 text-[color:var(--text-muted)] transition-colors hover:text-[color:var(--text-secondary)]"
+            class="text-[11px] pointer-coarse:py-2.5 text-[color:var(--text-muted)] transition-colors hover:text-muted-foreground"
           >
             Don't show again
           </button>

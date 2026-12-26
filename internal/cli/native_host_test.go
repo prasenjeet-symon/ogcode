@@ -98,17 +98,28 @@ func TestIsBrowserLaunched(t *testing.T) {
 	if !IsBrowserLaunched([]string{manifest, nativehost.FirefoxExtensionID}) {
 		t.Fatal("Firefox's manifest path plus gecko id is not recognized as a launch")
 	}
-	if !IsBrowserLaunched([]string{nativehost.FirefoxExtensionID}) {
-		t.Fatal("a bare gecko id is not recognized as a launch")
-	}
-	if IsBrowserLaunched(nil) {
-		t.Fatal("empty argv misreads as a browser launch")
-	}
-	if IsBrowserLaunched([]string{"serve", "--port", "7801"}) {
-		t.Fatal("serve misreads as a browser launch")
-	}
-	if IsBrowserLaunched([]string{"native-host", "install", "--extension-id", id}) {
-		t.Fatal("the native-host subcommand must stay cobra's, keeping its logging test meaningful")
+	// Anything that is not one of the two exact launch forms falls through to
+	// cobra, even when it carries a browser-looking argument.
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{"nil argv", nil},
+		{"serve", []string{"serve", "--port", "7801"}},
+		{"native-host subcommand", []string{"native-host", "install", "--extension-id", id}},
+		{"bare gecko id", []string{nativehost.FirefoxExtensionID}},
+		{"bare moz-extension origin", []string{"moz-extension://6c1a2b3d-0f4e-4a5b-8c7d-9e0f1a2b3c4d"}},
+		{"manifest path with the wrong gecko id", []string{manifest, "other@example.invalid"}},
+		{"manifest path alone", []string{manifest}},
+		{"parent-window flag first", []string{"--parent-window=0", "chrome-extension://" + id + "/"}},
+		{"parent-window flag alone", []string{"--parent-window=0"}},
+		{"origin with a non a-p id", []string{"chrome-extension://notanid/"}},
+		{"origin with a 32-char non a-p id", []string{"chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/"}},
+		{"chrome-extension URL not an origin", []string{"chrome-extension://" + id + "/background.js"}},
+	} {
+		if IsBrowserLaunched(tc.argv) {
+			t.Errorf("%s misreads as a browser launch", tc.name)
+		}
 	}
 }
 

@@ -159,7 +159,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
 
   const Section = (p: { title: string; count: number; children: JSX.Element }) => (
     <div>
-      <div class="sticky top-0 z-[1] h-7 px-3 flex items-center gap-1.5 bg-[color:var(--bg-surface)] text-[0.625rem] font-semibold uppercase tracking-[0.06em] text-[color:var(--text-muted)]">
+      <div class="sticky top-0 z-[1] h-7 px-3 flex items-center gap-1.5 bg-card text-[0.625rem] font-semibold uppercase tracking-[0.06em] text-[color:var(--text-muted)]">
         {p.title}
         <span class="tabular-nums font-medium">{p.count}</span>
       </div>
@@ -176,7 +176,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
     return (
       <div
         class="group relative h-7 pointer-coarse:h-9 pl-3 pr-1.5 flex items-center gap-2"
-        classList={{ 'tree-row-selected': isSel(), 'hover:bg-[color:var(--bg-elevated)]': !isSel() }}
+        classList={{ 'tree-row-selected': isSel(), 'hover:bg-secondary': !isSel() }}
       >
         <button
           type="button"
@@ -192,7 +192,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
             {st.letter}
           </span>
           <span
-            class="shrink-0 max-w-[60%] truncate text-ui text-[color:var(--text-primary)]"
+            class="shrink-0 max-w-[60%] truncate text-ui text-foreground"
             classList={{ 'line-through text-[color:var(--text-tertiary)]': st.letter === 'D' }}
           >
             {nameOf(p.f.path)}
@@ -202,7 +202,7 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
         <button
           type="button"
           onClick={() => (p.f.staged ? git.unstage(p.f.path) : git.stage(p.f.path))}
-          class="hover-reveal shrink-0 w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)] opacity-0 group-hover:opacity-100 focus:opacity-100"
+          class="hover-reveal shrink-0 w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 rounded-md flex items-center justify-center text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface opacity-0 group-hover:opacity-100 focus:opacity-100"
           title={p.f.staged ? 'Unstage' : 'Stage'}
           aria-label={`${p.f.staged ? 'Unstage' : 'Stage'} ${p.f.path}`}
         >
@@ -267,13 +267,13 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
                           type="button"
                           onClick={() => { git.setSelectedCommit(c); git.setSelectedChange(null); props.onPick?.(); }}
                           class="relative w-full text-left pl-3 pr-3 py-1.5 flex items-start gap-2.5"
-                          classList={{ 'tree-row-selected': isSel(), 'hover:bg-[color:var(--bg-elevated)]': !isSel() }}
+                          classList={{ 'tree-row-selected': isSel(), 'hover:bg-secondary': !isSel() }}
                         >
-                          <span class="shrink-0 mt-[3px] text-[0.625rem] font-mono text-[color:var(--text-tertiary)] px-1 rounded bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]">
+                          <span class="shrink-0 mt-[3px] text-[0.625rem] font-mono text-[color:var(--text-tertiary)] px-1 rounded bg-secondary border border-[color:var(--border-subtle)]">
                             {c.short}
                           </span>
                           <span class="min-w-0">
-                            <span class="block text-ui text-[color:var(--text-primary)] truncate">{c.message}</span>
+                            <span class="block text-ui text-foreground truncate">{c.message}</span>
                             <span class="block text-micro text-[color:var(--text-muted)] truncate">{c.author} · {c.time}</span>
                           </span>
                         </button>
@@ -313,16 +313,16 @@ export function ChangesPanel(props: { git: GitChanges; onBack: () => void; onPic
               }
             }}
             rows={2}
-            class="w-full text-meta pointer-coarse:text-[16px] rounded-md bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] text-[color:var(--text-primary)] placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition resize-none px-2 py-1.5"
+            class="w-full text-meta pointer-coarse:text-[16px] rounded-md bg-background border border-[color:var(--border-subtle)] text-foreground placeholder-[color:var(--text-muted)] focus:outline-none focus:border-[color:var(--border-strong)] transition resize-none px-2 py-1.5"
           />
           <Show when={git.error()}>
-            <p class="text-micro text-[color:var(--danger)] px-0.5">{git.error()}</p>
+            <p class="text-micro text-destructive px-0.5">{git.error()}</p>
           </Show>
           <button
             type="button"
             onClick={() => git.commit()}
             disabled={!canCommit()}
-            class="h-7 pointer-coarse:h-9 rounded-md text-meta font-medium bg-[color:var(--accent)] text-[color:var(--on-primary)] hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2"
+            class="h-7 pointer-coarse:h-9 rounded-md text-meta font-medium bg-primary text-primary-foreground hover:bg-[color:var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2"
           >
             <Show when={git.busy()} fallback={
               <>
@@ -348,7 +348,7 @@ export function DiffPane(props: { git: GitChanges; onBack?: () => void }) {
 
   return (
     <div class="flex flex-col h-full">
-      <div class="shrink-0 h-10 px-3 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]">
+      <div class="shrink-0 h-10 px-3 flex items-center gap-2 border-b border-[color:var(--border-subtle)] bg-card">
         <Show when={props.onBack}>
           <button type="button" onClick={() => props.onBack?.()} class="icon-btn -ml-1.5" title="Back" aria-label="Back">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -358,15 +358,15 @@ export function DiffPane(props: { git: GitChanges; onBack?: () => void }) {
         </Show>
         <Show when={git.selectedChange()} fallback={
           <>
-            <span class="shrink-0 text-[0.625rem] font-mono text-[color:var(--text-tertiary)] px-1 rounded bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)]">
+            <span class="shrink-0 text-[0.625rem] font-mono text-[color:var(--text-tertiary)] px-1 rounded bg-secondary border border-[color:var(--border-subtle)]">
               {git.selectedCommit()?.short}
             </span>
-            <span class="text-ui font-medium text-[color:var(--text-primary)] truncate">{git.selectedCommit()?.message}</span>
+            <span class="text-ui font-medium text-foreground truncate">{git.selectedCommit()?.message}</span>
           </>
         }>
           {(sel) => (
             <>
-              <span class="text-ui font-medium text-[color:var(--text-primary)] truncate shrink-0 max-w-[50%]">{nameOf(sel().path)}</span>
+              <span class="text-ui font-medium text-foreground truncate shrink-0 max-w-[50%]">{nameOf(sel().path)}</span>
               <span class="min-w-0 truncate text-micro font-mono text-[color:var(--text-muted)]">{dirOf(sel().path)}</span>
               <Show when={sel().staged}>
                 <span class="shrink-0 text-[0.625rem] font-medium px-1.5 py-px rounded text-[color:var(--success)] bg-[color:var(--success)]/10">staged</span>
@@ -385,7 +385,7 @@ export function DiffPane(props: { git: GitChanges; onBack?: () => void }) {
             <Spinner /> Loading diff…
           </div>
         }>
-          <Show when={!failed()} fallback={<p class="text-meta text-[color:var(--danger)]">Couldn't load the diff.</p>}>
+          <Show when={!failed()} fallback={<p class="text-meta text-destructive">Couldn't load the diff.</p>}>
             <Show when={git.selectedChange()} fallback={
               <GitDiff diff={git.commitDiff()?.diff || ''} filename={git.selectedCommit()?.message || ''} />
             }>

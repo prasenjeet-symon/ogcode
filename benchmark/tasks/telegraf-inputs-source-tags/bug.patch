@@ -1,0 +1,170 @@
+diff --git a/plugins/inputs/fritzbox/fritzbox.go b/plugins/inputs/fritzbox/fritzbox.go
+index cc8a05e..73436f5 100644
+--- a/plugins/inputs/fritzbox/fritzbox.go
++++ b/plugins/inputs/fritzbox/fritzbox.go
+@@ -10,6 +10,7 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
++	"strings"
+ 	"sync"
+ 	"time"
+ 
+@@ -149,7 +150,7 @@ func gatherDeviceInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, serv
+ 		return fmt.Errorf("failed to query device info: %w", err)
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 	}
+ 	fields := map[string]interface{}{
+@@ -210,7 +211,7 @@ func gatherWanInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, service
+ 		totalBytesReceived = totalBytesReceivedResponse.NewTotalBytesReceived
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 	}
+ 	fields := map[string]interface{}{
+@@ -235,7 +236,7 @@ func gatherPppInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, service
+ 		return fmt.Errorf("failed to query PPP info: %w", err)
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 	}
+ 	fields := map[string]interface{}{
+@@ -263,7 +264,7 @@ func gatherDslInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, service
+ 		}
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 		"status":  info.NewStatus,
+ 	}
+@@ -312,7 +313,7 @@ func gatherFiberInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, servi
+ 		return fmt.Errorf("failed to query Fiber statistics: %w", err)
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 	}
+ 	fields := map[string]interface{}{
+@@ -361,7 +362,7 @@ func gatherWlanInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, servic
+ 		}
+ 	}
+ 	tags := map[string]string{
+-		"source":  serviceClient.TR064Client.DeviceUrl.Hostname(),
++		"source":  deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 		"service": serviceClient.Service.ShortId(),
+ 		"status":  info.NewStatus,
+ 		"ssid":    info.NewSSID,
+@@ -402,7 +403,7 @@ func gatherHostsInfo(acc telegraf.Accumulator, deviceClient *tr064.Client, servi
+ 			continue
+ 		}
+ 		tags := map[string]string{
+-			"source":       serviceClient.TR064Client.DeviceUrl.Hostname(),
++			"source":       deviceHost(serviceClient.TR064Client.DeviceUrl),
+ 			"service":      serviceClient.Service.ShortId(),
+ 			"node":         connection.RightDeviceName,
+ 			"node_role":    hostRole(connection.RightMeshRole),
+@@ -461,3 +462,7 @@ func init() {
+ 		return &Fritzbox{Timeout: config.Duration(10 * time.Second)}
+ 	})
+ }
++
++func deviceHost(deviceURL *url.URL) string {
++	return strings.TrimSuffix(deviceURL.Host, ":"+deviceURL.Port())
++}
+diff --git a/plugins/inputs/graylog/graylog.go b/plugins/inputs/graylog/graylog.go
+index cc36a4b..5cc0c30 100644
+--- a/plugins/inputs/graylog/graylog.go
++++ b/plugins/inputs/graylog/graylog.go
+@@ -139,10 +139,11 @@ func (h *GrayLog) gatherServer(
+ 		return fmt.Errorf("unable to parse address %q: %w", serverURL, err)
+ 	}
+ 
+-	host, port, err := net.SplitHostPort(requestURL.Host)
++	_, port, err := net.SplitHostPort(requestURL.Host)
+ 	if err != nil {
+ 		return fmt.Errorf("unable to parse address host %q: %w", requestURL.Host, err)
+ 	}
++	host := strings.TrimSuffix(requestURL.Host, ":"+port)
+ 	var dat responseMetrics
+ 	if err := json.Unmarshal([]byte(resp), &dat); err != nil {
+ 		return err
+diff --git a/plugins/inputs/hddtemp/hddtemp.go b/plugins/inputs/hddtemp/hddtemp.go
+index 96c64bd..1e24993 100644
+--- a/plugins/inputs/hddtemp/hddtemp.go
++++ b/plugins/inputs/hddtemp/hddtemp.go
+@@ -4,6 +4,7 @@ package hddtemp
+ import (
+ 	_ "embed"
+ 	"net"
++	"strings"
+ 
+ 	"github.com/influxdata/telegraf"
+ 	"github.com/influxdata/telegraf/plugins/inputs"
+@@ -34,9 +35,9 @@ func (h *HDDTemp) Gather(acc telegraf.Accumulator) error {
+ 	if h.fetcher == nil {
+ 		h.fetcher = gohddtemp.New()
+ 	}
+-	source, _, err := net.SplitHostPort(h.Address)
+-	if err != nil {
+-		source = h.Address
++	source := h.Address
++	if _, port, err := net.SplitHostPort(h.Address); err == nil {
++		source = strings.TrimSuffix(h.Address, ":"+port)
+ 	}
+ 
+ 	disks, err := h.fetcher.Fetch(h.Address)
+diff --git a/plugins/inputs/icinga2/icinga2.go b/plugins/inputs/icinga2/icinga2.go
+index f14c30e..9dc2145 100644
+--- a/plugins/inputs/icinga2/icinga2.go
++++ b/plugins/inputs/icinga2/icinga2.go
+@@ -184,7 +184,7 @@ func (i *Icinga2) gatherObjects(acc telegraf.Accumulator, checks resultObject, o
+ 			"check_command": check.Attrs.CheckCommand,
+ 			"source":        source,
+ 			"state":         levels[state],
+-			"server":        serverURL.Hostname(),
++			"server":        strings.TrimSuffix(serverURL.Host, ":"+serverURL.Port()),
+ 			"scheme":        serverURL.Scheme,
+ 			"port":          serverURL.Port(),
+ 		}
+diff --git a/plugins/inputs/jenkins/jenkins.go b/plugins/inputs/jenkins/jenkins.go
+index 4393421..25fb484 100644
+--- a/plugins/inputs/jenkins/jenkins.go
++++ b/plugins/inputs/jenkins/jenkins.go
+@@ -113,7 +113,7 @@ func (j *Jenkins) initialize(client *http.Client) error {
+ 	} else {
+ 		j.port = u.Port()
+ 	}
+-	j.source = u.Hostname()
++	j.source = strings.TrimSuffix(u.Host, ":"+u.Port())
+ 
+ 	// init filters
+ 	j.jobFilter, err = filter.NewIncludeExcludeFilter(j.JobInclude, j.JobExclude)
+diff --git a/plugins/inputs/jti_openconfig_telemetry/jti_openconfig_telemetry.go b/plugins/inputs/jti_openconfig_telemetry/jti_openconfig_telemetry.go
+index b6c7d03..8519b8c 100644
+--- a/plugins/inputs/jti_openconfig_telemetry/jti_openconfig_telemetry.go
++++ b/plugins/inputs/jti_openconfig_telemetry/jti_openconfig_telemetry.go
+@@ -137,12 +137,13 @@ func (m *OpenConfigTelemetry) Start(acc telegraf.Accumulator) error {
+ 		}
+ 
+ 		// Extract device address and port
+-		grpcServer, grpcPort, err := net.SplitHostPort(server)
++		_, grpcPort, err := net.SplitHostPort(server)
+ 		if err != nil {
+ 			m.Log.Errorf("Invalid server address: %s", err.Error())
+ 			cancel()
+ 			continue
+ 		}
++		grpcServer := strings.TrimSuffix(server, ":"+grpcPort)
+ 
+ 		grpcClientConn, err = grpc.NewClient(server, options...)
+ 		if err != nil {

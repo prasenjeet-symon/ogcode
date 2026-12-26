@@ -293,6 +293,20 @@ func RegisterModelPreferences(reg *provider.Registry, globalDB *db.DB) {
 	}
 }
 
+// ApplyModelWindows registers every context window ogcode.json's "models"
+// block declares on reg. A declared window is authoritative — like one the user
+// set in Settings -> Models — so the agent loop's compaction threshold and the
+// context meter use it even when the model is absent from the catalogue and the
+// endpoint's listing omits it. nil config or registry is a no-op.
+func ApplyModelWindows(reg *provider.Registry, cfg *config.Config) {
+	if reg == nil || cfg == nil {
+		return
+	}
+	for id, window := range cfg.ModelWindows() {
+		reg.SetConfiguredContextWindow(id, window)
+	}
+}
+
 // DefaultModelFor returns the model a fresh session would preselect for p:
 // the first model flagged Default, else the first ActiveByDefault, else the
 // first model. "" when p is nil or serves no models.

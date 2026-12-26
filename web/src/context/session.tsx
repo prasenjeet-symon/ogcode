@@ -28,6 +28,11 @@ import {
   updateSession,
   abortSession,
   resumeSession,
+  getDreaming,
+  stampDreamingShown,
+  stampDreamingDismissed,
+  startDreaming,
+  type DreamingStatus,
   setModelPreference,
   deleteModelPreference,
   isNotFoundError,
@@ -44,6 +49,7 @@ import {
   trackErrorShown,
 } from '../lib/analytics';
 import { joinsHeld, mergeTranscript } from '../lib/transcript';
+import { applyRemoteSessionPaneState } from '../lib/session-pane-state';
 
 export interface PendingPermission {
   permissionId: string;
@@ -124,6 +130,14 @@ interface SessionContextValue {
   /** Set when the agent loop ended in a way nothing in the transcript explains. */
   loopError: () => LoopFailure | null;
   dismissLoopError: () => void;
+  /** Dreaming prompt due at the last turn-end for the active session (null =
+   *  not shown). Checked on loop.done only — never polled. */
+  dreamingDue: () => DreamingStatus | null;
+  /** Accept dreaming: stamps completed and starts the prepared prompt as a
+   *  new turn in the active session. */
+  acceptDreaming: () => Promise<void>;
+  /** Snooze dreaming for a full interval; starts no turn. */
+  dismissDreaming: () => Promise<void>;
   pendingPermissions: () => PendingPermission[];
   respondPermission: (permissionId: string, response: PermissionResponse) => Promise<void>;
   /** ask_user batches the agent loop is blocked on, for the active session. */
@@ -372,6 +386,54 @@ export const SessionProvider: ParentComponent = (props) => {
   // transient: a failure the user never saw is the bug this exists to fix, so
   // it clears only when they start another turn or dismiss it.
   const [loopError, setLoopError] = createSignal<LoopFailure | null>(null);
+
+  // Dreaming prompt due for the active session. Set only from the loop.done
+  // handler below (turn-end), never by polling: a turn ending is the one
+  // moment the prompt is allowed to appear. The GET does not stamp; the
+  // shown stamp lands in checkDreaming once the card is actually put in
+  // front of the user, so a mere read (another tab) never snoozes it.
+  const [dreamingDue, setDreamingDue] = createSignal<DreamingStatus | null>(null);
+
+  async function checkDreaming(sessionId: string) {
+    try {
+      const status = await getDreaming();
+      if (activeSession()?.id !== sessionId || !status.due || !status.enabled) return;
+      setDreamingDue(status);
+      // Stamp shown now that it is on screen: an ignored card snoozes for a
+      // full interval instead of re-asking at the next turn.
+      void stampDreamingShown().catch(() => {});
+    } catch {
+      // A failed due-check shows nothing; the next turn-end asks again.
+    }
+  }
+
+  async function acceptDreaming() {
+    const sess = activeSession();
+    if (!sess) return;
+    const sessionId = sess.id;
+    setDreamingDue(null);
+    setLoadingSessionId(sessionId);
+    setLoopError(null);
+    try {
+      await startDreaming(sessionId);
+      const page = await fetchNewest(sessionId);
+      if (page && activeSession()?.id === sessionId) applyNewestPage(page);
+      startBgPoll(sessionId);
+      startPolling(sessionId);
+    } catch (e) {
+      console.error('start dreaming failed:', e);
+      setLoadingSessionId('');
+    }
+  }
+
+  async function dismissDreaming() {
+    setDreamingDue(null);
+    try {
+      await stampDreamingDismissed();
+    } catch {
+      // Locally dismissed either way; a failed stamp only risks an early re-ask.
+    }
+  }
 
   // Transient flag: true for 5 s after the server auto-compacts the context window
   const [compacted, setCompacted] = createSignal(false);
@@ -910,6 +972,7 @@ export const SessionProvider: ParentComponent = (props) => {
         setLoadingSessionId('');
         setCompacted(false);
         setLoopError(null);
+        setDreamingDue(null);
         if (compactedTimer) { clearTimeout(compactedTimer); compactedTimer = null; }
         // Clear any lingering guidance indicator — guidance is per-session and
         // must not leak into the destination session's UI.
@@ -1545,6 +1608,12 @@ export const SessionProvider: ParentComponent = (props) => {
     // This is the most reliable way to detect completion — clear loading state immediately.
     if (last.type === 'loop.done') {
       setSummaryWaitSessionId((id) => (id === last.properties?.sessionId ? '' : id));
+      // Dreaming is checked at every turn-end for the session on screen and
+      // nowhere else — the server's ~2-day throttle decides whether anything
+      // shows. A clean stop only: an errored/aborted turn is no moment to ask.
+      if (last.properties?.sessionId && last.properties.sessionId === sess.id && !last.properties?.error && last.properties?.reason !== 'aborted') {
+        void checkDreaming(sess.id);
+      }
       const evtSessionId = last.properties?.sessionId;
       if (evtSessionId && evtSessionId === sess.id) {
         // Clear any lingering guidance indicator — the loop is done.
@@ -1647,6 +1716,22 @@ export const SessionProvider: ParentComponent = (props) => {
           if (guidanceTimer) { clearTimeout(guidanceTimer); guidanceTimer = null; }
           setGuidanceStatus('queued');
         }
+      }
+      return;
+    }
+
+    // The Browser panel's open/closed state changed server-side — the
+    // agent's browser_panel tool, a pane auto-open, or another tab's
+    // toggle. Apply it live to whichever session it names (usually the
+    // active one; the store is keyed by session, and reading the payload
+    // before the active-session gate keeps a finished turn's panel
+    // change from being dropped on a switch).
+    if (last.type === 'session.ui.updated') {
+      const p = last.properties as any;
+      const evtSessionId = p?.sessionId as string | undefined;
+      const state = p?.state as { browserPanelCollapsed?: boolean; browserPanelUrl?: string; changesPanelCollapsed?: boolean } | undefined;
+      if (evtSessionId && state) {
+        applyRemoteSessionPaneState(evtSessionId, state);
       }
       return;
     }
@@ -2014,6 +2099,9 @@ export const SessionProvider: ParentComponent = (props) => {
     waitingForSummary,
     loopError,
     dismissLoopError: () => setLoopError(null),
+    dreamingDue,
+    acceptDreaming,
+    dismissDreaming,
     pendingPermissions,
     respondPermission,
     pendingQuestions,

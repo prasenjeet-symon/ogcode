@@ -275,6 +275,22 @@ func (p *OpenAIProvider) RefreshCatalog(ctx context.Context) []ModelInfo {
 	}
 }
 
+// RefreshCatalogDirect fetches the endpoint's /v1/models listing through the
+// same path RefreshCatalog uses — the provider's auth headers and the full
+// model parse, the reported context window included — without the openai
+// slot's cloud-URL gate. A loopback base URL is not necessarily a local mock:
+// pointed at a local proxy in front of a cloud endpoint (the benchmark's wire
+// recorder) that listing is the only place the endpoint's real model facts
+// come from. Returns nil when the fetch fails or lists nothing.
+func (p *OpenAIProvider) RefreshCatalogDirect(ctx context.Context) []ModelInfo {
+	fetched := p.fetchDynamicModels(ctx)
+	if len(fetched) == 0 {
+		return nil
+	}
+	p.storeCatalog(fetched)
+	return fetched
+}
+
 // storeCatalog installs list as the cached catalogue and re-resolves the
 // default model from it. The list is not copied: it is freshly built by the
 // caller and owned by the provider from here on.
@@ -947,24 +963,25 @@ func xaiCatalog() []ModelInfo {
 	list := make([]ModelInfo, 0, len(XGrokModels))
 	for _, m := range XGrokModels {
 		list = append(list, ModelInfo{
-			ID:                     m.ID,
-			Name:                   m.Name,
-			ProviderID:             XAIProviderID,
-			ActiveByDefault:        m.ActiveByDefault,
-			InputPricePerM:         m.InputPricePerM,
-			OutputPricePerM:        m.OutputPricePerM,
-			CacheReadPricePerM:     m.CacheReadPricePerM,
-			CacheWritePricePerM:    m.CacheWritePricePerM,
-			SupportsImages:         m.SupportsImages,
-			SupportsAudio:          m.SupportsAudio,
-			ContextWindow:          m.ContextWindow,
-			MaxOutputTokens:        m.MaxOutputTokens,
-			LongContextThreshold:   m.LongContextThreshold,
-			InputPricePerMLong:     m.InputPricePerMLong,
-			OutputPricePerMLong:    m.OutputPricePerMLong,
-			CacheReadPricePerMLong: m.CacheReadPricePerMLong,
-			Efforts:                m.Efforts,
-			DefaultEffort:          m.DefaultEffort,
+			ID:                      m.ID,
+			Name:                    m.Name,
+			ProviderID:              XAIProviderID,
+			ActiveByDefault:         m.ActiveByDefault,
+			InputPricePerM:          m.InputPricePerM,
+			OutputPricePerM:         m.OutputPricePerM,
+			CacheReadPricePerM:      m.CacheReadPricePerM,
+			CacheWritePricePerM:     m.CacheWritePricePerM,
+			SupportsImages:          m.SupportsImages,
+			SupportsAudio:           m.SupportsAudio,
+			ContextWindow:           m.ContextWindow,
+			MaxOutputTokens:         m.MaxOutputTokens,
+			LongContextThreshold:    m.LongContextThreshold,
+			InputPricePerMLong:      m.InputPricePerMLong,
+			OutputPricePerMLong:     m.OutputPricePerMLong,
+			CacheReadPricePerMLong:  m.CacheReadPricePerMLong,
+			CacheWritePricePerMLong: m.CacheWritePricePerMLong,
+			Efforts:                 m.Efforts,
+			DefaultEffort:           m.DefaultEffort,
 		})
 	}
 	return list
@@ -981,16 +998,23 @@ func openAICatalog() []ModelInfo {
 			continue
 		}
 		list = append(list, ModelInfo{
-			ID:              m.ID,
-			Name:            m.Name,
-			ProviderID:      "openai",
-			ActiveByDefault: m.ActiveByDefault,
-			InputPricePerM:  m.InputPricePerM,
-			OutputPricePerM: m.OutputPricePerM,
-			SupportsImages:  m.SupportsImages,
-			SupportsAudio:   m.SupportsAudio,
-			ContextWindow:   m.ContextWindow,
-			MaxOutputTokens: m.MaxOutputTokens,
+			ID:                      m.ID,
+			Name:                    m.Name,
+			ProviderID:              "openai",
+			ActiveByDefault:         m.ActiveByDefault,
+			InputPricePerM:          m.InputPricePerM,
+			OutputPricePerM:         m.OutputPricePerM,
+			CacheReadPricePerM:      m.CacheReadPricePerM,
+			CacheWritePricePerM:     m.CacheWritePricePerM,
+			LongContextThreshold:    m.LongContextThreshold,
+			InputPricePerMLong:      m.InputPricePerMLong,
+			OutputPricePerMLong:     m.OutputPricePerMLong,
+			CacheReadPricePerMLong:  m.CacheReadPricePerMLong,
+			CacheWritePricePerMLong: m.CacheWritePricePerMLong,
+			SupportsImages:          m.SupportsImages,
+			SupportsAudio:           m.SupportsAudio,
+			ContextWindow:           m.ContextWindow,
+			MaxOutputTokens:         m.MaxOutputTokens,
 		})
 	}
 	return list

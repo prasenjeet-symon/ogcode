@@ -37,24 +37,24 @@ function StatusChip(props: { page: WikiPage }) {
   return (
     <span class="inline-flex items-center gap-1 shrink-0">
       <Show when={p().status === 'generating'}>
-        <span class="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] text-[color:var(--warning)]">
+        <span class="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-secondary text-[color:var(--warning)]">
           <span class="w-1.5 h-1.5 rounded-full bg-[color:var(--warning)] animate-pulse" />
           Generating
         </span>
       </Show>
       <Show when={p().status === 'error'}>
-        <span class="inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] text-[color:var(--danger)]">
+        <span class="inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-secondary text-destructive">
           Error
         </span>
       </Show>
       <Show when={p().status === 'done' && (p().version ?? 0) > 0}>
-        <span class="inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-medium font-mono border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] text-[color:var(--text-tertiary)]">
+        <span class="inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-medium font-mono border border-[color:var(--border-subtle)] bg-secondary text-[color:var(--text-tertiary)]">
           v{p().version}
         </span>
       </Show>
       <Show when={p().onDisk}>
         <span
-          class="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] text-[color:var(--text-tertiary)]"
+          class="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium border border-[color:var(--border-subtle)] bg-secondary text-[color:var(--text-tertiary)]"
           title="Markdown file in .ogcode/notes/ without a stored note row"
         >
           <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -274,7 +274,7 @@ export default function WikiPage() {
     <div class="flex h-dvh w-full">
       <SessionSidebar />
 
-      <main class="page-enter flex-1 flex flex-col overflow-hidden relative bg-[color:var(--bg-base)] min-w-0">
+      <main class="page-enter flex-1 flex flex-col overflow-hidden relative bg-background min-w-0">
         {/* Header */}
         <div class="shrink-0 border-b border-[color:var(--border-subtle)] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center gap-x-3 gap-y-2"
              style={{ 'padding-top': 'max(0.75rem, env(safe-area-inset-top))' }}>
@@ -284,7 +284,7 @@ export default function WikiPage() {
               <BookIcon class="w-4 h-4" />
             </span>
             <div class="min-w-0">
-              <h1 class="text-[15px] font-semibold text-[color:var(--text-primary)] leading-tight">Wiki</h1>
+              <h1 class="text-[15px] font-semibold text-foreground leading-tight">Wiki</h1>
               <p class="text-[11px] text-[color:var(--text-tertiary)] mt-0.5 truncate">
                 <Show when={totals().generating} fallback={
                   <>{totals().count} {totals().count === 1 ? 'page' : 'pages'} · {totals().words.toLocaleString()} words · written by the NoteAgent</>
@@ -309,7 +309,7 @@ export default function WikiPage() {
                 onInput={(e) => setSearch(e.currentTarget.value)}
                 placeholder="Search the wiki…"
                 aria-label="Search the wiki"
-                class="h-8 w-36 sm:w-52 pl-8 pr-3 bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-md text-[12px] pointer-coarse:text-[16px] text-[color:var(--text-primary)] placeholder-[color:var(--text-tertiary)] focus:outline-none focus:border-[color:var(--border-default)] focus:ring-2 focus:ring-[color:var(--accent-ring)]/30 transition"
+                class="h-8 w-36 sm:w-52 pl-8 pr-3 bg-card border border-[color:var(--border-subtle)] rounded-md text-[12px] pointer-coarse:text-[16px] text-foreground placeholder-[color:var(--text-tertiary)] focus:outline-none focus:border-border focus:ring-2 focus:ring-ring/30 transition"
               />
             </div>
           </div>
@@ -317,9 +317,9 @@ export default function WikiPage() {
 
         <Show when={loadError()}>
           <div class="shrink-0 px-3 sm:px-6 pt-3">
-            <p class="max-w-3xl text-[12px] text-[color:var(--danger)] bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] border border-[color:color-mix(in_srgb,var(--danger)_30%,transparent)] rounded-md px-3 py-2 flex items-center gap-2">
+            <p class="max-w-3xl text-[12px] text-destructive bg-[color:color-mix(in_srgb,var(--danger)_10%,transparent)] border border-[color:color-mix(in_srgb,var(--danger)_30%,transparent)] rounded-md px-3 py-2 flex items-center gap-2">
               <span class="flex-1">{loadError()}</span>
-              <button onClick={() => void loadWiki()} class="font-medium text-[color:var(--text-primary)] hover:underline shrink-0">Retry</button>
+              <button onClick={() => void loadWiki()} class="font-medium text-foreground hover:underline shrink-0">Retry</button>
             </p>
           </div>
         </Show>
@@ -329,7 +329,7 @@ export default function WikiPage() {
           <section
             aria-label="Wiki pages"
             data-wiki-nav={libCollapsed() ? 'collapsed' : 'expanded'}
-            class={`${selected() ? 'hidden md:flex' : 'flex'} wiki-nav-panel relative shrink-0 flex-col min-h-0 border-r border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/40`}
+            class={`${selected() ? 'hidden md:flex' : 'flex'} wiki-nav-panel relative shrink-0 flex-col min-h-0 border-r border-[color:var(--border-subtle)] bg-card/40`}
             style={{ width: libCollapsed() ? '48px' : `${libNav.width()}px` }}
           >
             <div class={`flex-1 min-h-0 flex-col ${libCollapsed() ? 'flex md:hidden' : 'flex'}`}>
@@ -360,11 +360,11 @@ export default function WikiPage() {
 
               <Show when={!loading() && filtered().length === 0}>
                 <div class="flex flex-col items-center justify-center text-center gap-3 px-6 py-16 wiki-reader-in">
-                  <span class="w-12 h-12 rounded-2xl bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] flex items-center justify-center text-[color:var(--text-tertiary)]">
+                  <span class="w-12 h-12 rounded-2xl bg-secondary border border-[color:var(--border-subtle)] flex items-center justify-center text-[color:var(--text-tertiary)]">
                     <BookIcon class="w-5 h-5" />
                   </span>
                   <div>
-                    <p class="text-[13px] font-medium text-[color:var(--text-secondary)]">
+                    <p class="text-[13px] font-medium text-muted-foreground">
                       {search() ? 'No pages match your search' : 'No wiki pages yet'}
                     </p>
                     <Show when={!search()}>
@@ -386,16 +386,16 @@ export default function WikiPage() {
                         type="button"
                         onClick={() => void openPage(p)}
                         aria-current={isSel() ? 'true' : undefined}
-                        class={`group relative w-full text-left px-4 py-3 border-b border-[color:var(--border-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--accent-ring)]
+                        class={`group relative w-full text-left px-4 py-3 border-b border-[color:var(--border-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
                           ${isSel()
-                            ? 'bg-[color:var(--bg-elevated)]'
-                            : 'hover:bg-[color:var(--bg-hover)]'}`}
+                            ? 'bg-secondary'
+                            : 'hover:bg-accent-surface'}`}
                       >
                         <Show when={isSel()}>
-                          <span class="absolute inset-y-0 left-0 w-[3px] bg-[color:var(--accent)]" />
+                          <span class="absolute inset-y-0 left-0 w-[3px] bg-primary" />
                         </Show>
                         <span class="flex items-start gap-2">
-                          <span class={`min-w-0 flex-1 text-[13px] leading-snug line-clamp-2 transition-colors ${isSel() ? 'font-semibold text-[color:var(--text-primary)]' : 'font-medium text-[color:var(--text-primary)] group-hover:text-[color:var(--accent-ink)]'}`}>
+                          <span class={`min-w-0 flex-1 text-[13px] leading-snug line-clamp-2 transition-colors ${isSel() ? 'font-semibold text-foreground' : 'font-medium text-foreground group-hover:text-[color:var(--accent-ink)]'}`}>
                             {p.title || p.query || 'Untitled'}
                           </span>
                           <StatusChip page={p} />
@@ -446,7 +446,7 @@ export default function WikiPage() {
                       title={p.title || p.query || 'Untitled'}
                       aria-label={p.title || p.query || 'Untitled'}
                       aria-current={selectedId() === p.id ? 'true' : undefined}
-                      class={`w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors ${selectedId() === p.id ? 'bg-[color:var(--bg-elevated)] text-[color:var(--text-primary)]' : 'text-[color:var(--text-label)] hover:text-[color:var(--text-primary)] hover:bg-[color:var(--bg-hover)]'}`}
+                      class={`w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors ${selectedId() === p.id ? 'bg-secondary text-foreground' : 'text-[color:var(--text-label)] hover:text-foreground hover:bg-accent-surface'}`}
                     >
                       <BookIcon class="w-4 h-4" />
                     </button>
@@ -465,12 +465,12 @@ export default function WikiPage() {
                 aria-label="Resize wiki pages"
                 aria-valuenow={libNav.width()}
                 aria-valuemin={libNav.min}
-                aria-valuemax={libNav.max}
+                aria-valuemax={Math.round(libNav.max())}
                 tabindex="0"
                 onPointerDown={libNav.start}
                 onKeyDown={libNav.nudge}
                 title="Drag to resize"
-                class="absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-10 hidden md:block hover:bg-[color:var(--accent)]/25 focus-visible:bg-[color:var(--accent)]/40 focus-visible:outline-none transition-colors"
+                class="absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-10 hidden md:block hover:bg-primary/25 focus-visible:bg-primary/40 focus-visible:outline-none transition-colors"
               />
             </Show>
           </section>
@@ -478,15 +478,15 @@ export default function WikiPage() {
           {/* ── Reader ──────────────────────────────────────────── */}
           <section
             aria-label="Wiki page"
-            class={`${selected() ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0 min-h-0 bg-[color:var(--bg-base)]`}
+            class={`${selected() ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0 min-h-0 bg-background`}
           >
             <Show when={selected()} fallback={
               <div class="flex-1 flex flex-col items-center justify-center text-center px-8 gap-3">
-                <span class="w-14 h-14 rounded-2xl bg-[color:var(--bg-elevated)] border border-[color:var(--border-subtle)] flex items-center justify-center text-[color:var(--text-tertiary)] wiki-reader-in">
+                <span class="w-14 h-14 rounded-2xl bg-secondary border border-[color:var(--border-subtle)] flex items-center justify-center text-[color:var(--text-tertiary)] wiki-reader-in">
                   <BookIcon class="w-6 h-6" />
                 </span>
                 <div class="wiki-reader-in" style={{ 'animation-delay': '60ms' }}>
-                  <p class="text-[14px] font-medium text-[color:var(--text-secondary)]">Select a page to read it</p>
+                  <p class="text-[14px] font-medium text-muted-foreground">Select a page to read it</p>
                   <p class="text-[12px] text-[color:var(--text-tertiary)] mt-1 max-w-sm leading-relaxed">
                     Every page here is a markdown file in <span class="font-mono">.ogcode/notes/</span>, written by the NoteAgent.
                   </p>
@@ -496,12 +496,12 @@ export default function WikiPage() {
               {(sel) => (
                 <>
                   {/* Reader header */}
-                  <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)]/60 backdrop-blur px-3 sm:px-6 py-3">
+                  <div class="shrink-0 border-b border-[color:var(--border-subtle)] bg-card/60 backdrop-blur px-3 sm:px-6 py-3">
                     <div class="flex items-center gap-2 min-w-0">
                       <button
                         type="button"
                         onClick={() => setSelectedId(null)}
-                        class="md:hidden shrink-0 w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-md flex items-center justify-center text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-hover)] transition"
+                        class="md:hidden shrink-0 w-8 h-8 pointer-coarse:w-10 pointer-coarse:h-10 rounded-md flex items-center justify-center text-muted-foreground hover:bg-accent-surface transition"
                         aria-label="Back to wiki pages"
                       >
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -509,7 +509,7 @@ export default function WikiPage() {
                         </svg>
                       </button>
                       <div class="min-w-0 flex-1">
-                        <h2 class="text-[15px] font-semibold text-[color:var(--text-primary)] truncate">{sel().title || sel().query || 'Untitled'}</h2>
+                        <h2 class="text-[15px] font-semibold text-foreground truncate">{sel().title || sel().query || 'Untitled'}</h2>
                         <p class="text-[11px] text-[color:var(--text-tertiary)] mt-0.5 truncate">
                           {formatTime(sel().updatedAt)}
                           <Show when={sel().wordCount > 0}> · {sel().wordCount.toLocaleString()} words · {readingTime(sel().wordCount)}</Show>
@@ -521,7 +521,7 @@ export default function WikiPage() {
                         type="button"
                         onClick={handleCopy}
                         disabled={!readerContent()}
-                        class="shrink-0 h-8 px-2.5 flex items-center gap-1.5 rounded-md text-[11px] font-medium text-[color:var(--text-secondary)] border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] hover:text-[color:var(--text-primary)] hover:border-[color:var(--border-default)] active:scale-[0.97] disabled:opacity-40 transition"
+                        class="shrink-0 h-8 px-2.5 flex items-center gap-1.5 rounded-md text-[11px] font-medium text-muted-foreground border border-[color:var(--border-subtle)] bg-secondary hover:text-foreground hover:border-border active:scale-[0.97] disabled:opacity-40 transition"
                         title="Copy markdown"
                       >
                         <Show when={copied()} fallback={
@@ -549,7 +549,7 @@ export default function WikiPage() {
                       </Show>
                       <Show when={!readerLoading() && readerError()}>
                         <div class="h-full flex flex-col items-center justify-center text-center px-8 gap-2">
-                          <p class="text-[13px] font-medium text-[color:var(--text-secondary)]">Couldn't open this page</p>
+                          <p class="text-[13px] font-medium text-muted-foreground">Couldn't open this page</p>
                           <p class="text-[12px] text-[color:var(--text-tertiary)] font-mono break-all max-w-md">{readerError()}</p>
                         </div>
                       </Show>
@@ -593,7 +593,7 @@ export default function WikiPage() {
                                 type="button"
                                 onClick={() => scrollToHeading(h.id)}
                                 aria-current={activeHeadingId() === h.id ? 'true' : undefined}
-                                class={`block w-full text-left cursor-pointer text-[12px] leading-snug rounded px-2 py-1 transition truncate ${activeHeadingId() === h.id ? 'text-[color:var(--accent-ink)] bg-[color:var(--bg-hover)] font-medium' : 'text-[color:var(--text-secondary)] hover:text-[color:var(--accent-ink)] hover:bg-[color:var(--bg-hover)]'}`}
+                                class={`block w-full text-left cursor-pointer text-[12px] leading-snug rounded px-2 py-1 transition truncate ${activeHeadingId() === h.id ? 'text-[color:var(--accent-ink)] bg-accent-surface font-medium' : 'text-muted-foreground hover:text-[color:var(--accent-ink)] hover:bg-accent-surface'}`}
                                 style={{ 'padding-left': `${8 + (h.level - 1) * 12}px` }}
                                 title={h.text}
                               >

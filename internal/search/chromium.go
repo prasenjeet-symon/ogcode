@@ -362,6 +362,12 @@ func chromiumArgs(rawURL, profileDir string) []string {
 	if profileDir != "" {
 		args = append(args, "--user-data-dir="+profileDir)
 	}
+	if runtime.GOOS == "darwin" {
+		// macOS Chrome encrypts cookies with a login-Keychain key and pops a
+		// "Keychain Not Found" dialog when none is unlocked; the profile is a
+		// throwaway temp dir, so a mock keychain loses nothing.
+		args = append(args, "--use-mock-keychain")
+	}
 	return append(args, rawURL)
 }
 
