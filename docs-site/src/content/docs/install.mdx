@@ -106,6 +106,8 @@ ogcode
 
 **Behind a proxy?** Outbound model and search traffic honours the usual `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` environment variables, a proxy you save in Settings, or a `"proxy"` block in `ogcode.json` (`http`, `https`, `all`, `noProxy`, and an `onlyProxy` list that scopes the stored proxy to named hosts). One resolver merges them (the environment wins per scheme), and loopback, including a local Ollama, is never proxied. That is how a provider lane your network blocks can be reached through a local `ssh -D` tunnel or privoxy, with no launch script.
 
+**A context window a host omits or understates?** Declare it per model in `ogcode.json`; see [Memory & context](/docs/memory-and-context/#declaring-a-context-window).
+
 ## Verify it
 
 ```bash
@@ -114,6 +116,10 @@ ogcode check-updates
 ```
 
 `check-updates` exits with a non-zero status when a newer release is available, which makes it usable in a script.
+
+## Desktop app
+
+On a desktop, `ogcode app` opens the UI in a native window with a built-in Browser panel. It downloads the pinned Electron runtime once into `~/.ogcode/electron/`; see [Desktop app & browser](/docs/desktop-app/).
 
 ## Building from source
 

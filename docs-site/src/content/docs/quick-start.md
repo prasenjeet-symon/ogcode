@@ -20,6 +20,14 @@ If the port is already taken, ogcode remembers the next free one **per project**
 
 > **Keep it off the public internet.** The server binds all interfaces and has no login of its own: anyone who can reach the port can drive the agent. On a LAN or behind a firewall that is fine; never expose it unprotected. See [Remote deployment](/docs/deployment/) for safe setups.
 
+## Open it as a desktop app
+
+```bash
+ogcode app
+```
+
+opens the project's UI in a native desktop window with a built-in Browser panel: a real Chromium view per tab, shared with the agent and kept per session. The Electron runtime is downloaded once into `~/.ogcode/electron/`. If no server is answering for the project, `ogcode app` starts one for the life of the window and stops it when the window closes. See [Desktop app & browser](/docs/desktop-app/).
+
 ## Give it a task
 
 Type what you want in the composer and press Enter. A first task might be:
@@ -80,6 +88,7 @@ This walks the tree (honouring `.gitignore` and your exclude rules) and indexes 
 | `.ogcode/` | Per-project state: sessions, the index, turn memory and worktrees |
 | `~/.ogcode/config.db` | Machine-wide state: provider keys saved in the UI, permission modes and grants, proxy and model choices |
 | `~/.ogcode/ports.json` | The per-project port map |
+| `~/.ogcode/electron/` | The desktop app's Electron runtime, embedded shell files and per-project profiles |
 | `~/.config/ogcode/config.json` | Global file settings |
 | `ogcode.json` | Project settings. Auto-created on first run and gitignored: it can hold API keys, so do not commit it |
 

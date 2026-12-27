@@ -605,7 +605,7 @@
             <span class="sr" role="status" id="dlCopyStatus"></span>
             <p class="small">
               Or <code id="dlAlt">brew tap prasenjeet-symon/tap &amp;&amp; brew install ogcode</code><br>
-              One Go binary, no account. <a class="link" href="https://github.com/prasenjeet-symon/ogcode/releases/latest" target="_blank" rel="noopener">Version <span id="versionPill" data-release="v0.67.">v0.67.0</span></a> now hears recordings.
+              One Go binary, no account. <a class="link" href="https://github.com/prasenjeet-symon/ogcode/releases/latest" target="_blank" rel="noopener">Version <span id="versionPill" data-release="v0.68.">v0.68.0</span></a> now opens in a desktop app with a built-in browser.
             </p>
           </div>
         </div>
@@ -818,7 +818,7 @@
         <ul class="can" role="list">
           <li><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg><h3>Edits your real repository</h3><p>Every change lands as a normal edit in your working tree and a git diff you can review.</p></li>
           <li><svg class="ico" aria-hidden="true"><use href="#i-run"/></svg><h3>Runs commands and tests</h3><p>Builds, tests and linters run for real. When something breaks, it reads the error and goes again until it passes.</p></li>
-          <li><svg class="ico" aria-hidden="true"><use href="#i-browse"/></svg><h3>Drives your own browser</h3><p>It opens pages, clicks, fills in forms and checks the result in your actual Chrome tabs.</p></li>
+          <li><svg class="ico" aria-hidden="true"><use href="#i-browse"/></svg><h3>Drives your own browser</h3><p>It opens pages, clicks, fills in forms and checks the result. In the desktop app a built-in Browser panel gives each session its own browser; with the Ogweb extension it drives the Chrome tabs you allow.</p></li>
           <li><svg class="ico" aria-hidden="true"><use href="#i-media"/></svg><h3>Hears audio, watches video</h3><p>It reasons over what was said in a meeting. In a screen recording, it picks the moments that matter to your project and studies them frame by frame.</p></li>
           <li><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><h3>Follows your skills and tools</h3><p>Markdown skills teach it your workflows. MCP connects the databases, design tools and issue trackers you already use.</p></li>
           <li><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg><h3>Runs on your machine or server</h3><p>It is a single Go binary with a web UI. Keep it on your laptop, or put it on a server behind your own login.</p></li>
@@ -1340,7 +1340,7 @@
       fetch('https://api.github.com/repos/' + REPO + '/releases/latest')
         .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
         .then(function (d) {
-          // Only a v0.67.x patch tag may replace the pill.
+          // Only a v0.68.x patch tag may replace the pill.
           var el = document.getElementById('versionPill');
           var rel = el && el.getAttribute('data-release');
           if (el && d && d.tag_name && (!rel || d.tag_name.indexOf(rel) === 0)) el.textContent = d.tag_name;

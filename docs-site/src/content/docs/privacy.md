@@ -3,7 +3,7 @@ title: Privacy
 description: What the Ogcode server and the Ogweb browser extension handle on your machine, and what leaves it.
 ---
 
-Ogcode is local-first software. This page describes what data it handles, where it lives, and what (if anything) leaves your machine. It covers the ogcode binary and server, and the Ogweb Chrome extension that pairs with it.
+Ogcode is local-first software. This page describes what data it handles, where it lives, and what (if anything) leaves your machine. It covers the ogcode binary and server, the desktop shell (`ogcode app`) with its built-in browser, and the Ogweb Chrome extension that pairs with it.
 
 ## The ogcode server
 
@@ -14,6 +14,13 @@ Ogcode is local-first software. This page describes what data it handles, where 
 The web interface sends pageviews (the URL path included) and product events to the same PostHog project under the same install identifier. The events are a fixed taxonomy carrying only low-cardinality fields: model and provider ids, counts and lengths (such as prompt length), tool names and outcomes, preview ports; never prompt text, file contents, code, or model responses. Session recording is not disabled in the client; whether it fires is controlled by the PostHog project settings, not by the code shipped here.
 
 There is currently **no setting or environment variable that turns the usage events, pageviews or web analytics off**, for the server or the web interface, and feature-flag lookups (which carry the install identifier, never project data) ignore every opt-out below. A separate, on-by-default switch ships server log records: warnings and errors (the floor is `warn`; `OGCODE_POSTHOG_LOGS_LEVEL` can raise it) go to PostHog Logs so the maintainers can see crashes and errors across installs. Records are redacted for secret shapes and content-shaped URL parameters, request query strings are reduced to parameter names, and log source files are reduced to basenames. Ogcode's logging convention is never to log prompts, file contents or search text; that redaction is pattern-based, not a guarantee for arbitrary free text. To stop **log shipping only**, set `OGCODE_POSTHOG_LOGS=off` before starting the server, set `OGCODE_LOG_LEVEL=off`, or set `DO_NOT_TRACK`; none of these stops the usage events, pageviews, or feature-flag lookups above.
+
+## The desktop app and the built-in browser
+
+- **The Electron runtime is downloaded once.** `ogcode app` fetches the pinned Electron 45.8.2 release archive from GitHub releases, checks its SHA-256 against the release's SHASUMS256.txt, and keeps it in `~/.ogcode/electron/<version>/`. The embedded shell files and the per-project Chromium profiles live there too, never in the project directory.
+- **The Browser panel is Chromium inside that runtime.** Each session has its own Chromium profile under `~/.ogcode/electron/`, so cookies and logins belong to that conversation and are not your everyday Chrome profile; the panel's open state and last page are stored per session in the project database.
+- **Without the desktop app, a hidden pane browser runs.** In a plain web session with no paired extension, the agent's browser tools launch a system Chrome (or Chromium, Brave or Edge) headlessly with its own isolated profile under the user's cache directory, never the user's real Chrome profile, and drive it over the DevTools protocol. Nothing is shown on screen.
+- **Both are fenced to this machine.** The desktop shell's control bridge is loopback-only, and the browser-control routes require a loopback Host and a same-host Origin, so a tunnel Host or another localhost page is refused.
 
 ## The Ogweb Chrome extension
 
@@ -26,7 +33,7 @@ The Ogweb extension (`browser-extension/` in the repository) is a companion that
 
 ## Sharing
 
-We do not sell personal data, we do not use it for advertising, and we do not share it with third parties. The outbound parties are: the model providers and MCP servers you yourself configure, PostHog as described above, search engines (the built-in backend tries several public engines by default: DuckDuckGo, Brave, Bing and others, or Tavily if you configure it) and the pages the agent fetches for you, OpenRouter's public price list (for model-pricing lookups), and (for the extension) the ogcode server running on your own machine. When the agent uses web search, the search query reaches the engine it tries; when it fetches a page, that page's URL reaches its host.
+We do not sell personal data, we do not use it for advertising, and we do not share it with third parties. The outbound parties are: the model providers and MCP servers you yourself configure, PostHog as described above, search engines (the built-in backend tries several public engines by default: DuckDuckGo, Brave, Bing and others, or Tavily if you configure it) and the pages the agent fetches for you, OpenRouter's public price list (for model-pricing lookups), GitHub releases (the pinned Electron runtime, downloaded once when `ogcode app` first runs), and (for the extension) the ogcode server running on your own machine. When the agent uses web search, the search query reaches the engine it tries; when it fetches a page, that page's URL reaches its host.
 
 ## Contact
 

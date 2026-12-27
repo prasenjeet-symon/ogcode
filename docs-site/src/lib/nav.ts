@@ -89,6 +89,11 @@ const nav: DocGroup[] = [
         description: 'Diagrams, math, charts, media understanding, notes and the Wiki, and opening your local services in the browser.',
       },
       {
+        title: 'Desktop app & browser',
+        slug: '/desktop-app',
+        description: 'The ogcode app window, its built-in Browser panel, and the browser the agent drives.',
+      },
+      {
         title: 'Remote deployment',
         slug: '/deployment',
         description: 'Reach a remote server safely: SSH tunnel, reverse proxy, Docker.',

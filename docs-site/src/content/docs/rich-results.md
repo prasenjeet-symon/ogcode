@@ -27,7 +27,7 @@ Drop any file into your workspace's **`public/`** folder and it is served by Ogc
 /public/<filename>
 ```
 
-Use it for a generated report, a chart export, or a built site. HTML and SVG served from here are sandboxed. Files left in `public/` also appear on the **Artifacts** page's Files tab (renderable files open in a tab; the rest download). In an interactive session the agent can write there itself and hand you the link, so anything it produces that is better viewed as a file than read as text becomes a clickable link; a headless `ogcode run` is not pointed at the folder.
+Use it for a generated report, a chart export, or a built site. HTML and SVG served from here are sandboxed. Files left in `public/` also appear on the **Artifacts** page's Files tab (renderable files open in a tab; the rest download). In an interactive session the agent can write there itself and hand you the link, so anything it produces that is better viewed as a file than read as text becomes a clickable link; a headless `ogcode run` is not pointed at the folder. A renderable file the turn produced (an HTML report, a PDF, an image) is also staged there and opened for you in a new tab of the session's Browser panel when the turn ends, in the desktop app (`ogcode app`); see [Desktop app & browser](/docs/desktop-app/#generated-files-open-in-the-panel).
 
 ## Your local services, in the browser
 

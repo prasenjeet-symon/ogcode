@@ -25,6 +25,8 @@ const icons: Record<string, string> = {
     '<path d="M17.5 5V13.5M30.5 5V13.5M11.5 13.5H36.5V20a12.5 12.5 0 0 1-25 0Z"/><path class="a" d="M24 32.5V35C24 43.5 34 43.5 34 37.5S43.5 31.5 43.5 40"/>',
   '/rich-results':
     '<path d="M7 7V37a4 4 0 0 0 4 4H42"/><path class="a" d="M14 31C21 31 21 14 27 14S32 25 41 10"/>',
+  '/desktop-app':
+    '<path d="M8.5 8.5H39.5a4 4 0 0 1 4 4V35.5a4 4 0 0 1-4 4H8.5a4 4 0 0 1-4-4V12.5a4 4 0 0 1 4-4ZM4.5 17.5H43.5"/><path class="a" d="M14 25.5H34M14 31H27"/>',
   '/deployment':
     '<path d="M11 7H37a4 4 0 0 1 4 4V15a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4V11a4 4 0 0 1 4-4ZM11 23H37a4 4 0 0 1 4 4V31a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4V27a4 4 0 0 1 4-4ZM14 13H15M14 29H15"/><path class="a" d="M24 35V38.5C24 43 29 43 32 43H43"/>',
   '/privacy':

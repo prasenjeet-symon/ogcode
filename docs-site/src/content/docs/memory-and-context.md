@@ -33,10 +33,30 @@ Because the summaries are kept as plain, readable files, the memory is something
 Long turns would otherwise fill the model's context and start to crowd out what matters, so three mechanisms share the work:
 
 - **Read-pressure reminders.** As a turn grows, the agent is nudged on from material it has already gathered: an advisory step-check, not a summary.
-- **Automatic compaction.** When the working context gets large, older history is folded into a summary and the agent continues from where things stand (at most two compactions per run). The stored transcript is never altered; compaction changes only what is re-sent.
-- **`compact_context`.** A tool the agent can call itself to set detail aside, but it is **off unless `OGCODE_COMPACT_CONTEXT` is truthy**, since automatic compaction usually does the job.
+- **Automatic compaction.** When the working context gets large, older history is folded into a summary and the agent continues from where things stand (at most two compactions per run). The stored transcript is never altered; compaction changes only what is re-sent. A summarizer-driven compaction keeps the newest few steps verbatim after the summary (three steps by default, with a token budget capped at 12,000 tokens, 8,000 on an unknown window; `OGCODE_COMPACT_TAIL_STEPS` and `OGCODE_COMPACT_TAIL_TOKENS` override them), and appends an exact record of the folders and files the session explored (the newest 150 entries per list), so the agent does not re-walk the map it already built.
+- **`compact_context`.** A tool the agent can call itself to set detail aside. It is offered by default; the per-session [Shazam mode](/docs/sessions-and-modes/#shazam-mode) pill withholds it (along with its system-prompt entry and the read-pressure reminders), and `OGCODE_COMPACT_CONTEXT` set to an explicit falsey value (`0`, `false`, `off`) disables it process-wide.
 
 You do not lose the thread of a task (only the detail that has stopped being useful), and you generally notice it only as a large job staying coherent instead of slowing down or losing track.
+
+## Declaring a context window
+
+A model's context window comes from the built-in catalogue and the provider's own `/v1/models` listing, and normally that is all you need. When a serving host omits or understates the window, declare it in `ogcode.json`:
+
+```json
+{
+  "models": {
+    "muse-ember-1.1": { "contextWindow": 524288 }
+  }
+}
+```
+
+The entry is keyed by the model id the provider lists, and a project value overrides a global one. A declared window is authoritative the same way one set in Settings is: the agent loop's compaction threshold and the context meter size against it instead of the 128K unknown-window fallback, and a window learned from a provider error can only shrink it. A provider's listing on a loopback base URL is authenticated by the CLI too, so a served `context_length` or `limit.context` is learned rather than discarded.
+
+## Dreaming: a periodic memory tidy-up
+
+At most about once every two days, at the end of a turn, the active session shows a card offering a **dreaming pass** (the check runs only at turn-end, never on a timer). Accepting it posts a server-owned prompt as the next turn in the same session, so the pass is visible and steerable like any other turn; **Not now** snoozes the full interval. The throttle lives per project (`dreaming_state`).
+
+The pass defragments the project's memory and instruction markdown in place: each file becomes `file_map`-suitable (one claim-carrying `##` heading per topic, so the outline alone answers "should I read this section?"), `AGENTS.md`/`AGENT.md` keep their content with no moves, `MEMORY.md` keeps declarative facts only, and dated history or procedures move to `HISTORY.md`/`HOWTO.md` only where each file's own contract already puts them. It snapshots every file before rewriting (these files are usually gitignored, so there is no undo) and proves with a span and token diff that nothing was dropped. Set `OGCODE_DREAMING=false` to disable the card process-wide; any other value leaves it on.
 
 ## Indexing a project
 

@@ -9,7 +9,7 @@
 </a>
 </p>
 
-**Ogcode is an open-source coding agent powered by agentic loop memory.** It runs on your machine, opens in your browser and works with your own model keys.
+**Ogcode is an open-source coding agent powered by agentic loop memory.** It runs on your machine, opens in your browser or in its own desktop window, and works with your own model keys.
 
 [![Latest release](https://img.shields.io/github/v/release/prasenjeet-symon/ogcode?style=flat-square&labelColor=0f2b25&color=3d5952&label=release)](https://github.com/prasenjeet-symon/ogcode/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3d5952?style=flat-square&labelColor=0f2b25)](#license)
@@ -105,7 +105,7 @@ It opens PDF, Word and Excel files itself, so there is nothing to export or past
 </picture>
 
 **Drives your own browser**<br>
-With the Ogweb extension it clicks, types and checks results in the Chrome tabs you allow.
+In the desktop app a built-in Browser panel gives each session its own browser; with the Ogweb extension it clicks, types and checks results in the Chrome tabs you allow.
 
 <picture>
   <source media="(max-width: 640px)" srcset="assets/readme/media-phone.svg">

@@ -71,6 +71,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://ogcode.in/docs/desktop-app/</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://ogcode.in/docs/deployment/</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>

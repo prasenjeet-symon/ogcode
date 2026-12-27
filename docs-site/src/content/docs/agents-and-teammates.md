@@ -77,7 +77,7 @@ Before the agent applies a write or an edit, it asks one question: has anyone el
 
 Shell commands cannot be vetoed mid-flight, so the gate works differently there: after a command runs, the files it changed **that were already fingerprinted or seen** are recorded against it, unattributed (no session), with the command itself as the note and no diff, and shown in the transcript as a shell-change notice the agent must re-read past. If a shell command steps on a file a session has read, that session is refused on the file too until it re-reads. A formatting run can, in other words, invalidate the agent's edit anchors just as visibly as another agent can.
 
-The gate is a **veto with evidence, not a lock**: it refuses the colliding write and hands back the unseen diff, but it never blocks the other agent from writing. Two streams can still race; what the gate guarantees is that neither wins silently. The bookmarks that drive it (one per session, the revision it last read of each file) survive a restart.
+The gate is a **veto with evidence, not a lock**: it refuses the colliding write and hands back the unseen diff, but it never blocks the other agent from writing. Two streams can still race; what the gate guarantees is that neither wins silently. The bookmarks that drive it (one per session, the revision it last read of each file) survive a restart. The per-session view of these changes is the Changes panel; see [Sessions & modes](/docs/sessions-and-modes/#session-changes).
 
 The whole history is available for review at `GET /api/file-changes`, newest first, with pagination and an optional path filter, one row per change with its diff:
 

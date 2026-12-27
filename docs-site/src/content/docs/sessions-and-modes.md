@@ -35,6 +35,23 @@ A Build turn is transparent by design. As the agent works you see each tool call
 
 You can stop a turn at any point with the stop button, or by pressing <kbd>Esc</kbd>.
 
+## Session changes
+
+The **Changes** panel on the right shows the cumulative diff of everything the current session mutated, from its first touch of a file to what is on disk now, deleted files included.
+
+- At the first mutation of a file the before-bytes are captured (by `write`, `edit`, and a pre-command snapshot for shell commands), so a file touched three times shows one net diff, and a file that came back to its baseline is left out.
+- Files over 512 KB or binary are listed with the diff omitted (`diffOmitted`).
+- It is two screens: a FILES list (created, modified or deleted, with `+n` / `-n` and the change count) and a full-height DIFF for one file with a back button. It folds per session and resizes from its left edge, and it is mutually exclusive with the Browser panel.
+- Clicking a changed file at the end of a turn opens its DIFF straight; clicking a write or edit row in the transcript does too.
+- This is the session's own history, not the workspace's uncommitted git changes: that list lives on the Source page's Changes screen.
+- The same data is at `GET /api/session/{id}/changes`, with `?file=<project-relative path>` for one file's unified diff.
+
+## Shazam mode
+
+`compact_context` (see [Memory & context](/docs/memory-and-context/)) is offered by default. The lightning **Shazam** pill beside the approval mode in the composer switches it off for that session: while Shazam is on, the agent gets no `compact_context` tool, no entry for it in the system prompt, and no read-pressure reminders. Withholding all three together keeps the cached prompt prefix byte-stable for the session.
+
+Shazam is off in a new session unless your last toggle turned it on (the default is remembered machine-wide, like the permission mode). The flag lives on the session, so teammates and background tasks inherit their spawner's setting, and `PATCH /api/session/{id}` accepts `{"shazam": true|false}`. The environment variable `OGCODE_COMPACT_CONTEXT` still vetoes the tool process-wide when it is set to an explicit falsey value (`0`, `false`, `off`); anything else leaves the per-session switch in charge. Automatic compaction is unaffected in either mode.
+
 ## Steer it mid-turn
 
 You do not have to wait for a turn to finish before correcting course. Type another instruction while the agent is working and it is handed over as **guidance** on the next step rather than queued as a fresh turn:

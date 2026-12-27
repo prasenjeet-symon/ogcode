@@ -11,7 +11,7 @@ If you have used an editor plugin with a chat panel, the difference is the shape
 
 - **Open source and self-hostable.** One binary with the web UI built in: nothing else to serve, no database to provision.
 - **Agentic, not autocomplete.** The agent plans, edits, executes and verifies, rather than proposing a diff you paste in yourself.
-- **Browser-native.** You work in a web UI, not inside a particular editor.
+- **Browser-native.** You work in a web UI, not inside a particular editor, or open the same UI in a desktop window (`ogcode app`) with a real built-in browser.
 - **Model-agnostic.** Anthropic, OpenAI, OpenRouter, xAI (Grok), a local Ollama endpoint, OpenCode Go/Zen, or the OG Lab subscription (OGX), plus any OpenAI-compatible provider you add yourself.
 - **Built for long-running work.** Sessions survive restarts, context is compacted rather than lost, and memory carries from one turn to the next.
 - **Git-native.** The agent works in your real checkout, and every change shows as a reviewable git diff.
@@ -22,6 +22,7 @@ If you have used an editor plugin with a chat panel, the difference is the shape
 
 - **Understand a codebase.** Ask how a feature works and get an answer grounded in the real files, pointed straight at the parts that matter.
 - **Build and fix.** Describe a change and the agent edits the files, runs the build and tests, and reports what it changed and how it verified it.
+- **See what changed.** A session's Changes panel shows the cumulative diff of every file it touched, from its first touch to what is on disk now.
 - **Research.** Let it search the web and read pages alongside your local code and documents, or drive your real, already-open browser tabs.
 - **Hear a recording.** Hand it a meeting, a voice note or a lecture and get a timestamped transcript, a summary, or an answer about what was said.
 - **Repeat your process.** Teach it reusable skills, and connect the tools you already use.

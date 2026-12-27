@@ -26,7 +26,7 @@ The model decides *what* to do; the tools are *how*. Each turn offers the agent 
 Three of them work together to keep the agent fast on a large project:
 
 - **`codebase_map`**: gives the agent a feel for an unfamiliar codebase, so it starts from your project's structure instead of opening files at random.
-- **`file_map`**: points the agent at the part of a file that matters, so it goes straight there instead of reading the whole file.
+- **`file_map`**: points the agent at the part of a file that matters, so it goes straight there instead of reading the whole file. It outlines SQL and YAML too: SQL DDL statements are named schema-qualified and unquoted, `-- +goose` markers never become a table's doc comment, and a parse note says the grammar is Postgres-shaped rather than reporting an error a SQLite or MySQL file does not have; YAML comments document the node below them only at that node's own column.
 - **`compact_context`**: lets a long turn carry on coherently, setting aside detail it has finished with and keeping the thread of the task.
 
 A few more worth knowing by name:
@@ -48,6 +48,10 @@ Before a consequential action (a shell command, a file write or an edit) the age
 ## Rich results and local services
 
 Replies can carry rendered diagrams, math, charts and interactive pages, and the agent can hand you a link to anything running locally so you open it without hunting for a port. See [Rich results & preview](/docs/rich-results/).
+
+## Desktop app and built-in browser
+
+The same UI runs in any browser tab, or in a native window with `ogcode app`, which adds a real built-in Browser panel: one Chromium view per tab, shared by you and the agent and kept per session. See [Desktop app & browser](/docs/desktop-app/).
 
 ## Local or remote
 
