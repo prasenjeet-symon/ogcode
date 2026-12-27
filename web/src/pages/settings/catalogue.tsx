@@ -13,7 +13,7 @@ import { Group, Row, Button, StatusChip, Banner, Spinner, CopyButton, Value } fr
 // its last landing reported here with the button that forces it now. The sync
 // lives server-side; this panel only reads and asks.
 //
-// It sits on the General page because no provider owns it — the list belongs
+// It sits on the Advanced page because no provider owns it — the list belongs
 // to the install, not to any one tab in Models.
 // ---------------------------------------------------------------------------
 

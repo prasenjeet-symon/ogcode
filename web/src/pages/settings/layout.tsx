@@ -38,35 +38,82 @@ interface Page {
   label: string;
   href: string;
   icon: string;
+  /** The nav caption this row sits under — Personal, Agent or System. */
+  group: 'Personal' | 'Agent' | 'System';
+  /** One line under the page title: what this screen decides. */
+  subtitle: string;
   match: (pathname: string) => boolean;
 }
 
+// The nav column is read top-down as three questions: how the app looks and
+// feels to you (Personal), what the agent can reach and run on (Agent), and
+// what it cost and how this install is wired (System). Within a group the
+// pages run in the order you reach for them.
+const GROUPS: Page['group'][] = ['Personal', 'Agent', 'System'];
+const pagesIn = (group: Page['group']) => PAGES.filter((p) => p.group === group);
+
 const PAGES: Page[] = [
   {
-    id: 'general',
-    label: 'General',
+    id: 'appearance',
+    label: 'Appearance',
     href: '/settings',
+    group: 'Personal',
+    subtitle: 'Theme, accent colour and how much of each turn is shown — saved for this machine or for this project.',
     match: (p) => p === '/settings' || p === '/settings/',
-    icon: 'M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75',
+    icon: 'M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42',
+  },
+  {
+    id: 'keyboard',
+    label: 'Keyboard',
+    href: '/settings/keyboard',
+    group: 'Personal',
+    subtitle: 'Every shortcut and the model hotkeys — what a key press does, in one place.',
+    match: (p) => p.startsWith('/settings/keyboard'),
+    icon: 'M6.75 3.75h.008v.008H6.75v-.008zM6.75 7.5h.008v.008H6.75V7.5zm0 3.75h.008v.008H6.75v-.008zM10.5 3.75h.008v.008H10.5v-.008zM10.5 7.5h.008v.008H10.5V7.5zm0 3.75h.008v.008H10.5v-.008zM14.25 3.75h.008v.008h-.008v-.008zM14.25 7.5h.008v.008h-.008V7.5zm0 3.75h.008v.008h-.008v-.008zM17.25 3.75h.008v.008h-.008v-.008zM17.25 7.5h.008v.008h-.008V7.5zm0 3.75h.008v.008h-.008v-.008zM4.5 18.75h15a.75.75 0 00.75-.75v-1.5a.75.75 0 00-.75-.75h-15a.75.75 0 00-.75.75v1.5a.75.75 0 00.75.75z',
+  },
+  {
+    id: 'audio',
+    label: 'Audio & Voice',
+    href: '/settings/audio',
+    group: 'Personal',
+    subtitle: 'Which model hears a recording, and how turn summaries are spoken back.',
+    match: (p) => p.startsWith('/settings/audio') || p.startsWith('/settings/voice'),
+    icon: 'M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13',
   },
   {
     id: 'models',
     label: 'Models',
     href: '/settings/models',
+    group: 'Agent',
+    subtitle: 'Providers, credentials and the models your picker can reach.',
     match: (p) => p.startsWith('/settings/models'),
     icon: 'M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 002.25-2.25V6.75a2.25 2.25 0 00-2.25-2.25H6.75A2.25 2.25 0 004.5 6.75v10.5a2.25 2.25 0 002.25 2.25zm.75-12h9v9h-9v-9z',
   },
   {
-    id: 'voice',
-    label: 'Voice',
-    href: '/settings/voice',
-    match: (p) => p.startsWith('/settings/voice'),
-    icon: 'M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13',
+    id: 'defaults',
+    label: 'Defaults',
+    href: '/settings/defaults',
+    group: 'Agent',
+    subtitle: 'The models behind the scenes and how many provider requests may run at once.',
+    match: (p) => p.startsWith('/settings/defaults'),
+    icon: 'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z',
+  },
+  {
+    id: 'capabilities',
+    label: 'Capabilities',
+    href: '/settings/capabilities',
+    group: 'Agent',
+    subtitle: 'Skills the agent can load and MCP servers it can call — everything it can reach for.',
+    match: (p) =>
+      p.startsWith('/settings/capabilities') || p.startsWith('/settings/skills') || p.startsWith('/settings/mcp'),
+    icon: 'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z',
   },
   {
     id: 'search',
-    label: 'Search',
+    label: 'Search & Web',
     href: '/settings/search',
+    group: 'Agent',
+    subtitle: 'Web search, browser automation, page extraction and the search cache.',
     match: (p) => p.startsWith('/settings/search'),
     icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zm0 0c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3 7.5 7.03 7.5 12s2.015 9 4.5 9zm-8.716-5.25h17.432M3.284 8.25h17.432',
   },
@@ -74,27 +121,26 @@ const PAGES: Page[] = [
     id: 'usage',
     label: 'Usage',
     href: '/settings/usage',
+    group: 'System',
+    subtitle: 'What your sessions cost and where the tokens went.',
     match: (p) => p.startsWith('/settings/usage'),
     icon: 'M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z',
   },
   {
-    id: 'skills',
-    label: 'Skills',
-    href: '/settings/skills',
-    match: (p) => p.startsWith('/settings/skills'),
-    icon: 'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z',
-  },
-  {
-    id: 'mcp',
-    label: 'MCP Servers',
-    href: '/settings/mcp',
-    match: (p) => p.startsWith('/settings/mcp'),
-    icon: 'M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z',
+    id: 'advanced',
+    label: 'Advanced',
+    href: '/settings/advanced',
+    group: 'System',
+    subtitle: 'Workspace facts, indexing consent, the outbound proxy and the shared model catalogue.',
+    match: (p) => p.startsWith('/settings/advanced'),
+    icon: 'M6.75 7.5l3.75 3.75-3.75 3.75M12 15h5.25M4.5 4.5h15a1.5 1.5 0 011.5 1.5v12a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18V6a1.5 1.5 0 011.5-1.5z',
   },
   {
     id: 'about',
     label: 'About',
     href: '/settings/about',
+    group: 'System',
+    subtitle: 'Version, updates and links to the project.',
     match: (p) => p.startsWith('/settings/about'),
     icon: 'M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z',
   },
@@ -119,7 +165,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
   // per panel, so the two sidebars never fight over one remembered figure.
   const menuCollapsed = () => navState().settingsNavCollapsed;
   const setMenuCollapsed = (v: boolean) => setNavCollapsed('settingsNavCollapsed', v);
-  const menu = createSidebarWidth({ key: 'ogcode-settings-nav-width' });
+  const menu = createSidebarWidth({ key: 'ogcode-settings-nav-width', defaultWidth: 264 });
   void loadNavState();
 
   let deskEl: HTMLDivElement | undefined;
@@ -212,7 +258,7 @@ export default function SettingsLayout(props: RouteSectionProps) {
                ? 'bg-secondary text-foreground font-medium'
                : 'text-[color:var(--text-tertiary)] hover:text-foreground hover:bg-accent-surface'
              }`
-          : `flex items-center gap-2 md:w-full h-8 pointer-coarse:h-11 px-3 rounded-lg text-left text-ui shrink-0
+          : `flex items-center gap-2 md:w-full h-[34px] pointer-coarse:h-11 px-3 rounded-lg text-left text-ui shrink-0
              transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring
              ${active()
                ? 'bg-secondary text-foreground font-medium'
@@ -357,7 +403,20 @@ export default function SettingsLayout(props: RouteSectionProps) {
                 {/* Rows flush, as in the session sidebar's scroll column:
                     px-2.5 on the column, px-3 on each row. */}
                 <div class="flex-1 min-h-0 px-2.5 pb-2 flex flex-col overflow-y-auto hide-scrollbar">
-                  <For each={PAGES}>{(page) => navRow(page)}</For>
+                  <For each={GROUPS}>
+                    {(group, gi) => (
+                      <>
+                        <div
+                          class={`px-3 pb-1.5 text-micro font-medium text-[color:var(--text-label)] select-none ${
+                            gi() === 0 ? 'pt-1.5' : 'pt-4'
+                          }`}
+                        >
+                          {group}
+                        </div>
+                        <For each={pagesIn(group)}>{(page) => navRow(page)}</For>
+                      </>
+                    )}
+                  </For>
                 </div>
 
                 {/* Which project these settings belong to — the same single
@@ -397,7 +456,16 @@ export default function SettingsLayout(props: RouteSectionProps) {
                     <path stroke-linecap="round" d="M9.5 4v16" />
                   </svg>
                 </button>
-                <For each={PAGES}>{(page) => navRow(page, true)}</For>
+                <For each={GROUPS}>
+                  {(group, gi) => (
+                    <>
+                      <Show when={gi() > 0}>
+                        <span class="w-6 h-px my-1 shrink-0 bg-[color:var(--border-subtle)]" />
+                      </Show>
+                      <For each={pagesIn(group)}>{(page) => navRow(page, true)}</For>
+                    </>
+                  )}
+                </For>
                 <div class="flex-1" />
                 <span
                   role="img"
@@ -442,10 +510,13 @@ export default function SettingsLayout(props: RouteSectionProps) {
             }}
             class="page-enter relative flex-1 min-w-0 overflow-y-auto"
           >
-            <div class="max-w-[52rem] mx-auto px-3 sm:px-6 py-4 pb-28">
-              <h1 class="px-1 sm:px-4 pb-2 text-[1.4rem] sm:text-[1.75rem] font-bold tracking-[-0.02em] text-foreground">
+            <div class="max-w-[800px] mx-auto px-3 sm:px-6 pt-5 pb-28">
+              <h1 class="px-1 sm:px-4 text-[1.5rem] sm:text-[1.75rem] font-bold tracking-[-0.02em] text-foreground">
                 {currentPage().label}
               </h1>
+              <p class="px-1 sm:px-4 pt-1.5 pb-2 text-meta sm:text-[13px] leading-[1.55] text-[color:var(--text-secondary)] max-w-[56ch]">
+                {currentPage().subtitle}
+              </p>
               <Show when={query().trim()}>
                 <div class="flex items-center gap-2 px-4 pb-2 text-meta text-[color:var(--text-tertiary)]">
                   <span class="tabular-nums">

@@ -25,13 +25,15 @@ import DevicePage from './pages/device';
 import AgentsPage from './pages/agents';
 import PreviewPage from './pages/preview';
 import SettingsLayout from './pages/settings/layout';
-import GeneralSettings from './pages/settings/general';
+import AppearanceSettings from './pages/settings/appearance';
+import KeyboardSettings from './pages/settings/keyboard';
+import AudioSettings from './pages/settings/audio';
+import DefaultsSettings from './pages/settings/defaults';
+import AdvancedSettings from './pages/settings/advanced';
+import CapabilitiesSettings from './pages/settings/capabilities';
 import ModelsSettings from './pages/settings/models';
 import SearchSettings from './pages/settings/search';
-import VoiceSettings from './pages/settings/voice';
 import UsageSettings from './pages/settings/usage';
-import SkillsSettings from './pages/settings/skills';
-import MCPSettings from './pages/settings/mcp';
 import AboutSettings from './pages/settings/about';
 import Onboarding from './pages/onboarding';
 import NotFound from './pages/not-found';
@@ -63,16 +65,23 @@ export default function App() {
       {/* Skills moved under Settings, where the rest of "what this agent can
           reach for" lives. The old path still resolves so bookmarks and links
           from earlier sessions do not dead-end on the 404 page. */}
-      <Route path="/skills" component={() => <Navigate href="/settings/skills" />} />
+      <Route path="/skills" component={() => <Navigate href="/settings/capabilities" />} />
       <Route path="/settings" component={SettingsLayout}>
-        <Route path="/" component={GeneralSettings} />
+        <Route path="/" component={AppearanceSettings} />
+        <Route path="/keyboard" component={KeyboardSettings} />
+        <Route path="/audio" component={AudioSettings} />
         <Route path="/models" component={ModelsSettings} />
-        <Route path="/voice" component={VoiceSettings} />
+        <Route path="/defaults" component={DefaultsSettings} />
+        <Route path="/capabilities" component={CapabilitiesSettings} />
         <Route path="/search" component={SearchSettings} />
         <Route path="/usage" component={UsageSettings} />
-        <Route path="/skills" component={SkillsSettings} />
-        <Route path="/mcp" component={MCPSettings} />
+        <Route path="/advanced" component={AdvancedSettings} />
         <Route path="/about" component={AboutSettings} />
+        {/* Pages that were folded into another screen keep resolving, so old
+            bookmarks land on the screen that now holds their controls. */}
+        <Route path="/voice" component={() => <Navigate href="/settings/audio" />} />
+        <Route path="/skills" component={() => <Navigate href="/settings/capabilities" />} />
+        <Route path="/mcp" component={() => <Navigate href="/settings/capabilities" />} />
       </Route>
       {/* Catch-all: without it the router matches nothing and renders a blank
           page, leaving no way back from a typo'd or stale URL. */}

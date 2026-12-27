@@ -85,8 +85,8 @@ export function Group(props: {
   children: JSX.Element;
 }) {
   return (
-    <section data-section={props.id} data-label={props.title} class="pt-7 first:pt-1">
-      <div class="flex items-end gap-2 px-4 pb-1.5">
+    <section data-section={props.id} data-label={props.title} class="pt-8 first:pt-1">
+      <div class="flex items-end gap-2 px-4 pb-2.5">
         <h2 class="flex items-center gap-1.5 text-micro font-medium uppercase tracking-[0.06em] text-[color:var(--text-muted)] min-w-0 [overflow-wrap:anywhere]">
           <Show when={props.icon}>
             <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
@@ -104,12 +104,12 @@ export function Group(props: {
       {/* The grouped list. Rounded and filled a half-step above the page, with
           no border and no shadow — the shape reads as a group without becoming
           the floating card this screen deliberately moved away from. */}
-      <div class="rounded-[7px] bg-secondary/40 overflow-hidden">
+      <div class="rounded-xl bg-secondary/40 overflow-hidden">
         {props.children}
       </div>
 
       <Show when={props.description}>
-        <p class="px-4 pt-2 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[40rem]">
+        <p class="px-4 pt-2.5 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[40rem]">
           {props.description}
         </p>
       </Show>
@@ -144,7 +144,7 @@ export function Row(props: {
   hidden?: boolean;
   children?: JSX.Element;
 }) {
-  const inner = `flex-1 min-w-0 flex items-start gap-3 py-2.5 pr-4
+  const inner = `flex-1 min-w-0 flex items-start gap-3 py-[15px] pr-[18px]
                  border-b border-[color:var(--border-subtle)] group-last:border-b-0
                  ${props.stackOnMobile ? 'max-sm:flex-col max-sm:items-stretch' : ''}`;
 
@@ -152,7 +152,7 @@ export function Row(props: {
     <div
       data-setting
       hidden={props.hidden}
-      class={`group flex items-stretch pl-4 min-h-[2.75rem] ${
+      class={`group flex items-stretch pl-[18px] min-h-[3.625rem] ${
         props.onClick ? 'cursor-pointer hover:bg-accent-surface/50 active:bg-accent-surface/70 transition-colors' : ''
       }`}
       onClick={props.onClick ? () => props.onClick!() : undefined}
@@ -182,7 +182,7 @@ export function Row(props: {
 
       <span class={inner}>
         <span class={`min-w-0 flex-1 self-center [overflow-wrap:anywhere] ${props.stackOnMobile ? 'max-sm:self-stretch' : ''}`}>
-          <span class="block text-ui text-foreground leading-snug">{props.label}</span>
+          <span class="block text-ui font-medium text-foreground leading-snug">{props.label}</span>
           <Show when={props.helper}>
             <span class="block mt-1 text-meta leading-[1.5] text-[color:var(--text-tertiary)] max-w-[38rem] [overflow-wrap:anywhere]">
               {props.helper}
