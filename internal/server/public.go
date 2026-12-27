@@ -36,6 +36,10 @@ func (s *Server) servePublic(r chiRouter) {
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+		// Always revalidate: without Cache-Control Chrome applies heuristic
+		// freshness from Last-Modified and can show a stale copy of an asset the
+		// agent just rewrote. no-cache still lets ServeContent answer 304.
+		w.Header().Set("Cache-Control", "no-cache")
 		// ?download=1 forces a save instead of an inline render: the
 		// Artifacts page adds it for types a tab cannot render (archives,
 		// executables, fonts), whose sniffed type would otherwise be

@@ -134,5 +134,8 @@ func TestServe_PublicDir(t *testing.T) {
 		if got := resp.Header.Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("Content-Security-Policy = %q, want %q", got, wantCSP)
 		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("Cache-Control = %q, want no-cache", got)
+		}
 	})
 }
