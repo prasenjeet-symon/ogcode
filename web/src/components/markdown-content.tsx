@@ -102,6 +102,64 @@ marked.setOptions({
   gfm: true,
 });
 
+// ---------------------------------------------------------------------------
+// Link handling — a chat link must never navigate this app's own tab away
+// ---------------------------------------------------------------------------
+//
+// A reply is full of links the model wrote for a reader: external URLs, but
+// also bare workspace paths ("internal/foo.go", "docs/a.md:12") and absolute
+// filesystem paths, which the browser resolves against the current session URL
+// and lands on the app's 404 page. So every anchor is rewritten before it
+// reaches the DOM, the treatment markdown-document.tsx gives document links
+// adapted to chat (there is no in-place viewer switch here):
+//  - external URLs and app routes (/public/<file>, /session/…) open in a new
+//    tab, rel=noopener noreferrer so the opened page gets no window handle;
+//  - workspace and filesystem paths become a new-tab link to the file viewer
+//    (/docindex?path=…), which opens the file the path names;
+//  - #fragment links stay in-page — there is nothing to navigate to.
+//
+// A private DOMPurify instance and this hook never reach the global instance
+// other callers (note-editor) sanitize with.
+const purify = DOMPurify(window);
+
+// Routes that belong to the app itself (or its HTTP surface) rather than to
+// the workspace filesystem. Anything under one of these is already a usable
+// URL and is left as written.
+const APP_ROUTE = /^\/(?:public|api|session|notes|wiki|docindex|device|agents|preview|settings|onboarding|skills)(?:[/?#]|$)/;
+
+// /docindex?path=… for a link that names a file or directory in the workspace.
+// The viewer resolves a relative path against the workspace root and an
+// absolute one as written, so this needs no knowledge of the root here. A
+// trailing :line or :start-end suffix (the model's habit after a grep hit) is
+// dropped so the viewer opens the file instead of a name that does not exist;
+// a #fragment rides along as the heading to reveal.
+function fileViewerHref(href: string): string | null {
+  const [beforeHash, ...hashRest] = href.split('#');
+  const rawPath = beforeHash.split('?')[0];
+  if (!rawPath) return null;
+  let decoded: string;
+  try { decoded = decodeURIComponent(rawPath); } catch { decoded = rawPath; }
+  const clean = decoded.replace(/:\d+(?:-\d+)?(?::\d+)?$/, '');
+  if (!clean) return null;
+  const params = new URLSearchParams({ path: clean });
+  if (hashRest.length) params.set('anchor', hashRest.join('#'));
+  return `/docindex?${params.toString()}`;
+}
+
+purify.addHook('afterSanitizeAttributes', (node) => {
+  const el = node as Element;
+  if (el.tagName !== 'A') return;
+  const href = el.getAttribute('href');
+  if (!href || href.startsWith('#')) return;
+  const external = /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//');
+  if (!external && !APP_ROUTE.test(href)) {
+    const viewer = fileViewerHref(href);
+    if (viewer) el.setAttribute('href', viewer);
+  }
+  el.setAttribute('target', '_blank');
+  el.setAttribute('rel', 'noopener noreferrer');
+});
+
 // Base64 over UTF-8 bytes (chunked so large blocks don't blow the argument
 // list, and surrogate-safe — the old btoa(unescape(...)) path threw on lone
 // surrogates and aborted every later diagram render in the same pass).
@@ -389,9 +447,9 @@ export default function MarkdownContent(props: { text: string; class?: string })
         }
       );
 
-    const clean = DOMPurify.sanitize(wrapped, {
+    const clean = purify.sanitize(wrapped, {
       USE_PROFILES: { html: true, svg: true },
-      ADD_ATTR: ['style', 'aria-hidden', 'data-srcdoc-idx'],
+      ADD_ATTR: ['target', 'style', 'aria-hidden', 'data-srcdoc-idx'],
     });
     // Only the first text an instance is given is kept: a message that is
     // still streaming hands this a new, longer text every flush, and keeping

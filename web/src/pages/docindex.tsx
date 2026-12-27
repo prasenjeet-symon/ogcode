@@ -267,6 +267,22 @@ export default function DocIndexPage() {
     openInViewer(file ?? { path: abs, indexed: false, pageCount: 0, indexedAt: 0 }, anchor);
   };
 
+  // A link from a chat reply opens the workspace file it names here:
+  // /docindex?path=<relative or absolute path>&anchor=<heading>. A relative
+  // path resolves against the workspace root. The file list loads asynchronously
+  // on entry, so wait for it: a link to a folder should select that folder in
+  // the tree, and a file not in the list still opens in the viewer either way.
+  let openedFromQuery = '';
+  createEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const p = q.get('path');
+    const dir = server.directory();
+    if (!p || !dir || openedFromQuery === p || docIndex.loading() || docIndex.files().length === 0) return;
+    openedFromQuery = p;
+    const abs = p.startsWith('/') ? p : `${dir.replace(/\/+$/, '')}/${p}`;
+    openPath(abs, q.get('anchor') ?? undefined);
+  });
+
   // ---- keyboard navigation ---------------------------------------------
 
   const move = (delta: number) => {
