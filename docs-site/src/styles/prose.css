@@ -12,7 +12,7 @@
   --astro-code-token-string-expression: #8c4a00;
   --astro-code-token-function: #1f5291;
   --astro-code-token-constant: #8a2f63;
-  --astro-code-token-comment: #55706a;
+  --astro-code-token-comment: #48645d;
   --astro-code-token-punctuation: var(--ink-2);
   --astro-code-token-parameter: var(--ink);
   --astro-code-token-link: #1f5291;
@@ -59,7 +59,7 @@
 
 /* ── Code ─────────────────────────────────────────────────────── */
 .prose :not(pre) > code {
-  padding: .1em .38em; border-radius: 7px; background: var(--raise);
+  padding: .1em .38em; border-radius: 7px; background: var(--band);
   font-size: .88em; overflow-wrap: anywhere;
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
@@ -69,7 +69,7 @@
    go without, since a command says what it is. */
 .prose pre {
   position: relative; margin-block: 1.7em; padding: 22px 26px;
-  border-radius: 22px; background: var(--raise) !important;
+  border-radius: 22px; background: var(--band) !important; border: 1px solid var(--line);
   font: 400 15px/1.66 var(--mono); tab-size: 4;
   overflow-x: auto; white-space: pre !important; overflow-wrap: normal !important; word-wrap: normal !important;
   scrollbar-width: thin; scrollbar-color: var(--lichen) transparent;

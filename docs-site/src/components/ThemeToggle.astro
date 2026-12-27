@@ -22,7 +22,7 @@
     toggle.addEventListener('click', () => {
       const next = current() === 'light' ? 'dark' : 'light';
       root.setAttribute('data-theme', next);
-      meta?.setAttribute('content', next === 'dark' ? '#0f2b25' : '#e6ece8');
+      meta?.setAttribute('content', next === 'dark' ? '#111111' : '#ffffff');
       try {
         localStorage.setItem(KEY, next);
       } catch {}

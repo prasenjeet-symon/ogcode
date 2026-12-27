@@ -37,7 +37,7 @@ const {
   <title>{title}</title>
   <meta name="description" content={description} />
   <link rel="canonical" href={canonical} />
-  <meta name="theme-color" content="#e6ece8" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="color-scheme" content="light" />
   <meta name="generator" content={Astro.generator} />
 
@@ -66,7 +66,7 @@ const {
         if (saved === 'light' || saved === 'dark') {
           document.documentElement.setAttribute('data-theme', saved);
           if (saved === 'dark') {
-            document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0f2b25');
+            document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#111111');
           }
         }
       } catch {}

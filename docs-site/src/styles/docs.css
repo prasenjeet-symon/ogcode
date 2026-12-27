@@ -8,24 +8,26 @@
 html { scroll-padding-top: calc(var(--nav-h) + 24px); }
 
 /* ══ Dark theme, opt-in only ═════════════════════════════════════
-   The homepage's deep sections, page-wide. It applies only when the
-   toggle pins data-theme="dark" on <html>. */
+   Solid near-black charcoal, page-wide. It applies only when the
+   toggle pins data-theme="dark" on <html>. Text pairs measure
+   #fff on #111 at 18.9:1 and #c8c8c8 on #1c1c1c at 10.2:1. */
 :root[data-theme="dark"] {
-  --ground: #0f2b25;
-  --raise: #173831;
-  --ink: #eef3f0;
-  --ink-2: #b4c8bf;
-  --line: rgba(230, 236, 232, .22);
-  --lichen: #5f8478;
-  --deep: #0a1f1a;
-  --sheet: #173831;
-  --knot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 188 60' fill='none' stroke='%23ff5e1f' stroke-width='7'%3E%3Cpath stroke-linecap='round' d='M4 42C38 42 58 50 80 50C102 50 114 40 114 26A20 20 0 0 0 74 26C74 40 88 50 108 50C130 50 150 42 184 42'/%3E%3Cpath stroke='%230f2b25' stroke-width='13' d='M86 49.800C98 48.600 106 43.500 110.500 37'/%3E%3Cpath d='M82 50C97 49.500 107 43.500 112 34'/%3E%3C/svg%3E");
+  --ground: #111111;
+  --raise: #1c1c1c;
+  --band: #1c1c1c;
+  --ink: #ffffff;
+  --ink-2: #c8c8c8;
+  --line: rgba(255, 255, 255, .18);
+  --lichen: #9a9a9a;
+  --deep: #1c1c1c;
+  --sheet: #1c1c1c;
+  --knot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 188 60' fill='none' stroke='%23ff5e1f' stroke-width='7'%3E%3Cpath stroke-linecap='round' d='M4 42C38 42 58 50 80 50C102 50 114 40 114 26A20 20 0 0 0 74 26C74 40 88 50 108 50C130 50 150 42 184 42'/%3E%3Cpath stroke='%23111111' stroke-width='13' d='M86 49.800C98 48.600 106 43.500 110.500 37'/%3E%3Cpath d='M82 50C97 49.500 107 43.500 112 34'/%3E%3C/svg%3E");
   --astro-code-token-keyword: #7fd3b6;
   --astro-code-token-string: #f0c27b;
   --astro-code-token-string-expression: #f0c27b;
   --astro-code-token-function: #9cc4ee;
   --astro-code-token-constant: #f0a6c8;
-  --astro-code-token-comment: #93aba0;
+  --astro-code-token-comment: #a3a3a3;
   --astro-code-token-link: #9cc4ee;
   --astro-code-token-inserted: #7fd3b6;
   --astro-code-token-deleted: #ffa37c;

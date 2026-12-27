@@ -22,22 +22,29 @@
 @font-face { font-family: 'Go Mono'; src: url('/fonts/go-mono-bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 
 /* ══ Tokens ═════════════════════════════════════════════════
-   One cord, three grounds. Mist is the page, spruce is the ink and
-   the deep sections, orange is the cord and nothing else. Anything
-   orange on this site is either the cord or the thing to press. */
+   Pure white page, with very light grey bands (--band) where a
+   section needs dividing, and orange (--cord) for the cord, the
+   closing band and the thing to press. --mist/--spruce keep their
+   old names but now name white and ink, so existing markup and
+   inline SVG keep resolving. Ink is near-black; secondary text is
+   a neutral grey measuring 7.5:1 on white and 6.8:1 on the band
+   (WCAG AA for normal text). --raise is white on the page, so code
+   blocks, tags and the author card separate by hairline rules,
+   not by a fill. */
 :root {
-  --mist: #e6ece8;
-  --spruce: #0f2b25;
+  --mist: #ffffff;
+  --spruce: #111111;
   --cord: #ff5e1f;
 
-  --ground: var(--mist);
-  --raise: #f6f9f7;
-  --ink: var(--spruce);
-  --ink-2: #3d5952;
-  --line: rgba(15, 43, 37, .2);
-  --lichen: #93aba0;
-  --deep: var(--spruce);
-  --sheet: var(--spruce);
+  --ground: #ffffff;
+  --raise: #ffffff;
+  --band: #f5f5f4;
+  --ink: #111111;
+  --ink-2: #555555;
+  --line: rgba(17, 17, 17, .14);
+  --lichen: #9a9a9a;
+  --deep: var(--band);
+  --sheet: #ffffff;
 
   --font: 'Go', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'Go Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -48,27 +55,41 @@
   --ease: cubic-bezier(.3, .7, .2, 1);
   color-scheme: light;
 }
+/* Formerly dark spruce bands. Now a full-bleed very light grey band
+   (--deep == --band) so sections divide on an otherwise white page;
+   --raise stays white and --ground becomes the band grey so cord gaps
+   match the section exactly. The closing band (.bright) is the one
+   exception: logo orange edge to edge, with ink text (#111 on --cord
+   is 6.2:1; white would be only 3.1:1) and a darker lead for AA. */
 .deep {
-  --ground: var(--deep);
-  --raise: #173831;
-  --ink: #eef3f0;
-  --ink-2: #b4c8bf;
-  --line: rgba(230, 236, 232, .22);
-  --lichen: #5f8478;
+  --ground: var(--band);
+  --raise: #ffffff;
+  --ink: #111111;
+  --ink-2: #555555;
+  --line: rgba(17, 17, 17, .14);
+  --lichen: #9a9a9a;
 }
 .bright {
   --ground: var(--cord);
-  --ink: var(--spruce);
-  --ink-2: var(--spruce);
-  --line: rgba(15, 43, 37, .35);
+  --raise: #ffffff;
+  --ink: #111111;
+  --ink-2: #261109;
+  --line: rgba(17, 17, 17, .35);
+  --lichen: #9a9a9a;
 }
 .deep, .bright { background: var(--ground); color: var(--ink); }
+.deep { border-top: 1px solid var(--line); }
+/* The footer follows the orange closing band, so it returns to white
+   (still under a hairline) rather than merging into one block. */
+.footer.deep { --ground: #ffffff; background: #ffffff; }
+.bright ::selection { background: var(--ink); color: var(--cord); }
+.bright .btn-ink:hover { background: #ffffff; color: var(--ink); }
 
 /* The cord inside reading text: two loops open a quotation, a knot makes a
    rule. The knot's gap is the ground colour, so each ground needs its own. */
 :root {
   --quote: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 42' fill='none' stroke='%23ff5e1f' stroke-width='7' stroke-linecap='round'%3E%3Cpath d='M22 5C10 9 4 17 4 27A9.5 9.5 0 1 0 13.5 17.5M52 5C40 9 34 17 34 27A9.5 9.5 0 1 0 43.5 17.5'/%3E%3C/svg%3E");
-  --knot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 188 60' fill='none' stroke='%23ff5e1f' stroke-width='7'%3E%3Cpath stroke-linecap='round' d='M4 42C38 42 58 50 80 50C102 50 114 40 114 26A20 20 0 0 0 74 26C74 40 88 50 108 50C130 50 150 42 184 42'/%3E%3Cpath stroke='%23e6ece8' stroke-width='13' d='M86 49.800C98 48.600 106 43.500 110.500 37'/%3E%3Cpath d='M82 50C97 49.500 107 43.500 112 34'/%3E%3C/svg%3E");
+  --knot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 188 60' fill='none' stroke='%23ff5e1f' stroke-width='7'%3E%3Cpath stroke-linecap='round' d='M4 42C38 42 58 50 80 50C102 50 114 40 114 26A20 20 0 0 0 74 26C74 40 88 50 108 50C130 50 150 42 184 42'/%3E%3Cpath stroke='%23ffffff' stroke-width='13' d='M86 49.800C98 48.600 106 43.500 110.500 37'/%3E%3Cpath d='M82 50C97 49.500 107 43.500 112 34'/%3E%3C/svg%3E");
 }
 
 /* ══ Base ═══════════════════════════════════════════════════ */
@@ -189,14 +210,14 @@ code { font-family: var(--mono); font-size: .92em; }
 .nav-burger[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: -1; cursor: default; }
 .nav-sheet {
   position: absolute; top: calc(100% + 14px); right: 0; width: min(320px, calc(100vw - 2 * var(--gutter)));
-  padding: 14px 24px 24px; border-radius: 22px; background: var(--sheet); color: var(--mist);
-  box-shadow: 0 0 0 2px var(--ground);
+  padding: 14px 24px 24px; border-radius: 22px; background: var(--sheet); color: var(--ink);
+  border: 1px solid var(--line); box-shadow: 0 0 0 2px var(--ground);
   max-height: calc(100dvh - var(--nav-h) - 28px); overflow-y: auto;
 }
-.nav-sheet a:not(.btn) { display: block; padding: 13px 0; font-size: 19px; font-weight: 500; border-bottom: 1px solid rgba(230, 236, 232, .18); }
+.nav-sheet a:not(.btn) { display: block; padding: 13px 0; font-size: 19px; font-weight: 500; border-bottom: 1px solid var(--line); }
 .nav-sheet .btn { width: 100%; margin-top: 20px; }
 .nav-sheet a[aria-current] { text-decoration: underline; text-decoration-color: var(--cord); text-decoration-thickness: 3px; text-underline-offset: 5px; }
-.nav-sheet .btn:hover { background: var(--mist); color: var(--spruce); }
+.nav-sheet .btn:hover { background: var(--ink); color: #ffffff; }
 
 /* ══ Close ══════════════════════════════════════════════════ */
 .close { position: relative; overflow: hidden; padding-block: clamp(76px, 9vw, 132px); }
@@ -204,7 +225,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .close .lead { margin-top: 24px; max-width: 31em; }
 .close-do { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 32px; margin-top: 36px; font-weight: 500; }
 .close .frame { position: relative; z-index: 1; }
-.close-mark { position: absolute; right: max(-12vw, -190px); top: 50%; width: min(42vw, 600px); transform: translateY(-40%); fill: none; stroke: var(--mist); stroke-width: 7; stroke-linecap: round; }
+.close-mark { position: absolute; right: max(-12vw, -190px); top: 50%; width: min(42vw, 600px); transform: translateY(-40%); fill: none; stroke: rgba(255, 255, 255, .5); stroke-width: 7; stroke-linecap: round; }
 
 /* ══ Footer ═════════════════════════════════════════════════ */
 .footer { padding: clamp(56px, 7vw, 88px) 0 36px; }

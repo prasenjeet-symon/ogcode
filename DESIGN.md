@@ -28,8 +28,8 @@ If a drawing only decorates, leave it out. If it is a sketch and not a measureme
 ## Hard rules
 
 1. **Orange is the cord, or the thing to press.** Underlines, list dots, chart bars for ogcode and the loop beside the current docs page count as short lengths of cord. A heading, a paragraph or a panel doesn't. The exceptions are the closing band and one kind of blog cover (`bright`), which are orange edge to edge.
-2. **Don't set page text in orange.** On mist it measures 2.6 : 1. Links stay ink-coloured and wear an orange underline. Only a chart on spruce may print ogcode's own value in orange.
-3. **Text on orange is spruce, not white.** Spruce measures 4.9 : 1 and white 3.1 : 1. White is for the logo mark only.
+2. **Don't set page text in orange.** On white it measures 3.1 : 1. Links stay ink-coloured and wear an orange underline. Only a chart on a dark ground may print ogcode's own value in orange.
+3. **Text on orange is ink, not white.** Ink (#111111) measures 6.2 : 1 on the cord and white only 3.1 : 1. White is for the logo mark only.
 4. **`.deep` and `.bright` are grounds, not adjectives.** They repaint the element's background and swap every colour token inside it. Use them on a whole section or band. Never reuse the names for anything else: `<p class="deep">` turns a link into a dark bar.
 5. **Use the tokens, not hex values,** in page CSS. That is what makes the dark sections and the docs dark theme work.
 6. **Keep shared files identical.** See [Files that must match](#files-that-must-match).
@@ -72,36 +72,40 @@ No output means they match.
 
 ## Colour
 
-Three named colours, used through tokens that change with the ground:
+The page is pure white. Very light grey bands (`--band`, full bleed) divide selected sections; the closing band is logo orange edge to edge. `--mist`/`--spruce` keep their old names but now name white and ink, so existing markup keeps resolving.
 
-| Token | Use | Mist page (default) | Spruce section (`.deep`) |
-| :-- | :-- | :-- | :-- |
-| `--ground` | Background | `#e6ece8` | `#0f2b25` |
-| `--raise` | Panels, code blocks, paper in drawings | `#f6f9f7` | `#173831` |
-| `--ink` | Headings, main text, outlines | `#0f2b25` | `#eef3f0` |
-| `--ink-2` | Supporting text | `#3d5952` | `#b4c8bf` |
-| `--lichen` | The quiet cord and bars. Never text | `#93aba0` | `#5f8478` |
-| `--line` | 2px rules | `rgba(15,43,37,.2)` | `rgba(230,236,232,.22)` |
-| `--cord` | The cord and main buttons | `#ff5e1f` | `#ff5e1f` |
+| Token | Use | White page (default) | Grey band (`.deep`) | Closing band (`.bright`) |
+| :-- | :-- | :-- | :-- | :-- |
+| `--ground` | Background | `#ffffff` | `#f5f5f4` | `#ff5e1f` |
+| `--raise` | Panels, paper in drawings | `#ffffff` | `#ffffff` | `#ffffff` |
+| `--band` | Code blocks, tags, author card, section bands | `#f5f5f4` | `#f5f5f4` | `#f5f5f4` |
+| `--ink` | Headings, main text, outlines | `#111111` | `#111111` | `#111111` |
+| `--ink-2` | Supporting text | `#555555` | `#555555` | `#261109` |
+| `--lichen` | The quiet cord and bars. Never text | `#9a9a9a` | `#9a9a9a` | `#9a9a9a` |
+| `--line` | Rules | `rgba(17,17,17,.14)` | `rgba(17,17,17,.14)` | `rgba(17,17,17,.35)` |
+| `--cord` | The cord and main buttons | `#ff5e1f` | `#ff5e1f` | `#ff5e1f` |
 
-Measured contrast:
+Measured contrast (WCAG AA: 4.5 : 1 for normal text, 3 : 1 for large):
 
 | Pair | Ratio | Fine for |
 | :-- | --: | :-- |
-| `--ink` on mist / on spruce | 12.6 / 13.4 | Anything |
-| `--ink-2` on mist / on spruce | 6.4 / 8.6 | Anything |
-| Spruce on orange | 4.9 | Buttons and the closing band |
-| White on orange | 3.1 | The logo mark |
-| Orange on mist / on spruce | 2.6 / 4.9 | Thick strokes / thick strokes |
-| `--lichen` on mist / on spruce | 2.0 / 3.6 | Shapes that also have a written label |
+| `--ink` on white / on band | 18.9 / 17.3 | Anything |
+| `--ink-2` on white / on band | 7.5 / 6.8 | Anything |
+| Ink on orange | 6.2 | Buttons and the closing band |
+| Ink-2 (`#261109`) on orange | 5.9 | The closing band's lead |
+| White on orange | 3.1 | The logo mark only |
+| Orange on white / on band | 3.1 / 2.8 | Thick strokes / thick strokes |
+| `--lichen` on white / on band | 2.8 / 2.6 | Shapes that also have a written label |
 
-The site doesn't follow the visitor's system theme. Only the docs have a dark theme, and only through its toggle (`data-theme="dark"` on `<html>`). It is the `.deep` palette applied to the whole page.
+Code token colours on the band (`--band`): keyword `#0b6b55` 5.9, string `#8c4a00` 6.2, function/link `#1f5291` 7.2, constant `#8a2f63` 7.2, comment `#48645d` 5.6 on the slightly darker inset grey, deleted `#a33a0a` 6.1. All pass AA for normal text.
+
+The site doesn't follow the visitor's system theme. Only the docs have a dark theme, and only through its toggle (`data-theme="dark"` on `<html>`): near-black charcoal (`--ground #111111`, `--raise`/`--band #1c1c1c`, white ink, `#c8c8c8` for `--ink-2`).
 
 Don't add a fourth colour. If something needs to stand apart, change its ground or its weight.
 
 ## Type
 
-The **Go typefaces**, because ogcode is one Go binary. `--font` is for everything and `--mono` is for real code, commands and paths only. Don't use mono for labels or numbers.
+The **Go typefaces**, because ogcode is one Go binary. `--font` is for everything and `--mono` is for real code, commands and paths only. Don't use mono for labels or numbers. (The homepage alone uses EB Garamond for headlines and Inter for text; its tokens match this table.)
 
 | Element | Size | Line height | Letter spacing |
 | :-- | :-- | :-- | :-- |
@@ -227,9 +231,9 @@ grep -nE '1\.02M|2\.80M|173\.3|298\.4|44%|42%|63%|67%|60%' docs/index.html READM
 
 **Add a homepage section.** Copy the shape of a neighbour: `<section class="sec" id="name" aria-labelledby="name-title">`, then `.frame`, `.split`, a figure and the points. Choose the ground so it alternates. If it belongs in the menu, add it to the homepage nav, its phone sheet and its footer, and to both `Nav.astro` and `Footer.astro`. Then check the menu still fits at 1090px.
 
-**Add a blog post.** Add `blog/src/content/posts/<slug>.md`. Add a function named after it to `blog-covers.py` (dashes become underscores), choose a ground (`raise`, `lichen`, `deep` or `bright`) and run the script with the slug. Set `hero: "/blog/media/covers/<slug>.svg"` and a `heroAlt` that describes the picture. Keep the important part between y = 45 and y = 315, because post pages crop the cover.
+**Add a blog post.** Add `blog/src/content/posts/<slug>.md`. Add a function named after it to `blog-covers.py` (dashes become underscores), choose a ground (`band`, `deep`, `bright` or `raise`) and run the script with the slug. Set `hero: "/blog/media/covers/<slug>.svg"` and a `heroAlt` that describes the picture. Keep the important part between y = 45 and y = 315, because post pages crop the cover.
 
-**Add a chart to a post.** Draw it on a 960-unit canvas with its own spruce ground, and wrap it in `<figure class="bp-chart"><div class="bp-chart-pan" tabindex="0">`. Phones then scroll it at full size.
+**Add a chart to a post.** Draw it on a 960-unit canvas with its own dark ground, and wrap it in `<figure class="bp-chart"><div class="bp-chart-pan" tabindex="0">`. Phones then scroll it at full size.
 
 **Add a docs page.** Add the file in `docs-site/src/content/docs/`, its entry in `nav.ts` and its icon in `icons.ts`. A page that is missing from `nav.ts` can't be found from the sidebar.
 
@@ -259,7 +263,7 @@ Then look at the page, not only the code:
 - [ ] Docs pages in light and dark
 - [ ] Reduced motion shows finished figures
 - [ ] Tab through it: every control shows a focus ring, in a sensible order
-- [ ] Text contrast is at least 4.5 : 1, or 3 : 1 for large text
+- [ ] Text contrast is at least 4.5 : 1, or 3 : 1 for large text (check body, supporting text, code tokens, the closing band and the docs dark theme)
 - [ ] No console errors, missing files or dead `#links`
 - [ ] Matching files still match, and the right scripts were run
 - [ ] `npm run build` passes in `blog/` and `docs-site/` if you touched them

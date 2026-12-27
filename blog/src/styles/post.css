@@ -39,9 +39,9 @@
 /* ══ After the article ═══════════════════════════════════════════ */
 .bp-end { padding-block: clamp(48px, 6vw, 76px) var(--gap-sec); }
 .bp-tags { display: flex; flex-wrap: wrap; gap: 8px; }
-.bp-tags li { padding: 5px 15px 6px; border-radius: 99px; background: var(--raise); font-size: 15.5px; line-height: 1.4; color: var(--ink-2); }
+.bp-tags li { padding: 5px 15px 6px; border-radius: 99px; background: var(--band); font-size: 15.5px; line-height: 1.4; color: var(--ink-2); }
 
-.bp-author { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 24px 28px; margin-top: 32px; padding: clamp(24px, 3.4vw, 36px); border-radius: 30px; background: var(--raise); }
+.bp-author { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 24px 28px; margin-top: 32px; padding: clamp(24px, 3.4vw, 36px); border-radius: 30px; background: var(--band); border: 1px solid var(--line); }
 .bp-author img { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; }
 .bp-author h2, .bp-comments h2 { font-size: 1.6rem; line-height: 1.15; letter-spacing: -.035em; }
 .bp-author p, .bp-comments > p { margin-top: 8px; color: var(--ink-2); }

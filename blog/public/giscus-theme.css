@@ -9,43 +9,43 @@
    ═══════════════════════════════════════════════════════════════ */
 
 :root {
-  /* Canvas: --ground, --raise, a step darker, --raise */
-  --color-canvas-default: #e6ece8;
-  --color-canvas-subtle: #f6f9f7;
-  --color-canvas-inset: #dbe4df;
-  --color-canvas-overlay: #f6f9f7;
+  /* Canvas: --ground (white), --band, a step darker, white */
+  --color-canvas-default: #ffffff;
+  --color-canvas-subtle: #f5f5f4;
+  --color-canvas-inset: #eeeeed;
+  --color-canvas-overlay: #ffffff;
 
-  /* Text: --ink, --ink-2 */
-  --color-fg-default: #0f2b25;
-  --color-fg-muted: #3d5952;
+  /* Text: --ink, --ink-2 (7.5:1 on white), one step quieter */
+  --color-fg-default: #111111;
+  --color-fg-muted: #555555;
   --color-fg-subtle: #48645d;
 
   /* Accent: ink for text; the cord is the underline and the button */
-  --color-accent-fg: #0f2b25;
-  --color-accent-emphasis: #0f2b25;
-  --color-accent-muted: rgba(15, 43, 37, .45);
+  --color-accent-fg: #111111;
+  --color-accent-emphasis: #111111;
+  --color-accent-muted: rgba(17, 17, 17, .45);
   --color-accent-subtle: rgba(255, 94, 31, .10);
 
   /* Lines */
-  --color-border-default: rgba(15, 43, 37, .4);
-  --color-border-muted: rgba(15, 43, 37, .2);
-  --color-neutral-muted: rgba(15, 43, 37, .1);
+  --color-border-default: rgba(17, 17, 17, .4);
+  --color-border-muted: rgba(17, 17, 17, .2);
+  --color-neutral-muted: rgba(17, 17, 17, .1);
   --color-primer-shadow-inset: 0 0 transparent;
 
   /* Secondary buttons: raised fill */
-  --color-btn-text: #0f2b25;
-  --color-btn-bg: #f6f9f7;
-  --color-btn-border: rgba(15, 43, 37, .4);
+  --color-btn-text: #111111;
+  --color-btn-bg: #ffffff;
+  --color-btn-border: rgba(17, 17, 17, .4);
   --color-btn-shadow: 0 0 transparent;
   --color-btn-inset-shadow: 0 0 transparent;
-  --color-btn-hover-bg: #dbe4df;
-  --color-btn-hover-border: rgba(15, 43, 37, .55);
-  --color-btn-active-bg: #dbe4df;
-  --color-btn-active-border: rgba(15, 43, 37, .55);
-  --color-btn-selected-bg: #dbe4df;
+  --color-btn-hover-bg: #eeeeed;
+  --color-btn-hover-border: rgba(17, 17, 17, .55);
+  --color-btn-active-bg: #eeeeed;
+  --color-btn-active-border: rgba(17, 17, 17, .55);
+  --color-btn-selected-bg: #eeeeed;
 
-  /* Primary button: solid #0b6b55 (--brand-ink) with white text */
-  --color-btn-primary-text: #0f2b25;
+  /* Primary button: the cord, with ink text (6.2:1 on #ff5e1f) */
+  --color-btn-primary-text: #111111;
   --color-btn-primary-bg: #ff5e1f;
   --color-btn-primary-border: #ff5e1f;
   --color-btn-primary-hover-bg: #ff7a45;
@@ -54,15 +54,15 @@
   --color-btn-primary-shadow: 0 0 transparent;
   --color-btn-primary-inset-shadow: 0 0 transparent;
   --color-btn-primary-selected-shadow: 0 0 transparent;
-  --color-btn-primary-disabled-text: rgba(15, 43, 37, .7);
+  --color-btn-primary-disabled-text: rgba(17, 17, 17, .7);
   --color-btn-primary-disabled-bg: rgba(255, 94, 31, .4);
   --color-btn-primary-disabled-border: transparent;
 
   /* Segmented control + hover rows */
-  --color-segmented-control-bg: rgba(15, 43, 37, .08);
-  --color-segmented-control-button-bg: #f6f9f7;
-  --color-segmented-control-button-selected-border: rgba(15, 43, 37, .55);
-  --color-action-list-item-default-hover-bg: rgba(15, 43, 37, .06);
+  --color-segmented-control-bg: rgba(17, 17, 17, .08);
+  --color-segmented-control-button-bg: #ffffff;
+  --color-segmented-control-button-selected-border: rgba(17, 17, 17, .55);
+  --color-action-list-item-default-hover-bg: rgba(17, 17, 17, .06);
 
   /* Status and reaction tints */
   --color-success-fg: #0b6b55;
@@ -72,9 +72,9 @@
   --color-attention-fg: #8c4a00;
   --color-attention-muted: rgba(140, 74, 0, .45);
   --color-attention-subtle: rgba(140, 74, 0, .10);
-  --color-scale-gray-7: #cfdad4;
+  --color-scale-gray-7: #d9d9d7;
   --color-scale-blue-8: #fbdccd;
-  --color-social-reaction-bg-hover: #dbe4df;
+  --color-social-reaction-bg-hover: #eeeeed;
   --color-social-reaction-bg-reacted-hover: #fbdccd;
 
   /* Code blocks: the palette of prose.css instead of GitHub's blues and greens.
@@ -84,10 +84,10 @@
   --color-prettylights-syntax-keyword: #0b6b55;   --color-prettylights-syntax-string: #0b6b55;
   --color-prettylights-syntax-string-regexp: #a3261c;
   --color-prettylights-syntax-variable: #1f5291;
-  --color-prettylights-syntax-storage-modifier-import: #0f2b25;
+  --color-prettylights-syntax-storage-modifier-import: #111111;
   --color-prettylights-syntax-constant-other-reference-link: #8a2f63;
   --color-prettylights-syntax-markup-list: #0b6b55; --color-prettylights-syntax-markup-heading: #0b6b55;
-  --color-prettylights-syntax-markup-italic: #0f2b25; --color-prettylights-syntax-markup-bold: #0f2b25;
+  --color-prettylights-syntax-markup-italic: #111111; --color-prettylights-syntax-markup-bold: #111111;
   --color-prettylights-syntax-markup-deleted-text: #7a1510;
   --color-prettylights-syntax-markup-deleted-bg: #fbe3e1;
   --color-prettylights-syntax-markup-inserted-text: #145a36;
@@ -95,7 +95,7 @@
   --color-prettylights-syntax-markup-changed-text: #6b4500;
   --color-prettylights-syntax-markup-changed-bg: #f7ecd2;
   --color-prettylights-syntax-markup-ignored-text: #48645d;
-  --color-prettylights-syntax-markup-ignored-bg: #dbe4df;
+  --color-prettylights-syntax-markup-ignored-bg: #eeeeed;
   --color-prettylights-syntax-meta-diff-range: #0b6b55;
   --color-prettylights-syntax-brackethighlighter-angle: #48645d;
   --color-prettylights-syntax-brackethighlighter-unmatched: #a3261c;
@@ -103,7 +103,7 @@
   --color-prettylights-syntax-invalid-illegal-bg: #fbe3e1;
   --color-prettylights-syntax-carriage-return-text: #a3261c;
   --color-prettylights-syntax-carriage-return-bg: #fbe3e1;
-  --color-prettylights-syntax-sublimelinter-gutter-mark: #93aba0;
+  --color-prettylights-syntax-sublimelinter-gutter-mark: #9a9a9a;
 }
 
 @font-face { font-family: 'Go'; src: url('https://ogcode.in/fonts/go-regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
@@ -149,4 +149,4 @@ code { background: var(--color-canvas-inset); color: var(--color-fg-default); }
 blockquote { border-left: 3px solid var(--color-accent-muted); color: var(--color-fg-muted); }
 hr { border-color: var(--color-border-muted); }
 
-::selection { background: rgba(255, 94, 31, .22); color: #0f2b25; }
+::selection { background: rgba(255, 94, 31, .22); color: #111111; }
