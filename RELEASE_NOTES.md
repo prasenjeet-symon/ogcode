@@ -1,3 +1,85 @@
+# Release Notes: v0.69.0
+
+## Minor: `analyze_audio` cuts at pauses, transcribes in parallel, can return word timing
+
+A long recording is no longer cut on a blind 10-minute grid. ffmpeg's
+`silencedetect` finds the pauses, and each nominal boundary moves to the
+middle of the longest pause within ±75 seconds of it, so a chunk ends
+between sentences instead of mid-word and the next starts on the far side
+of the pause with no overlap to dedupe at the seam; with no pause nearby
+the fixed grid and its overlap stand as before. Chunks then transcribe
+four at a time — each is independent — with results placed back by index,
+so a multi-hour file's wall clock drops roughly four-fold and the merged
+transcript's order never depends on which reply lands first. A failed
+chunk fails the attempt and the failover ladder reruns it with the next
+candidate.
+
+`timestamps=word` is new. The speech-to-text request asks for word
+granularity, the words are re-based onto the recording's timeline, and
+the result renders one word per line with centisecond stamps
+(`[00:02:03.45] word`). Word timing needs the transcribe engine: the
+native audio model hears the recording but returns no word timing, so a
+word request routes to transcription even when Settings prefers native,
+and forcing `engine=native` with `timestamps=word` refuses rather than
+silently swapping. An endpoint that rejects `timestamp_granularities[]`
+with a 400 is retried once without it, and a model that returns no words
+falls back to segment lines — either way the result footer names the
+granularity actually delivered, so nothing has to be inferred from the
+stamp format.
+
+## Minor: Settings reorganised into Personal, Agent and System pages
+
+The single General page becomes seven screens. Personal: Appearance
+(theme, accent, transcript density), Keyboard (every shortcut and the
+model hotkeys in one place) and Audio & Voice (the audio engine choice
+and the voice settings that were split across two pages). Agent: Models,
+Defaults (the background models and provider concurrency), Capabilities
+(Skills and MCP servers together) and Search & Web. System: Usage,
+Advanced (workspace facts, indexing consent, the outbound proxy and the
+shared model catalogue) and About. The nav column reads top-down as
+three questions — how the app looks and feels to you, what the agent can
+reach and run on, and what it cost and how this install is wired — with
+group captions, a one-line subtitle under each page title, and looser
+row and card spacing.
+
+Old addresses keep resolving: `/settings/voice`, `/settings/skills` and
+`/settings/mcp` redirect to the screen that now holds their controls, and
+`/skills` lands on Capabilities, so bookmarks do not dead-end on the 404
+page.
+
+## Minor: the board posts panel is a composer card, folded by default
+
+Composing a board post is now one card: the textarea sits over the To and
+Topic controls, with Send and the byte counter inside it and an accent
+ring when it has focus. Post rows gain hover surfaces, a topic chip and a
+chevron on Show more, and the list height tracks the viewport instead of
+a fixed 180px. The panel starts folded — the stored preference reads as
+collapsed unless explicitly expanded — and the folded header carries a
+one-line teaser of the newest post, so activity is visible without
+opening the panel.
+
+The To list now offers only agents currently running. Idle and finished
+agents will never read a post addressed to them, so they are no longer
+listed as recipients.
+
+## Patch: a chat link never navigates the app's own tab away
+
+Every link in a reply is rewritten before it reaches the DOM. External URLs
+and app routes (`/public/…`, `/session/…`) open in a new tab with
+`rel=noopener noreferrer`; workspace and filesystem paths — the bare
+`internal/foo.go` and `/abs/path/file.md:12` forms a model writes after a
+grep hit — become `/docindex?path=…` links that open the file in the
+viewer (a trailing `:line` suffix is dropped, a `#fragment` rides along as
+the heading to reveal) instead of resolving against the session URL onto
+the app's 404 page. `#fragment` links stay in-page.
+
+## Patch: `/public` assets always revalidate
+
+Served files now carry `Cache-Control: no-cache`. Without it Chrome applies
+heuristic freshness from `Last-Modified` and can show a stale copy of an
+asset the agent just rewrote; the header still lets the server answer 304,
+so unchanged files stay cheap.
+
 # Release Notes: v0.68.0
 
 ## Major: `ogcode app`: a desktop shell with a real built-in browser
