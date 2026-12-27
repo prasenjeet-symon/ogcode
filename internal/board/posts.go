@@ -35,8 +35,10 @@ var (
 	ErrEmptyPost = errors.New("post is empty")
 )
 
-// Post is one note on the board. To is empty for a post to everyone, "user" for
-// a post only the UI panel shows, or a handle.
+// Post is one note on the board. To is empty for a post to the author's team
+// (everyone sharing its spawned_by root — see familyOf), "user" for a post
+// only the UI panel shows, or a handle. A post from the user with no To is
+// the one broadcast that reaches the whole project.
 type Post struct {
 	Seq       int64     `json:"seq"`
 	ID        string    `json:"id"`
@@ -220,7 +222,7 @@ func (s *Store) Post(ctx context.Context, p Post) (Post, error) {
 			return Post{}, err
 		}
 		if h.Handle == "" {
-			return Post{}, fmt.Errorf("%w: %q — leave \"to\" out to post to everyone", ErrNoSuchHandle, p.To)
+			return Post{}, fmt.Errorf("%w: %q — leave \"to\" out to post to your team", ErrNoSuchHandle, p.To)
 		}
 	}
 
@@ -244,7 +246,8 @@ func (s *Store) Post(ctx context.Context, p Post) (Post, error) {
 }
 
 // Read returns posts oldest first. With All it applies no visibility filter;
-// otherwise a viewer sees posts to everyone, posts to them, and their own.
+// otherwise a viewer sees team broadcasts (posts with no To from its own
+// family, plus any broadcast from the user), posts to them, and their own.
 // When more posts match than the limit, the newest ones are returned.
 func (s *Store) Read(ctx context.Context, q PostQuery) ([]Post, error) {
 	where := []string{"directory = ?", "seq > ?"}
@@ -254,8 +257,19 @@ func (s *Store) Read(ctx context.Context, q PostQuery) ([]Post, error) {
 		args = append(args, NormalizeTopic(t))
 	}
 	if !q.All {
-		where = append(where, "(to_handle = '' OR to_handle = ? OR from_handle = ?)")
-		args = append(args, q.Viewer, q.Viewer)
+		authors, _, err := s.broadcastAuthors(ctx, q.Viewer)
+		if err != nil {
+			return nil, err
+		}
+		placeholders := make([]string, 0, len(authors))
+		for range authors {
+			placeholders = append(placeholders, "?")
+		}
+		where = append(where, "((? <> '' AND to_handle = ?) OR (? <> '' AND from_handle = ?) OR (to_handle = '' AND from_handle IN ("+strings.Join(placeholders, ",")+")))")
+		args = append(args, q.Viewer, q.Viewer, q.Viewer, q.Viewer)
+		for a := range authors {
+			args = append(args, a)
+		}
 	}
 	args = append(args, clampLimit(q.Limit))
 	rows, err := s.database.QueryContext(ctx,
@@ -283,11 +297,58 @@ func (s *Store) Read(ctx context.Context, q PostQuery) ([]Post, error) {
 	return posts, nil
 }
 
-// unreadWhere is the delivery filter for a handle: past its cursor, addressed
-// to it or to everyone, and not its own. A handle that is not on the board has
-// no cursor, so nothing matches.
-const unreadWhere = `directory = ? AND (to_handle = '' OR to_handle = ?) AND from_handle <> ?
-	 AND seq > (SELECT last_seq FROM board_agent WHERE directory = ? AND handle = ?)`
+// familyRoot is the topmost existing ancestor of handle in the spawned_by
+// tree: the handle itself when it has no parent on the board. Two handles
+// are one team when they share a root — a parent, its children, siblings
+// and their descendants. The depth cap bounds a cyclic roster, as
+// filterBoardRoster's walk does.
+func familyRoot(byHandle map[string]Handle, handle string) string {
+	root := handle
+	for depth := 0; depth < 32; depth++ {
+		h, ok := byHandle[root]
+		if !ok || h.SpawnedBy == "" {
+			return root
+		}
+		if _, ok := byHandle[h.SpawnedBy]; !ok {
+			return root
+		}
+		root = h.SpawnedBy
+	}
+	return root
+}
+
+// broadcastAuthors returns the set of authors whose no-To posts viewer may
+// see: the user and the system (broadcasts to the whole project), and every
+// member of viewer's family. found reports whether viewer is on the board
+// at all; a viewer that is not keeps only the user/system broadcasts in
+// Read, while Unread treats it as having no cursor and delivers nothing.
+func (s *Store) broadcastAuthors(ctx context.Context, viewer string) (map[string]bool, bool, error) {
+	roster, err := s.Roster(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	byHandle := make(map[string]Handle, len(roster))
+	for _, h := range roster {
+		byHandle[h.Handle] = h
+	}
+	out := map[string]bool{UserHandle: true, SystemHandle: true}
+	v, ok := byHandle[viewer]
+	if !ok {
+		return out, false, nil
+	}
+	root := familyRoot(byHandle, v.Handle)
+	for _, h := range roster {
+		if familyRoot(byHandle, h.Handle) == root {
+			out[h.Handle] = true
+		}
+	}
+	return out, true, nil
+}
+
+// unreadWhere is built per handle by Unread: past its cursor, addressed to
+// it, its team's broadcasts (or a broadcast from the user), and not its own.
+// A handle that is not on the board has no cursor, so nothing matches:
+// Unread checks that before querying.
 
 // Unread returns the posts a handle has not been delivered, oldest first, at
 // most limit of them, and how many more are waiting beyond those. Reading does
@@ -295,9 +356,29 @@ const unreadWhere = `directory = ? AND (to_handle = '' OR to_handle = ?) AND fro
 // has actually been dispatched.
 func (s *Store) Unread(ctx context.Context, handle string, limit int) ([]Post, int, error) {
 	limit = clampLimit(limit)
+	authors, found, err := s.broadcastAuthors(ctx, handle)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !found {
+		return []Post{}, 0, nil
+	}
+	placeholders := make([]string, 0, len(authors))
+	for range authors {
+		placeholders = append(placeholders, "?")
+	}
+	where := `directory = ? AND (to_handle = ? OR (to_handle = '' AND from_handle IN (` + strings.Join(placeholders, ",") + `))) AND from_handle <> ? AND seq > (SELECT last_seq FROM board_agent WHERE directory = ? AND handle = ?)`
+	whereArgs := func(extra ...any) []any {
+		args := []any{s.dir, handle}
+		for a := range authors {
+			args = append(args, a)
+		}
+		args = append(args, handle, s.dir, handle)
+		return append(args, extra...)
+	}
 	rows, err := s.database.QueryContext(ctx,
-		`SELECT `+postColumns+` FROM board_post WHERE `+unreadWhere+` ORDER BY seq ASC LIMIT ?`,
-		s.dir, handle, handle, s.dir, handle, limit)
+		`SELECT `+postColumns+` FROM board_post WHERE `+where+` ORDER BY seq ASC LIMIT ?`,
+		whereArgs(limit)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("unread posts for %s: %w", handle, err)
 	}
@@ -319,8 +400,8 @@ func (s *Store) Unread(ctx context.Context, handle string, limit int) ([]Post, i
 	}
 	var more int
 	if err := s.database.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM board_post WHERE `+unreadWhere+` AND seq > ?`,
-		s.dir, handle, handle, s.dir, handle, posts[len(posts)-1].Seq).Scan(&more); err != nil {
+		`SELECT COUNT(*) FROM board_post WHERE `+where+` AND seq > ?`,
+		whereArgs(posts[len(posts)-1].Seq)...).Scan(&more); err != nil {
 		return nil, 0, fmt.Errorf("count unread posts for %s: %w", handle, err)
 	}
 	return posts, more, nil
@@ -356,8 +437,12 @@ func (s *Store) MaxSeq(ctx context.Context) (int64, error) {
 
 // Recipients returns the handles a post is for that can still act on it: those
 // whose status is idle or running. A post to a handle is for that handle alone
-// (and for nobody once it is terminal); a post to everyone is for every live
-// handle but its author; a post to the user is for no agent.
+// (and for nobody once it is terminal); a post with no To is for the author's
+// team — every live handle sharing its spawned_by root, but its author —
+// except a post from the user or the system, which is for every live handle;
+// a post to the user is for no agent. Matching Unread/Read's family scope
+// here is what keeps a running unrelated session from being handed a post
+// that was never for it.
 func (s *Store) Recipients(ctx context.Context, p Post) ([]Handle, error) {
 	switch p.To {
 	case UserHandle:
@@ -367,9 +452,24 @@ func (s *Store) Recipients(ctx context.Context, p Post) ([]Handle, error) {
 		if err != nil {
 			return nil, err
 		}
+		byHandle := make(map[string]Handle, len(roster))
+		for _, h := range roster {
+			byHandle[h.Handle] = h
+		}
+		projectWide := p.From == UserHandle || p.From == SystemHandle
+		root := ""
+		if !projectWide {
+			if _, ok := byHandle[p.From]; !ok {
+				return []Handle{}, nil
+			}
+			root = familyRoot(byHandle, p.From)
+		}
 		out := []Handle{}
 		for _, h := range roster {
 			if h.Terminal() || h.Handle == p.From {
+				continue
+			}
+			if !projectWide && familyRoot(byHandle, h.Handle) != root {
 				continue
 			}
 			out = append(out, h)

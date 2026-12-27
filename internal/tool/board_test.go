@@ -100,7 +100,7 @@ func TestBoardPostForwardsAndEchoesStoredPost(t *testing.T) {
 func TestBoardPostToEveryoneFallsBackToTheRequest(t *testing.T) {
 	// A server that returns only Seq and Notice still gets a faithful echo.
 	_, out := runBoard(t, map[string]any{"op": "post", "text": "hello"}, BoardResult{Seq: 3, Notice: "2 idle will see it at their next turn"}, nil)
-	want := "Posted #3 to everyone on #general. 2 idle will see it at their next turn"
+	want := "Posted #3 to your team on #general. 2 idle will see it at their next turn"
 	if out.Output != want {
 		t.Fatalf("output = %q, want %q", out.Output, want)
 	}

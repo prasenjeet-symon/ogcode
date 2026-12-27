@@ -173,7 +173,8 @@ func TestBoardPostToolPushesToARunningLoopAndMarksOnDispatch(t *testing.T) {
 func TestBoardPostNeverInterrupts(t *testing.T) {
 	srv := postsTestServer(t)
 	postsAgent(t, srv, "a", "s1", board.StatusRunning)
-	postsAgent(t, srv, "b", "s2", board.StatusRunning)
+	registerBoardAgent(t, srv, board.Handle{Handle: "b", SessionID: "s2", Role: "build", Kind: board.KindTeammate, SpawnedBy: "a", Status: board.StatusRunning})
+	createBoardSession(t, srv, "s2")
 	lc := registerBoardLoop(t, srv, "s2")
 
 	streamCtx, cancelStream := context.WithCancel(context.Background())
@@ -253,7 +254,8 @@ func TestBoardPostToAnIdleAgentIsCaughtUpAtTurnStart(t *testing.T) {
 func TestBoardPostUndrainedAtTurnEndStillDelivers(t *testing.T) {
 	srv := postsTestServer(t)
 	postsAgent(t, srv, "a", "s1", board.StatusRunning)
-	postsAgent(t, srv, "b", "s2", board.StatusRunning)
+	registerBoardAgent(t, srv, board.Handle{Handle: "b", SessionID: "s2", Role: "build", Kind: board.KindTeammate, SpawnedBy: "a", Status: board.StatusRunning})
+	createBoardSession(t, srv, "s2")
 	registerBoardLoop(t, srv, "s2") // never drained
 
 	if _, err := srv.boardTool(context.Background(), "s1", tool.BoardRequest{Op: "post", Text: "late news"}); err != nil {
@@ -519,12 +521,14 @@ func TestPostCauseFollowsTheAuthor(t *testing.T) {
 func TestBoardReadDoesNotTouchTheCursor(t *testing.T) {
 	srv := postsTestServer(t)
 	postsAgent(t, srv, "a", "s1", board.StatusRunning)
-	postsAgent(t, srv, "b", "s2", board.StatusIdle)
+	registerBoardAgent(t, srv, board.Handle{Handle: "b", SessionID: "s2", Role: "build", Kind: board.KindTeammate, SpawnedBy: "a", Status: board.StatusRunning})
+	createBoardSession(t, srv, "s2")
 	postsAgent(t, srv, "c", "s3", board.StatusRunning)
 	ctx := context.Background()
 	for _, p := range []board.Post{
 		{From: "a", To: "b", Topic: "contract", Text: "for b only"},
-		{From: "a", Topic: "build", Text: "for the room"},
+		{From: "a", Topic: "build", Text: "for the team"},
+		{From: "user", Topic: "build", Text: "for the room"},
 	} {
 		if _, err := srv.board.Post(ctx, p); err != nil {
 			t.Fatalf("post: %v", err)
@@ -535,10 +539,10 @@ func TestBoardReadDoesNotTouchTheCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if len(res.Posts) != 2 {
-		t.Fatalf("b read %d posts, want both", len(res.Posts))
+	if len(res.Posts) != 3 {
+		t.Fatalf("b read %d posts, want all three", len(res.Posts))
 	}
-	if got := unreadSeqs(t, srv, "b"); len(got) != 2 {
+	if got := unreadSeqs(t, srv, "b"); len(got) != 3 {
 		t.Errorf("unread after read = %v, want read to leave the cursor alone", got)
 	}
 	res, err = srv.boardTool(ctx, "s3", tool.BoardRequest{Op: "read"})
@@ -546,10 +550,10 @@ func TestBoardReadDoesNotTouchTheCursor(t *testing.T) {
 		t.Fatalf("read as c: %v", err)
 	}
 	if len(res.Posts) != 1 || res.Posts[0].Text != "for the room" {
-		t.Errorf("c read %+v, want only the room's post", res.Posts)
+		t.Errorf("c read %+v, want only the user's room post, not a's team post", res.Posts)
 	}
 	res, err = srv.boardTool(ctx, "s2", tool.BoardRequest{Op: "read", Topic: "build"})
-	if err != nil || len(res.Posts) != 1 {
+	if err != nil || len(res.Posts) != 2 {
 		t.Errorf("topic read = %+v, %v", res.Posts, err)
 	}
 }
@@ -637,8 +641,65 @@ func TestBoardPostSkipsTaskChildren(t *testing.T) {
 	if lc.HasPendingNotice() {
 		t.Error("a background task was handed a board post")
 	}
-	if !strings.Contains(res.Notice, "Nobody else") {
+	if !strings.Contains(res.Notice, "Nobody else in your team") {
 		t.Errorf("delivery note = %q", res.Notice)
+	}
+}
+
+// TestTeamBroadcastDoesNotLeakToUnrelatedSessions is the regression test for
+// the reported leak: a teammate-family broadcast (no `to`) must reach its
+// parent and siblings, never an unrelated running build session in the same
+// project — no live notice, no transcript receipt, no unread at catch-up.
+// A directed post to that unrelated session still lands: addressing is
+// explicit there.
+func TestTeamBroadcastDoesNotLeakToUnrelatedSessions(t *testing.T) {
+	srv := postsTestServer(t)
+	ctx := context.Background()
+	// Author's family: lead -> worker and sibling (both spawned by lead).
+	postsAgent(t, srv, "lead", "s-lead", board.StatusRunning)
+	registerBoardAgent(t, srv, board.Handle{Handle: "worker", SessionID: "s-worker", Role: "build", Kind: board.KindTeammate, SpawnedBy: "lead", Status: board.StatusRunning})
+	createBoardSession(t, srv, "s-worker")
+	registerBoardAgent(t, srv, board.Handle{Handle: "sibling", SessionID: "s-sib", Role: "build", Kind: board.KindTeammate, SpawnedBy: "lead", Status: board.StatusRunning})
+	createBoardSession(t, srv, "s-sib")
+	// Unrelated session: joined on its own, own root, running mid-turn.
+	postsAgent(t, srv, "stranger", "s-stranger", board.StatusRunning)
+	strangerLC := registerBoardLoop(t, srv, "s-stranger")
+	siblingLC := registerBoardLoop(t, srv, "s-sib")
+
+	res, err := srv.boardTool(ctx, "s-worker", tool.BoardRequest{Op: "post", Topic: "contract", Text: "api shape changed"})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if strangerLC.HasPendingNotice() {
+		t.Error("unrelated running session was handed a family broadcast")
+	}
+	if !siblingLC.HasPendingNotice() {
+		t.Error("sibling did not receive the family broadcast")
+	}
+	if strings.Contains(res.Notice, "stranger") {
+		t.Errorf("delivery note %q names the unrelated session", res.Notice)
+	}
+	if got := unreadSeqs(t, srv, "stranger"); len(got) != 0 {
+		t.Errorf("stranger unread = %v, want none", got)
+	}
+	// Catch-up at the stranger's next turn start is likewise empty, and no
+	// receipt is ever written into its transcript.
+	if err := srv.catchUpTeammates(ctx, "s-stranger", srv.dir); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	if strangerLC.HasPendingNotice() {
+		t.Error("catch-up handed the family broadcast to the unrelated session")
+	}
+	if got := receipts(t, srv, "s-stranger"); len(got) != 0 {
+		t.Errorf("stranger receipts = %+v, want none", got)
+	}
+
+	// Directed across families still works — the author named it.
+	if _, err := srv.boardTool(ctx, "s-worker", tool.BoardRequest{Op: "post", To: "stranger", Text: "need your call on this"}); err != nil {
+		t.Fatalf("directed post: %v", err)
+	}
+	if !strangerLC.HasPendingNotice() {
+		t.Error("directed post to the unrelated session was not delivered")
 	}
 }
 

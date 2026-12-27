@@ -188,7 +188,7 @@ func TestBoardPromptPrefersTheSplit(t *testing.T) {
 		"tells the child to stay inside them",
 		"The spec is read-only to teammates",
 		"posts the request to the `contract` topic",
-		"every running stream hears it at its next step",
+		"your whole team — every running stream under you — hears it at its next step",
 		"**Talking to teammates.**",
 		"A post never interrupts anyone",
 		"`teammate wait` returns early when a post for you arrives",

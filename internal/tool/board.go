@@ -41,7 +41,8 @@ type BoardRequest struct {
 	Op string
 	// Text is the body of a post. Post only.
 	Text string
-	// To is the handle a post is addressed to; empty is everyone. Post only.
+	// To is the handle a post is addressed to; empty is the author's team
+	// (everyone under the same spawner root). Post only.
 	To string
 	// Topic labels a post (post) or narrows a read (read); empty is "general" on
 	// a post and any topic on a read. The tool passes it as the model gave it —
@@ -92,8 +93,8 @@ func (BoardTool) ID() string { return "board" }
 func (BoardTool) Description() string {
 	return "The project board: see the agents working in this project directory and send short posts to them. " +
 		"`roster` (the default) draws the tree — live agents by default (running or idle between turns), each with its status and an indented child for each teammate it spawned; use it to see who is still working and where to look when one stops. " +
-		"`post` sends a note to a roster handle or everyone; `read` lists posts oldest first. " +
-		"Reading changes nothing about what you are sent, and its visibility is narrower than the board's: you see posts to everyone, posts to you, and your own — not posts between two other agents. " +
+		"`post` sends a note to a roster handle or, with no `to`, to your team — the agents under the same spawner as you (your spawner, your siblings and their children), not to unrelated sessions in this project; `read` lists posts oldest first. " +
+		"Reading changes nothing about what you are sent, and its visibility is narrower than the board's: you see your team's posts with no `to`, posts to you, and your own — not posts between two other agents. " +
 		"A post reaches a running agent at the start of its next step — it never interrupts what that agent is doing — and an idle agent when its next turn starts. " +
 		"You do not poll for posts: those addressed to you arrive on their own, at least once in full and then as a one-line headline on later steps (delivery is at-least-once, so a post may arrive twice); use `read` for older ones or a whole topic. " +
 		"Post when you need something from a peer or hold something a peer waits on: a decision, an interface or contract you are about to change, a finished piece it depends on, a blocker. " +
@@ -109,7 +110,7 @@ func (BoardTool) Parameters() json.RawMessage {
 			"op": {
 				"type": "string",
 				"enum": ["roster", "post", "read"],
-				"description": "roster draws the agent tree (default); post sends a note to a peer or everyone; read lists posts."
+				"description": "roster draws the agent tree (default); post sends a note to a peer or, with no to, to your team; read lists posts."
 			},
 			"text": {
 				"type": "string",
@@ -117,7 +118,7 @@ func (BoardTool) Parameters() json.RawMessage {
 			},
 			"to": {
 				"type": "string",
-				"description": "post: handle from roster to send to; omit for everyone. You cannot post to yourself."
+				"description": "post: handle from roster to send to; omit to post to your team (your spawner, siblings and their children). You cannot post to yourself."
 			},
 			"topic": {
 				"type": "string",
@@ -232,7 +233,7 @@ func formatPosted(req BoardRequest, res BoardResult) string {
 		p := res.Posts[0]
 		seq, topic, to = p.Seq, board.NormalizeTopic(p.Topic), p.To
 	}
-	dest := "everyone"
+	dest := "your team"
 	if to != "" {
 		dest = to
 	}

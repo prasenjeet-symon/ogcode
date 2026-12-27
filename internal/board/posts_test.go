@@ -213,28 +213,29 @@ func TestReadVisibility(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "alice", "s1")
-	join(t, s, "bob", "s2")
-	join(t, s, "carol", "s3")
+	spawn(t, s, "bob", "s2", "alice")
+	spawn(t, s, "carol", "s3", "alice")
 
-	all := mustPost(t, s, "alice", "", "t", "to everyone")
+	all := mustPost(t, s, "alice", "", "t", "to the team")
 	toBob := mustPost(t, s, "alice", "bob", "t", "alice to bob")
 	toUser := mustPost(t, s, "carol", "user", "t", "carol to user")
 	bobToAlice := mustPost(t, s, "bob", "alice", "t", "bob to alice")
 	fromUser := mustPost(t, s, "user", "carol", "t", "user to carol")
+	userAll := mustPost(t, s, "user", "", "t", "user to the project")
 
 	tests := []struct {
 		name string
 		q    PostQuery
 		want []int64
 	}{
-		{"UI sees everything", PostQuery{All: true}, []int64{all.Seq, toBob.Seq, toUser.Seq, bobToAlice.Seq, fromUser.Seq}},
-		{"alice: broadcast, to her, from her", PostQuery{Viewer: "alice"}, []int64{all.Seq, toBob.Seq, bobToAlice.Seq}},
-		{"bob: broadcast, to him, from him", PostQuery{Viewer: "bob"}, []int64{all.Seq, toBob.Seq, bobToAlice.Seq}},
-		{"carol: broadcast, to her, from her", PostQuery{Viewer: "carol"}, []int64{all.Seq, toUser.Seq, fromUser.Seq}},
-		{"user viewer", PostQuery{Viewer: "user"}, []int64{all.Seq, toUser.Seq, fromUser.Seq}},
-		{"stranger sees only broadcasts", PostQuery{Viewer: "dave"}, []int64{all.Seq}},
-		{"no viewer and not All sees only broadcasts", PostQuery{}, []int64{all.Seq}},
-		{"All ignores Viewer", PostQuery{All: true, Viewer: "dave"}, []int64{all.Seq, toBob.Seq, toUser.Seq, bobToAlice.Seq, fromUser.Seq}},
+		{"UI sees everything", PostQuery{All: true}, []int64{all.Seq, toBob.Seq, toUser.Seq, bobToAlice.Seq, fromUser.Seq, userAll.Seq}},
+		{"alice: team broadcast, to her, from her", PostQuery{Viewer: "alice"}, []int64{all.Seq, toBob.Seq, bobToAlice.Seq, userAll.Seq}},
+		{"bob: team broadcast, to him, from him", PostQuery{Viewer: "bob"}, []int64{all.Seq, toBob.Seq, bobToAlice.Seq, userAll.Seq}},
+		{"carol: team broadcast, to her, from her", PostQuery{Viewer: "carol"}, []int64{all.Seq, toUser.Seq, fromUser.Seq, userAll.Seq}},
+		{"user viewer", PostQuery{Viewer: "user"}, []int64{toUser.Seq, fromUser.Seq, userAll.Seq}},
+		{"stranger sees only the user's project broadcast", PostQuery{Viewer: "dave"}, []int64{userAll.Seq}},
+		{"no viewer sees only the user's project broadcast", PostQuery{}, []int64{userAll.Seq}},
+		{"All ignores Viewer", PostQuery{All: true, Viewer: "dave"}, []int64{all.Seq, toBob.Seq, toUser.Seq, bobToAlice.Seq, fromUser.Seq, userAll.Seq}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,7 +330,7 @@ func TestUnreadOrderingLimitAndMore(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "reader", "s1")
-	join(t, s, "writer", "s2")
+	spawn(t, s, "writer", "s2", "reader")
 
 	var seqs []int64
 	for i := 0; i < 7; i++ {
@@ -391,15 +392,15 @@ func TestUnreadFiltersAddresseeAndAuthor(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "alice", "s1")
-	join(t, s, "bob", "s2")
+	spawn(t, s, "bob", "s2", "alice")
 
-	toAll := mustPost(t, s, "bob", "", "t", "broadcast")
+	toAll := mustPost(t, s, "bob", "", "t", "team broadcast")
 	toAlice := mustPost(t, s, "bob", "alice", "t", "for alice")
 	toBob := mustPost(t, s, "alice", "bob", "t", "for bob")
 	toUser := mustPost(t, s, "bob", "user", "t", "for the UI")
 	own := mustPost(t, s, "alice", "", "t", "alice's own broadcast")
 	fromUser := mustPost(t, s, "user", "alice", "t", "from the user")
-	fromUserAll := mustPost(t, s, "user", "", "t", "user to everyone")
+	fromUserAll := mustPost(t, s, "user", "", "t", "user to the project")
 
 	got, more, err := s.Unread(ctx, "alice", 20)
 	if err != nil {
@@ -438,7 +439,7 @@ func TestMoreCountsOnlyMatchingPosts(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "reader", "s1")
-	join(t, s, "writer", "s2")
+	spawn(t, s, "writer", "s2", "reader")
 	join(t, s, "other", "s3")
 	for i := 0; i < 4; i++ {
 		mustPost(t, s, "writer", "", "", "mine")
@@ -548,11 +549,18 @@ func TestNewcomerStartsAtTheNewestPost(t *testing.T) {
 		if got, _, _ := s.Unread(ctx, "new", 10); len(got) != 0 {
 			t.Errorf("newcomer was handed history: %v", seqsOf(got))
 		}
-		// The first post after joining is delivered.
+		// The first post after joining is delivered when newcomer joins author's team.
+		spawn(t, s, "new-team", "s2-team", "old")
 		fresh := mustPost(t, s, "old", "", "", "after join")
-		got, _, _ := s.Unread(ctx, "new", 10)
+		got, _, _ := s.Unread(ctx, "new-team", 10)
 		if !reflect.DeepEqual(seqsOf(got), []int64{fresh.Seq}) {
-			t.Errorf("newcomer unread = %v, want just %d", seqsOf(got), fresh.Seq)
+			t.Errorf("new teammate unread = %v, want just %d", seqsOf(got), fresh.Seq)
+		}
+		// An unrelated session that joined on its own is a different family:
+		// the author's team broadcast is not for it.
+		got, _, _ = s.Unread(ctx, "new", 10)
+		if len(got) != 0 {
+			t.Errorf("unrelated newcomer unread = %v, want none", seqsOf(got))
 		}
 	})
 
@@ -592,7 +600,7 @@ func TestRejoinKeepsTheCursor(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "a", "s1")
-	join(t, s, "b", "s2")
+	spawn(t, s, "b", "s2", "a")
 	p1 := mustPost(t, s, "b", "", "", "one")
 	mustPost(t, s, "b", "", "", "two")
 	if _, err := s.AdvanceCursor(ctx, "a", p1.Seq); err != nil {
@@ -624,11 +632,11 @@ func TestRecipients(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	join(t, s, "lead", "s1")
-	join(t, s, "idle-one", "s2")
+	spawn(t, s, "idle-one", "s2", "lead")
 	if err := s.SetStatus(ctx, "idle-one", StatusIdle); err != nil {
 		t.Fatal(err)
 	}
-	join(t, s, "runner", "s3")
+	spawn(t, s, "runner", "s3", "lead")
 	for _, term := range []string{StatusDone, StatusStopped, StatusStale, StatusFailed} {
 		h := "term-" + term
 		join(t, s, h, "s-"+term)
@@ -652,8 +660,9 @@ func TestRecipients(t *testing.T) {
 		post Post
 		want []string
 	}{
-		{"broadcast reaches every live handle but the author", Post{From: "lead"}, []string{"idle-one", "runner"}},
-		{"broadcast from a non-agent author reaches every live handle", Post{From: "user"}, []string{"idle-one", "lead", "runner"}},
+		{"team broadcast reaches live family but the author", Post{From: "lead"}, []string{"idle-one", "runner"}},
+		{"broadcast from the user reaches every live handle", Post{From: "user"}, []string{"idle-one", "lead", "runner"}},
+		{"team broadcast from a child reaches parent and siblings", Post{From: "runner"}, []string{"idle-one", "lead"}},
 		{"to a running handle", Post{From: "lead", To: "runner"}, []string{"runner"}},
 		{"to an idle handle", Post{From: "lead", To: "idle-one"}, []string{"idle-one"}},
 		{"to a done handle reaches nobody", Post{From: "lead", To: "term-done"}, []string{}},

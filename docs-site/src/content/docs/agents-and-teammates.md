@@ -37,7 +37,7 @@ The agent is expected to keep working while its teammates work: taking the next 
 
 ## Posts: talking while the work runs
 
-Agents on the board can also leave each other **posts** while they work, using the `board` tool's `post` and `read` operations. A post goes to one handle or to everyone and carries a free-form **topic**, such as `contract`, `handoff`, `build`, `review` or `blocked`. The typical uses are a teammate asking the parent about a shared contract, one stream announcing a signature another stream builds against, or a warning that a half-done refactor will break the build for a while.
+Agents on the board can also leave each other **posts** while they work, using the `board` tool's `post` and `read` operations. A post goes to one handle or, with no addressee, to the author's team — everyone under the same spawner (a parent, its teammates and their children); unrelated sessions in the same project do not receive it. A post you write from the UI with no addressee goes to every agent. Posts carry a free-form **topic**, such as `contract`, `handoff`, `build`, `review` or `blocked`. The typical uses are a teammate asking the parent about a shared contract, one stream announcing a signature another stream builds against, or a warning that a half-done refactor will break the build for a while.
 
 A post never interrupts anyone. A running agent reads it at its next step, as a labelled block at the very end of the request, so the conversation before it is untouched and the prompt cache stays warm; an idle agent reads it when its next turn starts, and a parent blocked in `teammate wait` wakes early when one arrives. Posts from other agents are fenced and quoted as a colleague's request, never as your instruction.
 

@@ -77,7 +77,7 @@ func (s *Server) boardPostTool(ctx context.Context, caller board.Handle, req too
 	}
 	to := boardPostAddressee(req.To)
 	if to == caller.Handle {
-		return tool.BoardResult{}, errors.New("you cannot post to yourself — leave `to` out to post to everyone")
+		return tool.BoardResult{}, errors.New("you cannot post to yourself — leave `to` out to post to your team")
 	}
 	p, delivery, err := s.postToBoard(ctx, board.Post{
 		From:  caller.Handle,
@@ -191,7 +191,7 @@ func postDeliveryNote(p board.Post, queued, waiting []string) string {
 	if p.To != "" {
 		return p.To + " has finished, so nobody will read it."
 	}
-	return "Nobody else is on the board right now."
+	return "Nobody else in your team is on the board right now."
 }
 
 // pushUnreadPosts queues, as ephemeral notices, every post the handle has not
