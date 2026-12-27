@@ -44,7 +44,8 @@
        Pure white page, with very light grey bands (--band) on selected
        sections to divide them. Ink is near-black, secondary text a
        neutral grey, hairline rules at 10% black. Orange is the cord
-       only (figures, underlines, focused rings); buttons are ink.
+       (figures, underlines, focused rings) and the closing band's
+       ground; buttons are ink.
        --mist/--spruce names are kept so the inline SVG and script
        below keep resolving, but they now name white and ink. */
     :root {
@@ -70,23 +71,35 @@
       --ease: cubic-bezier(.3, .7, .2, 1);
       color-scheme: light;
     }
-    /* Formerly the dark spruce and orange bands. Now a very light grey
-       band (full-bleed) so sections divide on an otherwise white page.
+    /* Formerly the dark spruce bands. Now a very light grey band
+       (full-bleed) so sections divide on an otherwise white page.
        --raise stays white so paper shapes in the drawings read as sheets
        on the grey; --ground becomes the band grey so the cord gaps that
-       mask over/under crossings match the section exactly. */
-    .deep, .bright {
+       mask over/under crossings match the section exactly.
+       The one exception is .bright, the closing band: it goes back to
+       the logo orange edge to edge, as in shared cord.css. Text on
+       orange is ink, not white (DESIGN.md rule 3): #111 on --cord
+       measures 6.2:1, white only 3.1:1. */
+    .deep {
       --ground: var(--band);
       --raise: #ffffff;
       --ink: #111111;
       --ink-2: #555555;
       --line: rgba(17, 17, 17, .14);
       --lichen: #9a9a9a;
-      background: var(--ground); color: var(--ink);
-      border-top: 1px solid var(--line);
     }
-    /* The footer follows the grey closing band, so it returns to white
-       (still under a hairline) rather than merging into one grey block. */
+    .bright {
+      --ground: var(--cord);
+      --raise: #ffffff;
+      --ink: #111111;
+      --ink-2: #261109;
+      --line: rgba(17, 17, 17, .35);
+      --lichen: #9a9a9a;
+    }
+    .deep, .bright { background: var(--ground); color: var(--ink); }
+    .deep { border-top: 1px solid var(--line); }
+    /* The footer follows the orange closing band, so it returns to white
+       (still under a hairline) rather than merging into one block. */
     .footer.deep { --ground: #ffffff; background: #ffffff; }
 
     /* ══ Base ═══════════════════════════════════════════════════ */
@@ -390,6 +403,14 @@
     .close-do { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 32px; margin-top: 36px; font-weight: 500; }
     .close .frame { position: relative; z-index: 1; }
     .close-mark { position: absolute; right: max(-12vw, -190px); top: 50%; width: min(46vw, 680px); transform: translateY(-40%); fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
+    /* On orange, cord-coloured hovers would vanish against the ground,
+       so the close inverts to white instead: white underline at rest,
+       ink on hover; the ink button flips white on hover. */
+    .bright .close-mark { stroke: rgba(255, 255, 255, .5); }
+    .bright .link { text-decoration-color: #ffffff; }
+    .bright .link:hover { text-decoration-color: var(--ink); }
+    .bright .btn-ink:hover { background: #ffffff; border-color: #ffffff; color: var(--ink); }
+    .bright ::selection { background: var(--ink); color: var(--cord); }
 
     /* ══ Footer ═════════════════════════════════════════════════ */
     .footer { padding: clamp(56px, 7vw, 88px) 0 36px; }
