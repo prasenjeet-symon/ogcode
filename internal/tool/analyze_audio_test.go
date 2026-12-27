@@ -312,6 +312,22 @@ func TestAnalyzeAudioToolForwardsEngineLanguageTimestamps(t *testing.T) {
 	}
 }
 
+// timestamps=word is accepted and reaches the pipeline request verbatim.
+func TestAnalyzeAudioToolAcceptsWordTimestamps(t *testing.T) {
+	name, dir := audioTestFile(t)
+	run := &audioRunCounter{}
+	prepares := 0
+	tool := AnalyzeAudioTool{Run: run.run, Prepare: audioTestPrepare(t, &prepares)}
+	if _, err := tool.Execute(context.Background(), audioTestArgs(t, map[string]any{
+		"path": name, "timestamps": "word",
+	}), Context{SessionDir: dir}); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if req := run.request(); req.Timestamps != "word" {
+		t.Fatalf("timestamps = %q, want word", req.Timestamps)
+	}
+}
+
 // ResolvePrefs feeds the cache key: switching the configured audio model
 // must not resurrect the old model's cached words.
 func TestAnalyzeAudioToolPrefsKeyTheCache(t *testing.T) {

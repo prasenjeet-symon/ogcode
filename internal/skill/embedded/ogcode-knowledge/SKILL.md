@@ -306,7 +306,10 @@ they hold.
   (one audio-input LLM call), or `transcribe` (dedicated speech-to-text,
   chunked over ~10-minute windows), overridable against Settings → General →
   Audio. Needs `ffmpeg`/`ffprobe` on PATH. Results are hash-cached; `segment`
-  hears one stretch of a long recording; `language` pins ISO-639-1. Lazy for
+  hears one stretch of a long recording; `timestamps` is `segment` (default),
+  `word` (per-word lines with centisecond stamps, speech-to-text only; falls
+  back to segment lines when the model returns no word timing) or `none`
+  (plain prose); `language` pins ISO-639-1. Lazy for
   the build agent, eager for `task` subagents, absent from Note.
 - **`analyze_video`** reads a screen recording (.mp4/.mov/.m4v/.webm/.mkv/.avi)
   via local ffmpeg keyframes: a timestamped timeline of what changed on screen,

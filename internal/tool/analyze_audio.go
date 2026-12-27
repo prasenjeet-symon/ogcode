@@ -37,7 +37,7 @@ type AudioAnalysisRequest struct {
 	Engine string
 	// Language pins the spoken language (ISO 639-1); empty auto-detects.
 	Language string
-	// Timestamps is "segment" (default) or "none".
+	// Timestamps is "segment" (default), "word" or "none".
 	Timestamps string
 	// Segment is the focus window label "00:04:10–00:04:40", empty for the
 	// whole recording.
@@ -146,7 +146,7 @@ func (AnalyzeAudioTool) Parameters() json.RawMessage {
 			"engine": {
 				"type": "string",
 				"enum": ["auto", "native", "transcribe"],
-				"description": "Which model hears the recording: auto (default — the Settings → General → Audio choice; native-first for short clips, recordings too long for one native request fall back to transcription, chunked locally with ffmpeg and merged), native (force the audio-input model), transcribe (force the dedicated speech-to-text model). A forced engine not configured refuses rather than silently swapping"
+				"description": "Which model hears the recording: auto (default — the Settings → General → Audio choice; native-first for short clips, recordings too long for one native request fall back to transcription, cut by ffmpeg at detected pauses into chunks transcribed in parallel and merged), native (force the audio-input model), transcribe (force the dedicated speech-to-text model). A forced engine not configured refuses rather than silently swapping"
 			},
 			"language": {
 				"type": "string",
@@ -158,8 +158,8 @@ func (AnalyzeAudioTool) Parameters() json.RawMessage {
 			},
 			"timestamps": {
 				"type": "string",
-				"enum": ["segment", "none"],
-				"description": "segment (default) prefixes each line with its timestamp ([00:02:03] text); none returns plain prose, cheaper for long recordings"
+				"enum": ["segment", "word", "none"],
+				"description": "segment (default) prefixes each line with its timestamp ([00:02:03] text); word returns word-level timing, one word per line ([00:02:03.45] word) — speech-to-text engine only, falls back to segment lines when the model does not return words; none returns plain prose, cheaper for long recordings. The result footer names the granularity actually delivered, so check it rather than inferring it from the stamp format"
 			},
 			"fresh": {
 				"type": "boolean",
@@ -246,9 +246,9 @@ func (t AnalyzeAudioTool) Execute(ctx context.Context, args json.RawMessage, tct
 		timestamps = "segment"
 	}
 	switch timestamps {
-	case "segment", "none":
+	case "segment", "word", "none":
 	default:
-		return Result{}, fmt.Errorf("invalid timestamps %q (supported: segment, none)", timestamps)
+		return Result{}, fmt.Errorf("invalid timestamps %q (supported: segment, word, none)", timestamps)
 	}
 	// Timestamps only shape a transcript; an answer discards them, so they
 	// leave the cache key in answer mode.

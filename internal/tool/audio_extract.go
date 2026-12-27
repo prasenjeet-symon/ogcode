@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,8 +37,10 @@ type AudioExtractOptions struct {
 	// recording.
 	SegmentStart float64
 	SegmentEnd   float64
-	// ChunkSeconds is the transcription chunk length (default
-	// audioDefaultChunkSeconds). Chunks overlap by audioChunkOverlap.
+	// ChunkSeconds is the nominal transcription chunk length (default
+	// audioDefaultChunkSeconds). Each cut is moved onto the nearest detected
+	// pause within audioSilenceSearchSec; without one the fixed grid stands
+	// and consecutive chunks share audioChunkOverlap seconds for seam dedupe.
 	ChunkSeconds float64
 	// MaxNativeBytes caps the single native-engine clip: past it the caller
 	// falls back to chunked transcription instead of sending a payload the
@@ -53,6 +56,10 @@ type AudioChunk struct {
 	Duration  float64 // seconds this clip covers
 	Bytes     int64
 	FromVideo bool // the source was a video container; its audio track was extracted
+	// EndsOnPause is true when this chunk's end was placed in the middle of
+	// a pause silencedetect found, so the transcription cut falls between
+	// sentences rather than mid-word; false is the fixed-grid fallback.
+	EndsOnPause bool `json:"endsOnPause,omitempty"`
 }
 
 // AudioManifest is what one preparation produced.
@@ -96,6 +103,19 @@ const (
 	// a word cut at a boundary is heard whole by one side or the other and
 	// the duplicate lines dedupe on merge.
 	audioChunkOverlap = 2.0
+	// audioSilenceNoiseDB is the level below which silencedetect counts a
+	// stretch as silence when looking for chunk boundaries: speech sits well
+	// above -35 dBFS, room tone below it.
+	audioSilenceNoiseDB = -35
+	// audioSilenceMinSec is the shortest pause silencedetect reports — a gap
+	// between sentences, long enough that a cut at its middle never clips a
+	// word on either side.
+	audioSilenceMinSec = 0.4
+	// audioSilenceSearchSec is how far either side of a nominal chunk
+	// boundary the planner looks for a pause. With the 10-minute grid a
+	// pause-cut chunk is at most 675 s (~21.6 MB at 16 kHz mono WAV), still
+	// under the 25 MB transcription upload cap.
+	audioSilenceSearchSec = 75.0
 	// audioNativeMaxBytes is the single-clip ceiling for the native
 	// engine: a compact re-encode past ~16 MB base64-inflates toward the
 	// 20 MiB gateway body cap, and no chat host takes an hour of audio in
@@ -119,8 +139,9 @@ type audioProbe struct {
 }
 
 // PrepareAudio probes Path, then writes the windowed audio into opts.OutDir:
-// transcription chunks (16 kHz mono WAV, chunked with overlap) and, when it
-// fits, one compact native clip. A file with no audio stream, a segment
+// transcription chunks (16 kHz mono WAV, cut at detected pauses where one
+// sits near the nominal boundary, else on a fixed grid with overlap) and,
+// when it fits, one compact native clip. A file with no audio stream, a segment
 // starting past the end, or a missing ffmpeg/ffprobe is a clear error —
 // never an empty manifest the caller might mistake for silence.
 func PrepareAudio(ctx context.Context, opts AudioExtractOptions) (*AudioManifest, error) {
@@ -188,17 +209,17 @@ func PrepareAudio(ctx context.Context, opts AudioExtractOptions) (*AudioManifest
 	fromVideo := !hasAudioExtension(source)
 
 	// Transcription chunks first — they are the long-file path and the
-	// guaranteed-usable output. Each chunk seeks to its own offset, so the
-	// overlap is a property of the slicing, not of a second decode.
+	// guaranteed-usable output. The planner prefers a detected pause near
+	// each nominal cut so a chunk ends between sentences; each chunk seeks
+	// to its own offset, so neither pause placement nor the fallback overlap
+	// costs a second decode.
+	silences, silOK := audioDetectSilences(ctx, ffmpegPath, source, segStart, window)
+	spans := planAudioChunks(segStart, segEnd, chunkSeconds, silences)
 	var chunks []AudioChunk
-	for start := segStart; ; {
-		end := start + chunkSeconds
-		if end > segEnd {
-			end = segEnd
-		}
+	for _, span := range spans {
 		name := fmt.Sprintf("chunk-%06d.wav", len(chunks)+1)
 		dst := filepath.Join(opts.OutDir, name)
-		if err := audioRunFFmpegMode(ctx, ffmpegPath, source, dst, start, end-start, "wav", audioFFmpegTranscribe); err != nil {
+		if err := audioRunFFmpegMode(ctx, ffmpegPath, source, dst, span.Start, span.End-span.Start, "wav", audioFFmpegTranscribe); err != nil {
 			return nil, err
 		}
 		info, err := os.Stat(dst)
@@ -206,22 +227,25 @@ func PrepareAudio(ctx context.Context, opts AudioExtractOptions) (*AudioManifest
 			return nil, fmt.Errorf("prepared chunk %s: %w", dst, err)
 		}
 		if info.Size() == 0 {
-			return nil, fmt.Errorf("extracting audio from %s produced an empty chunk at %s — the stretch may be silent or undecodable", source, videoStamp(start))
+			return nil, fmt.Errorf("extracting audio from %s produced an empty chunk at %s — the stretch may be silent or undecodable", source, videoStamp(span.Start))
 		}
 		chunks = append(chunks, AudioChunk{
-			Path:      dst,
-			StartSec:  start,
-			Duration:  end - start,
-			Bytes:     info.Size(),
-			FromVideo: fromVideo,
+			Path:        dst,
+			StartSec:    span.Start,
+			Duration:    span.End - span.Start,
+			Bytes:       info.Size(),
+			FromVideo:   fromVideo,
+			EndsOnPause: span.EndsOnPause,
 		})
-		if end >= segEnd {
-			break
+	}
+	if silOK {
+		pauses := 0
+		for _, sp := range spans {
+			if sp.EndsOnPause {
+				pauses++
+			}
 		}
-		start = end - audioChunkOverlap
-		if start <= chunks[len(chunks)-1].StartSec {
-			start = end // degenerate overlap guard: never loop without advancing
-		}
+		slog.Info("prepare audio: chunk plan", "chunks", len(spans), "pauseCuts", pauses, "seconds", window)
 	}
 
 	manifest := &AudioManifest{
@@ -381,6 +405,139 @@ const (
 	audioFFmpegTranscribe audioFFmpegMode = iota
 	audioFFmpegNative
 )
+
+// audioSilence is one pause silencedetect found, in seconds on the
+// recording's own timeline.
+type audioSilence struct {
+	Start float64
+	End   float64
+}
+
+// audioDetectSilences finds the pauses in one window of source with ffmpeg's
+// silencedetect filter. Input seeking resets ffmpeg's clock to the window
+// start, so start is added back and the result is on the recording's own
+// timeline. Failure leaves ok false — pause placement only optimises chunk
+// boundaries, never a reason to fail a preparation: the planner then keeps
+// the fixed grid.
+func audioDetectSilences(ctx context.Context, ffmpegPath, source string, start, duration float64) ([]audioSilence, bool) {
+	detectCtx, cancel := context.WithTimeout(ctx, audioFFmpegTimeout)
+	defer cancel()
+	args := []string{"-nostdin", "-v", "info"}
+	if start > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
+	}
+	args = append(args, "-i", source, "-vn")
+	if duration > 0 {
+		args = append(args, "-t", strconv.FormatFloat(duration, 'f', 3, 64))
+	}
+	args = append(args, "-af", fmt.Sprintf("silencedetect=noise=%ddB:d=%.2f", audioSilenceNoiseDB, audioSilenceMinSec), "-f", "null", "-")
+	cmd := exec.CommandContext(detectCtx, ffmpegPath, args...)
+	setProcessGroup(cmd)
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	if err := cmd.Run(); err != nil {
+		return nil, false
+	}
+	return parseSilenceDetect(errOut.String(), start, duration), true
+}
+
+// parseSilenceDetect pulls silencedetect's silence_start/silence_end pairs
+// out of ffmpeg stderr and shifts them by start onto the recording's
+// timeline. A trailing silence_start with no matching end (a pause still
+// running when the window ends) closes at the window's end.
+func parseSilenceDetect(stderr string, start, duration float64) []audioSilence {
+	var out []audioSilence
+	open := false
+	cur := 0.0
+	for _, line := range strings.Split(stderr, "\n") {
+		if v, ok := parseVolumedetectLine(line, "silence_start:"); ok {
+			cur, open = v, true
+			continue
+		}
+		if v, ok := parseVolumedetectLine(line, "silence_end:"); ok {
+			if open && v > cur {
+				out = append(out, audioSilence{Start: cur + start, End: v + start})
+			}
+			open = false
+		}
+	}
+	if open && duration > cur {
+		out = append(out, audioSilence{Start: cur + start, End: duration + start})
+	}
+	return out
+}
+
+// audioChunkSpan is one planned transcription chunk before extraction:
+// where it starts and ends on the recording's timeline, and whether its end
+// was placed on a detected pause.
+type audioChunkSpan struct {
+	Start       float64
+	End         float64
+	OverlapNext float64 // seconds the next chunk repeats from this one
+	EndsOnPause bool
+}
+
+// planAudioChunks lays out the transcription chunks covering
+// [windowStart, windowEnd] on the recording's timeline. Every nominal cut
+// (each chunkSeconds) is moved to the middle of the longest pause detected
+// within audioSilenceSearchSec of it, so a chunk ends between sentences
+// instead of mid-word and the next starts on the far side of the pause
+// with no overlap. Where no pause qualifies, the fixed grid stands and
+// audioChunkOverlap seconds are shared with the next chunk for
+// MergeAudioSegments' seam dedupe to fold. Silences are on the same
+// (recording) timeline as the window bounds.
+func planAudioChunks(windowStart, windowEnd, chunkSeconds float64, silences []audioSilence) []audioChunkSpan {
+	if chunkSeconds <= 0 {
+		chunkSeconds = audioDefaultChunkSeconds
+	}
+	if windowEnd <= windowStart {
+		return nil
+	}
+	var spans []audioChunkSpan
+	for start := windowStart; ; {
+		nominal := start + chunkSeconds
+		if nominal >= windowEnd-0.5 {
+			spans = append(spans, audioChunkSpan{Start: start, End: windowEnd})
+			break
+		}
+		if cut, ok := snapCutToSilence(nominal, start+chunkSeconds/2, windowEnd-0.5, silences); ok {
+			spans = append(spans, audioChunkSpan{Start: start, End: cut, EndsOnPause: true})
+			start = cut
+			continue
+		}
+		spans = append(spans, audioChunkSpan{Start: start, End: nominal, OverlapNext: audioChunkOverlap})
+		next := nominal - audioChunkOverlap
+		if next <= start {
+			next = nominal // degenerate overlap guard: never loop without advancing
+		}
+		start = next
+	}
+	return spans
+}
+
+// snapCutToSilence picks the middle of the longest pause within
+// audioSilenceSearchSec of nominal that lies inside [minCut, maxCut] — the
+// furthest a cut may move and still leave a substantial chunk on either
+// side. Ties go to the pause closest to nominal. ok is false when no pause
+// qualifies.
+func snapCutToSilence(nominal, minCut, maxCut float64, silences []audioSilence) (float64, bool) {
+	best, bestDur := 0.0, 0.0
+	found := false
+	for _, s := range silences {
+		if s.End <= s.Start {
+			continue
+		}
+		mid := (s.Start + s.End) / 2
+		if mid < minCut || mid > maxCut || mid < nominal-audioSilenceSearchSec || mid > nominal+audioSilenceSearchSec {
+			continue
+		}
+		dur := s.End - s.Start
+		if !found || dur > bestDur+1e-6 || (dur > bestDur-1e-6 && math.Abs(mid-nominal) < math.Abs(best-nominal)) {
+			best, bestDur, found = mid, dur, true
+		}
+	}
+	return best, found
+}
 
 // audioRunFFmpeg extracts [start, start+duration) of source's audio track
 // into dst in the requested container. -vn drops any video stream, which
@@ -603,6 +760,79 @@ func MergeAudioSegments(chunks []AudioChunk, perChunk [][]AudioSegment) []AudioS
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Start < merged[j].Start })
 	return merged
+}
+
+// MergeAudioWords folds per-chunk word-level timings (verbose_json's word
+// granularity) into one list on the whole recording's timeline: each word
+// is re-based by its chunk's start, and — only where adjacent chunks
+// actually share audio, the fixed-grid fallback's audioChunkOverlap
+// seconds — a word the previous chunk already covered is dropped.
+// Pause-cut chunks abut with no overlap, so no word is dropped between
+// them. Words come back chronological, stable by start.
+func MergeAudioWords(chunks []AudioChunk, perChunk [][]AudioSegment) []AudioSegment {
+	var merged []AudioSegment
+	for i, chunk := range chunks {
+		if i >= len(perChunk) {
+			break
+		}
+		// seam is the absolute end of the previous chunk when the two overlap;
+		// zero when they abut (pause-cut) or the first chunk.
+		seam := 0.0
+		if i > 0 {
+			prev := chunks[i-1]
+			if ov := prev.StartSec + prev.Duration - chunk.StartSec; ov > 0 {
+				seam = chunk.StartSec + ov
+			}
+		}
+		for _, w := range perChunk[i] {
+			rebased := AudioSegment{
+				Start: w.Start + chunk.StartSec,
+				End:   w.End + chunk.StartSec,
+				Text:  w.Text,
+			}
+			if seam > 0 && isWordSeamDuplicate(merged, rebased, seam) {
+				continue
+			}
+			merged = append(merged, rebased)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Start < merged[j].Start })
+	return merged
+}
+
+// audioWordSeamSlack is how far past an overlap seam a word may start and
+// still be checked against the previous chunk's tail: endpoint timing
+// jitter is a fraction of a second, and a repeat inside that slack with
+// the same normalized text is the same word heard twice.
+const audioWordSeamSlack = 0.25
+
+// isWordSeamDuplicate reports whether a word starting on the current side
+// of an overlap seam repeats what the previous chunk already heard: a
+// word starting before seam lies inside the previous chunk's audio and is
+// dropped outright; one starting within audioWordSeamSlack past seam is
+// dropped only when its normalized text matches a kept word near the
+// seam.
+func isWordSeamDuplicate(kept []audioSegment, word audioSegment, seam float64) bool {
+	if word.Start < seam {
+		return true
+	}
+	if word.Start > seam+audioWordSeamSlack {
+		return false
+	}
+	norm := normalizeSpeechText(word.Text)
+	if norm == "" {
+		return true // empty text carries nothing to keep
+	}
+	for i := len(kept) - 1; i >= 0; i-- {
+		k := kept[i]
+		if k.End < seam-audioChunkOverlap {
+			continue
+		}
+		if normalizeSpeechText(k.Text) == norm && word.Start-k.Start <= audioChunkOverlap+audioWordSeamSlack {
+			return true
+		}
+	}
+	return false
 }
 
 // AudioSegment is one timestamped span of heard speech, on the whole

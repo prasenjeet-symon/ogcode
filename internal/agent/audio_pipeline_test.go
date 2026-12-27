@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -13,7 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
@@ -615,6 +618,232 @@ func TestRunAudioSessionTranscription404FailsOver(t *testing.T) {
 	}
 	if ok, known := reg.TranscriptionEndpointOK("badstt", provider.DefaultTranscriptionModel); !known || ok {
 		t.Fatalf("bad provider endpoint verdict = (%v,%v), want cached definitive not-ok", ok, known)
+	}
+}
+
+// parallelSTT is a Transcriber double that tracks how many uploads are in
+// flight at once and answers each chunk from its filename.
+type parallelSTT struct {
+	delay    time.Duration
+	fail     string // filename that errors
+	inFlight atomic.Int32
+	peak     atomic.Int32
+	calls    atomic.Int32
+}
+
+func (p *parallelSTT) TranscribeAudio(ctx context.Context, req provider.AudioTranscriptionRequest) (provider.AudioTranscription, error) {
+	p.calls.Add(1)
+	cur := p.inFlight.Add(1)
+	for {
+		peak := p.peak.Load()
+		if cur <= peak || p.peak.CompareAndSwap(peak, cur) {
+			break
+		}
+	}
+	defer p.inFlight.Add(-1)
+	select {
+	case <-time.After(p.delay):
+	case <-ctx.Done():
+		return provider.AudioTranscription{}, ctx.Err()
+	}
+	if req.Filename == p.fail {
+		return provider.AudioTranscription{}, fmt.Errorf("boom on %s", req.Filename)
+	}
+	return provider.AudioTranscription{
+		Text:     "heard " + req.Filename,
+		Language: "en",
+		Segments: []provider.AudioTranscriptionSegment{{Start: 1, End: 2, Text: "heard " + req.Filename}},
+	}, nil
+}
+
+// audioChunkedManifest lays n prepared chunk files on disk, each 10 s long
+// and 10 s apart, the way PrepareAudio's manifest describes a long file.
+func audioChunkedManifest(t *testing.T, n int) *tool.AudioManifest {
+	t.Helper()
+	dir := t.TempDir()
+	m := &tool.AudioManifest{Source: "long.wav", DurationSec: float64(n * 10)}
+	for i := 0; i < n; i++ {
+		path := filepath.Join(dir, fmt.Sprintf("chunk-%06d.wav", i+1))
+		if err := os.WriteFile(path, []byte("wav"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m.Chunks = append(m.Chunks, tool.AudioChunk{Path: path, StartSec: float64(i * 10), Duration: 10})
+	}
+	return m
+}
+
+// Long recordings are transcribed chunk-parallel: chunks go to the endpoint
+// concurrently, bounded by audioTranscribeConcurrency, and the merged
+// transcript stays ordered by chunk position whatever order replies land in.
+func TestRunTranscriptionAudioParallelChunks(t *testing.T) {
+	m := audioChunkedManifest(t, 7)
+	stt := &parallelSTT{delay: 60 * time.Millisecond}
+	lr := &LoopRunner{}
+	res := audioResolution{Engine: audioEngineTranscribe, Model: "gpt-transcribe", ProviderID: "stt", Transcriber: stt}
+	req := tool.AudioAnalysisRequest{Title: "long.wav", Duration: "00:01:10", Mode: audioModeTranscribe, Timestamps: "segment", Manifest: m}
+
+	out, err := lr.runTranscriptionAudio(context.Background(), req, res, audioModeTranscribe, "", time.Now())
+	if err != nil {
+		t.Fatalf("runTranscriptionAudio: %v", err)
+	}
+	if got := stt.calls.Load(); got != 7 {
+		t.Fatalf("stt calls = %d, want one per chunk (7)", got)
+	}
+	if peak := stt.peak.Load(); peak < 2 || peak > audioTranscribeConcurrency {
+		t.Fatalf("peak concurrent uploads = %d, want between 2 and %d", peak, audioTranscribeConcurrency)
+	}
+	lastPos := -1
+	for i := 1; i <= 7; i++ {
+		line := fmt.Sprintf("[%s] heard chunk-%06d.wav", videoStampSeconds(float64((i-1)*10+1)), i)
+		pos := strings.Index(out, line)
+		if pos < 0 {
+			t.Fatalf("output lacks %q (chunk out of order or unmerged):\n%s", line, out)
+		}
+		if pos < lastPos {
+			t.Fatalf("chunk %d appears out of order in the transcript:\n%s", i, out)
+		}
+		lastPos = pos
+	}
+}
+
+// One failing chunk fails the whole attempt with the chunk's timestamp and
+// cause in the error, so the failover ladder can rerun it with the next
+// candidate.
+func TestRunTranscriptionAudioChunkFailure(t *testing.T) {
+	m := audioChunkedManifest(t, 4)
+	stt := &parallelSTT{fail: "chunk-000003.wav"}
+	lr := &LoopRunner{}
+	res := audioResolution{Engine: audioEngineTranscribe, Model: "gpt-transcribe", ProviderID: "stt", Transcriber: stt}
+	req := tool.AudioAnalysisRequest{Title: "long.wav", Manifest: m}
+
+	_, err := lr.runTranscriptionAudio(context.Background(), req, res, audioModeTranscribe, "", time.Now())
+	if err == nil || !strings.Contains(err.Error(), "00:00:20: boom on chunk-000003.wav") {
+		t.Fatalf("error = %v, want the failing chunk's timestamp and cause", err)
+	}
+}
+
+// wordSTT is a Transcriber double that returns word-level timing when the
+// request asks for it, each chunk's words placed relative to its clip so
+// the rebase onto the recording is observable.
+type wordSTT struct {
+	words bool
+	asked atomic.Bool
+}
+
+func (w *wordSTT) TranscribeAudio(_ context.Context, req provider.AudioTranscriptionRequest) (provider.AudioTranscription, error) {
+	if req.WordTimestamps {
+		w.asked.Store(true)
+	}
+	out := provider.AudioTranscription{
+		Text:     "heard " + req.Filename,
+		Language: "en",
+		Segments: []provider.AudioTranscriptionSegment{{Start: 1, End: 2, Text: "heard " + req.Filename}},
+	}
+	if w.words && req.WordTimestamps {
+		out.Words = []provider.AudioTranscriptionWord{
+			{Word: "heard", Start: 0.25, End: 0.5},
+			{Word: req.Filename, Start: 0.75, End: 1.0},
+		}
+	}
+	return out, nil
+}
+
+// timestamps=word asks the transcriber for word granularity, re-bases each
+// chunk's words onto the recording and renders one centisecond-stamped
+// word per line.
+func TestRunTranscriptionAudioWordTimestamps(t *testing.T) {
+	m := audioChunkedManifest(t, 2)
+	stt := &wordSTT{words: true}
+	lr := &LoopRunner{}
+	res := audioResolution{Engine: audioEngineTranscribe, Model: "whisper-1", ProviderID: "stt", Transcriber: stt}
+	req := tool.AudioAnalysisRequest{Title: "long.wav", Duration: "00:00:20", Mode: audioModeTranscribe, Timestamps: "word", Manifest: m}
+
+	out, err := lr.runTranscriptionAudio(context.Background(), req, res, audioModeTranscribe, "", time.Now())
+	if err != nil {
+		t.Fatalf("runTranscriptionAudio: %v", err)
+	}
+	if !stt.asked.Load() {
+		t.Fatal("transcriber was not asked for word timestamps")
+	}
+	for _, line := range []string{
+		"[00:00:00.25] heard",
+		"[00:00:00.75] chunk-000001.wav",
+		"[00:00:10.25] heard",
+		"[00:00:10.75] chunk-000002.wav",
+	} {
+		if !strings.Contains(out, line) {
+			t.Fatalf("output lacks %q:\n%s", line, out)
+		}
+	}
+	if strings.Contains(out, "segment timestamps shown") {
+		t.Fatalf("word output carries the fallback note:\n%s", out)
+	}
+	if !strings.Contains(out, "word-level timestamps (one word per line") {
+		t.Fatalf("word output footer does not name the delivered granularity:\n%s", out)
+	}
+}
+
+// A model that returns no words (the granularity was rejected and the
+// request retried without it) falls back to segment lines and says so.
+func TestRunTranscriptionAudioWordTimestampsFallBackToSegments(t *testing.T) {
+	m := audioChunkedManifest(t, 2)
+	stt := &wordSTT{words: false}
+	lr := &LoopRunner{}
+	res := audioResolution{Engine: audioEngineTranscribe, Model: "gpt-4o-transcribe", ProviderID: "stt", Transcriber: stt}
+	req := tool.AudioAnalysisRequest{Title: "long.wav", Duration: "00:00:20", Mode: audioModeTranscribe, Timestamps: "word", Manifest: m}
+
+	out, err := lr.runTranscriptionAudio(context.Background(), req, res, audioModeTranscribe, "", time.Now())
+	if err != nil {
+		t.Fatalf("runTranscriptionAudio: %v", err)
+	}
+	if !stt.asked.Load() {
+		t.Fatal("word granularity was not requested")
+	}
+	if !strings.Contains(out, "[00:00:01] heard chunk-000001.wav") {
+		t.Fatalf("output %q lacks the segment fallback line", out)
+	}
+	if !strings.Contains(out, "segment timestamps shown") {
+		t.Fatalf("output %q lacks the fallback note", out)
+	}
+	if !strings.Contains(out, "word timestamps requested but not returned") {
+		t.Fatalf("output %q does not name the delivered segment granularity in its footer", out)
+	}
+}
+
+// Word timestamps need the STT endpoint: Settings preferring native does
+// not strand the request, and an explicit engine=native ask refuses loudly
+// instead of silently swapping.
+func TestRunAudioSessionWordTimestampsRouteToTranscription(t *testing.T) {
+	wire := &audioWireServer{}
+	srv := httptest.NewServer(wire.handler())
+	defer srv.Close()
+	lr := audioWireRunner(t, srv)
+	lr.AudioPrefs = func() AudioPrefsValue {
+		return AudioPrefsValue{Engine: "native", AudioModel: "ear-model", AudioProvider: "audiowiretest"}
+	}
+
+	req := audioReq(audioTestManifest(t, t.TempDir(), true))
+	req.Timestamps = "word"
+	out, err := lr.RunAudioSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("RunAudioSession: %v", err)
+	}
+	if chat, stt := wire.counts(); chat != 0 || stt != 1 {
+		t.Fatalf("calls chat=%d stt=%d, want transcription only", chat, stt)
+	}
+	if !strings.Contains(out, "[00:00:02] hello from the transcript") || !strings.Contains(out, "segment timestamps shown") {
+		t.Fatalf("output %q lacks the segment fallback and its note", out)
+	}
+
+	refused := audioReq(audioTestManifest(t, t.TempDir(), true))
+	refused.Engine = "native"
+	refused.Timestamps = "word"
+	if _, err := lr.RunAudioSession(context.Background(), refused); err == nil ||
+		!strings.Contains(err.Error(), "timestamps=word") || !strings.Contains(err.Error(), "engine=transcribe") {
+		t.Fatalf("forced native word error = %v, want a refusal naming engine=transcribe", err)
+	}
+	if chat, stt := wire.counts(); chat != 0 || stt != 1 {
+		t.Fatalf("refused word call still hit the wire: chat=%d stt=%d", chat, stt)
 	}
 }
 

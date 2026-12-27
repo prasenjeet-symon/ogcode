@@ -2036,7 +2036,9 @@ func openCodeUserAgent() string {
 
 // TranscribeAudio posts one clip to {baseURL}/audio/transcriptions as
 // multipart/form-data with response_format=verbose_json, and parses the
-// text, detected language and segments back. It is the STT engine behind
+// text, detected language and segments back — plus words when
+// req.WordTimestamps asked for timestamp_granularities[]=word and the
+// endpoint returned them. It is the STT engine behind
 // analyze_audio: one call per (already chunked) clip, auth and identity
 // assertion exactly as a chat call's — setChatHeaders also stamps
 // Content-Type: application/json, so the multipart writer's own content
@@ -2056,53 +2058,44 @@ func (p *OpenAIProvider) TranscribeAudio(ctx context.Context, req AudioTranscrip
 		filename = "audio.wav"
 	}
 
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	part, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
-	}
-	if _, err := part.Write(req.File); err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
-	}
-	fields := map[string]string{
-		"model":           model,
-		"response_format": "verbose_json",
-	}
-	if lang := strings.TrimSpace(req.Language); lang != "" {
-		fields["language"] = lang
-	}
-	for _, k := range []string{"model", "response_format", "language"} {
-		if v, ok := fields[k]; ok {
-			if err := mw.WriteField(k, v); err != nil {
-				return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
-			}
-		}
-	}
-	if err := mw.Close(); err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
-	}
-
-	url := strings.TrimRight(p.baseURL, "/") + "/audio/transcriptions"
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body.Bytes()))
-	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe: create request: %w", err)
-	}
-	p.setChatHeaders(httpReq)
-	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
-	httpReq.Header.Set("Accept", "application/json")
-
+	// withWords asks the endpoint for word-level timing. An endpoint or
+	// model that rejects timestamp_granularities[] with a 400 (the newer
+	// transcribe models accept only json/text) is retried once without
+	// it, so the caller gets a segment-only transcription instead of a
+	// failed chunk, and the pipeline falls back to segment timestamps.
+	withWords := req.WordTimestamps
+	var respBody []byte
 	client := &http.Client{Transport: proxyTransport()}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): %w", p.id, model, err)
-	}
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap+(1<<20)))
-	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): read response: %w", p.id, model, err)
-	}
-	if resp.StatusCode != http.StatusOK {
+	for attempt := 0; ; attempt++ {
+		body, contentType, err := buildTranscriptionBody(filename, req.File, model, req.Language, withWords)
+		if err != nil {
+			return AudioTranscription{}, fmt.Errorf("transcribe: build upload: %w", err)
+		}
+		url := strings.TrimRight(p.baseURL, "/") + "/audio/transcriptions"
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+		if err != nil {
+			return AudioTranscription{}, fmt.Errorf("transcribe: create request: %w", err)
+		}
+		p.setChatHeaders(httpReq)
+		httpReq.Header.Set("Content-Type", contentType)
+		httpReq.Header.Set("Accept", "application/json")
+
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): %w", p.id, model, err)
+		}
+		respBody, err = io.ReadAll(io.LimitReader(resp.Body, streamErrorBodyCap+(1<<20)))
+		resp.Body.Close()
+		if err != nil {
+			return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): read response: %w", p.id, model, err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			break
+		}
+		if withWords && attempt == 0 && resp.StatusCode == http.StatusBadRequest {
+			withWords = false
+			continue
+		}
 		excerpt := strings.TrimSpace(string(respBody))
 		if len(excerpt) > streamErrorBodyCap {
 			excerpt = excerpt[:streamErrorBodyCap]
@@ -2118,6 +2111,11 @@ func (p *OpenAIProvider) TranscribeAudio(ctx context.Context, req AudioTranscrip
 			End   float64 `json:"end"`
 			Text  string  `json:"text"`
 		} `json:"segments"`
+		Words []struct {
+			Word  string  `json:"word"`
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+		} `json:"words"`
 	}
 	if err := json.Unmarshal(respBody, &wire); err != nil {
 		return AudioTranscription{}, fmt.Errorf("transcribe via %s (model %s): decode response: %w", p.id, model, err)
@@ -2128,7 +2126,50 @@ func (p *OpenAIProvider) TranscribeAudio(ctx context.Context, req AudioTranscrip
 			out.Segments = append(out.Segments, AudioTranscriptionSegment{Start: s.Start, End: s.End, Text: text})
 		}
 	}
+	for _, w := range wire.Words {
+		if word := strings.TrimSpace(w.Word); word != "" {
+			out.Words = append(out.Words, AudioTranscriptionWord{Word: word, Start: w.Start, End: w.End})
+		}
+	}
 	return out, nil
+}
+
+// buildTranscriptionBody assembles the multipart upload for one
+// /audio/transcriptions call: the clip under filename, then the model,
+// response_format=verbose_json, the pinned language when set, and
+// timestamp_granularities[]=word when word timing was asked for. It
+// returns the body bytes and the multipart content type.
+func buildTranscriptionBody(filename string, file []byte, model, language string, withWords bool) ([]byte, string, error) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := part.Write(file); err != nil {
+		return nil, "", err
+	}
+	fields := map[string]string{
+		"model":           model,
+		"response_format": "verbose_json",
+	}
+	if lang := strings.TrimSpace(language); lang != "" {
+		fields["language"] = lang
+	}
+	if withWords {
+		fields["timestamp_granularities[]"] = "word"
+	}
+	for _, k := range []string{"model", "response_format", "language", "timestamp_granularities[]"} {
+		if v, ok := fields[k]; ok {
+			if err := mw.WriteField(k, v); err != nil {
+				return nil, "", err
+			}
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, "", err
+	}
+	return body.Bytes(), mw.FormDataContentType(), nil
 }
 
 // ProbeTranscription asks {baseURL}/audio/transcriptions whether it serves

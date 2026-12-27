@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/prasenjeet-symon/ogcode/internal/provider"
 	"github.com/prasenjeet-symon/ogcode/internal/session"
 	"github.com/prasenjeet-symon/ogcode/internal/tool"
+	"golang.org/x/sync/errgroup"
 )
 
 // The audio pipeline is the hearing counterpart of the vision pipeline: one
@@ -40,6 +42,14 @@ const (
 	audioTranscribeMaxTokens = 8192
 	audioAnswerMaxTokens     = 2048
 )
+
+// audioTranscribeConcurrency bounds how many chunks are transcribed at once.
+// A long recording is split into 10-minute chunks; four in flight cuts a
+// four-hour file's wall clock roughly four-fold while staying well under
+// typical speech-to-text endpoint rate limits. Results are placed back by
+// chunk index, so the merged transcript is identical whatever order the
+// replies land in.
+const audioTranscribeConcurrency = 4
 
 // audioNativeMaxDurationSec is the pre-flight line past which a single
 // native clip is not attempted even when its compact encode fits the byte
@@ -414,6 +424,16 @@ func (lr *LoopRunner) resolveAudioEngine(ctx context.Context, req tool.AudioAnal
 	ask := normalizeAudioEngine(req.Engine)
 	if ask == audioEngineAuto {
 		ask = prefs.Engine
+	}
+	// Word-level timestamps need the speech-to-text endpoint: the native
+	// audio model hears the recording but returns no word timing, so a
+	// word request routes to transcription even when Settings prefers
+	// native. A per-call engine=native ask is a refusal, not a silent swap.
+	if audioWordTimestampsRequested(req, req.Mode) {
+		if forcedNative {
+			return audioResolution{}, forcedNative, fmt.Errorf("timestamps=word needs the transcribe engine — the native audio model has no word-level timing; pass engine=transcribe or timestamps=segment")
+		}
+		ask = audioEngineTranscribe
 	}
 	windowSeconds := windowSeconds(m)
 
@@ -872,23 +892,43 @@ func formatNativeResult(req tool.AudioAnalysisRequest, res audioResolution, mode
 // are never logged at Info (duration + model only), the house privacy rule.
 func (lr *LoopRunner) runTranscriptionAudio(ctx context.Context, req tool.AudioAnalysisRequest, res audioResolution, mode, question string, started time.Time) (string, error) {
 	m := req.Manifest
+	// Every chunk is independent — its own file and its own request — so they
+	// go to the endpoint in parallel, bounded by audioTranscribeConcurrency,
+	// and are placed back by index before the merge: the transcript's order
+	// never depends on which reply lands first. A failed chunk cancels the
+	// remaining ones and fails the attempt, which the failover ladder reruns
+	// with the next candidate.
+	heard := make([]provider.AudioTranscription, len(m.Chunks))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(audioTranscribeConcurrency)
+	for i, chunk := range m.Chunks {
+		g.Go(func() error {
+			data, err := os.ReadFile(chunk.Path)
+			if err != nil {
+				return fmt.Errorf("audio analysis (transcribe): read prepared chunk: %w", err)
+			}
+			tr, err := res.Transcriber.TranscribeAudio(gctx, provider.AudioTranscriptionRequest{
+				File:           data,
+				Filename:       filepath.Base(chunk.Path),
+				Model:          res.Model,
+				Language:       req.Language,
+				WordTimestamps: audioWordTimestampsRequested(req, mode),
+			})
+			if err != nil {
+				return fmt.Errorf("audio analysis (transcribe): %s: %w", videoStampSeconds(chunk.StartSec), err)
+			}
+			heard[i] = tr
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return "", err
+	}
 	perChunk := make([][]tool.AudioSegment, 0, len(m.Chunks))
+	wordChunks := make([][]tool.AudioSegment, 0, len(m.Chunks))
 	language := ""
 	var plainText strings.Builder
-	for _, chunk := range m.Chunks {
-		data, err := os.ReadFile(chunk.Path)
-		if err != nil {
-			return "", fmt.Errorf("audio analysis (transcribe): read prepared chunk: %w", err)
-		}
-		tr, err := res.Transcriber.TranscribeAudio(ctx, provider.AudioTranscriptionRequest{
-			File:     data,
-			Filename: filepath.Base(chunk.Path),
-			Model:    res.Model,
-			Language: req.Language,
-		})
-		if err != nil {
-			return "", fmt.Errorf("audio analysis (transcribe): %w", err)
-		}
+	for _, tr := range heard {
 		if language == "" {
 			language = tr.Language
 		}
@@ -901,12 +941,20 @@ func (lr *LoopRunner) runTranscriptionAudio(ctx context.Context, req tool.AudioA
 			segs = append(segs, tool.AudioSegment{Start: s.Start, End: s.End, Text: s.Text})
 		}
 		perChunk = append(perChunk, segs)
+		words := make([]tool.AudioSegment, 0, len(tr.Words))
+		for _, w := range tr.Words {
+			if text := strings.TrimSpace(w.Word); text != "" {
+				words = append(words, tool.AudioSegment{Start: w.Start, End: w.End, Text: text})
+			}
+		}
+		wordChunks = append(wordChunks, words)
 	}
 	merged := tool.MergeAudioSegments(m.Chunks, perChunk)
+	mergedWords := tool.MergeAudioWords(m.Chunks, wordChunks)
 	elapsed := time.Since(started)
-	slog.Info("audio analysis complete", "engine", "transcribe", "mode", mode, "model", res.Model, "chunks", len(m.Chunks), "segments", len(merged), "duration", elapsed.Round(time.Millisecond))
+	slog.Info("audio analysis complete", "engine", "transcribe", "mode", mode, "model", res.Model, "chunks", len(m.Chunks), "segments", len(merged), "words", len(mergedWords), "duration", elapsed.Round(time.Millisecond))
 
-	if strings.TrimSpace(plainText.String()) == "" && len(merged) == 0 {
+	if strings.TrimSpace(plainText.String()) == "" && len(merged) == 0 && len(mergedWords) == 0 {
 		header := audioHeader(req, res, language)
 		return header + "No speech could be heard in this audio.", nil
 	}
@@ -917,10 +965,38 @@ func (lr *LoopRunner) runTranscriptionAudio(ctx context.Context, req tool.AudioA
 	}
 
 	// Transcribe mode renders the merged segments directly — the words the
-	// endpoint heard, with no model in between to paraphrase them.
-	text := renderAudioTranscript(merged, plainText.String(), req.Timestamps)
+	// endpoint heard, with no model in between to paraphrase them. Word
+	// timestamps render one word per line when the endpoint returned word
+	// granularity; when it returned none (a model that rejects it was
+	// retried without it), segment lines stand in and the footer says so.
+	var text string
+	// The footer names the granularity actually delivered, word vs segment
+	// vs none: the asking agent asked for it, so it should not have to
+	// infer it from the stamp format alone.
+	granularity := "segment timestamps"
+	switch {
+	case audioWordTimestampsRequested(req, mode) && len(mergedWords) > 0:
+		text = renderAudioWords(mergedWords)
+		granularity = "word-level timestamps (one word per line, [hh:mm:ss.cc] word)"
+	case audioWordTimestampsRequested(req, mode):
+		text = renderAudioTranscript(merged, plainText.String(), "segment")
+		text += fmt.Sprintf("\n\n_Word timestamps were not returned by %s — segment timestamps shown._", res.Model)
+		granularity = "segment timestamps (word timestamps requested but not returned)"
+	default:
+		text = renderAudioTranscript(merged, plainText.String(), req.Timestamps)
+		if strings.TrimSpace(req.Timestamps) == "none" {
+			granularity = "no timestamps (plain prose)"
+		}
+	}
 	header := audioHeader(req, res, language)
-	return header + text + fmt.Sprintf("\n\n_Transcribed via %s (%s, speech-to-text) in %.1fs._", res.Model, res.ProviderID, elapsed.Seconds()), nil
+	return header + text + fmt.Sprintf("\n\n_Transcribed via %s (%s, speech-to-text) in %.1fs — %s._", res.Model, res.ProviderID, elapsed.Seconds(), granularity), nil
+}
+
+// audioWordTimestampsRequested reports whether this call asked for
+// word-level timestamps: timestamps=word on a transcript (answer mode
+// ignores timestamps).
+func audioWordTimestampsRequested(req tool.AudioAnalysisRequest, mode string) bool {
+	return strings.TrimSpace(req.Timestamps) == "word" && mode != audioModeAnswer
 }
 
 // answerOverTranscript asks the session model the question over the
@@ -1091,6 +1167,37 @@ func renderAudioTranscript(segments []tool.AudioSegment, plain string, timestamp
 		fmt.Fprintf(&b, "[%s] %s", videoStampSeconds(s.Start), text)
 	}
 	return b.String()
+}
+
+// renderAudioWords renders merged word-level timings one word per line,
+// "[hh:mm:ss.cc] word" — the centisecond stamp the word granularity
+// carries.
+func renderAudioWords(words []tool.AudioSegment) string {
+	var b strings.Builder
+	for _, w := range words {
+		text := strings.TrimSpace(w.Text)
+		if text == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "[%s] %s", wordStampSeconds(w.Start), text)
+	}
+	return b.String()
+}
+
+// wordStampSeconds renders seconds as hh:mm:ss.cc for word-level lines.
+func wordStampSeconds(seconds float64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	cs := int(math.Round(seconds * 100))
+	h := cs / 360000
+	mi := (cs % 360000) / 6000
+	s := (cs % 6000) / 100
+	c := cs % 100
+	return fmt.Sprintf("%02d:%02d:%02d.%02d", h, mi, s, c)
 }
 
 // oneShotAudioLLM makes the single native-audio call and returns its text

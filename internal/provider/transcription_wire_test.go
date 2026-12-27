@@ -145,6 +145,105 @@ func TestTranscribeAudioDefaultModelAndError(t *testing.T) {
 	}
 }
 
+// Word granularity: WordTimestamps sends timestamp_granularities[]=word
+// beside verbose_json, and the words array parses back with each word
+// trimmed.
+func TestTranscribeAudioWordTimestamps(t *testing.T) {
+	var mu sync.Mutex
+	var gotFields map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mr, _ := r.MultipartReader()
+		fields := map[string]string{}
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			body, _ := io.ReadAll(part)
+			if part.FileName() == "" {
+				fields[part.FormName()] = string(body)
+			}
+		}
+		mu.Lock()
+		gotFields = fields
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"hello world","language":"en","duration":1.4,"segments":[{"start":0,"end":1.4,"text":"hello world"}],"words":[{"word":"hello","start":0.1,"end":0.7},{"word":" world","start":0.8,"end":1.3}]}`))
+	}))
+	defer srv.Close()
+	p := NewOpenAIProvider()
+	p.baseURL = srv.URL + "/v1"
+	out, err := p.TranscribeAudio(context.Background(), AudioTranscriptionRequest{
+		File: []byte("wav-bytes"), Filename: "chunk-000001.wav", Model: "whisper-1", WordTimestamps: true,
+	})
+	if err != nil {
+		t.Fatalf("TranscribeAudio: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gotFields["timestamp_granularities[]"] != "word" {
+		t.Fatalf("fields = %v, want timestamp_granularities[]=word requested", gotFields)
+	}
+	if gotFields["response_format"] != "verbose_json" {
+		t.Fatalf("response_format = %q, want verbose_json", gotFields["response_format"])
+	}
+	if len(out.Words) != 2 {
+		t.Fatalf("words = %+v, want the two parsed words", out.Words)
+	}
+	if out.Words[0] != (AudioTranscriptionWord{Word: "hello", Start: 0.1, End: 0.7}) || out.Words[1] != (AudioTranscriptionWord{Word: "world", Start: 0.8, End: 1.3}) {
+		t.Fatalf("words = %+v, want hello/world with the leading space trimmed", out.Words)
+	}
+}
+
+// A model that rejects the word granularity with a 400 is retried once
+// without timestamp_granularities[]: the retry succeeds and carries
+// segments only, which is the signal the pipeline falls back on.
+func TestTranscribeAudioWordGranularityFallback(t *testing.T) {
+	var mu sync.Mutex
+	var attempts []bool // whether each attempt asked for word granularity
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mr, _ := r.MultipartReader()
+		asked := false
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			_, _ = io.ReadAll(part)
+			if part.FormName() == "timestamp_granularities[]" {
+				asked = true
+			}
+		}
+		mu.Lock()
+		attempts = append(attempts, asked)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if asked {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"timestamp_granularities is not supported for this model"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"text":"hello there","language":"en","duration":2,"segments":[{"start":0.5,"end":2.0,"text":"hello there"}]}`))
+	}))
+	defer srv.Close()
+	p := NewOpenAIProvider()
+	p.baseURL = srv.URL + "/v1"
+	out, err := p.TranscribeAudio(context.Background(), AudioTranscriptionRequest{
+		File: []byte("wav-bytes"), Filename: "a.wav", Model: "gpt-4o-transcribe", WordTimestamps: true,
+	})
+	if err != nil {
+		t.Fatalf("TranscribeAudio: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(attempts) != 2 || !attempts[0] || attempts[1] {
+		t.Fatalf("attempt word-granularity flags = %v, want [true false]", attempts)
+	}
+	if len(out.Words) != 0 || len(out.Segments) != 1 || out.Segments[0].Text != "hello there" {
+		t.Fatalf("result = %+v, want the segments-only retry", out)
+	}
+}
+
 // The native engine's wire: a MessageAudio renders as an input_audio part
 // beside the text part on a chat request — captured off the real
 // StreamChat body.

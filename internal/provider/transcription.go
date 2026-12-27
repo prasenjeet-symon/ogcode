@@ -48,6 +48,13 @@ type AudioTranscriptionRequest struct {
 	// Language pins the spoken language as an ISO 639-1 code; empty lets
 	// the endpoint detect it.
 	Language string
+	// WordTimestamps asks the endpoint for word-level timing
+	// (timestamp_granularities[]=word beside verbose_json). Only the
+	// legacy whisper-1-class endpoints honour it; a model that rejects
+	// the granularity is retried once without it (see
+	// OpenAIProvider.TranscribeAudio), and the result then carries only
+	// segments.
+	WordTimestamps bool
 }
 
 // AudioTranscriptionSegment is one timestamped span of a verbose_json reply.
@@ -57,12 +64,23 @@ type AudioTranscriptionSegment struct {
 	Text  string
 }
 
+// AudioTranscriptionWord is one word (or token) verbose_json's word
+// granularity reports, timed in seconds relative to the clip sent.
+type AudioTranscriptionWord struct {
+	Word  string
+	Start float64
+	End   float64
+}
+
 // AudioTranscription is what a Transcriber heard in one clip.
 type AudioTranscription struct {
 	Text     string
 	Language string // detected (or echoed pinned) language code
 	Duration float64
 	Segments []AudioTranscriptionSegment
+	// Words is the word-level timing when WordTimestamps was asked for
+	// and the endpoint returned it; empty otherwise.
+	Words []AudioTranscriptionWord
 }
 
 // Transcriber is implemented by providers that can transcribe an audio clip

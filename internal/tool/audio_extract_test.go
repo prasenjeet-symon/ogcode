@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +113,53 @@ func TestMergeAudioSegmentsKeepsDistantRepeats(t *testing.T) {
 	}
 	if merged[1].Start != 14 {
 		t.Fatalf("second occurrence starts at %v, want 14 (re-based)", merged[1].Start)
+	}
+}
+
+// Word merge: words re-base per chunk; on the fixed-grid overlap a word
+// already heard by the previous chunk drops (before the previous chunk's
+// end outright, right past it when the same text repeats), and pause-cut
+// chunks that abut keep every word.
+func TestMergeAudioWordsRebaseAndOverlapDedupe(t *testing.T) {
+	grid := []AudioChunk{{StartSec: 0, Duration: 10}, {StartSec: 8, Duration: 10}}
+	perChunk := [][]AudioSegment{
+		{
+			{Start: 8.2, End: 8.5, Text: "the"},
+			{Start: 8.6, End: 9.0, Text: "budget"},
+		},
+		{
+			{Start: 0.1, End: 0.4, Text: "the"},    // 8.1 abs — inside the overlap, dropped
+			{Start: 0.2, End: 0.5, Text: "budget"}, // 8.2 abs — inside, dropped
+			{Start: 2.05, End: 2.3, Text: "the"},   // 10.05 abs — seam jitter repeat, dropped
+			{Start: 3.0, End: 3.4, Text: "rose"},   // 11.0 abs — kept
+		},
+	}
+	merged := MergeAudioWords(grid, perChunk)
+	want := []AudioSegment{
+		{Start: 8.2, End: 8.5, Text: "the"},
+		{Start: 8.6, End: 9.0, Text: "budget"},
+		{Start: 11.0, End: 11.4, Text: "rose"},
+	}
+	if len(merged) != len(want) {
+		t.Fatalf("merged = %+v, want %+v", merged, want)
+	}
+	for i := range want {
+		if merged[i] != want[i] {
+			t.Fatalf("merged[%d] = %+v, want %+v (full: %+v)", i, merged[i], want[i], merged)
+		}
+	}
+
+	abut := []AudioChunk{{StartSec: 0, Duration: 10, EndsOnPause: true}, {StartSec: 10, Duration: 10}}
+	abutChunks := [][]AudioSegment{
+		{{Start: 9.5, End: 9.8, Text: "the"}},
+		{{Start: 0.05, End: 0.3, Text: "the"}, {Start: 1.0, End: 1.3, Text: "next"}},
+	}
+	merged = MergeAudioWords(abut, abutChunks)
+	if len(merged) != 3 {
+		t.Fatalf("pause-cut merged = %+v, want all three words kept", merged)
+	}
+	if merged[1].Start != 10.05 || merged[2].Start != 11.0 {
+		t.Fatalf("pause-cut starts = %v, %v, want 10.05, 11.0 (re-based)", merged[1].Start, merged[2].Start)
 	}
 }
 
@@ -374,4 +423,121 @@ func TestAudioMediaTypeAndFormat(t *testing.T) {
 	}
 	// The manifest round-trips through its file like the video one.
 	_ = os.Stdout
+}
+
+// parseSilenceDetect turns silencedetect's stderr lines into intervals on the
+// recording's timeline (the window's start added back), and closes a trailing
+// open silence at the window's end.
+func TestParseSilenceDetect(t *testing.T) {
+	stderr := strings.Join([]string{
+		"[silencedetect @ 0x1] silence_start: 9.5",
+		"[silencedetect @ 0x1] silence_end: 11.25 | silence_duration: 1.75",
+		"[silencedetect @ 0x1] silence_start: 20",
+	}, "\n")
+	got := parseSilenceDetect(stderr, 100, 30)
+	want := []audioSilence{{Start: 109.5, End: 111.25}, {Start: 120, End: 130}}
+	if len(got) != len(want) {
+		t.Fatalf("silences = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("silence[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if got := parseSilenceDetect("no silences here", 0, 10); len(got) != 0 {
+		t.Fatalf("silences on pause-free stderr = %+v, want none", got)
+	}
+}
+
+// planAudioChunks cuts every nominal chunk boundary at the middle of the
+// longest pause near it — with no overlap then — and ignores a distant
+// pause; with no usable pause the fixed grid stands with the seam overlap.
+func TestPlanAudioChunksPauseSnapping(t *testing.T) {
+	silences := []audioSilence{
+		{Start: 300, End: 300.5}, // 300 s before the first nominal cut: out of reach
+		{Start: 540, End: 541},   // in the search window, short
+		{Start: 590, End: 592},   // in the search window, longest — the cut lands at 591
+		{Start: 1200, End: 1204}, // the second cut lands at its middle, 1202
+	}
+	spans := planAudioChunks(0, 1500, 600, silences)
+	want := []audioChunkSpan{
+		{Start: 0, End: 591, EndsOnPause: true},
+		{Start: 591, End: 1202, EndsOnPause: true},
+		{Start: 1202, End: 1500},
+	}
+	if len(spans) != len(want) {
+		t.Fatalf("spans = %+v, want %d", spans, len(want))
+	}
+	for i := range want {
+		if spans[i] != want[i] {
+			t.Fatalf("span[%d] = %+v, want %+v", i, spans[i], want[i])
+		}
+	}
+
+	grid := planAudioChunks(0, 1500, 600, nil)
+	wantGrid := []audioChunkSpan{
+		{Start: 0, End: 600, OverlapNext: audioChunkOverlap},
+		{Start: 598, End: 1198, OverlapNext: audioChunkOverlap},
+		{Start: 1196, End: 1500},
+	}
+	if len(grid) != len(wantGrid) {
+		t.Fatalf("grid spans = %+v, want %d", grid, len(wantGrid))
+	}
+	for i := range wantGrid {
+		if grid[i] != wantGrid[i] {
+			t.Fatalf("grid[%d] = %+v, want %+v", i, grid[i], wantGrid[i])
+		}
+	}
+}
+
+// A recording whose speech is separated by pauses is cut at those pauses:
+// PrepareAudio's chunks abut there with no overlap, carry EndsOnPause, and
+// their boundaries sit in the middle of the detected silence rather than on
+// the fixed grid through the middle of a word.
+func TestPrepareAudioCutsAtPauses(t *testing.T) {
+	requireFFmpeg(t)
+	out := t.TempDir()
+	src := filepath.Join(out, "pauses.wav")
+	// 32 s: 8 s tone, 2 s silence, repeating — pauses at 8–10, 18–20, 28–30.
+	gen := exec.Command("ffmpeg", "-y", "-nostdin", "-loglevel", "error",
+		"-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*440*t)*gt(mod(t\\,10)\\,0)*lt(mod(t\\,10)\\,8)':d=32:s=44100",
+		"-ar", "44100", src)
+	if combined, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("generate pause fixture: %v: %s", err, combined)
+	}
+
+	m, err := PrepareAudio(context.Background(), AudioExtractOptions{
+		Path:         src,
+		OutDir:       filepath.Join(out, "prep"),
+		ChunkSeconds: 10,
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudio: %v", err)
+	}
+	wantStarts := []float64{0, 9, 19, 29}
+	if len(m.Chunks) != len(wantStarts) {
+		t.Fatalf("chunks = %d (%+v), want %d — each nominal cut lands on a pause", len(m.Chunks), m.Chunks, len(wantStarts))
+	}
+	for i, c := range m.Chunks {
+		if math.Abs(c.StartSec-wantStarts[i]) > 0.2 {
+			t.Fatalf("chunk %d starts at %.3f, want ~%v (middle of the pause)", i, c.StartSec, wantStarts[i])
+		}
+		wantPause := i < len(wantStarts)-1
+		if c.EndsOnPause != wantPause {
+			t.Fatalf("chunk %d EndsOnPause = %v, want %v", i, c.EndsOnPause, wantPause)
+		}
+		if i+1 < len(m.Chunks) {
+			next := m.Chunks[i+1].StartSec
+			if math.Abs(next-(c.StartSec+c.Duration)) > 1e-6 {
+				t.Fatalf("chunk %d ends at %.3f but chunk %d starts at %.3f — a pause cut shares no overlap", i, c.StartSec+c.Duration, i+1, next)
+			}
+		}
+	}
+	data, err := os.ReadFile(m.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if !strings.Contains(string(data), `"endsOnPause": true`) {
+		t.Fatalf("manifest lacks endsOnPause on the pause-cut chunks: %s", data)
+	}
 }
