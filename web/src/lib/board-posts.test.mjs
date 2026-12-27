@@ -129,7 +129,7 @@ test('postRoute: no recipient is everyone', () => {
   assert.deepEqual(postRoute(post(1, 'g', { to: 'ui-worker' })), { from: 'api-worker', to: 'ui-worker' });
 });
 
-test('composeTargets: live agents only, running first, no user row', () => {
+test('composeTargets: running agents only, no user row', () => {
   const h = (handle, status) => ({ id: handle, handle, status, createdAt: '', updatedAt: '' });
   const got = composeTargets([
     h('zed', 'idle'),
@@ -140,7 +140,7 @@ test('composeTargets: live agents only, running first, no user row', () => {
     h('gone', 'stopped'),
     h('old', 'stale'),
   ]);
-  assert.deepEqual(got, ['beta', 'alpha', 'zed']);
+  assert.deepEqual(got, ['beta']);
 });
 
 test('formatPostAge', () => {

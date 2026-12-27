@@ -158,18 +158,16 @@ export function postRoute(p: BoardPost): { from: string; to: string } {
 }
 
 /**
- * The handles the compose box can address: agents still running or idle (a
- * finished agent will never read a post), the 'user' pseudo row excluded, running
- * ones first. The page's own session is included — posting to your own
- * teammate or parent is the common case.
+ * The handles the compose box can address: agents currently running only (idle
+ * or finished agents are not listed), the 'user' pseudo row excluded. The
+ * page's own session is included — posting to your own teammate or parent is
+ * the common case.
  */
 export function composeTargets(agents: readonly BoardHandle[]): string[] {
-  const live = agents.filter((h) => h.handle !== 'user' && (h.status === 'running' || h.status === 'idle'));
-  const rank = (s: string) => (s === 'running' ? 0 : 1);
-  return live
-    .slice()
-    .sort((a, b) => rank(a.status) - rank(b.status) || a.handle.localeCompare(b.handle))
-    .map((h) => h.handle);
+  return agents
+    .filter((h) => h.handle !== 'user' && h.status === 'running')
+    .map((h) => h.handle)
+    .sort();
 }
 
 /** Compact age of a post: 'just now', '4m', '3h', then a short date. */
